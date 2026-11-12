@@ -4,15 +4,15 @@
 > - **观察者独立**——查看者丢失改变连接状态，不改变执行状态。
 > - **统一观察**——主执行、子调用与 Fork 使用同一观察契约，控制权限分别检查。
 
-术语遵循 [concepts.zh.md §Run Workspace](../concepts.zh.md)。浏览器使用 React、TypeScript 与 Vite 构建的静态资源。Node.js 所有者提供这些资源与 JSON HTTP 操作，通过 ws 提供 WebSocket 观察。正常使用不要求独立前端 daemon。
+术语遵循 [concepts.zh.md §Run Workspace](../concepts.zh.md)。浏览器采用 Svelte／TypeScript 的 Vite SPA，通过 `@tailwindcss/vite` 接入 Tailwind CSS 4，并使用 shadcn-svelte 构件。Node.js 所有者提供构建资源、JSON HTTP 控制操作与 WebSocket 观察，不要求 SvelteKit、SSR 或独立前端 daemon。shadcn-svelte 构件源码由应用维护；交互基础仍为上游依赖，不自行重写。
 
 ## 所有者端点与认证
 
-所有者绑定 `127.0.0.1` 上由操作系统分配的 TCP 端口，在 [storage](storage.zh.md) 的私有运行目录写入 PID 与 origin。CLI 读取该端点，并以仅所有者可读的本地凭据认证。端点不可用时先对账锁与存活状态，再启动，不盲目创建第二所有者。
+所有者在 `127.0.0.1` 从配置端口开始绑定，默认 `4511`。遇到 `EADDRINUSE` 时按整数递增尝试：`4511`、`4512`、`4513`，直到成功或有效 TCP 端口范围耗尽。其他绑定错误直接使启动失败，不以切换端口掩盖。成功后输出实际地址，在 [storage](storage.zh.md) 的私有运行目录写入 PID、实例身份与实际 origin。认证与 WebSocket 地址使用实际 origin，不假定始终为 `4511`。CLI 读取该端点，并以仅所有者可读的本地凭据认证。端点不可用时先对账锁与存活状态，再启动，不盲目创建第二所有者。
 
-`ohara workspace` 向所有者取得一次性配对令牌，打开 `/#pair=token`。浏览器立即移除 fragment，通过 `POST /auth/exchange` 换取存于 origin 作用域 `sessionStorage` 的浏览器会话 bearer token。HTTP 请求以 Authorization 发送，不使用自动附带的 loopback cookie，因为 cookie 不隔离不同本地端口。令牌不进入查询参数或访问日志。交换原子消费配对令牌。登出清除浏览器存储并撤销会话；所有者重启后重新认证。本地端点不作为远程暴露的 HTTP 部署。
+Run Executable 从所有者取得一次性配对令牌，在实际 origin 提供查看者链接 `/#pair=token`。浏览器立即移除 fragment，通过 `POST /auth/exchange` 换取存于 origin 作用域 `sessionStorage` 的浏览器会话 bearer token。HTTP 请求以 Authorization 发送，不使用自动附带的 loopback cookie，因为 cookie 不隔离不同本地端口。令牌不进入查询参数或访问日志。交换原子消费配对令牌。登出清除浏览器存储并撤销会话；所有者重启后重新认证。本地端点不作为远程暴露的 HTTP 部署。
 
-修改型 HTTP 操作要求匹配 Origin 与有效 bearer token。WebSocket 升级检查 Origin，会话验证成功前只接受认证帧；附着再检查请求执行的访问权。Host 验证拒绝非 loopback 主机名，防止 DNS rebinding。Agent 进程与计算容器不能读取配对或会话凭据。
+修改型 HTTP 操作要求匹配 Origin 与有效 bearer token。WebSocket 升级检查 Origin，会话验证成功前只接受认证帧；附着再检查请求执行的访问权。Host 验证拒绝非 loopback 主机名，防止 DNS rebinding。Agent 工具／描述载荷不包含配对与会话凭据；不可信计算不能读取所有者的凭据资源。
 
 ## HTTP Interface
 
@@ -21,6 +21,7 @@ POST /api/requests                 持久控制请求
 GET  /api/requests/:id             请求对账
 GET  /api/executions/:id/history   原生历史分页
 GET  /api/configuration            配置修订
+GET  /api/toolset                  获准 CLI 目录与绑定
 PUT  /api/configuration            修订校验更新
 PUT  /api/policies/:id             显式资源授权更新
 GET  /api/records/:id              获准修订读取
@@ -98,6 +99,12 @@ type ServerFrame =
 
 停止、接续与 Fork 携带选中执行修订，发送 [run-lifecycle](run-lifecycle.zh.md) 动作。接续要求选择检查点，并展示外部效果与当前 Memory 的影响。子调用观察包含消息、工具进度、用量与错误；仅在已认证用户拥有相应权限时显示控制按钮。Detach 或关闭标签页不发送停止动作。
 
+## 工具集浏览
+
+工具集视图展示受管 CLI 的实际层级与选中节点详情面板。通过 `GET /api/toolset` 读取所有者授权的目录节点、绑定与配置修订。数据契约归 [tool-execution §CLI 描述](tool-execution.zh.md#cli-描述)，浏览器不维护另一份描述副本。
+
+展开与选择节点属于读取。详情面板展示 CLI 的 desc、效果、依赖、可用性与 Alias 提示预览。缺少依赖时显示不可用；获准目录为空时显示空态，不编造一份 Bash 命令清单。修订变化后更新投影；所选项删除时清空详情。键盘选择与搜索须与指针点击到达同一详情状态。描述按文本渲染，浏览不执行命令、不授予权限。
+
 ## Configuration Panel
 
 ```typescript
@@ -105,7 +112,9 @@ interface ConfigurationPayload {
   profiles: { id: string; provider: string; model: string;
     settings: Record<string, unknown>; credentialRef: string }[];
   piSettings: Record<string, unknown>;
-  webSearch?: { credentialRef: string };
+  server: { port: number };
+  webSearch?: { upstreamConfigurationRef: string };
+  toolset: { catalogRef: string; bindingsRef: string; promptTemplatesRef: string };
   prices: { profileId: string; currency: string; inputPerToken: number;
     outputPerToken: number; cacheReadPerToken: number;
     cacheWritePerToken: number }[];
@@ -122,7 +131,11 @@ interface ConfigurationPayload {
 
 配置不可变且带修订。面板编辑 Model Profile、Pi 兼容设置、递归限制、目标 round 上限、工具执行／输出限制及连接／分页限制。凭据字段存储受保护凭据引用，不在普通配置响应中返回 provider 秘密。必要限制必须为正值，不接受无限制哨兵。初次配置要求用户提供资源上限，不静默自定。
 
-更新包含预期配置修订，冲突返回 409。调用记录其解析修订。变化作用于后续调用与输入边界；递归限制变化遵循 [rlm-runtime](rlm-runtime.zh.md)。授权变化使用仅所有者用户可访问的策略路由，携带 `requestId`、预期策略修订、principal／动作授权及 [storage](storage.zh.md) 的继承策略引用，使受影响观察失效；Agent 工具不能调用该路由。要求替换进程的设置等待执行稳定，不静默实时重启。
+更新包含预期配置修订，冲突返回 409。调用记录其解析修订。变化作用于后续调用与输入边界；递归限制变化遵循 [rlm-runtime](rlm-runtime.zh.md)。授权变化使用仅所有者用户可访问的策略路由，携带 `requestId`、预期策略修订、principal／动作授权及 [storage](storage.zh.md) 的继承策略引用，使受影响观察失效；Agent 工具不能调用该路由。要求重建会话的设置等待执行稳定，不静默实时重启。端口变更在所有者重启后生效；运行中的所有者保持已发布 origin。配置端口为有效非零 TCP 范围内的整数。Provider 专属 Web Search 配置按上游 schema 编辑，保存为受保护引用资源，不展平为应用模型配置的凭据字段。
+
+## 浏览器验证
+
+Playwright 检查 detach／重连查看、独立的连接／执行状态、修订冲突反馈、待处理控制对账、配置编辑与不执行命令的工具集选择。端点检查占用 `4511`，核对递增启动及实际 origin 发现。Vitest 独立于视觉构件检查投影顺序与 schema／修订规则。真实 SDK／扩展检查遵循 [pi-integration §验证挂点](pi-integration.zh.md#验证挂点)。
 
 ## Usage Meter
 

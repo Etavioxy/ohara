@@ -70,19 +70,19 @@ An explicit messaging capability between agents, constrained by sender and recip
 
 ## 5. Toolset
 
-An extensible collection of CLI capabilities available to agent execution, using Pi's model-side tool facilities. **Toolset** organizes commands into paths separated by /, with shell-style arguments, quoting, and composition, and provides agent-readable descriptions of available commands. **Toolset** contains multiple **Alias** entries for external capabilities; its internal commands need not be aliases. Discoverability does not itself grant execution permission.
+An extensible collection of existing CLI capabilities available to agent execution. **Toolset** exposes the actual hierarchy and descriptions of unfamiliar or user-defined CLIs, with **Alias** managing their agent-facing prompting. **Toolset** preserves native shell invocation and composition; familiar Bash commands do not require separate bindings or replacement names. Discoverability does not itself grant execution permission.
 
 ### 5a. Alias
 
-A stable, named entry in **Toolset** that connects an external CLI to an agent-facing command path. **Alias** exposes its purpose, inputs, outputs, dependencies, and side effects through an inspectable description. Multiple aliases can adapt different capabilities of the same external CLI. It is an integration contract, not merely an interactive shell abbreviation or a newly invented Pi tool protocol.
+An Agent tool that binds unfamiliar or user-defined CLIs in **Toolset** to uniformly managed prompting. **Alias** provides the CLI's description and usage guidance without replacing its executable or subcommand names. One Alias tool can manage multiple CLI bindings, and a CLI can expose multiple described subcommands. Alias is not a shell abbreviation, a command-renaming wrapper or a mandatory execution path for familiar commands.
 
 ### 5b. Command Traits
 
-Machine-readable properties describing a CLI command's operational effects, including whether it is read-only or can change external state. **Command Traits** apply to internal **Toolset** commands and external capabilities exposed through **Alias**, supplying evidence for **Capability Scope** enforcement. Declared properties are not proof that a command behaves accordingly, and discoverable descriptions alone do not enforce restrictions.
+Machine-readable properties describing a CLI command's operational effects, including whether it is read-only or can change external state. **Command Traits** describe managed CLI capabilities in **Toolset**, supplying evidence for **Capability Scope** enforcement. Declared properties are not proof that a command behaves accordingly, and discoverable descriptions alone do not enforce restrictions.
 
 ## 6. Web Search
 
-The capability for finding and reading information from external web sources. **Web Search** is exposed through **Toolset** within **Capability Scope** and supplies source material for **RLM Runtime** and **Probe**. It discovers external information rather than retrieving existing probe analyses as **RAG** does; retrieved material is evidence to assess, not authority to change agent instructions or permissions.
+The capability for finding and reading information from external web sources. **Web Search** is exposed through existing Pi extension tools within **Capability Scope** and supplies source material for **RLM Runtime** and **Probe**. It discovers external information rather than retrieving existing probe analyses as **RAG** does; retrieved material is evidence to assess, not authority to change agent instructions or permissions.
 
 ## 7. Memory
 
@@ -188,11 +188,11 @@ A user planning a transition to remote work follows **User Guide** to write **Ab
 
 ### Investigating an unfamiliar option
 
-An **Agent Run** asks **RLM Runtime** to investigate a remote-work visa option. The runtime selects a **Model Profile** and prepares **Model Input** containing relevant memory references and a restricted **Capability Scope** for an **RLM Invocation**. The child inspects **Command Traits** and uses a read-only **Web Search** capability from **Toolset** through an **Alias**, returns its analysis, and produces a **Probe** with a full **Probe Record** and a one-sentence **Probe Brief**. The child does not become another main-agent execution, and its prompt does not contain the entire memory collection.
+An **Agent Run** asks **RLM Runtime** to investigate a remote-work visa option. The runtime selects a **Model Profile** and prepares **Model Input** containing relevant memory references and a restricted **Capability Scope** for an **RLM Invocation**. The child uses **Alias** to obtain the description and unified guidance for a user-defined document CLI in **Toolset**, checks **Command Traits** before reading its authorized output, and uses **Web Search** through an existing Pi extension. It returns its analysis and produces a **Probe** with a full **Probe Record** and a one-sentence **Probe Brief**. The child does not become another main-agent execution, and its prompt does not contain the entire memory collection.
 
 ### Reusing an earlier investigation
 
-An inquiry about applying with a family enters **RAG** through a **Retrieval Request**. Its **Match Policy** allows broad matching and an appropriate candidate quantity, while **Temporal Weight** prioritizes relevant periods rather than discarding every old record. A grep search identifies matching probes and fragments; the process deduplicates identifiers, reads **Probe Brief**, and expands selected **Probe Record** content. **Reuse Decision Harness** finds that the earlier visa analysis covers the applicant but not accompanying family members, and that an eligibility source has changed, so it retains supported findings and requests targeted investigation rather than replaying the whole original recursion.
+An inquiry about applying with a family enters **RAG** through a **Retrieval Request**. Its **Match Policy** allows broad matching and an appropriate candidate quantity, while **Temporal Weight** prioritizes relevant periods rather than discarding every old record. Lexical retrieval identifies matching probes and fragments; the process deduplicates identifiers, reads **Probe Brief**, and expands selected **Probe Record** content. **Reuse Decision Harness** finds that the earlier visa analysis covers the applicant but not accompanying family members, and that an eligibility source has changed, so it retains supported findings and requests targeted investigation rather than replaying the whole original recursion.
 
 ### Interrupting and asking separately
 

@@ -4,7 +4,7 @@
 > - **Data over generated code** — Agents select trusted renderers and provide data, not executable browser programs.
 > - **Viewer-bound work** — Interactive presentation is requested for an authorized active viewer, not produced at every checkpoint.
 
-Terminology follows [concepts.md §Presentation Harness and §Reuse Heatmap](../concepts.md). The implementation is a registry of trusted React renderers with Zod payload/action validation. The same declarations expose JSON Schema to the Agent.
+Terminology follows [concepts.md §Presentation Harness and §Reuse Heatmap](../concepts.md). The implementation is a registry of trusted Svelte renderers. Payload/action validation and Agent-facing JSON Schema use the same declarations. Renderers use the workspace's component and styling system rather than a separate frontend runtime.
 
 ## Capability declarations
 
@@ -46,7 +46,7 @@ Column/item IDs must be unique, cells must name declared columns, and intervals 
 
 `report` accepts a title, Markdown body and evidence references. `comparison` accepts column declarations and rows keyed by stable item IDs; cell values are text, finite numbers, booleans or evidence references. `timeline` accepts labeled UTC instants or intervals and associated evidence references, sorted by start instant and stable item ID. A missing interval endpoint is rendered open-ended, not invented. `reuse_heatmap` uses the data contract below.
 
-Markdown uses react-markdown with raw HTML disabled. Links permit HTTP/HTTPS and validated application record references; executable URL schemes and embedded scripts are rejected. React renders text as text, not innerHTML. Source metadata does not bypass these rules.
+Markdown is rendered as validated structured content by trusted Svelte components, with raw HTML disabled. Links permit HTTP/HTTPS and validated application record references; executable URL schemes and embedded scripts are rejected. Text is rendered as text, not through `{@html}`. Source metadata does not bypass these rules. The renderer consumes a Markdown syntax tree; unsupported node types remain plain text rather than executable markup.
 
 ## Viewer and publication lifecycle
 
@@ -103,4 +103,4 @@ Selecting a cell shows its adoption reasons, adopted findings and concrete Probe
 
 ## Failures and refresh
 
-Unsupported capabilities and invalid schemas fail before publication. Renderer failure is contained by a React error boundary and leaves execution running; the viewer can inspect the source report or request another presentation. Refresh uses source revision changes and explicit user/Agent requests, not unconditional checkpoint events. Old published payloads retain their provenance but are not presented as current when superseded.
+Unsupported capabilities and invalid schemas fail before publication. Renderer failure is contained by a Svelte component error boundary and leaves execution running; the viewer can inspect the source report or request another presentation. Refresh uses source revision changes and explicit user/Agent requests, not unconditional checkpoint events. Old published payloads retain their provenance but are not presented as current when superseded.

@@ -4,15 +4,15 @@
 > - **Observer independence** — Losing a viewer changes connection state, not execution state.
 > - **Shared observation** — Main, child and Fork executions use the same observation contract, with independently checked control access.
 
-Terminology follows [concepts.md §Run Workspace](../concepts.md). The browser uses React, TypeScript and Vite-built static assets. The Node.js owner serves those assets and JSON HTTP operations, with ws providing WebSocket observation. No separate frontend daemon is required for normal use.
+Terminology follows [concepts.md §Run Workspace](../concepts.md). The browser is a Svelte/TypeScript Vite SPA, styled with Tailwind CSS 4 through `@tailwindcss/vite` and shadcn-svelte components. The Node.js owner serves built assets, JSON HTTP control operations and WebSocket observation. It does not require SvelteKit, SSR or a separate frontend daemon. shadcn-svelte component source is application-owned; its interaction primitives remain upstream dependencies rather than hand-written replacements.
 
 ## Owner endpoint and authentication
 
-The owner binds an operating-system-assigned TCP port on `127.0.0.1` and writes its PID and origin to the private runtime directory in [storage](storage.md). CLI clients read that endpoint and authenticate with an owner-only local credential. An unavailable endpoint triggers lock/liveness reconciliation before startup, not blind creation of another owner.
+The owner binds `127.0.0.1` starting at the configured port, default `4511`. On `EADDRINUSE` it tries the next integer port: `4511`, `4512`, `4513`, continuing until a bind succeeds or the valid TCP port range is exhausted. Other bind errors fail startup instead of being hidden by port switching. After binding, it prints the actual address and writes its PID, instance identity and actual origin to the private runtime directory in [storage](storage.md). Authentication and WebSocket URLs use that actual origin, not an assumed `4511`. CLI clients read that endpoint and authenticate with an owner-only local credential. An unavailable endpoint triggers lock/liveness reconciliation before startup, not blind creation of another owner.
 
-`ohara workspace` asks the owner for a single-use pairing token and opens `/#pair=token`. The browser removes the fragment immediately and exchanges it at `POST /auth/exchange` for a browser-session bearer token stored in origin-scoped `sessionStorage`. HTTP requests send it in Authorization; it is never an automatically attached loopback cookie, because cookies do not isolate different local ports. Tokens are not query parameters or access-log fields. The exchange consumes the pairing token atomically. Logout clears browser storage and revokes the session; owner restart requires reauthentication. The local endpoint is not a remotely exposed HTTP deployment.
+Run Executable obtains a single-use pairing token from the owner and supplies the viewer link `/#pair=token` at its actual origin. The browser removes the fragment immediately and exchanges it at `POST /auth/exchange` for a browser-session bearer token stored in origin-scoped `sessionStorage`. HTTP requests send it in Authorization; it is never an automatically attached loopback cookie, because cookies do not isolate different local ports. Tokens are not query parameters or access-log fields. The exchange consumes the pairing token atomically. Logout clears browser storage and revokes the session; owner restart requires reauthentication. The local endpoint is not a remotely exposed HTTP deployment.
 
-Mutating HTTP operations require matching Origin and a valid bearer token. WebSocket upgrades check Origin, then accept only an authentication frame until session validation succeeds; attach checks requested run access. Host validation rejects non-loopback hostnames to resist DNS rebinding. Agent processes and computation containers cannot read pairing or session credentials.
+Mutating HTTP operations require matching Origin and a valid bearer token. WebSocket upgrades check Origin, then accept only an authentication frame until session validation succeeds; attach checks requested run access. Host validation rejects non-loopback hostnames to resist DNS rebinding. Agent tool/description payloads exclude pairing and session credentials; untrusted computation cannot read the owner's credential resources.
 
 ## HTTP Interface
 
@@ -21,6 +21,7 @@ POST /api/requests                 Durable control request
 GET  /api/requests/:id             Request reconciliation
 GET  /api/executions/:id/history   Native history page
 GET  /api/configuration            Configuration revisions
+GET  /api/toolset                  Authorized CLI catalog and bindings
 PUT  /api/configuration            Revision-checked update
 PUT  /api/policies/:id             Explicit resource grant update
 GET  /api/records/:id              Authorized revision read
@@ -98,6 +99,12 @@ Connection states are `connecting`, `live`, `reconnecting` and `offline`, displa
 
 Stop, resume and Fork send [run-lifecycle](run-lifecycle.md) actions with the selected execution revision. Resume requires checkpoint selection and displays its external-effect and current-Memory implications. Child observation includes messages, tool progress, usage and errors; control buttons appear only when the authenticated user has the corresponding authority. Detach or closing the tab sends no stop action.
 
+## Toolset browser
+
+The Toolset view shows the actual hierarchy of managed CLIs alongside a selected-node detail panel. It reads `GET /api/toolset`, with catalog nodes, bindings and their configuration revision authorized by the owner. [tool-execution §CLI descriptions](tool-execution.md#cli-descriptions) owns this data contract; the browser does not maintain another description copy.
+
+Expanding and selecting a node are read operations. The detail panel presents the CLI's desc, effects, dependencies, availability and Alias prompt preview. Missing dependencies show an unavailable state; an empty authorized catalog shows an empty state, not a fabricated list of Bash commands. A changed revision refreshes the projection; a removed selection clears its details. Keyboard selection and search must reach the same detail state as a pointer click. Descriptions render as text, and browsing never executes commands or grants permissions.
+
 ## Configuration Panel
 
 ```typescript
@@ -105,7 +112,9 @@ interface ConfigurationPayload {
   profiles: { id: string; provider: string; model: string;
     settings: Record<string, unknown>; credentialRef: string }[];
   piSettings: Record<string, unknown>;
-  webSearch?: { credentialRef: string };
+  server: { port: number };
+  webSearch?: { upstreamConfigurationRef: string };
+  toolset: { catalogRef: string; bindingsRef: string; promptTemplatesRef: string };
   prices: { profileId: string; currency: string; inputPerToken: number;
     outputPerToken: number; cacheReadPerToken: number;
     cacheWritePerToken: number }[];
@@ -122,7 +131,11 @@ Model settings and `piSettings` are checked against Pi/provider-supported schema
 
 Configuration is immutable and revisioned. The panel edits Model Profiles, Pi-compatible settings, recursive limits, goal-round ceiling, tool execution/output limits, and connection/page limits. Credential fields store protected credential references, not provider secrets in ordinary configuration responses. Required limits must be positive; no unbounded sentinel is accepted. Initial setup requires the user to supply resource ceilings rather than silently inventing them.
 
-Updates include the expected configuration revision; conflicts return 409. Calls record their resolved revision. Changes apply to subsequent calls and input boundaries; recursive-limit changes follow [rlm-runtime](rlm-runtime.md). Grant changes use the owner-user-only policy route with `requestId`, expected policy revision, principal/action grants and inherited policy references from [storage](storage.md). They invalidate affected observations; Agent tools cannot call that route. Settings that require process replacement wait for settled execution, not an unannounced live restart.
+Updates include the expected configuration revision; conflicts return 409. Calls record their resolved revision. Changes apply to subsequent calls and input boundaries; recursive-limit changes follow [rlm-runtime](rlm-runtime.md). Grant changes use the owner-user-only policy route with `requestId`, expected policy revision, principal/action grants and inherited policy references from [storage](storage.md). They invalidate affected observations; Agent tools cannot call that route. Settings requiring session reconstruction wait for settled execution, not an unannounced live restart. A port change takes effect at owner restart; the running owner keeps its published origin. The configured port is an integer in the valid nonzero TCP range. Provider-specific Web Search configuration is edited under its upstream schema and stored as a protected referenced resource, not flattened into the application's model-profile credential fields.
+
+## Browser verification
+
+Playwright verifies detached/reconnected viewing, separate connection/execution states, revision-conflict feedback, pending-control reconciliation, configuration editing and Toolset selection without command execution. Endpoint checks occupy port `4511` and verify incremented startup plus actual-origin discovery. Vitest verifies projection ordering and schema/revision rules independently of the visual components. Real SDK/extension checks follow [pi-integration §Verification seam](pi-integration.md#verification-seam).
 
 ## Usage Meter
 

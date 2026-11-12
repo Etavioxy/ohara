@@ -4,7 +4,7 @@
 > - **数据优于生成代码**——Agent 选择可信 renderer 并提供数据，不提供可执行浏览器程序。
 > - **查看者关联工作**——交互呈现为获准活跃查看者发起，不在每个检查点生成。
 
-术语遵循 [concepts.zh.md §Presentation Harness 与 §Reuse Heatmap](../concepts.zh.md)。实现采用可信 React renderer 注册表，以 Zod 校验载荷／动作；同一声明向 Agent 暴露 JSON Schema。
+术语遵循 [concepts.zh.md §Presentation Harness 与 §Reuse Heatmap](../concepts.zh.md)。实现采用可信 Svelte renderer 注册表。载荷／动作校验与面向 Agent 的 JSON Schema 共享声明。Renderer 使用工作台的构件与样式体系，不另起前端运行时。
 
 ## 能力声明
 
@@ -46,7 +46,7 @@ type TimelinePayload = { title: string;
 
 `report` 接受标题、Markdown 正文与证据引用。`comparison` 接受列声明及按稳定条目标识组织的行；单元格值为文本、有限数值、布尔值或证据引用。`timeline` 接受带标签的 UTC 时间点／区间及关联证据引用，按开始时间与稳定条目标识排序。缺失区间端点显示开放，不自行补值。`reuse_heatmap` 使用下文数据契约。
 
-Markdown 使用 react-markdown 并禁用原始 HTML。链接允许 HTTP／HTTPS 与经过验证的应用记录引用；可执行 URL scheme 与嵌入脚本被拒绝。React 按文本渲染文本，不使用 innerHTML。来源元数据不能绕过这些规则。
+Markdown 作为经过校验的结构化内容由可信 Svelte 构件渲染，禁用原始 HTML。链接允许 HTTP／HTTPS 与经过验证的应用记录引用；可执行 URL scheme 与嵌入脚本被拒绝。文本按文本渲染，不通过 `{@html}` 注入。来源元数据不能绕过这些规则。Renderer 消费 Markdown 语法树；不支持的节点按纯文本保留，不转为可执行标记。
 
 ## 查看者与发布生命周期
 
@@ -103,4 +103,4 @@ CSS grid／表格通过计数编码，图例由当前显示计数范围推导；
 
 ## 失败与刷新
 
-不支持能力与无效 schema 在发布前失败。Renderer 失败由 React error boundary 隔离，执行继续；查看者可以检查来源报告或请求另一呈现。刷新依据来源修订变化与显式用户／Agent 请求，不由检查点无条件触发。旧发布载荷保留依据，但被替代后不当作当前结果展示。
+不支持能力与无效 schema 在发布前失败。Renderer 失败由 Svelte 构件错误边界隔离，执行继续；查看者可以检查来源报告或请求另一呈现。刷新依据来源修订变化与显式用户／Agent 请求，不由检查点无条件触发。旧发布载荷保留依据，但被替代后不当作当前结果展示。

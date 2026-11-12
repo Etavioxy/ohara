@@ -21,7 +21,7 @@ type ExecutionAction =
 
 每个动作还携带 `requestId` 与已认证操作者。针对已有执行的动作要求预期执行修订；`start` 分配新的主执行身份。相同状态／控制契约也作用于子执行与 Fork，但不将它们称为 Agent Run。子执行 `stop` 取消对应递归调用；子执行 resume／fork 仅通过调用方持有的接续动作接受，避免脱离或重复待返回结果。同一请求标识与相同载荷重试时返回已记录结果；换用不同载荷则失败。控制修订随已接受控制与生命周期转换推进，不随 token 增量或普通进度事件推进。过时修订失败，不改变执行。接受与最终完成是不同结果。
 
-CLI 将 `ohara run start`、`wake`、`stop`、`resume` 与 `fork` 映射到这些动作。针对已有执行的命令接受 `--execution`，resume／fork 接受 `--checkpoint`，start 接受 `--about-me` 与 `--whither` 引用及可选 `--prompt`。`ohara service start|stop|status` 独立于执行控制所有者。Service start 将所有者与调用终端分离，关闭客户端持有的标准流，等待已认证健康端点可用后返回。Service stop 执行下文所有者退出契约。Cron 调用 `run start` 或 `run wake`，不另启不受管 Pi 进程。
+Run Executable 与工作台向所有者提交同一控制动作。应用入口可供用户管理的 cron 以 headless 方式使用，不启动或包裹 Pi CLI。启动应用时先发现已认证的现有所有者，再决定是否创建新所有者。所有者激活使执行生命周期独立于启动终端，仅在初始化完成后发布可用端点；所有者退出与停止单个执行区分。
 
 ## 状态与激活
 
@@ -38,7 +38,7 @@ stopped / completed / failed / interrupted ──resume──→ running
 
 `start` 解析可读的 About Me 与 Whither，在提交工作前保存配置引用。输入缺失或未授权时不激活。对运行中执行的 `wake` 排队为下个投递边界的 follow-up，对等待中的执行则激活工作。已停止执行要求显式 resume，不隐式 wake。终态执行拒绝 wake。
 
-`waiting` 表示收到输入或已记录条件后可以继续，不表示目标完成。目标分类遵循 [rlm-runtime §Goal Harness](rlm-runtime.zh.md#goal-harness)。Pi 进程退出但未对账出完成记录时，进入 `interrupted` 或 `failed`，不进入 `completed`。
+`waiting` 表示收到输入或已记录条件后可以继续，不表示目标完成。目标分类遵循 [rlm-runtime §Goal Harness](rlm-runtime.zh.md#goal-harness)。所有者／会话失败但未对账出完成记录时，进入 `interrupted` 或 `failed`，不进入 `completed`。
 
 ## 停止
 
@@ -64,7 +64,7 @@ interface CheckpointState {
   runId: string;
   generation: string;
   sessionPositions: { executionId: string; sessionId: string;
-    observedEntryId: string; resumeUserEntryId: string; snapshotRef: string }[];
+    observedEntryId: string; resumeEntryId: string; snapshotRef: string }[];
   continuationRef: string;
   memoryVersionRef: string;
   configurationRef: string;
@@ -72,7 +72,7 @@ interface CheckpointState {
 }
 ```
 
-`continuationRef` 解析调用图、待返回子结果、目标计数、接收箱与编排位置，以及截止观测位置的任务／发现／来源引用上下文清单。`snapshotRef` 解析来源会话、完整条目字节长度与前缀哈希的不可变描述。Append-only 原生字节通过 Storage 保持可用；捕获不在每个 hook 复制整个前缀。分支构造按需实体化精确前缀。`resumeUserEntryId` 是 Pi `get_fork_messages` 返回的有效前序用户消息锚点；`observedEntryId` 是实际 hook 位置，两者不必相同。
+`continuationRef` 解析调用图、待返回子结果、目标计数、接收箱与编排位置，以及截止观测位置的任务／发现／来源引用上下文清单。`snapshotRef` 解析来源会话、完整条目字节长度与前缀哈希的不可变描述。Append-only 原生字节通过 Storage 保持可用；捕获不在每个 hook 复制整个前缀。分支构造按需实体化精确前缀。`observedEntryId` 是实际 hook 位置；`resumeEntryId` 是该位置或工具调用／结果历史完整的前序原生条目。SDK 分支可直接定位原生条目，不限于用户消息。仍有工具调用等待结果的条目不能作为可接续模型上下文叶节点。
 
 引用均可解析、每个实体化会话拥有有效锚点、待处理外部效果有已对账处置后，检查点才可接续。Pi 不能恢复进行中的工具帧。所有者从安全锚点重启，将上下文清单与持久子结果作为普通输入提供，不伪造 tool-use／result 配对。待完成 provider 请求按逻辑重启，不接续部分 token 流。
 
@@ -80,9 +80,9 @@ interface CheckpointState {
 
 ### 会话分支构造
 
-所有者在私有会话路径实体化不可变原生快照，启动仅用于构造的 Pi 进程读取该副本，在 `resumeUserEntryId` 请求 RPC `fork`。该进程不打开源执行的活跃文件。Pi 创建新会话身份／文件后，所有者读取状态、记录来源快照关系，仅在创建成功后注册为新代际。构造副本不注册为活跃执行。保留被引用快照，使原生 `parentSession` 引用仍可解析。上游 fork 取消时终止构造，不激活代际。
+所有者解析保留的原生快照，通过其 SessionManager 的 `createBranchedSession(resumeEntryId)` 创建新身份的原生会话文件。该操作不移动源活跃会话的叶节点，也不释放源会话。所有者以独立 SessionManager 打开结果文件，按解析后的作用域／模型配置／资源创建 AgentSession，并在激活前安装观察。被引用原生父文件保持可解析。构造失败不发布活跃代际。
 
-RPC fork 返回所选用户文本，不自动提交。所有者提交截止 `observedEntryId` 的重建任务上下文、选定结果与待处理调用描述。重建不重放过去外部命令，也不向 Agent 描述检查点管理。中断子结果在新的稳定输入边界投递，不返回已消失的工具回调。未完成子调用从自身安全位置重建；没有安全位置时明确保持未解决。
+安全叶节点早于观测 hook 时，所有者将截止 `observedEntryId` 的任务上下文、选定结果与待处理调用描述作为普通输入提供。不重放过去外部命令、不注入孤立工具结果，也不向 Agent 描述检查点管理。中断子结果在新稳定输入边界到达，不经过随旧所有者消失的回调。未完成子调用从自身安全位置重建；没有安全位置时明确保持未解决。
 
 ## 分叉
 

@@ -65,7 +65,7 @@ An assessment records request identity, candidate revisions, outcome, reasons, s
 
 `reuse` names the supported findings adopted for the request. `supplement` additionally identifies missing questions to investigate without discarding supported findings. `investigate_new` explains why the candidates do not support this request. None of these request-specific decisions globally invalidates a record or authorizes repeating an external operation.
 
-The Agent makes the assessment; the harness requires its structure and supporting references. Source-change checks use authorized fresh evidence through [tool-execution §Web Search](tool-execution.md#web-search). Retrieval alone cannot establish that a source is unchanged.
+The Agent makes the assessment; the harness requires its structure and supporting references. Source-change checks use authorized fresh evidence through [tool-execution §Web Search extension](tool-execution.md#web-search-extension). Retrieval alone cannot establish that a source is unchanged.
 
 ## Adoption records
 

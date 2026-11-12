@@ -12,36 +12,27 @@ Implementation contracts: [pi-integration](docs/pi-integration.md), [run-lifecyc
 
 | Selection | Reason |
 | --- | --- |
-| Pi Agent | Reuse Agent work. |
+| Pi source modules | Embed Agent runtime. |
 | TypeScript | Typed contracts. |
-| Node.js | Host Pi processes. |
+| Node.js | Host execution. |
 | pnpm | Manage packages. |
+| Svelte | Compose the UI. |
+| Vite | Build SPA assets. |
+| Tailwind CSS 4 | Style the UI. |
+| shadcn-svelte | Reuse UI components. |
 | SQLite / FTS5 | State and search. |
 | better-sqlite3 | Local transactions. |
-| proper-lockfile | Serialize owners. |
-| React | Compose the UI. |
-| Vite | Build Web assets. |
-| ws | Stream observations. |
-| Zod | Validate contracts. |
-| TypeBox | Register Pi tools. |
 | Git | Version Memory. |
-| Docker | Constrain execution. |
-| tree-sitter | Parse syntax trees. |
-| tree-sitter-bash | Parse command plans. |
-| tar / node:zlib | Archive payloads. |
-| rclone | Export backups. |
-| react-markdown | Render report text. |
-| remark-parse | Parse Memory links. |
-| Brave Search API | Search the Web. |
-| undici / ipaddr.js | Constrain URL reads. |
-| cheerio | Extract Web text. |
+| pi-web-access | Reuse Web tools. |
+| Vitest | Test modules. |
+| Playwright | Test browser flows. |
 
 ## Technical Decisions
 
 ### Agent foundation
 
 - Build on Pi Agent to reuse model invocation, model-side tools, and session facilities rather than inventing parallel protocols.
-- Integrate through coding-agent RPC so application control does not require replacing the upstream Agent loop.
+- Integrate Pi source modules through their SDK so application execution does not depend on an installed Pi CLI or its RPC transport.
 - Keep durable execution management application-owned rather than adopting pi-durable so continuation follows the product's native-session contract.
 - Keep model intelligence central to analysis and decisions, avoiding a product organized around rigid, prewritten decision workflows.
 - Preserve Pi's native session records so O'Hara can retain execution history without replacing the upstream session format.
@@ -53,7 +44,8 @@ Implementation contracts: [pi-integration](docs/pi-integration.md), [run-lifecyc
 - Expose starting, waking, and controlling execution through CLI entry points so external automation can invoke the same facilities.
 - Delegate scheduled activation to user-managed cron rather than requiring a built-in scheduler.
 - Make workspace access attachment-based so closing an interface does not implicitly terminate execution.
-- Let a long-lived owner retain Pi processes and RPC pipes so execution outlives browser connections.
+- Let a long-lived owner retain independent Pi sessions so execution outlives browser connections.
+- Use HTTP control requests and WebSocket observation so browser attachment is separate from in-process SDK execution.
 - Share basic observation facilities across main and child executions so recursive progress is inspectable without a separate observation protocol.
 - Organize the main experience around Agent Run rather than a persistent chat session so execution remains inspectable independently of conversation.
 
@@ -109,12 +101,13 @@ Implementation contracts: [pi-integration](docs/pi-integration.md), [run-lifecyc
 
 ### CLI toolset
 
-- Organize command paths hierarchically with / so agents can discover capabilities within a coherent command space.
+- Represent actual CLI hierarchies as slash-separated catalog paths so discovery does not require renaming commands.
 - Follow shell-style arguments, quoting, and composition so CLI capabilities work with normal command-line workflows.
-- Provide inspectable desc information for command discovery and invocation so agents can understand capabilities without loading every description initially.
-- Use Alias to integrate external CLIs so stable agent-facing names do not depend on underlying executable names or locations.
+- Provide CLI desc information on demand so unfamiliar capabilities can be understood without loading all descriptions at startup.
+- Use Alias as an Agent tool for binding unfamiliar or user-defined CLIs and managing their prompting so familiar Bash commands need no synthetic wrappers.
 - Maintain an extensible toolset rather than a fixed initial inventory so available capabilities can evolve with the environment.
-- Describe internal commands and external aliases with Command Traits so execution can distinguish read-only access from state-changing operations.
+- Describe managed CLI capabilities with Command Traits so execution can distinguish declared read-only access from state-changing operations.
+- Reuse existing shell and extension tools rather than implementing new shell CLIs so capability integration does not duplicate execution facilities.
 - Enforce restrictions beyond declared Command Traits so an incorrect description cannot become the sole safety mechanism.
 - Allow temporary computation as an execution technique without making CLI development the product's primary workflow.
 

@@ -65,7 +65,7 @@ interface RetrievalRequest {
 
 `reuse` 标明为请求采用的受支持发现。`supplement` 另列待调查缺失问题，不丢弃受支持发现。`investigate_new` 解释候选为何不支持该请求。这些请求级决定不使记录全局失效，也不授权重复外部操作。
 
-Agent 作出评估；harness 要求结构与支持引用。来源变化检查通过 [tool-execution §Web Search](tool-execution.zh.md#web-search) 获取获准新证据。仅靠检索不能证明来源未变化。
+Agent 作出评估；harness 要求结构与支持引用。来源变化检查通过 [tool-execution §Web Search 扩展](tool-execution.zh.md#web-search-扩展) 获取获准新证据。仅靠检索不能证明来源未变化。
 
 ## 采用记录
 

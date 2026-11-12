@@ -8,7 +8,7 @@
 
 ## 布局与所有权
 
-根目录为 `$XDG_DATA_HOME/ohara`，缺省为 `~/.local/share/ohara`。配置的绝对根路径覆盖该默认。目录仅所有者可访问，文件仅所有者可读写；根目录不挂载到 Agent 计算容器。
+根目录为 `$XDG_DATA_HOME/ohara`，缺省为 `~/.local/share/ohara`。配置的绝对根路径覆盖该默认。目录仅所有者可访问，文件仅所有者可读写；根目录不作为原始文件系统资源暴露给 Agent 工具或不可信计算。
 
 ```text
 data/
@@ -109,7 +109,7 @@ archives
   id PK, manifest_ref, bundle_locator, sha256, state
 ```
 
-执行 `role` 为 `main`、`child` 或 `fork`；仅 `main` 表示 Agent Run。非主执行行保留根执行与来源关系。JSON 状态引用包含 [run-lifecycle](run-lifecycle.zh.md) 的接续专属字段。领域状态值来自归属文档，不在存储层另设状态机。可变领域行是查询投影；每个已发布修订另有供事件引用的不可变 `records` 载荷。即使当前 `policies` 行推进，历史策略修订仍可在其中寻址。
+执行 `role` 为 `main`、`child` 或 `fork`；仅 `main` 表示 Agent Run。非主执行行保留根执行与来源关系。JSON 状态引用包含 [run-lifecycle](run-lifecycle.zh.md) 的接续专属字段。Toolset 目录、Alias 绑定与提示模板作为本存储的带修订配置载荷保存，不建立独立权威注册库。载荷契约遵循 [tool-execution](tool-execution.zh.md)。领域状态值来自归属文档，不在存储层另设状态机。可变领域行是查询投影；每个已发布修订另有供事件引用的不可变 `records` 载荷。即使当前 `policies` 行推进，历史策略修订仍可在其中寻址。
 
 策略包含 principal 标识与获准资源动作（`read`、`write`、`invoke`、`control`、`present`）。每份受管文档归属其 Memory 或 Probe 集合资源，集合与成员均绑定策略。实际访问权为资源授权与执行作用域的交集。所有者认证的用户访问与 Agent 身份区分。派生策略保留继承策略引用，要求全部授权通过；求值解析其当前修订，使撤权传播到派生内容。循环继承被拒绝。策略变化递增策略修订并使访问缓存失效。
 

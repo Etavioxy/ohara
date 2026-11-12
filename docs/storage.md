@@ -8,7 +8,7 @@ Terminology follows [concepts.md §Storage](../concepts.md). The Node.js owner u
 
 ## Layout and ownership
 
-The root is `$XDG_DATA_HOME/ohara`, falling back to `~/.local/share/ohara`. A configured absolute root overrides this default. Directories are owner-only and files owner-readable/writable; the root is not mounted in Agent computation containers.
+The root is `$XDG_DATA_HOME/ohara`, falling back to `~/.local/share/ohara`. A configured absolute root overrides this default. Directories are owner-only and files owner-readable/writable; the root is not exposed as a raw filesystem resource to Agent tools or untrusted computation.
 
 ```text
 data/
@@ -109,7 +109,7 @@ archives
   id PK, manifest_ref, bundle_locator, sha256, state
 ```
 
-Execution `role` is `main`, `child` or `fork`; only `main` denotes Agent Run. Non-main rows retain their root run and source relation. JSON state references include the continuation-specific fields in [run-lifecycle](run-lifecycle.md). Domain status values come from their owning documents, not a second storage state machine. Mutable domain rows are lookup projections; each published revision also has an immutable `records` payload used by event references. Historical policy revisions remain addressable there even when the current `policies` row advances.
+Execution `role` is `main`, `child` or `fork`; only `main` denotes Agent Run. Non-main rows retain their root run and source relation. JSON state references include the continuation-specific fields in [run-lifecycle](run-lifecycle.md). Toolset catalog, Alias bindings and prompting templates are revisioned configuration payloads under this store, not independent authoritative registries. Their payload contracts follow [tool-execution](tool-execution.md). Domain status values come from their owning documents, not a second storage state machine. Mutable domain rows are lookup projections; each published revision also has an immutable `records` payload used by event references. Historical policy revisions remain addressable there even when the current `policies` row advances.
 
 Policies contain principal IDs and allowed resource actions (`read`, `write`, `invoke`, `control`, `present`). Each managed document belongs to its Memory or Probe collection resource, and policies attach to both collection and member. Effective access intersects the resource grant with execution scope. Owner-authenticated user access and Agent identities are distinct. Derived policies retain inherited policy references and require all of them to authorize access; evaluation resolves their current revisions, so revocation propagates to derived content. Cyclic inheritance is rejected. Policy changes increment the policy revision and invalidate cached access decisions.
 
