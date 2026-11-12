@@ -1,6 +1,6 @@
 # Run Lifecycle
 
-> - **Document scope** — Defines execution control, orchestration and continuation; child invocation mechanics belong to [rlm-runtime](rlm-runtime.md).
+> - **Document scope** — Defines execution control, the Run Executable surface, orchestration and continuation; child invocation mechanics belong to [rlm-runtime](rlm-runtime.md).
 > - **Durable control** — Accepted control actions have durable identities before they change execution.
 > - **Explicit continuation** — A recoverable position describes recorded work, not an external-environment snapshot.
 
@@ -22,6 +22,26 @@ type ExecutionAction =
 Every action also has `requestId` and authenticated actor. Targeted actions require an expected execution revision; `start` allocates a new main execution identity. The same state/control contract applies to child and Fork executions without calling them Agent Runs. Child `stop` cancels its invocation; child resume/fork is accepted only through a caller-owned continuation action so it cannot detach or duplicate a pending return. A repeated request ID with the same payload returns the recorded outcome; reuse with a different payload fails. Control revisions advance on accepted controls and lifecycle transitions, not on token deltas or ordinary progress events. Stale revisions fail without changing execution. Acceptance and eventual completion are separate outcomes.
 
 Run Executable and the workspace submit the same control actions to the owner. The application entry can operate headlessly for user-managed cron; it does not launch or wrap the Pi CLI. Starting the application discovers an authenticated existing owner before creating another. Owner activation detaches execution lifetime from the launching terminal and publishes a ready endpoint only after initialization; owner shutdown is distinct from stopping one execution.
+
+## Run Executable
+
+The executable is `ohara`. Each subcommand maps to one control action and prints a single JSON object on stdout.
+
+```text
+ohara start   --about-me <ref> --whither <ref> [--prompt <text>]
+ohara wake    <executionId> --prompt <text> [--expected-revision <n>]
+ohara stop    <executionId> [--expected-revision <n>]
+ohara resume  <executionId> --checkpoint <checkpointId> [--expected-revision <n>]
+ohara fork    <executionId> --checkpoint <checkpointId> --question <text>
+ohara status  <executionId>
+ohara serve   [--port <n>]
+```
+
+`start`, `wake`, `stop`, `resume` and `fork` submit the corresponding action and print `{ "requestId": string, "accepted": boolean, "state": ExecutionState }`. `status` prints the current execution row without submitting an action. `serve` starts the owner in the foreground and prints its actual origin once ready.
+
+Exit codes are `0` for an accepted request or a successful read, `2` for malformed arguments, `3` for an unavailable owner, `4` for a revision conflict and `5` for a rejected action. A rejected action still prints its JSON body, so a caller distinguishes rejection from transport failure by exit code rather than by parsing prose.
+
+The executable reads the owner endpoint and its local credential from the private runtime directory in [storage](storage.md). It never assumes port `4511` and never creates a second owner while a live lease exists. `--expected-revision` is optional; when omitted, the owner applies the action to the current revision and reports the revision it used.
 
 ## States and activation
 

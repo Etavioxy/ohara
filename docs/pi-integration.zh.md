@@ -31,7 +31,7 @@ O'Hara headless 所有者
 
 所有者独立于查看者保留会话引用与事件订阅。浏览器 detach 释放查看者订阅，不释放会话。一个原生会话文件只允许一个活跃会话写入者。所有者退出时取消并释放其会话；关闭浏览器不调用会话释放。
 
-## 构造与 SDK 调用
+## 构造
 
 ```typescript
 import { createAgentSession, SessionManager }
@@ -49,6 +49,28 @@ interface SessionLaunch {
 ```
 
 宿主解析模型配置、作用域内工具、设置与资源加载器，再注入 `createAgentSession`。新执行使用 `SessionManager.create`；接续通过 `SessionManager.open` 打开明确选定的文件，不隐式使用最近会话。私有宿主路径由所有者解析，不能通过未认证浏览器载荷指定。
+
+## 模型配置解析
+
+Model Profile 是带修订的配置条目，不是写死在调用里的 provider 名。解析取 `modelProfileRef`、读取钉住的修订，产出 `createAgentSession` 接收的 provider、具体模型、调用设置与凭据引用。
+
+```typescript
+interface ResolvedModelProfile {
+  profileId: string;
+  revision: string;
+  provider: string;
+  model: string;
+  settings: Record<string, unknown>;
+  credentialRef: string;
+  capabilities: string[];
+}
+```
+
+`capabilities` 指明该配置能做什么，例如 `tool_use`、`vision` 或 `long_context`。要求的能力不在已解析配置中时，调用方在会话创建前失败；宿主不替换为另一 provider，也不静默丢弃该要求。引用无法解析、凭据被撤销或 provider 不再提供该模型，都是显式启动失败。
+
+解析读取启动时钉住的修订，因此配置编辑不改变运行中执行的模型身份。凭据值在请求时从受保护宿主配置读取，从不进入已解析配置记录、提示或观察载荷。
+
+## 会话调用
 
 以 `session.prompt` 投递初始／空闲输入，以 `session.steer` 或 `session.followUp` 表达明确选定的活跃投递行为。Prompt promise 完成表示该 SDK 操作结束，不表示目标达成。被扩展处理且没有启动 Agent 工作的输入，不能留下等待新轮次的挂起调用。
 

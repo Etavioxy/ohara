@@ -31,7 +31,7 @@ Each execution generation owns a separate `AgentSession`, `SessionManager`, nati
 
 The owner keeps session references and event subscriptions alive independently of viewers. Browser detach releases a viewer subscription, not the session. Only one live session writer may own a native session file. Owner shutdown cancels and disposes its sessions; closing a browser never calls session disposal.
 
-## Construction and SDK calls
+## Construction
 
 ```typescript
 import { createAgentSession, SessionManager }
@@ -49,6 +49,28 @@ interface SessionLaunch {
 ```
 
 The host resolves the profile, scoped tools, settings and resource loader, then injects them into `createAgentSession`. A new execution uses `SessionManager.create`; continuation opens the deliberately selected file with `SessionManager.open`, never an implicit most-recent session. Host-private paths are resolved by the owner and cannot be chosen through an unauthenticated browser payload.
+
+## Model Profile resolution
+
+A Model Profile is a revisioned configuration entry, not a provider name embedded in a call. Resolution takes `modelProfileRef`, reads the pinned revision, and produces the provider, concrete model, invocation settings and credential reference that `createAgentSession` receives.
+
+```typescript
+interface ResolvedModelProfile {
+  profileId: string;
+  revision: string;
+  provider: string;
+  model: string;
+  settings: Record<string, unknown>;
+  credentialRef: string;
+  capabilities: string[];
+}
+```
+
+`capabilities` names what the profile can do, such as `tool_use`, `vision` or `long_context`. A caller that requires a capability absent from the resolved profile fails before the session is created; the host does not substitute another provider or silently drop the requirement. An unresolvable reference, a revoked credential or a model the provider no longer serves is an explicit launch failure.
+
+Resolution reads the revision pinned by the launch, so a configuration edit does not change a running execution's model identity. Credential values are read at request time from protected host configuration and never enter the resolved profile record, a prompt or a viewer payload.
+
+## Session calls
 
 Use `session.prompt` for initial/idle input and `session.steer` or `session.followUp` for explicitly selected active-delivery behavior. A prompt promise resolving marks that SDK operation's completion, not goal fulfillment. Extension-handled input that starts no Agent work must not leave a waiter expecting a new turn.
 

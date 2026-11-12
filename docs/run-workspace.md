@@ -143,4 +143,4 @@ Each provider response is accounted by execution/session/attempt identity. The r
 
 ## User Guide
 
-First-run guidance collects About Me and Whither as Memory documents and explains execution versus viewing, independent Forks, checkpoint recovery and shared Memory. It links controls to these explanations rather than requiring users to understand Pi internals. An empty workspace offers setup/start; a failed execution shows its retained history and available recovery actions.
+First-run guidance collects About Me and Whither as user-authored input files the agent reads but cannot modify, and explains execution versus viewing, independent Forks, checkpoint recovery and shared Memory. It links controls to these explanations rather than requiring users to understand Pi internals. An empty workspace offers setup/start; a failed execution shows its retained history and available recovery actions.

@@ -40,6 +40,27 @@ interface CliCatalogNode {
 
 目录只保存一份描述与 Command Traits。Agent 发现与人类查看器使用同一获准修订。普通 Bash 命令不被枚举成强制目录。目录更新使描述缓存失效，不改变已有执行历史。
 
+目录登记是所有者用户的配置更新，不是 Agent 工具。[run-workspace §Configuration Panel](run-workspace.zh.md#configuration-panel) 的 `toolset.catalogRef` 指向带修订的目录；新增、修改或删除节点是比对修订的配置写入。Alias 只在该目录上管理绑定，不能创建节点，因此 Agent 身份无法引入命令描述或其 traits。
+
+## Command Traits
+
+`effects` 声明命令对其环境做什么；`resourceClasses` 指明它触及的资源类。两者都是声明性证据，不是权限：它们收窄作用域允许的范围，从不放宽。
+
+| Effect | 含义 |
+| --- | --- |
+| `read` | 读取宿主或应用状态，不改变它。 |
+| `write` | 改变宿主文件或应用状态。 |
+| `network` | 发起出站网络请求。 |
+| `process` | 派生、发信号或终止进程。 |
+
+effects 恰为 `["read"]` 的节点是声明只读；其他任何组合都是声明有状态变更。只允许只读命令的作用域在调用前拒绝有状态变更的节点。允许有状态变更命令的作用域并不因此允许所有命令路径。
+
+`resourceClasses` 条目指明命令触及的资源类，例如 `filesystem`、`network`、`process` 或 `credential`。执行资源授权中不存在的类不能通过该命令触及；无法识别的类不授予任何权限。
+
+登记要求非空的 `effects` 集合。traits 无法解析的节点为不可用，而不是默认为只读。
+
+traits 在调用前检查，且从不替代执行器自身的强制。声明 `read` 的命令仍在执行的文件系统与网络限制下运行，因此错误声明不能成为唯一的安全机制。
+
 ## Alias Agent 工具
 
 Alias 是名为 `alias` 的模型侧工具，不是 shell 缩写或参数改写 Adapter。Alias 将受管 CLI 绑定到统一维护的提示模板，不将 `jq` 重命名为虚构应用命令，也不代理每次 Bash 调用。

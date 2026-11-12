@@ -1,6 +1,6 @@
 # 执行生命周期
 
-> - **本文档范围**——定义执行控制、编排与接续；子调用机制归 [rlm-runtime](rlm-runtime.zh.md)。
+> - **本文档范围**——定义执行控制、Run Executable 命令面、编排与接续；子调用机制归 [rlm-runtime](rlm-runtime.zh.md)。
 > - **持久控制**——接受的控制动作先取得持久标识，再改变执行。
 > - **显式接续**——可恢复位置描述已记录工作，不是外部环境快照。
 
@@ -22,6 +22,26 @@ type ExecutionAction =
 每个动作还携带 `requestId` 与已认证操作者。针对已有执行的动作要求预期执行修订；`start` 分配新的主执行身份。相同状态／控制契约也作用于子执行与 Fork，但不将它们称为 Agent Run。子执行 `stop` 取消对应递归调用；子执行 resume／fork 仅通过调用方持有的接续动作接受，避免脱离或重复待返回结果。同一请求标识与相同载荷重试时返回已记录结果；换用不同载荷则失败。控制修订随已接受控制与生命周期转换推进，不随 token 增量或普通进度事件推进。过时修订失败，不改变执行。接受与最终完成是不同结果。
 
 Run Executable 与工作台向所有者提交同一控制动作。应用入口可供用户管理的 cron 以 headless 方式使用，不启动或包裹 Pi CLI。启动应用时先发现已认证的现有所有者，再决定是否创建新所有者。所有者激活使执行生命周期独立于启动终端，仅在初始化完成后发布可用端点；所有者退出与停止单个执行区分。
+
+## Run Executable
+
+可执行文件名为 `ohara`。每个子命令对应一个控制动作，并在标准输出打印单个 JSON 对象。
+
+```text
+ohara start   --about-me <ref> --whither <ref> [--prompt <text>]
+ohara wake    <executionId> --prompt <text> [--expected-revision <n>]
+ohara stop    <executionId> [--expected-revision <n>]
+ohara resume  <executionId> --checkpoint <checkpointId> [--expected-revision <n>]
+ohara fork    <executionId> --checkpoint <checkpointId> --question <text>
+ohara status  <executionId>
+ohara serve   [--port <n>]
+```
+
+`start`、`wake`、`stop`、`resume` 与 `fork` 提交对应动作并打印 `{ "requestId": string, "accepted": boolean, "state": ExecutionState }`。`status` 打印当前执行行，不提交动作。`serve` 在前台启动所有者，就绪后打印实际来源。
+
+退出码：`0` 表示请求已接受或读取成功，`2` 表示参数格式错误，`3` 表示所有者不可用，`4` 表示修订冲突，`5` 表示动作被拒。被拒动作仍打印 JSON 体，调用方以退出码而非解析文字区分拒绝与传输失败。
+
+可执行文件从 [storage](storage.zh.md) 描述的私有运行目录读取所有者端点与本地凭据。它不假定端口 `4511`，在租约存活时不创建第二个所有者。`--expected-revision` 可选；省略时所有者对当前修订执行动作并报告所用修订。
 
 ## 状态与激活
 

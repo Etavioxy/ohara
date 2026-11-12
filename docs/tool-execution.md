@@ -40,6 +40,27 @@ interface CliCatalogNode {
 
 The catalog stores descriptions and Command Traits once. Agent discovery and the human viewer use the same authorized revision. Ordinary Bash commands are not enumerated into a mandatory catalog. Catalog updates invalidate description caches, not existing execution history.
 
+Catalog registration is an owner-user configuration update, not an Agent tool. `toolset.catalogRef` in [run-workspace §Configuration Panel](run-workspace.md#configuration-panel) names the revisioned catalog; adding, changing or removing a node is a revision-checked configuration write. Alias manages bindings against that catalog and cannot create nodes, so an Agent identity cannot introduce a command description or its traits.
+
+## Command Traits
+
+`effects` declares what a command does to its environment; `resourceClasses` names the resource classes it reaches. Both are declared evidence, not authority: they narrow what a scope permits and never widen it.
+
+| Effect | Meaning |
+| --- | --- |
+| `read` | Reads host or application state without changing it. |
+| `write` | Changes host files or application state. |
+| `network` | Makes outbound network requests. |
+| `process` | Spawns, signals or terminates processes. |
+
+A node whose effects are exactly `["read"]` is declared read-only; any other combination is declared state-changing. A scope admitting only read-only commands rejects a state-changing node before invocation. A scope admitting state-changing commands does not thereby admit every command path.
+
+`resourceClasses` entries name the classes a command reaches, such as `filesystem`, `network`, `process` or `credential`. A class absent from the execution's resource grants is not reachable through that command; an unrecognized class grants nothing.
+
+Registration requires a non-empty `effects` set. A node whose traits cannot be resolved is unavailable rather than defaulted to read-only.
+
+Traits are checked before invocation and never replace the executor's own enforcement. A command declaring `read` still runs under the execution's filesystem and network restrictions, so an incorrect declaration cannot become the sole safety mechanism.
+
 ## Alias Agent tool
 
 Alias is a model-side tool named `alias`, not a shell abbreviation or parameter-rewriting Adapter. It binds managed CLIs to a centrally maintained prompting template. It does not rename `jq` into an invented application command or proxy every Bash invocation.

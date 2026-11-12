@@ -115,6 +115,8 @@ Policies contain principal IDs and allowed resource actions (`read`, `write`, `i
 
 ## Events and native history
 
+Trajectory is the projection of `events` and `native_entries`, not a third store. Native messages and tool results remain in Pi session files; `native_entries` indexes their identities and parent relations; `events` records control changes, call relations, delivery outcomes and task transitions. A Trajectory read joins both by session and entry identity, so no message body is copied into the database.
+
 Application events store control changes, call relations, delivery outcomes and references to native entries. They do not duplicate complete message histories. Owner-generated events use operation ID, event kind and domain revision together as `source_key`; native-entry events use session/entry IDs. Unique keys make reconciliation idempotent.
 
 Streaming token deltas are transient; completed messages and tool results resolve through native history. Before publishing a checkpoint's native prefix descriptor, the owner flushes the referenced session file and verifies the complete-entry prefix hash; an incomplete JSONL tail cannot become a checkpoint position. Restart scans native entries not yet indexed, reconciles request/result positions and publishes missing metadata before accepting resume. A crash between an external effect and its native result is preserved as an unresolved action, not inferred success.
