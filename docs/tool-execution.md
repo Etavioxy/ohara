@@ -10,7 +10,32 @@ Terminology follows [concepts.md §Toolset, §Alias and §Capability Scope](../c
 
 Pi's existing tools provide normal filesystem and shell operations. Familiar commands do not require an Alias registration, a synthetic command name or an application-generated wrapper. Native shell quoting, pipes, conditionals and redirects retain their meaning. O'Hara does not implement its own shell parser or redesign existing commands as shell CLIs.
 
-Toolset discovery concerns explicitly managed unfamiliar or user-defined CLIs. A slash-separated catalog path represents the CLI's actual command hierarchy for discovery; it is not a replacement invocation syntax. The actual executable and subcommand names are preserved. Missing and inaccessible catalog items have the same public unavailable result.
+Toolset discovery concerns explicitly managed unfamiliar or user-defined CLIs. A slash-separated catalog path is a classification path, and the same path is both the discovery identifier and the invocation identifier. Missing and inaccessible catalog items have the same public unavailable result.
+
+The last segment is the executable name. Every preceding segment is a category the executable belongs to. `finance/tax/e-tax` means the executable `e-tax`, filed under `tax`, filed under `finance`. The executable name is preserved exactly; the categories are the catalog's own filing, not part of the command.
+
+Subcommands and arguments do not enter the path. They follow it as argv. `pdfcpu` invoked with `validate` is `_ work/design/client-a/pdfcpu validate`, not `_ work/design/client-a/pdfcpu/validate`. The path identifies which executable runs; everything after it is passed through unchanged.
+
+Categories are ordered from general to specific, and a catalog is filed by environment, by domain, by purpose, by project, or by a mix of those naming logics. `finance/tax/e-tax` is domain-then-purpose; `work/design/client-a/pdfcpu` is environment-then-domain-then-project. No single axis is privileged, a catalog may combine them at different levels, and depth follows the filing rather than a fixed number of segments.
+
+`commandPaths` matches classification paths, not command namespaces. An entry is either an exact path or a category ending in `/*`, and `*` occupies the final segment only, so it covers the executables filed under that category. A grant of `finance/tax/*` admits every executable filed there; a grant of `finance/tax/e-tax` admits that one entry. Neither says anything about the same executable invoked from a different path.
+
+## Invocation entry
+
+A catalog path is not resolved by the shell. `finance/tax/e-tax` contains slashes, so bash would treat it as a relative filesystem path and execute whatever file happens to sit there — which lets an Agent create that file and run unregistered code under a registered name. The path therefore reaches the CLI through a fixed entry point instead.
+
+```console
+$ _ work/design/client-a/pdfcpu validate brief.pdf
+$ _ finance/tax/e-tax submit return.csv
+```
+
+The paths above are illustrative. A catalog entry exists only for a CLI the Agent invokes; a tool the owner runs internally, such as the backup exporter in [storage §Storage Extension and backup](storage.md#storage-extension-and-backup), is not a catalog node and does not appear here.
+
+`_` is a single executable on `PATH`, not a shell alias, so it works in non-interactive shells and does not depend on `expand_aliases`. It is equivalent to `ohara tool`: `_ work/design/client-a/pdfcpu validate brief.pdf` and `ohara tool work/design/client-a/pdfcpu validate brief.pdf` are the same invocation, and `_` exists so the common case does not carry the prefix. It takes the classification path as its first argument, resolves it under the toolset root, rejects a path that escapes that root, checks the resolved path against the execution's `commandPaths`, and only then executes the executable named by the last segment. Everything after the path is passed through unchanged, so subcommands, pipes, redirection, quoting and exit codes behave as they would for the underlying command.
+
+A path whose last segment is a category rather than an executable is a discovery request, not an invocation: `_ work/design` lists that category's children and executes nothing. Because `_` is the only entry, a large catalog adds one `PATH` entry rather than one per node.
+
+The shell never parses the catalog path, so a file placed at a matching relative path is never executed. `_` is not a shell parser either — bash still parses the whole command line; `_` parses only its own first argument.
 
 ## CLI descriptions
 
@@ -28,7 +53,7 @@ interface CliCatalogNode {
   id: string;
   cliId: string;
   parentId?: string;
-  commandPath: string[];
+  classificationPath: string[];
   desc: CliDescription;
   traits: { effects: ("read" | "write" | "network" | "process")[];
     resourceClasses: string[] };
@@ -94,7 +119,7 @@ interface AliasDescription {
 
 Prompt templates are trusted host configuration. They share a rendering convention for command identity, desc, dependencies, effects and failure handling; imported CLI prose occupies a labeled data section. The host renders only the selected description instead of injecting the entire catalog at startup. Template changes are revisioned, and calls record the template/catalog revisions used. No executable code or argv mapping is accepted in an Alias binding.
 
-After discovery, command execution uses the actual existing CLI through Bash. Whether a command is familiar determines the need for descriptive prompting, not its permission to execute.
+A managed CLI executes through `_`. A familiar command that is not in the catalog executes through Bash directly, with its own name and no entry point. Whether a command is familiar determines the need for descriptive prompting, not its permission to execute.
 
 ## Capability enforcement
 
@@ -112,7 +137,7 @@ interface CapabilityScope {
 }
 ```
 
-`ResourceAction` follows [storage §Identities and content](storage.md#identities-and-content). Scope controls both Pi model-side tools and permitted resource operations. A registered command path can be exact or a declared namespace ending in `/*`; this controls registered capability access without making registration mandatory for every familiar command. Collection access and member policy are both checked; creation requires collection write authority. Children may narrow delegation but cannot enlarge it.
+`ResourceAction` follows [storage §Identities and content](storage.md#identities-and-content). Scope controls both Pi model-side tools and permitted resource operations. A `commandPaths` entry is a classification path, exact or a category ending in `/*`; it admits the executables filed under that path and does not admit a subcommand tree, because subcommands are argv rather than path segments. Matching is against the path resolved under the toolset root, never against the string the caller supplied, so a relative path that resolves elsewhere does not inherit a registered name's authority. Collection access and member policy are both checked; creation requires collection write authority. Children may narrow delegation but cannot enlarge it.
 
 Host checks run at tool invocation and application resource access. Memory, Probe records, native histories and credentials remain behind their owning Interfaces. Tool visibility, Alias descriptions and Command Traits are not operating-system isolation. A Bash executor capable of unrestricted host reads cannot be used as proof of Identity Gate enforcement. When a requested restricted scope cannot be enforced by the available executor, that invocation is denied rather than silently receiving unrestricted Bash.
 

@@ -25,7 +25,7 @@ Run Executable and the workspace submit the same control actions to the owner. T
 
 ## Run Executable
 
-The executable is `ohara`. Each subcommand maps to one control action and prints a single JSON object on stdout.
+The executable is `ohara`. Each control subcommand maps to one control action and prints a single JSON object on stdout.
 
 ```text
 ohara start   --about-me <ref> --whither <ref> [--prompt <text>]
@@ -35,9 +35,10 @@ ohara resume  <executionId> --checkpoint <checkpointId> [--expected-revision <n>
 ohara fork    <executionId> --checkpoint <checkpointId> --question <text>
 ohara status  <executionId>
 ohara serve   [--port <n>]
+ohara tool    <catalog-path> [args...]
 ```
 
-`start`, `wake`, `stop`, `resume` and `fork` submit the corresponding action and print `{ "requestId": string, "accepted": boolean, "state": ExecutionState }`. `status` prints the current execution row without submitting an action. `serve` starts the owner in the foreground and prints its actual origin once ready.
+`start`, `wake`, `stop`, `resume` and `fork` submit the corresponding action and print `{ "requestId": string, "accepted": boolean, "state": ExecutionState }`. `status` prints the current execution row without submitting an action. `serve` starts the owner in the foreground and prints its actual origin once ready. `tool` resolves a catalog path and executes the managed CLI; [tool-execution §Invocation entry](tool-execution.md#invocation-entry) owns its resolution and authority rules, and `_` is the same subcommand without the prefix.
 
 Exit codes are `0` for an accepted request or a successful read, `2` for malformed arguments, `3` for an unavailable owner, `4` for a revision conflict and `5` for a rejected action. A rejected action still prints its JSON body, so a caller distinguishes rejection from transport failure by exit code rather than by parsing prose.
 

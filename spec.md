@@ -97,7 +97,7 @@ Mechanics in [run-lifecycle](docs/run-lifecycle.md).
 
 Mechanics in [tool-execution](docs/tool-execution.md).
 
-- Represent actual CLI hierarchies as slash-separated catalog paths so discovery does not require renaming commands.
+- Represent catalog entries as classification paths whose last segment is the executable name, so discovery does not require renaming commands.
 - Follow shell-style arguments, quoting, and composition so CLI capabilities work with normal command-line workflows.
 - Provide CLI desc information on demand so unfamiliar capabilities can be understood without loading all descriptions at startup.
 - Use Alias as an Agent tool for binding unfamiliar or user-defined CLIs and managing their prompting so familiar Bash commands need no synthetic wrappers.

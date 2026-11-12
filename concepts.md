@@ -70,7 +70,7 @@ An explicit messaging capability between agents, constrained by sender and recip
 
 ## 5. Toolset
 
-An extensible collection of existing CLI capabilities available to agent execution. **Toolset** exposes the actual hierarchy and descriptions of unfamiliar or user-defined CLIs, with **Alias** managing their agent-facing prompting. **Toolset** preserves native shell invocation and composition; familiar Bash commands do not require separate bindings or replacement names. Discoverability does not itself grant execution permission.
+An extensible collection of existing CLI capabilities available to agent execution. **Toolset** exposes the classification paths and descriptions of unfamiliar or user-defined CLIs, with **Alias** managing their agent-facing prompting. **Toolset** preserves native shell composition; familiar Bash commands do not require separate bindings or replacement names. Discoverability does not itself grant execution permission.
 
 ### 5a. Alias
 

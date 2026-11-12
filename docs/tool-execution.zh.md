@@ -10,7 +10,32 @@
 
 Pi 已有工具提供常规文件系统与 shell 操作。熟悉命令不要求 Alias 注册、合成命令名或应用生成的包装。原生 shell 引用、管道、条件与重定向保留原义。O'Hara 不实现自己的 shell 解析器，也不将已有命令重新设计为 shell CLI。
 
-Toolset 发现针对显式管理的陌生或用户定义 CLI。斜线分隔的目录路径表达 CLI 实际命令层级，仅用于发现，不替换调用语法。实际可执行名称与子命令名称保留。目录项缺失与不可访问时，对外返回相同不可用结果。
+Toolset 发现针对显式管理的陌生或用户定义 CLI。斜线分隔的目录路径是分类路径，同一串路径既是发现标识也是调用标识。目录项缺失与不可访问时，对外返回相同不可用结果。
+
+最后一段是可执行名，前面每一段是它所属的分类。`finance/tax/e-tax` 指可执行文件 `e-tax`，归在 `tax` 下，`tax` 归在 `finance` 下。可执行名原样保留；分类是目录自己的归档方式，不属于命令本身。
+
+子命令与参数不进路径，跟在路径之后作为 argv 传入。`pdfcpu` 带 `validate` 是 `_ work/design/client-a/pdfcpu validate`，不是 `_ work/design/client-a/pdfcpu/validate`。路径决定跑哪个可执行文件，其后全部内容原样传递。
+
+分类从大到小排列，目录按环境、按领域、按用途、按项目等各种命名逻辑混合归档。`finance/tax/e-tax` 是领域到用途；`work/design/client-a/pdfcpu` 是环境到领域到项目。没有哪一条轴被优先，同一目录可以在不同层混用，层数由归档方式决定而不是固定段数。
+
+`commandPaths` 匹配分类路径，不匹配命令命名空间。一条是精确路径或以 `/*` 结尾的分类，`*` 只占最后一段，因此覆盖归在该分类下的可执行文件。授予 `finance/tax/*` 放行归在那里的每个可执行文件；授予 `finance/tax/e-tax` 只放行那一条。两者都与同一可执行文件从别的路径调用无关。
+
+## 调用入口
+
+目录路径不由 shell 解析。`finance/tax/e-tax` 含斜线，bash 会把它当相对文件路径，执行恰好放在那里的文件——Agent 因此可以造出该文件，用已注册的名字跑未注册的代码。路径改为经固定入口抵达 CLI。
+
+```console
+$ _ work/design/client-a/pdfcpu validate brief.pdf
+$ _ finance/tax/e-tax submit return.csv
+```
+
+上面的路径只是示例。目录项只为 Agent 调用的 CLI 而存在；owner 自己内部运行的工具，例如 [storage §Storage Extension and backup](storage.zh.md#storage-extension-与备份) 里的备份导出器，不是目录节点，不出现在这里。
+
+`_` 是 `PATH` 上的单个可执行文件，不是 shell 别名，因此在非交互 shell 里可用，也不依赖 `expand_aliases`。它等价于 `ohara tool`：`_ work/design/client-a/pdfcpu validate brief.pdf` 与 `ohara tool work/design/client-a/pdfcpu validate brief.pdf` 是同一次调用，`_` 的存在是为了让常见情形不必带前缀。它以分类路径为第一个参数，在工具集根下解析，拒绝逃出该根的路径，按解析后的路径比对执行的 `commandPaths`，通过后才执行最后一段所指的可执行文件。路径之后的全部内容原样传递，子命令、管道、重定向、引用与退出码与底层命令一致。
+
+最后一段是分类而不是可执行文件时，该路径是发现请求而非调用：`_ work/design` 列出该分类的子节点，不执行任何东西。因为只有 `_` 一个入口，目录再大也只增加一个 `PATH` 条目，而不是每个节点一个。
+
+shell 从不解析目录路径，因此放在同名相对路径上的文件永远不会被执行。`_` 也不是 shell 解析器——bash 仍然解析整条命令行，`_` 只解析它自己的第一个参数。
 
 ## CLI 描述
 
@@ -28,7 +53,7 @@ interface CliCatalogNode {
   id: string;
   cliId: string;
   parentId?: string;
-  commandPath: string[];
+  classificationPath: string[];
   desc: CliDescription;
   traits: { effects: ("read" | "write" | "network" | "process")[];
     resourceClasses: string[] };
@@ -94,7 +119,7 @@ interface AliasDescription {
 
 提示模板属于可信宿主配置，统一命令身份、desc、依赖、效果与失败处理的呈现约定；导入 CLI 文本放在带来源标识的数据段。宿主仅渲染所选描述，不在启动时注入整个目录。模板变化带修订，调用记录所用模板／目录修订。Alias 绑定不接受可执行代码或 argv 映射。
 
-发现后，通过 Bash 使用实际已有 CLI。命令是否熟悉决定是否需要描述提示，不决定其执行权限。
+受管 CLI 经 `_` 执行。不在目录中的熟悉命令直接经 Bash 执行，用自己的名字，不经入口。命令是否熟悉决定是否需要描述提示，不决定其执行权限。
 
 ## 能力约束
 
@@ -112,7 +137,7 @@ interface CapabilityScope {
 }
 ```
 
-`ResourceAction` 遵循 [storage §标识与内容](storage.zh.md#标识与内容)。作用域同时约束 Pi 模型侧工具与获准资源操作。登记命令路径可以是精确路径或以 `/*` 结尾的已声明命名空间；这控制登记能力访问，不要求每个熟悉命令均登记。集合访问与成员策略共同检查；创建要求集合写权限。子调用可以收窄委派，不能扩大。
+`ResourceAction` 遵循 [storage §标识与内容](storage.zh.md#标识与内容)。作用域同时约束 Pi 模型侧工具与获准资源操作。`commandPaths` 的一条是分类路径，精确或以 `/*` 结尾的分类；它放行归在该路径下的可执行文件，不放行子命令树，因为子命令是 argv 而不是路径段。匹配针对在工具集根下解析后的路径，从不针对调用方传入的字符串，因此解析到别处的相对路径不会继承已登记名称的权限。集合访问与成员策略共同检查；创建要求集合写权限。子调用可以收窄委派，不能扩大。
 
 宿主在工具调用与应用资源访问入口检查。Memory、Probe、原生历史与凭据保持在各自 Interface 之后。工具可见性、Alias 描述与 Command Traits 不是操作系统隔离。能无限制读取宿主的 Bash 执行器不能证明 Identity Gate 有效。现有执行器无法落实请求的受限作用域时，拒绝该调用，不静默授予无限制 Bash。
 

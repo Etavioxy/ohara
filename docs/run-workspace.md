@@ -101,7 +101,7 @@ Stop, resume and Fork send [run-lifecycle](run-lifecycle.md) actions with the se
 
 ## Toolset browser
 
-The Toolset view shows the actual hierarchy of managed CLIs alongside a selected-node detail panel. It reads `GET /api/toolset`, with catalog nodes, bindings and their configuration revision authorized by the owner. [tool-execution §CLI descriptions](tool-execution.md#cli-descriptions) owns this data contract; the browser does not maintain another description copy.
+The Toolset view shows the classification paths of managed CLIs alongside a selected-node detail panel. It reads `GET /api/toolset`, with catalog nodes, bindings and their configuration revision authorized by the owner. [tool-execution §CLI descriptions](tool-execution.md#cli-descriptions) owns this data contract; the browser does not maintain another description copy.
 
 Expanding and selecting a node are read operations. The detail panel presents the CLI's desc, effects, dependencies, availability and Alias prompt preview. Missing dependencies show an unavailable state; an empty authorized catalog shows an empty state, not a fabricated list of Bash commands. A changed revision refreshes the projection; a removed selection clears its details. Keyboard selection and search must reach the same detail state as a pointer click. Descriptions render as text, and browsing never executes commands or grants permissions.
 

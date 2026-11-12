@@ -25,7 +25,7 @@ Run Executable 与工作台向所有者提交同一控制动作。应用入口�
 
 ## Run Executable
 
-可执行文件名为 `ohara`。每个子命令对应一个控制动作，并在标准输出打印单个 JSON 对象。
+可执行文件名为 `ohara`。每个控制子命令对应一个控制动作，并在标准输出打印单个 JSON 对象。
 
 ```text
 ohara start   --about-me <ref> --whither <ref> [--prompt <text>]
@@ -35,9 +35,10 @@ ohara resume  <executionId> --checkpoint <checkpointId> [--expected-revision <n>
 ohara fork    <executionId> --checkpoint <checkpointId> --question <text>
 ohara status  <executionId>
 ohara serve   [--port <n>]
+ohara tool    <catalog-path> [args...]
 ```
 
-`start`、`wake`、`stop`、`resume` 与 `fork` 提交对应动作并打印 `{ "requestId": string, "accepted": boolean, "state": ExecutionState }`。`status` 打印当前执行行，不提交动作。`serve` 在前台启动所有者，就绪后打印实际来源。
+`start`、`wake`、`stop`、`resume` 与 `fork` 提交对应动作并打印 `{ "requestId": string, "accepted": boolean, "state": ExecutionState }`。`status` 打印当前执行行，不提交动作。`serve` 在前台启动所有者，就绪后打印实际来源。`tool` 解析分类路径并执行受管 CLI；解析与权限规则归 [tool-execution §调用入口](tool-execution.zh.md#调用入口)，`_` 是同一子命令去掉前缀的形式。
 
 退出码：`0` 表示请求已接受或读取成功，`2` 表示参数格式错误，`3` 表示所有者不可用，`4` 表示修订冲突，`5` 表示动作被拒。被拒动作仍打印 JSON 体，调用方以退出码而非解析文字区分拒绝与传输失败。
 
