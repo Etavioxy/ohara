@@ -215,6 +215,10 @@
 │   ├── presentation/           呈现能力注册表
 │   ├── owner/                  Headless 所有者组合与 HTTP/WebSocket 服务
 │   └── cli/                    执行程序入口
+├── tests/
+│   ├── unit/                   以可控替身验证接缝
+│   ├── integration/            真实 Pi 模块、SQLite、Git、扩展
+│   └── e2e/                    Playwright 浏览器流程
 ├── web/                        浏览器工作台 SPA
 └── docs/                       实现契约
 ```

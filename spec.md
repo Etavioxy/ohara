@@ -215,6 +215,10 @@ Mechanics in [presentation-harness](docs/presentation-harness.md).
 │   ├── presentation/           Presentation capability registry
 │   ├── owner/                  Headless owner composition and HTTP/WebSocket server
 │   └── cli/                    Run Executable entry point
+├── tests/
+│   ├── unit/                   Seam tests with controllable substitutes
+│   ├── integration/            Real Pi modules, SQLite, Git, extensions
+│   └── e2e/                    Playwright browser flows
 ├── web/                        Browser workspace SPA
 └── docs/                       Implementation contracts
 ```
