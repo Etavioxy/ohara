@@ -101,6 +101,7 @@ Mechanics in [tool-execution](docs/tool-execution.md).
 - Follow shell-style arguments, quoting, and composition so CLI capabilities work with normal command-line workflows.
 - Provide CLI desc information on demand so unfamiliar capabilities can be understood without loading all descriptions at startup.
 - Use Alias as an Agent tool for binding unfamiliar or user-defined CLIs and managing their prompting so familiar Bash commands need no synthetic wrappers.
+- Keep Alias operations open rather than a fixed verb set so the tool can expose new capabilities without a contract change.
 - Maintain an extensible toolset rather than a fixed initial inventory so available capabilities can evolve with the environment.
 - Describe managed CLI capabilities with Command Traits so execution can distinguish declared read-only access from state-changing operations.
 - Reuse existing shell and extension tools rather than implementing new shell CLIs so capability integration does not duplicate execution facilities.

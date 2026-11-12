@@ -74,7 +74,7 @@ An extensible collection of existing CLI capabilities available to agent executi
 
 ### 5a. Alias
 
-An Agent tool that binds unfamiliar or user-defined CLIs in **Toolset** to uniformly managed prompting. **Alias** provides the CLI's description and usage guidance without replacing its executable or subcommand names. One Alias tool can manage multiple CLI bindings, and a CLI can expose multiple described subcommands. Alias is not a shell abbreviation, a command-renaming wrapper or a mandatory execution path for familiar commands.
+An Agent tool that binds unfamiliar or user-defined CLIs in **Toolset** to uniformly managed prompting. **Alias** provides the CLI's description and usage guidance without replacing its executable or subcommand names. One Alias tool manages multiple CLI bindings, and a CLI can expose multiple described subcommands. Alias is not a shell abbreviation, a command-renaming wrapper or a mandatory execution path for familiar commands, and it does not execute the CLIs it describes.
 
 ### 5b. Command Traits
 

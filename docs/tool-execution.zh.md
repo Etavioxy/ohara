@@ -61,25 +61,36 @@ effects 恰为 `["read"]` 的节点是声明只读；其他任何组合都是声
 
 traits 在调用前检查，且从不替代执行器自身的强制。声明 `read` 的命令仍在执行的文件系统与网络限制下运行，因此错误声明不能成为唯一的安全机制。
 
-## Alias Agent 工具
+## Alias 工具
 
-Alias 是名为 `alias` 的模型侧工具，不是 shell 缩写或参数改写 Adapter。Alias 将受管 CLI 绑定到统一维护的提示模板，不将 `jq` 重命名为虚构应用命令，也不代理每次 Bash 调用。
+Alias 是名为 `alias` 的模型侧工具，不是 shell 缩写或参数改写 Adapter。它将受管 CLI 绑定到统一维护的提示模板，不将 `jq` 重命名为虚构应用命令，不代理每次 Bash 调用，也不执行它所描述的 CLI。
 
 ```typescript
-type AliasRequest =
+type AliasOperation =
   | { operation: "list"; parentId?: string }
   | { operation: "describe"; nodeId: string }
   | { operation: "bind"; cliId: string; promptTemplateRef: string;
       expectedRevision: string }
   | { operation: "unbind"; cliId: string; expectedRevision: string };
+
 interface AliasBinding {
   cliId: string;
   promptTemplateRef: string;
   revision: string;
 }
+interface AliasDescription {
+  nodeId: string;
+  desc: CliDescription;
+  traits: CliCatalogNode["traits"];
+  binding?: AliasBinding;
+  renderedGuidance: string;
+  catalogRevision: string;
+}
 ```
 
-`list` 返回可读目录节点、简短用途与可用性。`describe` 返回所选节点的 CLI desc、属性、绑定与渲染后的使用提示。宿主提供已认证执行身份，请求不能选择其他身份。Bind／unbind 要求显式 Toolset 配置权限，比较预期修订并记录修改。读取描述不授权编辑绑定。
+`AliasOperation` 是必需集合，不是封闭集合。实现可以声明更多操作；宿主对每个传入操作按已声明集合校验，未声明的直接拒绝，不转发。新增操作是记录在本文件里的契约变更，不是运行时扩展点。
+
+`list` 返回可读目录节点、简短用途与可用性。`describe` 返回所选节点的 CLI desc、属性、绑定与渲染后的使用提示。宿主提供已认证执行身份，请求不能选择其他身份。`bind` 与 `unbind` 要求显式 Toolset 配置权限，比较预期修订并记录修改。读取描述不授权编辑绑定。
 
 提示模板属于可信宿主配置，统一命令身份、desc、依赖、效果与失败处理的呈现约定；导入 CLI 文本放在带来源标识的数据段。宿主仅渲染所选描述，不在启动时注入整个目录。模板变化带修订，调用记录所用模板／目录修订。Alias 绑定不接受可执行代码或 argv 映射。
 

@@ -27,6 +27,21 @@ interface ProbeRecord {
 
 Publication validates required fields, a one-sentence brief, resolvable source references and producer authority. Report and brief are published as one revision; a later correction creates a new revision rather than silently changing already adopted evidence. Incomplete drafts are not retrieval candidates. The record stores explicit findings and citations, not hidden model reasoning.
 
+### Brief form
+
+A brief is one sentence stating what the record establishes, so a reader can decide whether to open the report. Its boundary is defined mechanically, because "one sentence" is otherwise unjudgeable.
+
+A brief is valid when all of the following hold:
+
+- It contains no line break and no leading list marker.
+- It ends with exactly one `.` and contains no other `.`, `!` or `?`.
+- It contains no colon, semicolon or Markdown link.
+- Its length does not exceed the configured maximum character count.
+
+A brief ending in an abbreviation period is rejected rather than guessed at, so no brief depends on an ambiguous boundary. Exceeding the length bound is a validation failure, not truncation; the bound is deployment configuration, not a fixed number here.
+
+Mechanical validity does not establish usefulness. A brief that only restates the inquiry, or asserts a conclusion the report does not support, fails review rather than validation. A brief is screened in batches, so it must be intelligible without the report; it is authored with the record and revised only by publishing a new revision.
+
 `recordedAt` is publication time, `period` describes applicability, and `verifiedAt` belongs to source verification. Missing verification time remains absent, not inferred from publication time. Cross-execution references point to the same record instead of copying a recursive subtree.
 
 ## Retrieval Interface

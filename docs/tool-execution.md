@@ -61,25 +61,36 @@ Registration requires a non-empty `effects` set. A node whose traits cannot be r
 
 Traits are checked before invocation and never replace the executor's own enforcement. A command declaring `read` still runs under the execution's filesystem and network restrictions, so an incorrect declaration cannot become the sole safety mechanism.
 
-## Alias Agent tool
+## Alias tool
 
-Alias is a model-side tool named `alias`, not a shell abbreviation or parameter-rewriting Adapter. It binds managed CLIs to a centrally maintained prompting template. It does not rename `jq` into an invented application command or proxy every Bash invocation.
+Alias is a model-side tool named `alias`, not a shell abbreviation or parameter-rewriting Adapter. It binds managed CLIs to a centrally maintained prompting template. It does not rename `jq` into an invented application command, proxy every Bash invocation, or execute the CLIs it describes.
 
 ```typescript
-type AliasRequest =
+type AliasOperation =
   | { operation: "list"; parentId?: string }
   | { operation: "describe"; nodeId: string }
   | { operation: "bind"; cliId: string; promptTemplateRef: string;
       expectedRevision: string }
   | { operation: "unbind"; cliId: string; expectedRevision: string };
+
 interface AliasBinding {
   cliId: string;
   promptTemplateRef: string;
   revision: string;
 }
+interface AliasDescription {
+  nodeId: string;
+  desc: CliDescription;
+  traits: CliCatalogNode["traits"];
+  binding?: AliasBinding;
+  renderedGuidance: string;
+  catalogRevision: string;
+}
 ```
 
-`list` returns readable catalog nodes with short purposes and availability. `describe` returns the selected node's CLI desc, traits, binding and rendered usage guidance. The host supplies the authenticated execution identity; a request cannot choose another identity. Bind/unbind require explicit Toolset configuration authority, compare the expected revision and record the mutation. Merely reading a description does not authorize editing a binding.
+`AliasOperation` is the required set, not a closed one. An implementation may declare further operations; the host validates every incoming operation against the declared set and rejects an undeclared one rather than passing it through. Adding an operation is a contract change recorded in this document, not a runtime extension point.
+
+`list` returns readable catalog nodes with short purposes and availability. `describe` returns the selected node's CLI desc, traits, binding and rendered usage guidance. The host supplies the authenticated execution identity; a request cannot choose another identity. `bind` and `unbind` require explicit Toolset configuration authority, compare the expected revision and record the mutation. Merely reading a description does not authorize editing a binding.
 
 Prompt templates are trusted host configuration. They share a rendering convention for command identity, desc, dependencies, effects and failure handling; imported CLI prose occupies a labeled data section. The host renders only the selected description instead of injecting the entire catalog at startup. Template changes are revisioned, and calls record the template/catalog revisions used. No executable code or argv mapping is accepted in an Alias binding.
 
