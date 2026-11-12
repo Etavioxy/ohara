@@ -1,0 +1,149 @@
+# Storage
+
+> - **Document scope** — Defines local layout, durable identities, database ownership, archival and backup; Memory publication belongs to [memory](memory.md).
+> - **Native payloads** — Pi owns its session format; application metadata points into it.
+> - **Recoverable references** — Moving content changes its locator, not its identity or access policy.
+
+Terminology follows [concepts.md §Storage](../concepts.md). The Node.js owner uses better-sqlite3 for SQLite, node:fs for immutable content, Git for Memory versions and node:zlib with tar for archives. Runtime data is private user data, not source-repository content.
+
+## Layout and ownership
+
+The root is `$XDG_DATA_HOME/ohara`, falling back to `~/.local/share/ohara`. A configured absolute root overrides this default. Directories are owner-only and files owner-readable/writable; the root is not mounted in Agent computation containers.
+
+```text
+data/
+├─ state.sqlite       Durable application state
+├─ sessions/          Native Pi session files
+├─ objects/           Immutable application payloads
+├─ memory/            Private Git repository
+├─ archives/          Recoverable inactive payloads
+├─ backups/           Consistent export bundles
+└─ runtime/           Locks and process bookkeeping
+```
+
+One owner process opens the database for writing and owns live Pi sessions. A proper-lockfile lease acquired before database/session access prevents a second owner; CLI invocations connect to that owner. The owner serializes application mutations. SQLite uses WAL, foreign keys and `synchronous=FULL`; transactions contain no network calls or awaits. The chosen durability setting protects accepted local commits, not external service effects.
+
+## Identities and content
+
+Application IDs are UUIDs. Timestamps are UTC RFC 3339 instants. Content objects are UTF-8 JSON, Markdown or opaque bytes addressed by SHA-256. Write uses a new private temporary file, flush, atomic rename and directory flush before publishing its reference in SQLite. Unreferenced objects can be collected after checking active mutation intents and backup manifests.
+
+```typescript
+type RecordKind = "session_entry" | "probe" | "report" | "material"
+  | "checkpoint" | "memory_revision" | "presentation" | "execution"
+  | "invocation" | "goal" | "configuration" | "scope" | "policy"
+  | "usage" | "assessment" | "command_result" | "message"
+  | "orchestration" | "context";
+type ResourceAction = "read" | "write" | "invoke" | "control" | "present";
+interface RecordReference {
+  kind: RecordKind;
+  id: string;
+  revision: string;
+}
+```
+
+Opaque `*Ref` strings in the owning contracts encode this object as a validated `ohara://kind/id?revision=...` URI. A native entry's revision is its session identity plus entry identity; a Memory revision is its Git commit. Database locators map references to owner-private paths or archive members. Public clients never supply arbitrary filesystem paths. Mutable selection of latest content resolves to a concrete reference before use.
+
+## Database relations
+
+These are logical table contracts; JSON columns are validated against the owning document before insertion. SQLite columns use TEXT for IDs/JSON/instants, INTEGER for counters and BLOB for hashes. Foreign keys cover durable object relationships, including deleted-but-referenced records.
+
+```text
+executions
+  id PK, root_run_id FK, role, parent_id FK?, active_generation,
+  state, revision
+execution_generations
+  execution_id FK, generation, session_id UNIQUE, scope_ref,
+  configuration_ref, read_policies_json, state,
+  PRIMARY KEY(execution_id, generation)
+requests
+  id PK, actor_id, payload_ref, payload_hash, execution_id FK?, expected_revision,
+  state, result_ref?, native_input_entry_id?
+records
+  id, revision, kind, content_locator, sha256, policy_ref,
+  producer_id FK?, recorded_at, PRIMARY KEY(id, revision)
+native_entries
+  session_id, entry_id, parent_entry_id?, session_locator,
+  PRIMARY KEY(session_id, entry_id)
+events
+  seq INTEGER PK, root_run_id FK, execution_id FK, generation,
+  kind, payload_ref?, native_session_id?, native_entry_id?,
+  source_key UNIQUE, policy_ref, recorded_at
+checkpoints
+  id PK, execution_id FK, generation, state_ref FK, event_seq FK
+invocations
+  id PK, request_id UNIQUE FK, caller_id FK, child_id UNIQUE FK?,
+  depth, state, result_ref?, parent_tool_call_id
+orchestration
+  id PK, execution_id FK, generation, condition_json, prompt_ref,
+  state, request_id UNIQUE FK?
+goals
+  execution_id PK FK, assessment_ref?, rounds_consumed, round_ceiling
+memory_publication
+  singleton PK, commit_id, mutation_request_id FK
+memory_mutations
+  request_id PK FK, base_commit, candidate_commit?, edits_ref, state
+memory_links
+  source_id, target_id, source_commit,
+  PRIMARY KEY(source_id, target_id, source_commit)
+subscriptions
+  id PK, execution_id FK, documents_json, delivered_commit, enabled
+inbox
+  id PK, recipient_id FK, sender_id FK?, kind, payload_ref,
+  source_refs_json, state, native_input_entry_id?
+probe_revisions
+  probe_id, revision, record_id, brief, inquiry, applicability_json,
+  sources_json, PRIMARY KEY(probe_id, revision)
+adoptions
+  id PK, execution_id FK, decision_ref, probe_id, probe_revision,
+  findings_json, output_ref
+presentations
+  id PK, execution_id FK, revision, capability_id, payload_ref,
+  source_refs_json, state
+configuration
+  id, revision, kind, payload_ref, PRIMARY KEY(id, revision)
+resources
+  id PK, kind, parent_id FK?, policy_ref
+policies
+  id PK, revision, grants_json, inherited_refs_json
+archives
+  id PK, manifest_ref, bundle_locator, sha256, state
+```
+
+Execution `role` is `main`, `child` or `fork`; only `main` denotes Agent Run. Non-main rows retain their root run and source relation. JSON state references include the continuation-specific fields in [run-lifecycle](run-lifecycle.md). Domain status values come from their owning documents, not a second storage state machine. Mutable domain rows are lookup projections; each published revision also has an immutable `records` payload used by event references. Historical policy revisions remain addressable there even when the current `policies` row advances.
+
+Policies contain principal IDs and allowed resource actions (`read`, `write`, `invoke`, `control`, `present`). Each managed document belongs to its Memory or Probe collection resource, and policies attach to both collection and member. Effective access intersects the resource grant with execution scope. Owner-authenticated user access and Agent identities are distinct. Derived policies retain inherited policy references and require all of them to authorize access; evaluation resolves their current revisions, so revocation propagates to derived content. Cyclic inheritance is rejected. Policy changes increment the policy revision and invalidate cached access decisions.
+
+## Events and native history
+
+Application events store control changes, call relations, delivery outcomes and references to native entries. They do not duplicate complete message histories. Owner-generated events use operation ID, event kind and domain revision together as `source_key`; native-entry events use session/entry IDs. Unique keys make reconciliation idempotent.
+
+Streaming token deltas are transient; completed messages and tool results resolve through native history. Before publishing a checkpoint's native prefix descriptor, the owner flushes the referenced session file and verifies the complete-entry prefix hash; an incomplete JSONL tail cannot become a checkpoint position. Restart scans native entries not yet indexed, reconciles request/result positions and publishes missing metadata before accepting resume. A crash between an external effect and its native result is preserved as an unresolved action, not inferred success.
+
+Database event sequence is a replay position, not a count of authorized events. Client cursors are AES-256-GCM encrypted/authenticated tokens bound to principal, root run, authorization revision and sequence. The owner persists its cursor key in its private runtime directory, uses a fresh cryptographic nonce for every token and rejects failed authentication before parsing. A merely base64-encoded signed sequence is not used because it would expose hidden-event positions. Raw sequence values and inaccessible-event totals are not exposed. A changed authorization revision requires a fresh authorized snapshot.
+
+## Lexical index
+
+Probe reports are indexed with SQLite FTS5 using the trigram tokenizer, paired with normalized text stored for exact substring fallback. Terms shorter than three Unicode code points use `instr` against authorized normalized reports; byte length is not used for this decision. This follows [FTS5 trigram semantics](https://sqlite.org/fts5.html#the_trigram_tokenizer) and covers short Chinese queries. The retrieval Adapter quotes each normalized term as an FTS literal, doubles embedded quote characters, combines literals using the requested AND/OR policy and binds the resulting expression as a parameter. Raw user text is never accepted as FTS grammar. Candidate rows are verified by the literal matching contract before ranking. [probe-retrieval](probe-retrieval.md) owns matching and ranking behavior.
+
+```sql
+CREATE VIRTUAL TABLE probe_fts USING fts5(
+  probe_id UNINDEXED, revision UNINDEXED, normalized_report,
+  tokenize='trigram case_sensitive 1'
+);
+```
+
+`probe_fts` stores derived normalized text; original-offset maps are derived objects keyed by Probe revision. Case-sensitive indexing avoids a second tokenizer case transformation after application normalization. Authorization joins use Probe identity/revision before candidate projection, and short-term fallback queries the same normalized column without MATCH.
+
+FTS rows, incoming-link acceleration and UI caches are rebuildable. Executions, checkpoints, publications, inbox delivery positions and adoption records are authoritative metadata and must be backed up. An index rebuild reads published source revisions and preserves record identities.
+
+## History Archive
+
+Only inactive payloads can move into a gzip-compressed tar bundle. Live session files and a Memory repository used for writes are not archived in place. A manifest records every reference, content hash, original locator and policy reference. The owner writes and verifies the complete bundle, publishes locator changes transactionally, then removes redundant active payload copies.
+
+Restore checks authorization before materialization, verifies the manifest and member hash, and extracts only declared regular-file members into a private staging directory. Absolute paths, traversal and links are rejected. Locator publication follows successful extraction. Interrupted moves recover from the manifest; at least one verified copy remains until publication completes. Access denial is indistinguishable from an unavailable record to unauthorized callers.
+
+## Storage Extension and backup
+
+A backup is a read-only export bundle, never another active writer. The owner briefly stops new mutations and waits for Pi to settle at native entry boundaries; if a consistent cut cannot be reached, export fails explicitly rather than publishing a partial backup. It snapshots SQLite using the backup API and copies immutable objects, native sessions and reachable Memory commits, then resumes local work. A manifest binds the database cut, files, hashes and policy metadata.
+
+Local-directory export uses atomic publication. Remote export invokes rclone against a user-configured crypt remote; credential configuration remains owner-only. Remote failure marks that export failed without blocking execution or deleting the local bundle. Restore verifies all hashes into a new private root, refuses an active destination and requires explicit user activation. It does not merge histories or activate restored work automatically. Runtime locks, browser sessions and provider credentials are not restored as live authority; credentials are reprovisioned and client cursors reset under the new owner.

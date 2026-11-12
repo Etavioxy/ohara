@@ -2,18 +2,47 @@
 
 This specification governs the O'Hara project. Terminology and concept relationships are defined in [Concepts](concepts.md).
 
+Implementation contracts: [pi-integration](docs/pi-integration.md), [run-lifecycle](docs/run-lifecycle.md), [rlm-runtime](docs/rlm-runtime.md).
+
+[tool-execution](docs/tool-execution.md), [memory](docs/memory.md), [probe-retrieval](docs/probe-retrieval.md).
+
+[storage](docs/storage.md), [run-workspace](docs/run-workspace.md), [presentation-harness](docs/presentation-harness.md).
+
 ## Technical Selections
 
 | Selection | Reason |
 | --- | --- |
-| Pi Agent | Reuse model invocation, tools, and sessions. |
-| SQLite | Persist local state and record relationships. |
+| Pi Agent | Reuse Agent work. |
+| TypeScript | Typed contracts. |
+| Node.js | Host Pi processes. |
+| pnpm | Manage packages. |
+| SQLite / FTS5 | State and search. |
+| better-sqlite3 | Local transactions. |
+| proper-lockfile | Serialize owners. |
+| React | Compose the UI. |
+| Vite | Build Web assets. |
+| ws | Stream observations. |
+| Zod | Validate contracts. |
+| TypeBox | Register Pi tools. |
+| Git | Version Memory. |
+| Docker | Constrain execution. |
+| tree-sitter | Parse syntax trees. |
+| tree-sitter-bash | Parse command plans. |
+| tar / node:zlib | Archive payloads. |
+| rclone | Export backups. |
+| react-markdown | Render report text. |
+| remark-parse | Parse Memory links. |
+| Brave Search API | Search the Web. |
+| undici / ipaddr.js | Constrain URL reads. |
+| cheerio | Extract Web text. |
 
 ## Technical Decisions
 
 ### Agent foundation
 
 - Build on Pi Agent to reuse model invocation, model-side tools, and session facilities rather than inventing parallel protocols.
+- Integrate through coding-agent RPC so application control does not require replacing the upstream Agent loop.
+- Keep durable execution management application-owned rather than adopting pi-durable so continuation follows the product's native-session contract.
 - Keep model intelligence central to analysis and decisions, avoiding a product organized around rigid, prewritten decision workflows.
 - Preserve Pi's native session records so O'Hara can retain execution history without replacing the upstream session format.
 - Treat O'Hara as a user-facing personal agent rather than a coding agent, keeping temporary computation subordinate to its work.
@@ -24,6 +53,8 @@ This specification governs the O'Hara project. Terminology and concept relations
 - Expose starting, waking, and controlling execution through CLI entry points so external automation can invoke the same facilities.
 - Delegate scheduled activation to user-managed cron rather than requiring a built-in scheduler.
 - Make workspace access attachment-based so closing an interface does not implicitly terminate execution.
+- Let a long-lived owner retain Pi processes and RPC pipes so execution outlives browser connections.
+- Share basic observation facilities across main and child executions so recursive progress is inspectable without a separate observation protocol.
 - Organize the main experience around Agent Run rather than a persistent chat session so execution remains inspectable independently of conversation.
 
 ### Run orchestration
@@ -46,6 +77,7 @@ This specification governs the O'Hara project. Terminology and concept relations
 ### Recursive execution and goal pursuit
 
 - Use RLM Runtime for programmatic inspection and recursive processing of external information rather than loading all information into each prompt.
+- Implement context and recursive-call management around the same Pi execution implementation so RLM does not introduce another Agent loop.
 - Attempt reuse before expanding unresolved inquiries so existing supported analysis can reduce repeated recursive work.
 - Give recursive invocations an explicit result-return path so callers can incorporate their findings independently of Fork behavior.
 - Let Goal Harness ask the agent whether its goal is fulfilled so continuation follows goal assessment rather than a fixed conversation length.

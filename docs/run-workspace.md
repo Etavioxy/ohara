@@ -1,0 +1,133 @@
+# Run Workspace
+
+> - **Document scope** — Defines browser attachment, observation, controls, configuration and usage display; generated reports belong to [presentation-harness](presentation-harness.md).
+> - **Observer independence** — Losing a viewer changes connection state, not execution state.
+> - **Shared observation** — Main, child and Fork executions use the same observation contract, with independently checked control access.
+
+Terminology follows [concepts.md §Run Workspace](../concepts.md). The browser uses React, TypeScript and Vite-built static assets. The Node.js owner serves those assets and JSON HTTP operations, with ws providing WebSocket observation. No separate frontend daemon is required for normal use.
+
+## Owner endpoint and authentication
+
+The owner binds an operating-system-assigned TCP port on `127.0.0.1` and writes its PID and origin to the private runtime directory in [storage](storage.md). CLI clients read that endpoint and authenticate with an owner-only local credential. An unavailable endpoint triggers lock/liveness reconciliation before startup, not blind creation of another owner.
+
+`ohara workspace` asks the owner for a single-use pairing token and opens `/#pair=token`. The browser removes the fragment immediately and exchanges it at `POST /auth/exchange` for a browser-session bearer token stored in origin-scoped `sessionStorage`. HTTP requests send it in Authorization; it is never an automatically attached loopback cookie, because cookies do not isolate different local ports. Tokens are not query parameters or access-log fields. The exchange consumes the pairing token atomically. Logout clears browser storage and revokes the session; owner restart requires reauthentication. The local endpoint is not a remotely exposed HTTP deployment.
+
+Mutating HTTP operations require matching Origin and a valid bearer token. WebSocket upgrades check Origin, then accept only an authentication frame until session validation succeeds; attach checks requested run access. Host validation rejects non-loopback hostnames to resist DNS rebinding. Agent processes and computation containers cannot read pairing or session credentials.
+
+## HTTP Interface
+
+```text
+POST /api/requests                 Durable control request
+GET  /api/requests/:id             Request reconciliation
+GET  /api/executions/:id/history   Native history page
+GET  /api/configuration            Configuration revisions
+PUT  /api/configuration            Revision-checked update
+PUT  /api/policies/:id             Explicit resource grant update
+GET  /api/records/:id              Authorized revision read
+POST /api/presentation-actions    Presentation interaction
+POST /api/orchestration           Schedule prompt delivery
+DELETE /api/orchestration/:id     Cancel pending delivery
+POST /auth/logout                 Revoke browser session
+```
+
+JSON failures contain `code`, safe `message` and optional request ID. HTTP uses 400 for malformed input, 401 for missing authentication, 404 for unavailable or inaccessible resources, 409 for revision conflicts and 503 for an unavailable execution owner. Accepted asynchronous controls return 202 with a request ID; final state is obtained by observation or request lookup.
+
+History requests carry session identity, optional native entry cursor, and positive page size. Reads preserve tree relations and return an opaque continuation cursor. A page-size cap is deployment configuration, not permission to bypass source access. Record reads require a concrete revision and resolve the reference format in [storage](storage.md).
+
+## WebSocket attachment
+
+The browser connects to `/api/observe`. JSON frames follow this transport contract:
+
+```typescript
+interface WorkspaceSnapshot {
+  executions: { id: string; role: "main" | "child" | "fork";
+    parentId?: string; generation: string; state: ExecutionState;
+    revision: number; stopReason?: string; activeEntryRefs: string[] }[];
+  checkpoints: { id: string; executionId: string;
+    resumable: boolean; positionRef: string }[];
+  presentationRefs: string[];
+}
+interface WorkspaceEvent {
+  kind: "execution" | "checkpoint" | "native_entry" | "invocation"
+    | "presentation" | "usage";
+  executionId: string;
+  revision: number;
+  recordRef: string;
+}
+type ClientFrame =
+  | { type: "authenticate"; token: string }
+  | { type: "attach"; requestId: string; runId: string; cursor?: string }
+  | { type: "detach"; runId: string }
+  | { type: "select"; runId: string; executionId: string;
+      presentationInterest: boolean };
+type ServerFrame =
+  | { type: "authenticated"; principalId: string }
+  | { type: "snapshot"; runId: string; cursor: string; state: WorkspaceSnapshot }
+  | { type: "event"; runId: string; cursor: string; event: WorkspaceEvent }
+  | { type: "delta"; executionId: string; streamId: string; text: string }
+  | { type: "caught_up"; runId: string; cursor: string }
+  | { type: "reset_required"; runId: string }
+  | { type: "error"; requestId?: string; code: string; message: string };
+```
+
+A connection must authenticate within the configured heartbeat interval. Authentication failure closes the connection without accepting run IDs; session revocation closes associated connections. Token-bearing frames are excluded from logs. Every reconnect authenticates again before replay.
+
+Snapshot state contains authorized execution rows, checkpoint summaries, active native entry references and presentation references. Events contain the same durable projection with changed identities and revisions. A child is identified by its execution ID and parent relation, not a second ad hoc child-output channel. Text deltas are transient and never advance the durable cursor.
+
+Attach atomically captures a database high-water position and installs a live observation buffer. Without a cursor the owner sends the authorized snapshot at that position. With a valid cursor it replays later authorized events through that position. It then drains buffered newer events in order and emits `caught_up`. No event can fall between snapshot/replay and subscription. Cursors follow [storage §Events and native history](storage.md#events-and-native-history).
+
+Missing, expired or authorization-mismatched cursors yield `reset_required`; the browser discards its durable projection and reattaches without a cursor. Unfinished token streams are replaced from current native history/state after reconnect rather than concatenated with old deltas. An overflowing configured connection queue disconnects the viewer for durable catch-up; it does not pause the Agent. Heartbeat failure closes the link, with reconnect delay and heartbeat intervals taken from connection configuration.
+
+## Workspace layout and controls
+
+```text
+┌───────────────────────────────────────────────┐
+│ Run state · connection · observed usage        │
+├────────────────┬──────────────────────────────┤
+│ Main / children│ Selected execution trajectory│
+│ Forks          │ Messages · tools · sources   │
+│ Checkpoints    │ Active work and stop reason  │
+├────────────────┴──────────────────────────────┤
+│ Result / interactive report / evidence        │
+├───────────────────────────────────────────────┤
+│ Input · Stop · Resume · Fork · Configuration │
+└───────────────────────────────────────────────┘
+```
+
+Connection states are `connecting`, `live`, `reconnecting` and `offline`, displayed separately from execution state. Offline projections show their last confirmed position and disable mutating controls; they never imply the execution stopped. Submitting a control displays pending acceptance and reconciles by request ID after network loss instead of creating another action.
+
+Stop, resume and Fork send [run-lifecycle](run-lifecycle.md) actions with the selected execution revision. Resume requires checkpoint selection and displays its external-effect and current-Memory implications. Child observation includes messages, tool progress, usage and errors; control buttons appear only when the authenticated user has the corresponding authority. Detach or closing the tab sends no stop action.
+
+## Configuration Panel
+
+```typescript
+interface ConfigurationPayload {
+  profiles: { id: string; provider: string; model: string;
+    settings: Record<string, unknown>; credentialRef: string }[];
+  piSettings: Record<string, unknown>;
+  webSearch?: { credentialRef: string };
+  prices: { profileId: string; currency: string; inputPerToken: number;
+    outputPerToken: number; cacheReadPerToken: number;
+    cacheWritePerToken: number }[];
+  recursion: { maxDepth: number; maxInvocations: number; maxRunnableChildren: number };
+  goal: { roundCeiling: number };
+  execution: { cpuCount: number; memoryBytes: number; processCount: number;
+    timeoutMs: number; scratchBytes: number; outputBytes: number };
+  connection: { heartbeatMs: number; reconnectDelayMs: number;
+    frameBytes: number; queuedBytes: number; pageSize: number };
+}
+```
+
+Model settings and `piSettings` are checked against Pi/provider-supported schemas, not accepted as arbitrary extension code. Integer limits use safe positive integers; `cpuCount` may be a positive finite fraction. Prices are finite nonnegative amounts in the stated currency; an absent profile price leaves cost unknown rather than free. Unknown configuration keys are rejected. Profile IDs are unique and deletions cannot invalidate active calls' pinned revisions.
+
+Configuration is immutable and revisioned. The panel edits Model Profiles, Pi-compatible settings, recursive limits, goal-round ceiling, tool execution/output limits, and connection/page limits. Credential fields store protected credential references, not provider secrets in ordinary configuration responses. Required limits must be positive; no unbounded sentinel is accepted. Initial setup requires the user to supply resource ceilings rather than silently inventing them.
+
+Updates include the expected configuration revision; conflicts return 409. Calls record their resolved revision. Changes apply to subsequent calls and input boundaries; recursive-limit changes follow [rlm-runtime](rlm-runtime.md). Grant changes use the owner-user-only policy route with `requestId`, expected policy revision, principal/action grants and inherited policy references from [storage](storage.md). They invalidate affected observations; Agent tools cannot call that route. Settings that require process replacement wait for settled execution, not an unannounced live restart.
+
+## Usage Meter
+
+Each provider response is accounted by execution/session/attempt identity. The root total includes descendants without also adding those same calls again as parent usage. Missing usage is shown as unknown, not zero. Failed or cancelled attempts remain counted when usage was reported. Estimated cost records the price configuration used and groups totals by currency without implicit conversion. Provider-specific cached-token semantics are normalized into disjoint cost categories before multiplication, with the raw usage retained. Billed amounts require independent provider billing evidence; without it, billed cost is unavailable rather than copied from the estimate.
+
+## User Guide
+
+First-run guidance collects About Me and Whither as Memory documents and explains execution versus viewing, independent Forks, checkpoint recovery and shared Memory. It links controls to these explanations rather than requiring users to understand Pi internals. An empty workspace offers setup/start; a failed execution shows its retained history and available recovery actions.

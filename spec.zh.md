@@ -2,18 +2,47 @@
 
 本规格管辖 O'Hara 项目，术语与概念关系以[概念文档](concepts.zh.md)为准。
 
+实现契约：[pi-integration](docs/pi-integration.zh.md)、[run-lifecycle](docs/run-lifecycle.zh.md)、[rlm-runtime](docs/rlm-runtime.zh.md)。
+
+[tool-execution](docs/tool-execution.zh.md)、[memory](docs/memory.zh.md)、[probe-retrieval](docs/probe-retrieval.zh.md)。
+
+[storage](docs/storage.zh.md)、[run-workspace](docs/run-workspace.zh.md)、[presentation-harness](docs/presentation-harness.zh.md)。
+
 ## 技术选型
 
 | 选型 | 理由 |
 | --- | --- |
-| Pi Agent | 复用模型调用、工具与会话设施。 |
-| SQLite | 持久保存本地状态与记录关联。 |
+| Pi Agent | 复用 Agent 执行。 |
+| TypeScript | 为契约提供类型。 |
+| Node.js | 持有 Pi 进程。 |
+| pnpm | 管理包依赖。 |
+| SQLite / FTS5 | 保存状态与搜索。 |
+| better-sqlite3 | 执行本地事务。 |
+| proper-lockfile | 串行化所有者。 |
+| React | 组合用户界面。 |
+| Vite | 构建 Web 资源。 |
+| ws | 流式传输观察结果。 |
+| Zod | 校验契约。 |
+| TypeBox | 注册 Pi 工具。 |
+| Git | 管理 Memory 版本。 |
+| Docker | 约束执行环境。 |
+| tree-sitter | 解析语法树。 |
+| tree-sitter-bash | 解析命令计划。 |
+| tar / node:zlib | 归档载荷。 |
+| rclone | 导出备份。 |
+| react-markdown | 渲染报告文本。 |
+| remark-parse | 解析 Memory 链接。 |
+| Brave Search API | 搜索 Web 来源。 |
+| undici / ipaddr.js | 约束 URL 读取。 |
+| cheerio | 提取 Web 文本。 |
 
 ## 技术决策
 
 ### Agent 基础
 
 - 基于 Pi Agent 改造，复用模型调用、模型侧工具与会话设施，避免另造平行协议。
+- 通过 coding-agent RPC 接入，使应用控制无需替换上游 Agent 循环。
+- 由应用管理持久执行而不采用 pi-durable，使接续遵循产品的原生会话契约。
 - 以模型智能承担分析与判断，避免用固定的预写决策流程组织产品。
 - 保留 Pi 原生会话记录，使 O'Hara 无需替换上游格式即可留存执行历史。
 - 将产品定位为面向用户的个人 Agent，而非 coding agent，使临时计算服务于实际工作。
@@ -24,6 +53,8 @@
 - 通过 CLI 提供启动、唤醒与控制入口，使外部自动化使用同一套执行能力。
 - 将定时启动交给用户管理的 cron，避免要求产品内建调度器。
 - 工作台始终通过 attach 接入，使关闭界面不隐含终止执行。
+- 由常驻所有者持有 Pi 进程与 RPC 管道，使执行独立于浏览器连接存活。
+- 主执行与子调用共享基本观察设施，使递归进度无需独立观察协议即可检查。
 - 围绕智能体执行而非长期聊天会话组织主体验，使执行可独立于对话被观察。
 
 ### 执行编排
@@ -46,6 +77,7 @@
 ### 递归执行与目标推进
 
 - 通过递归上下文运行时程序化检查外部信息并递归处理，避免每次 prompt 都装入全部材料。
+- 围绕同一 Pi 执行实现上下文与递归调用管理，使 RLM 不引入另一套 Agent 循环。
 - 展开未解决探查前先尝试复用，使已有支持的分析减少重复递归。
 - 为递归调用提供显式结果返回路径，使调用方可独立于分叉行为使用结果。
 - 由目标推进工具链要求 Agent 判断目标是否完成，使继续执行依据目标判定而非固定对话长度。
