@@ -10,14 +10,17 @@
  * publication completes.
  */
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, normalize, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
 import type { ContentObjectStore } from "./content-objects.js";
+import { buildTar, parseTar, TarError, type BundleMember } from "./tar.js";
+
+export type { BundleMember } from "./tar.js";
 
 export interface ArchiveRequest {
   reference: string;
@@ -34,16 +37,9 @@ export interface ArchiveEntry {
   state: "archived" | "publishing";
 }
 
-export interface BundleMember {
-  name: string;
-  content: Buffer;
-  type?: "file" | "symlink";
-  linkTarget?: string;
-}
-
 export class ArchiveError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "ArchiveError";
   }
 }
@@ -101,7 +97,7 @@ export class ArchiveService {
     await mkdir(this.#archivesDirectory(), { recursive: true, mode: 0o700 });
     const bundleLocator = join("archives", `${request.sha256}.tar.gz`);
     const bundlePath = join(this.#root, bundleLocator);
-    await this.writeBundleForTest(bundlePath, [{ name: request.sha256, content }]);
+    await this.writeBundle(bundlePath, [{ name: request.sha256, content }]);
 
     // The locator is published only after the bundle exists, and the entry stays
     // "publishing" until the bundle has been read back and verified.
@@ -140,8 +136,8 @@ export class ArchiveService {
     let members: BundleMember[];
     try {
       members = await this.readBundle(bundlePath);
-    } catch {
-      throw new ArchiveError(`archive bundle failed verification for ${reference}`);
+    } catch (error) {
+      throw new ArchiveError(`archive bundle failed verification for ${reference}`, { cause: error });
     }
     const member = members.find((candidate) => candidate.name === entry.sha256);
     if (member === undefined) {
@@ -154,7 +150,12 @@ export class ArchiveService {
     return member.content;
   }
 
-  /** Recovers locator publication for entries interrupted mid-move. */
+  /**
+   * Recovers locator publication for entries interrupted mid-move.
+   *
+   * An entry is promoted only after its bundle reads back and its member hash
+   * verifies; a bundle that exists but fails verification stays unpublished.
+   */
   async recover(): Promise<string[]> {
     // A restarted host has no in-memory entries; a live one keeps its own state.
     if (this.#entries.size === 0) {
@@ -163,13 +164,17 @@ export class ArchiveService {
     const recovered: string[] = [];
     for (const entry of this.#entries.values()) {
       if (entry.state !== "publishing") continue;
-      const bundlePath = join(this.#root, entry.bundleLocator);
       try {
-        await stat(bundlePath);
+        const members = await this.readBundle(join(this.#root, entry.bundleLocator));
+        const member = members.find((candidate) => candidate.name === entry.sha256);
+        if (member === undefined) continue;
+        const digest = createHash("sha256").update(member.content).digest("hex");
+        if (digest !== entry.sha256) continue;
         entry.state = "archived";
         recovered.push(entry.reference);
       } catch {
-        // The bundle never completed; the original copy is still authoritative.
+        // The bundle never completed or does not verify; the original copy is
+        // still authoritative and the entry stays unpublished.
       }
     }
     await this.#persistManifest();
@@ -177,20 +182,20 @@ export class ArchiveService {
   }
 
   /** Test hook: marks an entry as interrupted between bundle write and publication. */
-  simulateInterruptedPublication(reference: string): void {
+  async simulateInterruptedPublication(reference: string): Promise<void> {
     const entry = this.#entries.get(reference);
     if (entry === undefined) {
       throw new ArchiveError(`reference is not archived: ${reference}`);
     }
     entry.state = "publishing";
-    void this.#persistManifest();
+    await this.#persistManifest();
   }
 
-  /** Writes a gzip-compressed tar bundle from explicit members. */
-  async writeBundleForTest(bundlePath: string, members: readonly BundleMember[]): Promise<void> {
+  /** Writes a gzip-compressed tar bundle atomically from explicit members. */
+  async writeBundle(bundlePath: string, members: readonly BundleMember[]): Promise<void> {
     await mkdir(dirname(bundlePath), { recursive: true, mode: 0o700 });
     const tar = buildTar(members);
-    const temporary = `.tmp`;
+    const temporary = `${bundlePath}.tmp`;
     await pipeline(Readable.from(tar), createGzip(), createWriteStream(temporary, { mode: 0o600 }));
     await rename(temporary, bundlePath);
   }
@@ -198,13 +203,13 @@ export class ArchiveService {
   /**
    * Restores a bundle into a private staging directory.
    *
-   * Absolute paths, traversal and links are rejected before anything is
-   * written.
+   * Absolute paths, traversal and links of any kind are rejected before
+   * anything is written.
    */
   async restoreBundle(bundlePath: string, destination: string): Promise<string> {
     const members = await this.readBundle(bundlePath);
     for (const member of members) {
-      if (member.type === "symlink") {
+      if (member.type === "symlink" || member.type === "hardlink") {
         throw new ArchiveError(`archive member is a link: ${member.name}`);
       }
       if (isAbsolute(member.name)) {
@@ -235,99 +240,58 @@ export class ArchiveService {
       gunzip.on("error", reject);
       gunzip.end(compressed);
     });
-    return parseTar(raw);
+    try {
+      return parseTar(raw);
+    } catch (error) {
+      if (error instanceof TarError) {
+        throw new ArchiveError(`the archive bundle is malformed: ${error.message}`, { cause: error });
+      }
+      throw error;
+    }
   }
 
   async #persistManifest(): Promise<void> {
     await mkdir(this.#archivesDirectory(), { recursive: true, mode: 0o700 });
     const manifest: Manifest = { entries: [...this.#entries.values()] };
-    await writeFile(this.#manifestPath(), JSON.stringify(manifest, null, 2), { mode: 0o600 });
+    // A unique temporary name keeps concurrent publications from clobbering each
+    // other; the rename is what makes the manifest swap atomic.
+    const temporary = `${this.#manifestPath()}.${randomUUID()}.tmp`;
+    await writeFile(temporary, JSON.stringify(manifest, null, 2), { mode: 0o600 });
+    await rename(temporary, this.#manifestPath());
   }
 
+  /**
+   * Loads the manifest.
+   *
+   * A missing manifest means nothing is archived yet. A manifest that exists but
+   * cannot be read or parsed is an error: treating it as empty would silently
+   * drop every archived reference.
+   */
   async #loadManifest(): Promise<void> {
+    let raw: string;
     try {
-      const raw = await readFile(this.#manifestPath(), "utf8");
-      const manifest = JSON.parse(raw) as Manifest;
-      this.#entries.clear();
-      for (const entry of manifest.entries) this.#entries.set(entry.reference, entry);
-    } catch {
-      // No manifest yet.
+      raw = await readFile(this.#manifestPath(), "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw new ArchiveError(`the archive manifest cannot be read: ${this.#manifestPath()}`, { cause: error });
     }
+
+    let manifest: Manifest;
+    try {
+      manifest = JSON.parse(raw) as Manifest;
+    } catch (error) {
+      throw new ArchiveError(`the archive manifest is not valid JSON: ${this.#manifestPath()}`, { cause: error });
+    }
+    if (!Array.isArray(manifest.entries)) {
+      throw new ArchiveError(`the archive manifest has no entry list: ${this.#manifestPath()}`);
+    }
+
+    this.#entries.clear();
+    for (const entry of manifest.entries) this.#entries.set(entry.reference, entry);
   }
 
   /** Removes the redundant active copy after publication. */
   async removeActiveCopy(sha256: string): Promise<void> {
     await rm(join(this.#root, "objects", sha256.slice(0, 2), sha256), { force: true });
   }
-}
-
-const BLOCK = 512;
-
-function pad(value: number): number {
-  return Math.ceil(value / BLOCK) * BLOCK;
-}
-
-function writeOctal(target: Buffer, offset: number, length: number, value: number): void {
-  const text = value.toString(8).padStart(length - 1, "0");
-  target.write(text, offset, length - 1, "ascii");
-  target.write("\0", offset + length - 1, 1, "ascii");
-}
-
-/** Builds a minimal ustar archive from explicit members. */
-export function buildTar(members: readonly BundleMember[]): Buffer {
-  const blocks: Buffer[] = [];
-  for (const member of members) {
-    const header = Buffer.alloc(BLOCK, 0);
-    header.write(member.name, 0, 100, "utf8");
-    writeOctal(header, 100, 8, member.type === "symlink" ? 0o777 : 0o600);
-    writeOctal(header, 108, 8, 0);
-    writeOctal(header, 116, 8, 0);
-    writeOctal(header, 124, 12, member.type === "symlink" ? 0 : member.content.byteLength);
-    writeOctal(header, 136, 12, 0);
-    header.write("        ", 148, 8, "ascii");
-    header.write(member.type === "symlink" ? "2" : "0", 156, 1, "ascii");
-    if (member.type === "symlink" && member.linkTarget !== undefined) {
-      header.write(member.linkTarget, 157, 100, "utf8");
-    }
-    header.write("ustar\0", 257, 6, "ascii");
-    header.write("00", 263, 2, "ascii");
-
-    let checksum = 0;
-    for (const byte of header) checksum += byte;
-    header.write(checksum.toString(8).padStart(6, "0"), 148, 6, "ascii");
-    header.write("\0 ", 154, 2, "ascii");
-
-    blocks.push(header);
-    if (member.type !== "symlink") {
-      blocks.push(member.content);
-      const remainder = member.content.byteLength % BLOCK;
-      if (remainder !== 0) blocks.push(Buffer.alloc(BLOCK - remainder, 0));
-    }
-  }
-  blocks.push(Buffer.alloc(BLOCK * 2, 0));
-  return Buffer.concat(blocks);
-}
-
-export function parseTar(raw: Buffer): BundleMember[] {
-  const members: BundleMember[] = [];
-  let offset = 0;
-  while (offset + BLOCK <= raw.byteLength) {
-    const header = raw.subarray(offset, offset + BLOCK);
-    if (header.every((byte) => byte === 0)) break;
-
-    const name = header.subarray(0, 100).toString("utf8").replace(/\0.*$/, "");
-    const size = parseInt(header.subarray(124, 136).toString("ascii").replace(/\0.*$/, "").trim() || "0", 8);
-    const typeFlag = header.subarray(156, 157).toString("ascii");
-    const linkTarget = header.subarray(157, 257).toString("utf8").replace(/\0.*$/, "");
-    offset += BLOCK;
-
-    if (typeFlag === "2") {
-      members.push({ name, content: Buffer.alloc(0), type: "symlink", linkTarget });
-      continue;
-    }
-    const content = raw.subarray(offset, offset + size);
-    members.push({ name, content: Buffer.from(content), type: "file" });
-    offset += pad(size);
-  }
-  return members;
 }

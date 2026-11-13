@@ -79,7 +79,14 @@ export class PolicyStore {
     return this.#evaluate(policyId, undefined, principalId, resourceId, action, new Set());
   }
 
-  /** Evaluates one pinned revision, used for historical reads. */
+  /**
+   * Evaluates a historical read.
+   *
+   * The historical revision supplies the grant that applied when the content was
+   * published, and the current revision must still authorize the same access.
+   * Checking only the historical revision would let a revoked policy keep
+   * granting access through an old reference.
+   */
   authorizesRevision(
     policyId: string,
     revision: string,
@@ -87,7 +94,9 @@ export class PolicyStore {
     resourceId: string,
     action: ResourceAction,
   ): boolean {
-    return this.#evaluate(policyId, revision, principalId, resourceId, action, new Set());
+    const historical = this.#evaluate(policyId, revision, principalId, resourceId, action, new Set());
+    if (!historical) return false;
+    return this.#evaluate(policyId, undefined, principalId, resourceId, action, new Set());
   }
 
   #evaluate(

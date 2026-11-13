@@ -59,6 +59,28 @@ export interface NativeEntryRow {
   sessionLocator: string;
 }
 
+export interface RecordInput {
+  id: string;
+  revision: string;
+  kind: string;
+  contentLocator: string;
+  sha256: string;
+  policyRef: string;
+  producerId?: string;
+  recordedAt: string;
+}
+
+/** A record as a caller sees it: no host-private locator. */
+export interface RecordRow {
+  id: string;
+  revision: string;
+  kind: string;
+  sha256: string;
+  policyRef: string;
+  producerId?: string;
+  recordedAt: string;
+}
+
 const SCHEMA = `
 create table if not exists executions (
   id text primary key,
@@ -476,16 +498,7 @@ export class ExecutionStore {
     }));
   }
 
-  putRecord(row: {
-    id: string;
-    revision: string;
-    kind: string;
-    contentLocator: string;
-    sha256: string;
-    policyRef: string;
-    producerId?: string;
-    recordedAt: string;
-  }): void {
+  putRecord(row: RecordInput): void {
     this.#database
       .prepare(
         `insert into records (id, revision, kind, content_locator, sha256, policy_ref, producer_id, recorded_at)
@@ -504,10 +517,33 @@ export class ExecutionStore {
       );
   }
 
-  readRecord(id: string, revision: string): Record<string, unknown> | undefined {
-    return this.#database.prepare(`select * from records where id = ? and revision = ?`).get(id, revision) as
-      | Record<string, unknown>
-      | undefined;
+  /**
+   * Reads a record under an authorization check.
+   *
+   * The policy reference is resolved before the row is projected, so a caller
+   * that cannot read the record sees the same result as one asking for a record
+   * that does not exist. The host-private locator is not part of the result.
+   */
+  readRecord(
+    id: string,
+    revision: string,
+    authorize: (policyRef: string) => boolean,
+  ): RecordRow | undefined {
+    const row = this.#database
+      .prepare(`select * from records where id = ? and revision = ?`)
+      .get(id, revision) as Record<string, unknown> | undefined;
+    if (row === undefined) return undefined;
+    if (!authorize(String(row["policy_ref"]))) return undefined;
+
+    return {
+      id: String(row["id"]),
+      revision: String(row["revision"]),
+      kind: String(row["kind"]),
+      sha256: String(row["sha256"]),
+      policyRef: String(row["policy_ref"]),
+      ...(row["producer_id"] === null ? {} : { producerId: String(row["producer_id"]) }),
+      recordedAt: String(row["recorded_at"]),
+    };
   }
 
   /** Releases the database and the host lease. */

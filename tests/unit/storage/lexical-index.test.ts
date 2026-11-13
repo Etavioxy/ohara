@@ -25,9 +25,10 @@ async function index(): Promise<{ store: ExecutionStore; index: LexicalIndex }> 
 describe("LexicalIndex", () => {
   it("finds a record by a term of three or more characters", async () => {
     const { store, index: lexical } = await index();
-    lexical.index({ probeId: "probe-1", revision: "1", text: "remote work visa requirements" });
+    const allowAll = { authorize: () => true };
+    lexical.index({ probeId: "probe-1", revision: "1", text: "remote work visa requirements", policyRef: "ohara://policy/default?revision=1" });
 
-    const hits = lexical.search({ terms: ["visa"], match: "strict" });
+    const hits = lexical.search({ terms: ["visa"], match: "strict", ...allowAll });
 
     expect(hits.map((hit) => hit.probeId)).toEqual(["probe-1"]);
     await store.close();
@@ -35,11 +36,12 @@ describe("LexicalIndex", () => {
 
   it("requires every term under strict matching and any term under broad matching", async () => {
     const { store, index: lexical } = await index();
-    lexical.index({ probeId: "probe-1", revision: "1", text: "remote work visa" });
-    lexical.index({ probeId: "probe-2", revision: "1", text: "family permit" });
+    const allowAll = { authorize: () => true };
+    lexical.index({ probeId: "probe-1", revision: "1", text: "remote work visa", policyRef: "ohara://policy/default?revision=1" });
+    lexical.index({ probeId: "probe-2", revision: "1", text: "family permit", policyRef: "ohara://policy/default?revision=1" });
 
-    expect(lexical.search({ terms: ["remote", "family"], match: "strict" })).toHaveLength(0);
-    expect(lexical.search({ terms: ["remote", "family"], match: "broad" }).map((hit) => hit.probeId)).toEqual([
+    expect(lexical.search({ terms: ["remote", "family"], match: "strict", ...allowAll })).toHaveLength(0);
+    expect(lexical.search({ terms: ["remote", "family"], match: "broad", ...allowAll }).map((hit) => hit.probeId)).toEqual([
       "probe-1",
       "probe-2",
     ]);
@@ -48,20 +50,22 @@ describe("LexicalIndex", () => {
 
   it("treats user text as a literal rather than FTS grammar", async () => {
     const { store, index: lexical } = await index();
-    lexical.index({ probeId: "probe-1", revision: "1", text: "alpha beta gamma" });
+    const allowAll = { authorize: () => true };
+    lexical.index({ probeId: "probe-1", revision: "1", text: "alpha beta gamma", policyRef: "ohara://policy/default?revision=1" });
 
     // An operator expression is not a term: as a literal it matches nothing here.
-    expect(lexical.search({ terms: ["alpha OR beta"], match: "strict" })).toHaveLength(0);
+    expect(lexical.search({ terms: ["alpha OR beta"], match: "strict", ...allowAll })).toHaveLength(0);
     // A quoted phrase is matched literally, including its quote characters.
-    expect(lexical.search({ terms: ["alpha"], match: "strict" }).map((hit) => hit.probeId)).toEqual(["probe-1"]);
+    expect(lexical.search({ terms: ["alpha"], match: "strict", ...allowAll }).map((hit) => hit.probeId)).toEqual(["probe-1"]);
     await store.close();
   });
 
   it("falls back to instr for a term shorter than three code points", async () => {
     const { store, index: lexical } = await index();
-    lexical.index({ probeId: "probe-1", revision: "1", text: "签证 要求" });
+    const allowAll = { authorize: () => true };
+    lexical.index({ probeId: "probe-1", revision: "1", text: "签证 要求", policyRef: "ohara://policy/default?revision=1" });
 
-    const hits = lexical.search({ terms: ["签证"], match: "strict" });
+    const hits = lexical.search({ terms: ["签证"], match: "strict", ...allowAll });
 
     expect(hits.map((hit) => hit.probeId)).toEqual(["probe-1"]);
     await store.close();
@@ -69,40 +73,44 @@ describe("LexicalIndex", () => {
 
   it("counts code points rather than bytes for the short-term decision", async () => {
     const { store, index: lexical } = await index();
-    lexical.index({ probeId: "probe-1", revision: "1", text: "ab 签证" });
+    const allowAll = { authorize: () => true };
+    lexical.index({ probeId: "probe-1", revision: "1", text: "ab 签证", policyRef: "ohara://policy/default?revision=1" });
 
-    expect(lexical.search({ terms: ["ab"], match: "strict" }).map((hit) => hit.probeId)).toEqual(["probe-1"]);
+    expect(lexical.search({ terms: ["ab"], match: "strict", ...allowAll }).map((hit) => hit.probeId)).toEqual(["probe-1"]);
     await store.close();
   });
 
   it("rebuilds from published revisions without changing probe identity", async () => {
     const { store, index: lexical } = await index();
-    lexical.index({ probeId: "probe-1", revision: "1", text: "remote work visa" });
+    const allowAll = { authorize: () => true };
+    lexical.index({ probeId: "probe-1", revision: "1", text: "remote work visa", policyRef: "ohara://policy/default?revision=1" });
 
     lexical.drop();
-    expect(lexical.search({ terms: ["visa"], match: "strict" })).toHaveLength(0);
+    expect(lexical.search({ terms: ["visa"], match: "strict", ...allowAll })).toHaveLength(0);
 
-    lexical.rebuild([{ probeId: "probe-1", revision: "1", text: "remote work visa" }]);
+    lexical.rebuild([{ probeId: "probe-1", revision: "1", text: "remote work visa", policyRef: "ohara://policy/default?revision=1" }]);
 
-    expect(lexical.search({ terms: ["visa"], match: "strict" }).map((hit) => hit.probeId)).toEqual(["probe-1"]);
+    expect(lexical.search({ terms: ["visa"], match: "strict", ...allowAll }).map((hit) => hit.probeId)).toEqual(["probe-1"]);
     await store.close();
   });
 
   it("replaces the indexed text when a revision advances", async () => {
     const { store, index: lexical } = await index();
-    lexical.index({ probeId: "probe-1", revision: "1", text: "remote work visa" });
-    lexical.index({ probeId: "probe-1", revision: "2", text: "family permit" });
+    const allowAll = { authorize: () => true };
+    lexical.index({ probeId: "probe-1", revision: "1", text: "remote work visa", policyRef: "ohara://policy/default?revision=1" });
+    lexical.index({ probeId: "probe-1", revision: "2", text: "family permit", policyRef: "ohara://policy/default?revision=1" });
 
-    expect(lexical.search({ terms: ["visa"], match: "strict" })).toHaveLength(0);
-    expect(lexical.search({ terms: ["family"], match: "strict" }).map((hit) => hit.revision)).toEqual(["2"]);
+    expect(lexical.search({ terms: ["visa"], match: "strict", ...allowAll })).toHaveLength(0);
+    expect(lexical.search({ terms: ["family"], match: "strict", ...allowAll }).map((hit) => hit.revision)).toEqual(["2"]);
     await store.close();
   });
 
   it("rejects an empty term list rather than enumerating everything", async () => {
     const { store, index: lexical } = await index();
-    lexical.index({ probeId: "probe-1", revision: "1", text: "remote work visa" });
+    const allowAll = { authorize: () => true };
+    lexical.index({ probeId: "probe-1", revision: "1", text: "remote work visa", policyRef: "ohara://policy/default?revision=1" });
 
-    expect(() => lexical.search({ terms: [], match: "strict" })).toThrow(/empty/);
+    expect(() => lexical.search({ terms: [], match: "strict", ...allowAll })).toThrow(/empty/);
     await store.close();
   });
 });

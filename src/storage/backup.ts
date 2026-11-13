@@ -23,7 +23,8 @@ export interface BackupObject {
 export interface RemoteExport {
   command: string;
   args: string[];
-  run(): Promise<number>;
+  /** Exports `bundlePath`; a non-zero exit is a failed export. */
+  run(bundlePath: string): Promise<number>;
 }
 
 export interface BackupRequest {
@@ -31,7 +32,8 @@ export interface BackupRequest {
   databaseCut: number;
   objects: BackupObject[];
   policyMetadata: Record<string, string>;
-  consistentCut?: boolean;
+  /** The caller must confirm a consistent cut; an omitted value is not a confirmation. */
+  consistentCut: boolean;
   remote?: RemoteExport;
 }
 
@@ -50,14 +52,14 @@ export interface ExportedBackup {
 }
 
 export class BackupError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "BackupError";
   }
 }
 
 /** Runtime state that is never restored as live authority. */
-const EXCLUDED = ["runtime", "browser_sessions", "provider_credentials"];
+const EXCLUDED_RUNTIME_STATE = ["runtime", "browser_sessions", "provider_credentials"];
 
 export class BackupService {
   readonly #root: string;
@@ -71,44 +73,52 @@ export class BackupService {
   /**
    * Exports one consistent bundle.
    *
-   * The bundle is published atomically at a new path; a remote failure is
+   * The bundle is assembled in a staging directory and renamed into place, so a
+   * failure part-way leaves no half-published export. A remote failure is
    * recorded on the result and leaves the local bundle in place.
    */
   async export(request: BackupRequest): Promise<ExportedBackup> {
-    if (request.consistentCut === false) {
+    if (!request.consistentCut) {
       throw new BackupError("a consistent cut could not be reached; no partial backup is published");
     }
 
     const bundlePath = join(this.#root, "backups", `backup-${request.databaseCut}-${Date.now()}`);
-    await mkdir(join(bundlePath, "objects"), { recursive: true, mode: 0o700 });
+    const stagingPath = `${bundlePath}.staging`;
+    await mkdir(join(stagingPath, "objects"), { recursive: true, mode: 0o700 });
 
-    for (const object of request.objects) {
-      const content = await this.#objects.read(object.sha256);
-      const digest = createHash("sha256").update(content).digest("hex");
-      if (digest !== object.sha256) {
-        throw new BackupError(`object hash mismatch during export: ${object.sha256}`);
+    try {
+      for (const object of request.objects) {
+        const content = await this.#objects.read(object.sha256);
+        const digest = createHash("sha256").update(content).digest("hex");
+        if (digest !== object.sha256) {
+          throw new BackupError(`object hash mismatch during export: ${object.sha256}`);
+        }
+        await writeFile(join(stagingPath, "objects", object.sha256), content, { mode: 0o600 });
       }
-      await writeFile(join(bundlePath, "objects", object.sha256), content, { mode: 0o600 });
-    }
 
-    const manifest: BackupManifest = {
-      databaseCut: request.databaseCut,
-      objects: request.objects,
-      policyMetadata: request.policyMetadata,
-      excluded: [...EXCLUDED],
-      createdAt: new Date().toISOString(),
-    };
-    await writeFile(join(bundlePath, "manifest.json"), JSON.stringify(manifest, null, 2), { mode: 0o600 });
+      const manifest: BackupManifest = {
+        databaseCut: request.databaseCut,
+        objects: request.objects,
+        policyMetadata: request.policyMetadata,
+        excluded: [...EXCLUDED_RUNTIME_STATE],
+        createdAt: new Date().toISOString(),
+      };
+      await writeFile(join(stagingPath, "manifest.json"), JSON.stringify(manifest, null, 2), { mode: 0o600 });
+      await rename(stagingPath, bundlePath);
 
-    if (request.destination === "remote") {
-      if (request.remote === undefined) {
-        throw new BackupError("a remote export needs an exporter command");
+      if (request.destination === "remote") {
+        if (request.remote === undefined) {
+          throw new BackupError("a remote export needs an exporter command");
+        }
+        const exitCode = await request.remote.run(bundlePath);
+        return { bundlePath, manifest, state: exitCode === 0 ? "exported" : "remote_failed" };
       }
-      const exitCode = await request.remote.run();
-      return { bundlePath, manifest, state: exitCode === 0 ? "exported" : "remote_failed" };
-    }
 
-    return { bundlePath, manifest, state: "exported" };
+      return { bundlePath, manifest, state: "exported" };
+    } catch (error) {
+      await rm(stagingPath, { recursive: true, force: true });
+      throw error;
+    }
   }
 
   /**
@@ -121,10 +131,14 @@ export class BackupService {
     const manifest = JSON.parse(await readFile(join(bundlePath, "manifest.json"), "utf8")) as BackupManifest;
 
     // An active destination is this host's own root or a root that already holds
-    // a database; restoring over either would merge histories.
+    // a database; restoring over either would merge histories. A destination
+    // that cannot be inspected is an error, not an absent database.
     const holdsDatabase = await stat(join(destination, "state.sqlite")).then(
       () => true,
-      () => false,
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return false;
+        throw new BackupError(`the restore destination cannot be inspected: ${destination}`, { cause: error });
+      },
     );
     if (holdsDatabase || resolve(destination) === resolve(this.#root)) {
       throw new BackupError(`destination is an active data root: ${destination}`);
@@ -146,10 +160,5 @@ export class BackupService {
   /** Removes a published bundle; used when an operator discards an export. */
   async discard(bundlePath: string): Promise<void> {
     await rm(bundlePath, { recursive: true, force: true });
-  }
-
-  /** Publishes a bundle atomically from a staging path. */
-  async publish(stagingPath: string, finalPath: string): Promise<void> {
-    await rename(stagingPath, finalPath);
   }
 }

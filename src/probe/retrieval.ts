@@ -1,0 +1,255 @@
+/**
+ * Retrieves published Probe records lexically.
+ *
+ * Search filters authorized records before exposing fragments, identifiers, hit
+ * counts or rank metadata. Ranking is lexicographic: matched distinct term
+ * count descending, total matched occurrences descending, then requested
+ * temporal distance ascending, then stable record identity.
+ *
+ * Text and terms are segmented at grapheme boundaries, NFKC-normalized and
+ * lowercased, then concatenated for literal substring matching. Every emitted
+ * fragment retains its original byte range.
+ */
+
+import type { LexicalIndex } from "../storage/lexical-index.js";
+import type { ProbeRecord, ProbeStore } from "./store.js";
+
+export interface RetrievalRequest {
+  need: string;
+  queryTerms: string[];
+  matchPolicy: { tolerance: "strict" | "broad"; desiredCandidates: number };
+  temporalWeight: { basis: "recorded" | "applicability" | "verified"; referenceTime: string; influence: "none" | "prefer_near" };
+}
+
+export interface Fragment {
+  revision: string;
+  offset: number;
+  text: string;
+}
+
+export interface Candidate {
+  probeId: string;
+  revision: string;
+  brief: string;
+  matchedTerms: number;
+  occurrences: number;
+  fragments: Fragment[];
+  temporalDistance?: number;
+  verifiedAt?: string;
+}
+
+export interface CandidatePage {
+  queryId: string;
+  candidates: Candidate[];
+  cursor?: string;
+  truncated: boolean;
+  total: number;
+}
+
+export interface RetrievalServiceOptions {
+  probes: ProbeStore;
+  index: LexicalIndex;
+  authorize(probeId: string, policyRef: string): boolean;
+}
+
+export class RetrievalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RetrievalError";
+  }
+}
+
+const SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** Segments text at grapheme boundaries, normalizes each segment and lowercases it. */
+export function normalizeSegments(text: string): { normalized: string; offsets: number[] } {
+  const segments: string[] = [];
+  const offsets: number[] = [];
+  let byteOffset = 0;
+  for (const { segment } of SEGMENTER.segment(text)) {
+    offsets.push(byteOffset);
+    segments.push(segment.normalize("NFKC").toLowerCase());
+    byteOffset += Buffer.byteLength(segment, "utf8");
+  }
+  return { normalized: segments.join(""), offsets };
+}
+
+/** Counts left-to-right non-overlapping occurrences of `term` in `text`. */
+export function countOccurrences(text: string, term: string): number {
+  if (term.length === 0) return 0;
+  let count = 0;
+  let index = text.indexOf(term);
+  while (index !== -1) {
+    count += 1;
+    index = text.indexOf(term, index + term.length);
+  }
+  return count;
+}
+
+export class RetrievalService {
+  readonly #options: RetrievalServiceOptions;
+
+  constructor(options: RetrievalServiceOptions) {
+    this.#options = options;
+  }
+
+  /** Rebuilds the lexical index from published revisions. */
+  reindex(): void {
+    this.#options.index.rebuild(
+      this.#options.probes.publishedRevisions().map((record) => ({
+        probeId: record.probeId,
+        revision: record.revision,
+        text: record.report,
+        policyRef: record.policyRef,
+      })),
+    );
+  }
+
+  /**
+   * Searches authorized records.
+   *
+   * Unauthorized records are excluded before any fragment, identifier, count or
+   * rank metadata is produced.
+   */
+  search(request: RetrievalRequest): CandidatePage {
+    if (request.queryTerms.length === 0) {
+      throw new RetrievalError("a retrieval request needs at least one non-empty term; an empty list is not unrestricted enumeration");
+    }
+    if (!Number.isInteger(request.matchPolicy.desiredCandidates) || request.matchPolicy.desiredCandidates <= 0) {
+      throw new RetrievalError("desiredCandidates must be a positive integer");
+    }
+
+    const hits = this.#options.index.search({
+      terms: request.queryTerms,
+      match: request.matchPolicy.tolerance,
+      authorize: (probeId, _revision, policyRef) => this.#options.authorize(probeId, policyRef),
+    });
+
+    const normalizedTerms = [...new Set(request.queryTerms.map((term) => term.normalize("NFKC").toLowerCase()))];
+    const candidates: Candidate[] = [];
+
+    for (const hit of hits) {
+      const record = this.#options.probes.revision(hit.probeId, hit.revision);
+      if (record === undefined) continue;
+      if (!this.#options.authorize(record.probeId, record.policyRef)) continue;
+
+      const { normalized } = normalizeSegments(record.report);
+      const matchedTerms = normalizedTerms.filter((term) => normalized.includes(term)).length;
+      if (matchedTerms === 0) continue;
+      const occurrences = normalizedTerms.reduce((total, term) => total + countOccurrences(normalized, term), 0);
+
+      const candidate: Candidate = {
+        probeId: record.probeId,
+        revision: record.revision,
+        brief: record.brief,
+        matchedTerms,
+        occurrences,
+        fragments: this.#fragments(record, normalizedTerms),
+        ...(request.temporalWeight.influence === "none"
+          ? {}
+          : { temporalDistance: temporalDistanceOf(record, request.temporalWeight) }),
+        ...(record.sources[0]?.verifiedAt === undefined ? {} : { verifiedAt: record.sources[0].verifiedAt }),
+      };
+      candidates.push(candidate);
+    }
+
+    candidates.sort(compareCandidates);
+
+    const page = candidates.slice(0, request.matchPolicy.desiredCandidates);
+    return {
+      queryId: `query-${Date.now()}`,
+      candidates: page,
+      truncated: candidates.length > page.length,
+      total: candidates.length,
+    };
+  }
+
+  /** Batch brief reads deduplicate `(probeId, revision)`. */
+  briefs(pairs: readonly { probeId: string; revision: string }[]): { probeId: string; revision: string; brief: string }[] {
+    const seen = new Set<string>();
+    const briefs: { probeId: string; revision: string; brief: string }[] = [];
+    for (const pair of pairs) {
+      const key = `${pair.probeId}@${pair.revision}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const record = this.#options.probes.revision(pair.probeId, pair.revision);
+      if (record === undefined) continue;
+      if (!this.#options.authorize(record.probeId, record.policyRef)) continue;
+      briefs.push({ probeId: record.probeId, revision: record.revision, brief: record.brief });
+    }
+    return briefs;
+  }
+
+  /** Full reads recheck authorization. */
+  open(pair: { probeId: string; revision: string }): ProbeRecord {
+    const record = this.#options.probes.revision(pair.probeId, pair.revision);
+    if (record === undefined || !this.#options.authorize(record.probeId, record.policyRef)) {
+      throw new RetrievalError("the record is unavailable");
+    }
+    return record;
+  }
+
+  #fragments(record: ProbeRecord, terms: readonly string[]): Fragment[] {
+    const { normalized, offsets } = normalizeSegments(record.report);
+    const fragments: Fragment[] = [];
+    for (const term of terms) {
+      let index = normalized.indexOf(term);
+      while (index !== -1) {
+        const segmentIndex = offsets.findLastIndex((offset) => offset <= index);
+        const offset = offsets[segmentIndex] ?? 0;
+        fragments.push({
+          revision: record.revision,
+          offset,
+          text: record.report.slice(0, offset).length === 0 ? record.report.slice(0, 80) : record.report.slice(offset, offset + 80),
+        });
+        index = normalized.indexOf(term, index + term.length);
+      }
+    }
+    return fragments;
+  }
+}
+
+function compareCandidates(left: Candidate, right: Candidate): number {
+  if (left.matchedTerms !== right.matchedTerms) return right.matchedTerms - left.matchedTerms;
+  if (left.occurrences !== right.occurrences) return right.occurrences - left.occurrences;
+  const leftDistance = left.temporalDistance ?? Number.POSITIVE_INFINITY;
+  const rightDistance = right.temporalDistance ?? Number.POSITIVE_INFINITY;
+  if (leftDistance !== rightDistance) return leftDistance - rightDistance;
+  return left.probeId.localeCompare(right.probeId);
+}
+
+/**
+ * Temporal influence is a preference rather than an exclusion.
+ *
+ * Applicability distance is zero inside the recorded period; outside it,
+ * distance is measured to the nearest known endpoint. A missing endpoint does
+ * not invent an expiry.
+ */
+function temporalDistanceOf(
+  record: ProbeRecord,
+  weight: RetrievalRequest["temporalWeight"],
+): number | undefined {
+  const reference = Date.parse(weight.referenceTime);
+
+  if (weight.basis === "recorded") {
+    return Math.abs(reference - Date.parse(record.recordedAt));
+  }
+
+  if (weight.basis === "verified") {
+    const verified = record.sources
+      .map((source) => source.verifiedAt)
+      .filter((value): value is string => value !== undefined)
+      .map((value) => Date.parse(value));
+    if (verified.length === 0) return undefined;
+    return Math.abs(reference - Math.max(...verified));
+  }
+
+  const period = record.applicability.period;
+  if (period === undefined) return undefined;
+  const from = period.from === undefined ? undefined : Date.parse(period.from);
+  const to = period.to === undefined ? undefined : Date.parse(period.to);
+  if (from !== undefined && to !== undefined && reference >= from && reference <= to) return 0;
+  const endpoints = [from, to].filter((value): value is number => value !== undefined);
+  if (endpoints.length === 0) return undefined;
+  return Math.min(...endpoints.map((endpoint) => Math.abs(reference - endpoint)));
+}

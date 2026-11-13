@@ -72,14 +72,19 @@ export class ContentObjectStore {
   /**
    * Removes objects no manifest references. Callers pass the set of hashes that
    * are still reachable; in-flight writes are excluded by the caller.
+   *
+   * A missing object root means there is nothing to collect. Any other read
+   * failure is reported, because a collector that silently reports success on
+   * an unreadable store leaves unreferenced objects in place forever.
    */
   async collect(referenced: ReadonlySet<string>): Promise<string[]> {
     const collected: string[] = [];
     let prefixes: string[];
     try {
       prefixes = await readdir(this.#root);
-    } catch {
-      return collected;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return collected;
+      throw new Error(`the object store cannot be read for collection: ${this.#root}`, { cause: error });
     }
     for (const prefix of prefixes) {
       if (prefix.startsWith(".")) continue;
@@ -87,8 +92,9 @@ export class ContentObjectStore {
       let entries: string[];
       try {
         entries = await readdir(directory);
-      } catch {
-        continue;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw new Error(`an object prefix cannot be read for collection: ${directory}`, { cause: error });
       }
       for (const entry of entries) {
         if (entry.startsWith(".tmp-")) {

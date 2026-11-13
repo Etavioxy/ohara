@@ -80,7 +80,7 @@ describe("ArchiveService", () => {
     // Rewrite the bundle with different content under the same member name, so the
     // bundle stays readable and the member hash is what fails.
     const bundle = archive.bundlePathOf("ohara://report/report-1?revision=1");
-    await archive.writeBundleForTest(bundle, [{ name: stored.sha256, content: Buffer.from("tampered") }]);
+    await archive.writeBundle(bundle, [{ name: stored.sha256, content: Buffer.from("tampered") }]);
 
     await expect(archive.resolve("ohara://report/report-1?revision=1")).rejects.toThrow(/hash/);
     expect(dir).toBeDefined();
@@ -91,7 +91,7 @@ describe("ArchiveService", () => {
     const malicious = join(dir, "malicious.tar.gz");
     await mkdir(join(dir, "staging"), { recursive: true });
     await writeFile(join(dir, "staging", "payload"), Buffer.from("x"));
-    await archive.writeBundleForTest(malicious, [{ name: "/etc/passwd", content: Buffer.from("x") }]);
+    await archive.writeBundle(malicious, [{ name: "/etc/passwd", content: Buffer.from("x") }]);
 
     await expect(archive.restoreBundle(malicious, join(dir, "restored"))).rejects.toThrow(/absolute/);
   });
@@ -99,7 +99,7 @@ describe("ArchiveService", () => {
   it("rejects an archive containing a traversal member", async () => {
     const { service: archive, root: dir } = await service();
     const malicious = join(dir, "traversal.tar.gz");
-    await archive.writeBundleForTest(malicious, [{ name: "../../escape", content: Buffer.from("x") }]);
+    await archive.writeBundle(malicious, [{ name: "../../escape", content: Buffer.from("x") }]);
 
     await expect(archive.restoreBundle(malicious, join(dir, "restored"))).rejects.toThrow(/traversal/);
   });
@@ -107,7 +107,7 @@ describe("ArchiveService", () => {
   it("rejects an archive containing a link member", async () => {
     const { service: archive, root: dir } = await service();
     const malicious = join(dir, "link.tar.gz");
-    await archive.writeBundleForTest(malicious, [
+    await archive.writeBundle(malicious, [
       { name: "link", content: Buffer.from(""), type: "symlink", linkTarget: "/etc/passwd" },
     ]);
 
@@ -117,7 +117,7 @@ describe("ArchiveService", () => {
   it("extracts only declared regular files into a private staging directory", async () => {
     const { service: archive, root: dir } = await service();
     const bundle = join(dir, "good.tar.gz");
-    await archive.writeBundleForTest(bundle, [{ name: "member.txt", content: Buffer.from("payload") }]);
+    await archive.writeBundle(bundle, [{ name: "member.txt", content: Buffer.from("payload") }]);
 
     const restored = await archive.restoreBundle(bundle, join(dir, "restored"));
 

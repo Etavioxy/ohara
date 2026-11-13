@@ -35,6 +35,7 @@ describe("remote export through a fake rclone", () => {
       databaseCut: 9,
       objects: [{ sha256: stored.sha256, locator: "objects/remote" }],
       policyMetadata: {},
+      consistentCut: true,
       remote: exporter,
     });
 
@@ -58,6 +59,7 @@ describe("remote export through a fake rclone", () => {
       databaseCut: 10,
       objects: [{ sha256: stored.sha256, locator: "objects/remote" }],
       policyMetadata: {},
+      consistentCut: true,
       remote: exporter,
     });
 
@@ -76,6 +78,7 @@ describe("remote export through a fake rclone", () => {
       databaseCut: 11,
       objects: [{ sha256: stored.sha256, locator: "objects/remote" }],
       policyMetadata: {},
+      consistentCut: true,
       remote: exporter,
     });
 

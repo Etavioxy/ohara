@@ -1,0 +1,125 @@
+/**
+ * Assesses whether retrieved Probe content can be reused.
+ *
+ * An assessment records request identity, candidate revisions, outcome,
+ * reasons, supported finding references and unresolved gaps. Outcomes are
+ * `reuse`, `supplement` or `investigate_new`. The assessment addresses intent,
+ * premises, coverage, source changes, evidence, required assurance and access;
+ * unknown evidence is a gap, not assumed agreement.
+ *
+ * A request-specific decision does not globally invalidate a record and does
+ * not authorize repeating an external operation.
+ */
+
+import { randomUUID } from "node:crypto";
+
+export type ReuseOutcome = "reuse" | "supplement" | "investigate_new";
+
+export interface ReuseAssessmentInput {
+  queryId: string;
+  candidates: { probeId: string; revision: string }[];
+  outcome: ReuseOutcome;
+  reasons: string;
+  supportedFindings: string[];
+  unresolvedGaps: string[];
+  evidence?: "known" | "unknown";
+}
+
+export interface ReuseAssessment extends ReuseAssessmentInput {
+  decisionId: string;
+}
+
+export interface AdoptionInput {
+  adoptionId: string;
+  executionId: string;
+  decisionId: string;
+  probeId: string;
+  revision: string;
+  findings: string[];
+  outputRef: string;
+}
+
+export interface Adoption extends AdoptionInput {}
+
+export interface ReuseHarnessOptions {
+  authorize(probeId: string, revision: string): boolean;
+}
+
+export class ReuseError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ReuseError";
+  }
+}
+
+export class ReuseHarness {
+  readonly #options: ReuseHarnessOptions;
+  readonly #assessments = new Map<string, ReuseAssessment>();
+  readonly #adoptions = new Map<string, Adoption>();
+
+  constructor(options: ReuseHarnessOptions) {
+    this.#options = options;
+  }
+
+  /** Records a structured assessment; the harness requires its shape, not its truth. */
+  assess(input: ReuseAssessmentInput): ReuseAssessment {
+    for (const candidate of input.candidates) {
+      if (!this.#options.authorize(candidate.probeId, candidate.revision)) {
+        throw new ReuseError("a candidate is no longer readable");
+      }
+    }
+
+    if (input.outcome === "reuse" && input.supportedFindings.length === 0) {
+      throw new ReuseError("reuse names the supported findings it adopts");
+    }
+    if (input.outcome === "supplement") {
+      if (input.unresolvedGaps.length === 0) {
+        throw new ReuseError("supplement identifies the missing questions to investigate");
+      }
+      if (input.supportedFindings.length === 0) {
+        throw new ReuseError("supplement does not discard the supported findings");
+      }
+    }
+    if (input.outcome === "investigate_new" && input.reasons.trim().length === 0) {
+      throw new ReuseError("investigate_new explains why the candidates do not support the request");
+    }
+
+    const gaps = [...input.unresolvedGaps];
+    if (input.evidence === "unknown" && !gaps.includes("evidence")) {
+      gaps.push("evidence");
+    }
+
+    const assessment: ReuseAssessment = {
+      ...input,
+      unresolvedGaps: gaps,
+      decisionId: randomUUID(),
+    };
+    this.#assessments.set(assessment.decisionId, assessment);
+    return assessment;
+  }
+
+  /**
+   * Binds an assessment to a produced output.
+   *
+   * Recording the same adoption ID twice does not inflate reuse counts.
+   */
+  adopt(input: AdoptionInput): Adoption {
+    if (!this.#assessments.has(input.decisionId)) {
+      throw new ReuseError(`unknown decision: ${input.decisionId}`);
+    }
+    const existing = this.#adoptions.get(input.adoptionId);
+    if (existing !== undefined) return existing;
+
+    const adoption: Adoption = { ...input };
+    this.#adoptions.set(input.adoptionId, adoption);
+    return adoption;
+  }
+
+  assessments(): ReuseAssessment[] {
+    return [...this.#assessments.values()];
+  }
+
+  adoptions(): Adoption[] {
+    return [...this.#adoptions.values()];
+  }
+}

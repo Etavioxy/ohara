@@ -126,7 +126,9 @@ describe("PolicyStore", () => {
     });
     policies.publish({ id: "policy-1", grants: [], inheritedRefs: [] });
 
-    expect(policies.authorizesRevision("policy-1", "1", "user-1", "memory:notes", "read")).toBe(true);
+    // A historical read needs both halves: the revision that applied when the
+    // content was published, and current authorization. Revocation wins.
+    expect(policies.authorizesRevision("policy-1", "1", "user-1", "memory:notes", "read")).toBe(false);
     expect(policies.authorizesRevision("policy-1", "2", "user-1", "memory:notes", "read")).toBe(false);
     await executionStore.close();
   });

@@ -33,6 +33,7 @@ describe("BackupService", () => {
       databaseCut: 12,
       objects: [{ sha256: stored.sha256, locator: "objects/durable" }],
       policyMetadata: { "ohara://report/report-1?revision=1": "ohara://policy/report-1?revision=1" },
+      consistentCut: true,
     });
 
     expect(exported.manifest.databaseCut).toBe(12);
@@ -51,6 +52,7 @@ describe("BackupService", () => {
       databaseCut: 1,
       objects: [{ sha256: stored.sha256, locator: "objects/atomic" }],
       policyMetadata: {},
+      consistentCut: true,
     });
 
     const manifest = JSON.parse(await readFile(join(exported.bundlePath, "manifest.json"), "utf8")) as {
@@ -83,6 +85,7 @@ describe("BackupService", () => {
       databaseCut: 3,
       objects: [{ sha256: stored.sha256, locator: "objects/remote" }],
       policyMetadata: {},
+      consistentCut: true,
       remote: { command: "rclone", args: ["copy", "bundle", "remote:ohara"], run: async () => 1 },
     });
 
@@ -99,6 +102,7 @@ describe("BackupService", () => {
       databaseCut: 4,
       objects: [{ sha256: stored.sha256, locator: "objects/remote-ok" }],
       policyMetadata: {},
+      consistentCut: true,
       remote: { command: "rclone", args: [], run: async () => 0 },
     });
 
@@ -113,6 +117,7 @@ describe("BackupService", () => {
       databaseCut: 5,
       objects: [{ sha256: stored.sha256, locator: "objects/restorable" }],
       policyMetadata: {},
+      consistentCut: true,
     });
 
     const restored = await backup.restore(exported.bundlePath, join(dir, "restored"));
@@ -128,6 +133,7 @@ describe("BackupService", () => {
       databaseCut: 6,
       objects: [{ sha256: stored.sha256, locator: "objects/x" }],
       policyMetadata: {},
+      consistentCut: true,
     });
 
     await expect(backup.restore(exported.bundlePath, dir)).rejects.toThrow(/active/);
@@ -141,6 +147,7 @@ describe("BackupService", () => {
       databaseCut: 7,
       objects: [{ sha256: stored.sha256, locator: "objects/original" }],
       policyMetadata: {},
+      consistentCut: true,
     });
     await writeFile(join(exported.bundlePath, "objects", stored.sha256), Buffer.from("tampered"));
 
@@ -155,6 +162,7 @@ describe("BackupService", () => {
       databaseCut: 8,
       objects: [{ sha256: stored.sha256, locator: "objects/y" }],
       policyMetadata: {},
+      consistentCut: true,
     });
 
     const restored = await backup.restore(exported.bundlePath, join(dir, "restored"));

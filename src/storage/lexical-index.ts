@@ -16,6 +16,8 @@ export interface IndexedProbe {
   probeId: string;
   revision: string;
   text: string;
+  /** The policy that governs reading this revision; used to filter before projection. */
+  policyRef: string;
 }
 
 export interface LexicalHit {
@@ -26,6 +28,12 @@ export interface LexicalHit {
 export interface LexicalQuery {
   terms: string[];
   match: "strict" | "broad";
+  /**
+   * Decides whether a candidate may be projected at all. It runs before any
+   * identifier, count or rank metadata is produced, so an unauthorized record
+   * cannot leak through a hit count.
+   */
+  authorize(probeId: string, revision: string, policyRef: string): boolean;
 }
 
 /** Normalizes text for indexing and matching. */
@@ -57,52 +65,66 @@ export class LexicalIndex {
     this.#store.run(
       `create table if not exists probe_normalized (
          probe_id text not null, revision text not null, normalized_report text not null,
+         policy_ref text not null,
          primary key (probe_id, revision)
        )`,
     );
   }
 
   index(probe: IndexedProbe): void {
+    this.#store.transaction(() => this.#insert(probe));
+  }
+
+  #insert(probe: IndexedProbe): void {
     const normalized = normalizeText(probe.text);
-    this.#store.transaction(() => {
-      this.#store.run(`delete from probe_fts where probe_id = ?`, probe.probeId);
-      this.#store.run(`delete from probe_normalized where probe_id = ?`, probe.probeId);
-      this.#store.run(
-        `insert into probe_fts (probe_id, revision, normalized_report) values (?, ?, ?)`,
-        probe.probeId,
-        probe.revision,
-        normalized,
-      );
-      this.#store.run(
-        `insert into probe_normalized (probe_id, revision, normalized_report) values (?, ?, ?)`,
-        probe.probeId,
-        probe.revision,
-        normalized,
-      );
-    });
+    this.#store.run(`delete from probe_fts where probe_id = ?`, probe.probeId);
+    this.#store.run(`delete from probe_normalized where probe_id = ?`, probe.probeId);
+    this.#store.run(
+      `insert into probe_fts (probe_id, revision, normalized_report) values (?, ?, ?)`,
+      probe.probeId,
+      probe.revision,
+      normalized,
+    );
+    this.#store.run(
+      `insert into probe_normalized (probe_id, revision, normalized_report, policy_ref) values (?, ?, ?, ?)`,
+      probe.probeId,
+      probe.revision,
+      normalized,
+      probe.policyRef,
+    );
   }
 
   drop(): void {
-    this.#store.run(`delete from probe_fts`);
-    this.#store.run(`delete from probe_normalized`);
+    this.#store.transaction(() => {
+      this.#store.run(`delete from probe_fts`);
+      this.#store.run(`delete from probe_normalized`);
+    });
   }
 
+  /** Rebuilds both derived structures in one transaction, so a crash cannot leave them disagreeing. */
   rebuild(probes: readonly IndexedProbe[]): void {
-    this.drop();
-    for (const probe of probes) this.index(probe);
+    this.#store.transaction(() => {
+      this.#store.run(`delete from probe_fts`);
+      this.#store.run(`delete from probe_normalized`);
+      for (const probe of probes) this.#insert(probe);
+    });
   }
 
   /**
    * Searches indexed text. Every term is normalized and quoted as a literal, so
    * raw user text never becomes FTS grammar.
+   *
+   * Authorization runs on each candidate before it enters the result, so an
+   * inaccessible record contributes no identifier, no hit count and no rank
+   * position.
    */
   search(query: LexicalQuery): LexicalHit[] {
     if (query.terms.length === 0) {
-      throw new Error("a lexical query needs at least one non-empty term; an empty list is not unrestricted enumeration");
+      throw new Error("a lexical query needs at least one term; an empty list is not unrestricted enumeration");
     }
     const normalizedTerms = query.terms.map(normalizeText).filter((term) => term.length > 0);
     if (normalizedTerms.length === 0) {
-      throw new Error("a lexical query needs at least one non-empty term; an empty list is not unrestricted enumeration");
+      throw new Error("a lexical query needs at least one term that survives normalization");
     }
 
     const longTerms = normalizedTerms.filter((term) => codePointLength(term) >= 3);
@@ -122,29 +144,32 @@ export class LexicalIndex {
     }
 
     if (shortTerms.length > 0) {
-      const rows = this.#store.query<{ probe_id: string; revision: string; normalized_report: string }>(
-        `select probe_id, revision, normalized_report from probe_normalized`,
+      // A trigram index cannot match a term shorter than three code points, so
+      // the same normalized column is queried with instr rather than MATCH.
+      const predicate = shortTerms
+        .map(() => `instr(normalized_report, ?) > 0`)
+        .join(query.match === "strict" ? " and " : " or ");
+      const rows = this.#store.query<{ probe_id: string; revision: string }>(
+        `select probe_id, revision from probe_normalized where ${predicate}`,
+        ...shortTerms,
       );
       for (const row of rows) {
-        const matches =
-          query.match === "strict"
-            ? shortTerms.every((term) => row.normalized_report.includes(term))
-            : shortTerms.some((term) => row.normalized_report.includes(term));
-        if (matches) {
-          candidates.set(row.probe_id, { probeId: row.probe_id, revision: row.revision });
-        }
+        candidates.set(row.probe_id, { probeId: row.probe_id, revision: row.revision });
       }
     }
 
-    // Candidate rows are verified by the literal matching contract before ranking.
+    // FTS5 trigram matching is a candidate filter, not the matching contract:
+    // recheck every candidate against the literal terms, and drop it before it
+    // is projected if the caller may not read it.
     const verified: LexicalHit[] = [];
     for (const candidate of candidates.values()) {
-      const row = this.#store.query<{ normalized_report: string }>(
-        `select normalized_report from probe_normalized where probe_id = ? and revision = ?`,
+      const row = this.#store.query<{ normalized_report: string; policy_ref: string }>(
+        `select normalized_report, policy_ref from probe_normalized where probe_id = ? and revision = ?`,
         candidate.probeId,
         candidate.revision,
       )[0];
       if (row === undefined) continue;
+      if (!query.authorize(candidate.probeId, candidate.revision, row.policy_ref)) continue;
       const matches =
         query.match === "strict"
           ? normalizedTerms.every((term) => row.normalized_report.includes(term))
