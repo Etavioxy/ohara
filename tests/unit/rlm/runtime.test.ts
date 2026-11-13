@@ -5,6 +5,8 @@ function runtime(): RlmRuntime {
   return new RlmRuntime({
     limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
     resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: ["tool_use"] }),
+    callerScopeOf: () => "scope-main",
+    parentChainOf: () => [],
     intersectScope: (_caller: string, requested: string) => requested,
     launchChild: async (request) => ({
       childExecutionId: `child-of-${request.callerExecutionId}`,
@@ -36,9 +38,21 @@ describe("RlmRuntime", () => {
   });
 
   it("records depth from the persisted parent chain rather than the model", async () => {
-    const rlm = runtime();
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: ["tool_use"] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => ["root"],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async (launch) => ({
+        childExecutionId: `child-of-${launch.callerExecutionId}`,
+        reportRef: "ohara://report/child-report?revision=1",
+        probeRecordRefs: [],
+        unresolved: [],
+      }),
+    });
 
-    await rlm.invoke({ ...request, callerExecutionId: "execution-1", parentChain: ["root"] });
+    await rlm.invoke(request);
 
     expect(rlm.invocations()[0]?.depth).toBe(1);
   });
@@ -47,13 +61,15 @@ describe("RlmRuntime", () => {
     const rlm = new RlmRuntime({
       limits: { maxDepth: 1, maxInvocations: 5, maxRunnableChildren: 2 },
       resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => ["root", "child"],
       intersectScope: (_caller: string, requested: string) => requested,
       launchChild: async () => {
         throw new Error("must not launch");
       },
     });
 
-    const result = await rlm.invoke({ ...request, parentChain: ["root", "child"] });
+    const result = await rlm.invoke(request);
 
     expect(result.outcome).toBe("limited");
     expect(result.unresolved.length).toBeGreaterThan(0);
@@ -63,6 +79,8 @@ describe("RlmRuntime", () => {
     const rlm = new RlmRuntime({
       limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
       resolveProfile: () => ({ profileId: "p", provider: "stub", model: "m", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
       intersectScope: (_caller: string, requested: string) => requested,
       launchChild: async () => {
         throw new Error("must not launch");
@@ -80,6 +98,8 @@ describe("RlmRuntime", () => {
     const rlm = new RlmRuntime({
       limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
       resolveProfile: () => ({ profileId: "p", provider: "stub", model: "m", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
       intersectScope: () => {
         throw new RlmError("scope_widening", "a child cannot widen its caller's scope");
       },
@@ -148,5 +168,89 @@ describe("RlmRuntime", () => {
 
     expect(result.outcome).toBe("completed");
     expect(result).not.toHaveProperty("goalFulfilled");
+  });
+});
+
+describe("RlmRuntime caller authority", () => {
+  it("refuses a caller whose scope cannot be resolved", async () => {
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => undefined,
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async () => {
+        throw new Error("must not launch");
+      },
+    });
+
+    const result = await rlm.invoke(request);
+
+    expect(result.outcome).toBe("failed");
+    expect(result.error?.code).toBe("unknown_caller");
+  });
+
+  it("intersects the caller's own scope rather than the execution identity", async () => {
+    const seen: string[] = [];
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-of-caller",
+      parentChainOf: () => [],
+      intersectScope: (callerScopeRef, requested) => {
+        seen.push(`${callerScopeRef}->${requested}`);
+        return requested;
+      },
+      launchChild: async (launch) => ({
+        childExecutionId: "child",
+        probeRecordRefs: [],
+        unresolved: [],
+        scopeRef: launch.scopeRef,
+      }),
+    });
+
+    await rlm.invoke(request);
+
+    expect(seen).toEqual(["scope-of-caller->scope-child"]);
+  });
+
+  it("persists the invocation record when the slot is decided", async () => {
+    const recorded: string[] = [];
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async () => ({ childExecutionId: "child", probeRecordRefs: [], unresolved: [] }),
+      recordInvocation: (record) => recorded.push(record.state),
+    });
+
+    await rlm.invoke(request);
+
+    expect(recorded).toEqual(["settled"]);
+  });
+
+  it("records the resolved profile with the invocation", async () => {
+    const rlm = runtime();
+
+    await rlm.invoke(request);
+
+    expect(rlm.invocations()[0]?.profile).toMatchObject({ provider: "stub", model: "stub-model" });
+  });
+
+  it("keeps a partial report when the turn ends without a valid result", async () => {
+    const rlm = runtime();
+    const invocation = rlm.begin(request);
+
+    rlm.finishWithoutResult(invocation.invocationId, {
+      reportRef: "ohara://report/partial?revision=1",
+      unresolved: ["family route"],
+    });
+
+    expect(rlm.status(invocation.invocationId).result).toMatchObject({
+      reportRef: "ohara://report/partial?revision=1",
+      unresolved: ["family route"],
+    });
   });
 });

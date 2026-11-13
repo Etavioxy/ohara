@@ -25,7 +25,6 @@ export interface InvocationRequest {
   requestedScopeRef: string;
   reuseAssessmentRef?: string;
   requiredCapabilities?: string[];
-  parentChain?: string[];
 }
 
 export interface InvocationResult {
@@ -54,9 +53,25 @@ export interface ChildLaunch {
 export interface RlmRuntimeOptions {
   limits: RecursionLimitConfig;
   resolveProfile(profileRef: string): ResolvedProfile;
+  /**
+   * Resolves the caller's own scope reference.
+   *
+   * The caller's authority is read from its execution identity, not from the
+   * request: a request that named its own authority could widen it.
+   */
+  callerScopeOf(callerExecutionId: string): string | undefined;
   /** Intersects the caller's authority with the requested scope; throws when it would widen. */
   intersectScope(callerScopeRef: string, requestedScopeRef: string): string;
+  /**
+   * The persisted ancestor chain of an execution.
+   *
+   * Depth comes from the durable parent chain, not from a field the model can
+   * fill in.
+   */
+  parentChainOf(callerExecutionId: string): string[];
   launchChild(request: InvocationRequest & { depth: number; scopeRef: string }): Promise<ChildLaunch>;
+  /** Persists an invocation record so a restart can reconcile it. */
+  recordInvocation?(record: InvocationRecord): void;
 }
 
 export type InvocationState = "pending" | "settled" | "cancelled" | "retained" | "failed";
@@ -68,6 +83,8 @@ export interface InvocationRecord {
   childExecutionId?: string;
   depth: number;
   state: InvocationState;
+  /** The resolved provider, model and settings the call ran under. */
+  profile?: ResolvedProfile;
   result?: InvocationResult;
 }
 
@@ -115,7 +132,7 @@ export class RlmRuntime {
       invocationId: randomUUID(),
       requestId: request.requestId,
       callerExecutionId: request.callerExecutionId,
-      depth: this.#limits.depthOf(request.parentChain ?? []),
+      depth: this.#limits.depthOf(this.#options.parentChainOf(request.callerExecutionId)),
       state: "pending",
     };
     this.#invocations.set(record.invocationId, record);
@@ -153,12 +170,17 @@ export class RlmRuntime {
     let scopeRef: string;
     try {
       const profile = this.#options.resolveProfile(request.modelProfileRef);
+      record.profile = profile;
       const required = request.requiredCapabilities ?? [];
       const missing = required.filter((capability) => !profile.capabilities.includes(capability));
       if (missing.length > 0) {
         throw new RlmError("missing_capability", `the profile lacks ${missing.join(", ")}`);
       }
-      scopeRef = this.#options.intersectScope(request.callerExecutionId, request.requestedScopeRef);
+      const callerScopeRef = this.#options.callerScopeOf(request.callerExecutionId);
+      if (callerScopeRef === undefined) {
+        throw new RlmError("unknown_caller", `the caller has no resolvable scope: ${request.callerExecutionId}`);
+      }
+      scopeRef = this.#options.intersectScope(callerScopeRef, request.requestedScopeRef);
     } catch (error) {
       // Every path that does not launch refunds its reservation.
       this.#limits.cancelReservation(reservation);
@@ -188,6 +210,9 @@ export class RlmRuntime {
       throw error;
     }
 
+    // A child that waits for its own descendants releases its runnable permit and
+    // reacquires one before requesting another model turn.
+    this.#limits.suspendForDescendants();
     try {
       const child = await this.#options.launchChild({ ...request, depth: record.depth, scopeRef });
       record.childExecutionId = child.childExecutionId;
@@ -208,6 +233,7 @@ export class RlmRuntime {
         error: { code: "child_launch_failed", message },
       });
     } finally {
+      this.#limits.resumeAfterDescendants();
       this.#limits.complete();
     }
   }
@@ -223,16 +249,33 @@ export class RlmRuntime {
     return record;
   }
 
+  /**
+   * Cancels an invocation and every invocation it owns.
+   *
+   * Cancellation propagates through the recorded caller chain, so a cancelled
+   * parent does not leave its descendants running.
+   */
   cancel(invocationId: string): InvocationRecord {
     const record = this.status(invocationId);
+    const cancelled = this.#cancelOne(record);
+    for (const candidate of this.#invocations.values()) {
+      if (candidate.callerExecutionId === record.childExecutionId) {
+        this.#cancelOne(candidate);
+      }
+    }
+    return cancelled;
+  }
+
+  #cancelOne(record: InvocationRecord): InvocationRecord {
     if (DECIDED.has(record.state)) return record;
     record.state = "cancelled";
     record.result = {
-      invocationId,
+      invocationId: record.invocationId,
       outcome: "cancelled",
       probeRecordRefs: [],
       unresolved: [],
     };
+    this.#options.recordInvocation?.(record);
     return record;
   }
 
@@ -272,14 +315,15 @@ export class RlmRuntime {
   }
 
   /** A turn that ends without a valid result records `failed` with `missing_result`. */
-  finishWithoutResult(invocationId: string): InvocationRecord {
+  finishWithoutResult(invocationId: string, partial?: { reportRef?: string; unresolved?: string[] }): InvocationRecord {
     const record = this.status(invocationId);
     if (DECIDED.has(record.state)) return record;
     this.#decide(record, {
       invocationId,
       outcome: "failed",
       probeRecordRefs: [],
-      unresolved: [],
+      unresolved: partial?.unresolved ?? [],
+      ...(partial?.reportRef === undefined ? {} : { reportRef: partial.reportRef }),
       error: { code: "missing_result", message: "the turn ended without a valid result" },
     });
     return record;
@@ -289,6 +333,7 @@ export class RlmRuntime {
     if (!DECIDED.has(record.state)) {
       record.state = result.outcome === "failed" ? "failed" : "settled";
       record.result = result;
+      this.#options.recordInvocation?.(record);
     }
     return record.result ?? result;
   }
