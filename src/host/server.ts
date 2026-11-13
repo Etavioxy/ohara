@@ -10,6 +10,7 @@ import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 import { HostEndpoint, type PublishedEndpoint } from "./endpoint.js";
+import type { ExecutionStore } from "../storage/execution-store.js";
 import {
   ControlError,
   type ControlFailureCode,
@@ -22,6 +23,8 @@ export interface HostServerOptions {
   control: ControlService;
   runtimeDirectory?: string;
   assetsDirectory?: string;
+  /** The durable store, when the host has one; used to persist control state. */
+  store?: ExecutionStore;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -61,6 +64,11 @@ export class HostServer {
     return this.#server;
   }
 
+  /** The host-only local credential a CLI client authenticates with. */
+  get credential(): string {
+    return this.#endpoint.credential;
+  }
+
   async close(): Promise<void> {
     await this.#endpoint.close();
     this.#server = undefined;
@@ -81,6 +89,13 @@ export class HostServer {
       }
     }
 
+    // Every API call carries the host-only local credential. A loopback socket is
+    // not authentication: any local process can reach it.
+    if (url.pathname.startsWith("/api/") && !this.#isAuthorized(request)) {
+      this.#json(response, 401, { code: "unauthenticated", message: "a valid bearer token is required" });
+      return;
+    }
+
     try {
       if (url.pathname === "/api/requests" && request.method === "POST") {
         await this.#handleControl(request, response);
@@ -98,6 +113,14 @@ export class HostServer {
     } catch (error) {
       this.#json(response, 500, { code: "internal_error", message: (error as Error).message });
     }
+  }
+
+  #isAuthorized(request: IncomingMessage): boolean {
+    const header = request.headers.authorization;
+    if (header === undefined) return false;
+    const [scheme, token] = header.split(" ");
+    if (scheme !== "Bearer" || token === undefined) return false;
+    return token === this.#endpoint.credential;
   }
 
   #isLoopbackHost(host: string | undefined): boolean {

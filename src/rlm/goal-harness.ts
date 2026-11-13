@@ -29,6 +29,7 @@ export class GoalHarness {
   readonly #roundCeiling: number;
   #roundsConsumed = 0;
   #staged: GoalAssessment | undefined;
+  #pendingDirection: string | undefined;
   #fulfilled = false;
 
   constructor(options: { roundCeiling: number }) {
@@ -83,16 +84,26 @@ export class GoalHarness {
     if (staged === undefined) return;
     if (staged.outcome === "fulfilled") {
       this.#fulfilled = true;
+      this.#pendingDirection = undefined;
       return;
     }
     this.#roundsConsumed += 1;
+    this.#pendingDirection = staged.nextDirection;
   }
 
-  /** Reports what the host should do next. */
+  /**
+   * Reports what the host should do next.
+   *
+   * A settled unfulfilled assessment is what asks for another round, so the
+   * direction it proposed is carried into the continuation.
+   * */
   next(): GoalNext {
     if (this.#fulfilled) return { kind: "fulfilled" };
     if (this.#roundsConsumed >= this.#roundCeiling) {
       return { kind: "exhausted", roundsConsumed: this.#roundsConsumed, roundCeiling: this.#roundCeiling };
+    }
+    if (this.#pendingDirection !== undefined) {
+      return { kind: "continue", round: this.#roundsConsumed + 1, nextDirection: this.#pendingDirection };
     }
     return { kind: "waiting", reason: "no_assessment" };
   }

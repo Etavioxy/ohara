@@ -86,6 +86,23 @@ export interface ControlServiceOptions {
   preflightResume?(executionId: string, checkpointId: string): void;
   /** Preflights a fork against the checkpoint service. */
   preflightFork?(executionId: string, checkpointId: string): void;
+  /**
+   * Durable request log.
+   *
+   * A replay after a restart must return the recorded outcome rather than
+   * creating a second execution, so the log outlives the process.
+   */
+  requests?: {
+    read(requestId: string): { payloadHash: string; resultRef: string } | undefined;
+    record(entry: {
+      requestId: string;
+      actorId: string;
+      payloadHash: string;
+      executionId?: string;
+      state: string;
+      resultRef: string;
+    }): void;
+  };
 }
 
 const TERMINAL: ReadonlySet<ExecutionState> = new Set(["stopped", "completed", "failed", "interrupted"]);
@@ -113,8 +130,8 @@ export class ControlService {
 
   /** Records an accepted control action and returns its outcome. */
   submit(request: ControlRequest): ControlOutcome {
-    const payloadHash = JSON.stringify(request.action);
-    const recorded = this.#requests.get(request.requestId);
+    const payloadHash = JSON.stringify({ actor: request.actor, action: request.action });
+    const recorded = this.#requests.get(request.requestId) ?? this.#durableRequest(request.requestId);
     if (recorded !== undefined) {
       if (recorded.payloadHash !== payloadHash) {
         throw new ControlError(
@@ -127,7 +144,21 @@ export class ControlService {
 
     const outcome = this.#apply(request);
     this.#requests.set(request.requestId, { payloadHash, outcome });
+    this.#options.requests?.record({
+      requestId: request.requestId,
+      actorId: request.actor.principalId,
+      payloadHash,
+      ...(outcome.executionId === undefined ? {} : { executionId: outcome.executionId }),
+      state: outcome.state,
+      resultRef: JSON.stringify(outcome),
+    });
     return outcome;
+  }
+
+  #durableRequest(requestId: string): { payloadHash: string; outcome: ControlOutcome } | undefined {
+    const stored = this.#options.requests?.read(requestId);
+    if (stored === undefined) return undefined;
+    return { payloadHash: stored.payloadHash, outcome: JSON.parse(stored.resultRef) as ControlOutcome };
   }
 
   #apply(request: ControlRequest): ControlOutcome {
@@ -182,6 +213,9 @@ export class ControlService {
       }
       case "resume": {
         this.#options.preflightResume?.(execution.id, action.checkpointId);
+        // The superseded generation's pending deliveries are invalidated, not
+        // deleted: they stay inspectable but can no longer be delivered.
+        this.#options.invalidateDeliveries?.(execution.id, execution.generation);
         execution.state = "running";
         execution.revision += 1;
         execution.generation = String(Number(execution.generation) + 1);
@@ -204,6 +238,19 @@ export class ControlService {
       executionId: execution.id,
       revision: execution.revision,
     };
+  }
+
+  /**
+   * Records that an execution is waiting for input or a recorded condition.
+   *
+   * `waiting` means work can continue, not that the goal is complete, so it is a
+   * lifecycle transition and advances the control revision.
+   */
+  recordWaiting(executionId: string): void {
+    const execution = this.#require(executionId);
+    if (TERMINAL.has(execution.state) || execution.state === "stopping") return;
+    execution.state = "waiting";
+    execution.revision += 1;
   }
 
   /** Records a progress event without advancing the control revision. */

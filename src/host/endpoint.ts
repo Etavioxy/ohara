@@ -8,7 +8,7 @@
  * directory, so clients never assume `4511`.
  */
 
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
@@ -38,6 +38,7 @@ const LOOPBACK = "127.0.0.1";
 export class HostEndpoint {
   readonly #options: HostEndpointOptions;
   readonly #instanceId = randomUUID();
+  readonly #credential = randomBytes(32).toString("base64url");
   #server: Server | undefined;
   #published: PublishedEndpoint | undefined;
 
@@ -51,6 +52,11 @@ export class HostEndpoint {
 
   get published(): PublishedEndpoint | undefined {
     return this.#published;
+  }
+
+  /** The host-only local credential a CLI client authenticates with. */
+  get credential(): string {
+    return this.#credential;
   }
 
   async listen(): Promise<PublishedEndpoint> {
@@ -105,6 +111,11 @@ export class HostEndpoint {
           JSON.stringify(runtimeRecord, null, 2),
           { mode: 0o600 },
         );
+        // The local credential is what a CLI client authenticates with. It is
+        // written beside the endpoint record, in the same host-only directory.
+        await writeFile(join(this.#options.runtimeDirectory, "credential"), this.#credential, {
+          mode: 0o600,
+        });
       }
 
       return this.#published;

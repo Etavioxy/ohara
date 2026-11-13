@@ -546,6 +546,47 @@ export class ExecutionStore {
     };
   }
 
+  /**
+   * Records an accepted control request so a replay after restart returns the
+   * recorded outcome instead of creating a second execution.
+   */
+  recordRequest(row: {
+    id: string;
+    actorId: string;
+    payloadRef: string;
+    payloadHash: string;
+    executionId?: string;
+    expectedRevision?: number;
+    state: string;
+    resultRef: string;
+  }): void {
+    this.#database
+      .prepare(
+        `insert into requests
+           (id, actor_id, payload_ref, payload_hash, execution_id, expected_revision, state, result_ref)
+         values (?, ?, ?, ?, ?, ?, ?, ?)
+         on conflict(id) do nothing`,
+      )
+      .run(
+        row.id,
+        row.actorId,
+        row.payloadRef,
+        row.payloadHash,
+        row.executionId ?? null,
+        row.expectedRevision ?? null,
+        row.state,
+        row.resultRef,
+      );
+  }
+
+  readRequest(id: string): { payloadHash: string; resultRef: string } | undefined {
+    const row = this.#database
+      .prepare(`select payload_hash, result_ref from requests where id = ?`)
+      .get(id) as { payload_hash: string; result_ref: string } | undefined;
+    if (row === undefined) return undefined;
+    return { payloadHash: row.payload_hash, resultRef: row.result_ref };
+  }
+
   /** Releases the database and the host lease. */
   async close(): Promise<void> {
     if (this.#closed) return;

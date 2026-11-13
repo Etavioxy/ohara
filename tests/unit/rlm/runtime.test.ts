@@ -5,7 +5,7 @@ function runtime(): RlmRuntime {
   return new RlmRuntime({
     limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
     resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: ["tool_use"] }),
-    intersectScope: (caller: string, requested: string) => ({ caller, requested }),
+    intersectScope: (_caller: string, requested: string) => requested,
     launchChild: async (request) => ({
       childExecutionId: `child-of-${request.callerExecutionId}`,
       reportRef: "ohara://report/child-report?revision=1",
@@ -47,7 +47,7 @@ describe("RlmRuntime", () => {
     const rlm = new RlmRuntime({
       limits: { maxDepth: 1, maxInvocations: 5, maxRunnableChildren: 2 },
       resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
-      intersectScope: (caller: string, requested: string) => ({ caller, requested }),
+      intersectScope: (_caller: string, requested: string) => requested,
       launchChild: async () => {
         throw new Error("must not launch");
       },
@@ -63,7 +63,7 @@ describe("RlmRuntime", () => {
     const rlm = new RlmRuntime({
       limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
       resolveProfile: () => ({ profileId: "p", provider: "stub", model: "m", capabilities: [] }),
-      intersectScope: (caller: string, requested: string) => ({ caller, requested }),
+      intersectScope: (_caller: string, requested: string) => requested,
       launchChild: async () => {
         throw new Error("must not launch");
       },
@@ -137,7 +137,8 @@ describe("RlmRuntime", () => {
 
     rlm.finishWithoutResult(invocation.invocationId);
 
-    expect(rlm.status(invocation.invocationId)).toMatchObject({ state: "failed", error: { code: "missing_result" } });
+    expect(rlm.status(invocation.invocationId).state).toBe("failed");
+    expect(rlm.status(invocation.invocationId).result?.error?.code).toBe("missing_result");
   });
 
   it("does not treat a completed invocation as proof that the caller's goal is complete", async () => {

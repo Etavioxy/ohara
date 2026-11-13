@@ -6,6 +6,10 @@
  * [run-lifecycle](../../docs/run-lifecycle.md): `0` accepted or read, `2`
  * malformed arguments, `3` unavailable host, `4` revision conflict, `5`
  * rejected action.
+ *
+ * `serve` discovers an existing host before creating one: a live lease means the
+ * host is already running, and starting a second one would give the data root
+ * two writers.
  */
 
 import { homedir } from "node:os";
@@ -14,9 +18,12 @@ import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { runExecutable, type CliDependencies, type CliRequest } from "./run-executable.js";
 import { resolveDataRoot } from "../storage/layout.js";
 
+function dataRoot(): string {
+  return resolveDataRoot(process.env, homedir(), process.env["OHARA_DATA_ROOT"]);
+}
+
 function runtimeDirectory(): string {
-  const root = resolveDataRoot(process.env, homedir(), process.env["OHARA_DATA_ROOT"]);
-  return join(root, "runtime");
+  return join(dataRoot(), "runtime");
 }
 
 async function post(origin: string, credential: string, path: string, body: unknown): Promise<Response> {
@@ -55,12 +62,38 @@ const dependencies: CliDependencies = {
   },
 
   async serve(options: { port?: number }) {
+    // An existing host owns the data root; a second one would be a second writer.
+    const existing = await discoverHost(runtimeDirectory()).catch(() => undefined);
+    if (existing !== undefined) {
+      return { origin: existing.endpoint.origin, port: existing.endpoint.port, alreadyRunning: true };
+    }
+
     const { HostServer } = await import("../host/server.js");
     const { ControlService } = await import("../run/control.js");
+    const { ExecutionStore } = await import("../storage/execution-store.js");
+    const { readInputFor } = await import("../host/inputs.js");
+
+    const store = await ExecutionStore.open(dataRoot());
     const server = new HostServer({
       port: options.port ?? 4511,
-      control: new ControlService({ readInput: () => undefined }),
+      control: new ControlService({
+        readInput: readInputFor(dataRoot()),
+        requests: {
+          read: (requestId) => store.readRequest(requestId),
+          record: (entry) =>
+            store.recordRequest({
+              id: entry.requestId,
+              actorId: entry.actorId,
+              payloadRef: entry.requestId,
+              payloadHash: entry.payloadHash,
+              ...(entry.executionId === undefined ? {} : { executionId: entry.executionId }),
+              state: entry.state,
+              resultRef: entry.resultRef,
+            }),
+        },
+      }),
       runtimeDirectory: runtimeDirectory(),
+      store,
     });
     const published = await server.listen();
     return { origin: published.origin, port: published.port, instanceId: published.instanceId };
@@ -69,7 +102,7 @@ const dependencies: CliDependencies = {
   async tool(path: string, argv: string[]) {
     const { InvocationEntry } = await import("../tools/invocation-entry-runner.js");
     const entry = new InvocationEntry({
-      root: process.env["OHARA_TOOLSET_ROOT"] ?? join(homedir(), ".local", "share", "ohara", "toolset"),
+      root: process.env["OHARA_TOOLSET_ROOT"] ?? join(dataRoot(), "toolset"),
       commandPaths: [],
       categories: new Set(),
       executables: new Set(),

@@ -90,7 +90,11 @@ export class ResourcePolicyResolver {
       loaderOptions.additionalExtensionPaths = [...extensions];
     }
     if (instructions.length > 0) {
-      loaderOptions.appendSystemPrompt = instructions.map((path) => `@${path}`);
+      // The loader resolves each entry as a file path when one exists and as
+      // literal text otherwise. An `@` prefix belongs to tool path parsing, not
+      // to prompt input, so it would leave the file unread and the prefix in the
+      // system prompt.
+      loaderOptions.appendSystemPrompt = [...instructions];
     }
 
     return {

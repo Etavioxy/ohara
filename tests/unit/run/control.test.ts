@@ -323,3 +323,112 @@ describe("ControlService landing points", () => {
     expect(seen).toEqual(["user-7", "user-7"]);
   });
 });
+
+describe("ControlService lifecycle transitions", () => {
+  it("reaches waiting from running and returns to running on wake", () => {
+    const control = service();
+    const started = control.submit({
+      requestId: "request-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+
+    control.recordWaiting(started.executionId!);
+    expect(control.stateOf(started.executionId!)).toBe("waiting");
+
+    control.submit({
+      requestId: "request-2",
+      actor,
+      action: { kind: "wake", executionId: started.executionId!, prompt: "go on" },
+    });
+    expect(control.stateOf(started.executionId!)).toBe("running");
+  });
+
+  it("does not move a stopping execution to waiting", () => {
+    const control = service();
+    const started = control.submit({
+      requestId: "request-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+    control.submit({
+      requestId: "request-2",
+      actor,
+      action: { kind: "stop", executionId: started.executionId! },
+    });
+
+    control.recordWaiting(started.executionId!);
+
+    expect(control.stateOf(started.executionId!)).toBe("stopping");
+  });
+
+  it("invalidates the superseded generation's deliveries on resume", () => {
+    const invalidated: string[] = [];
+    const control = service({
+      invalidateDeliveries: (executionId, generation) => invalidated.push(`${executionId}:${generation}`),
+    });
+    const started = control.submit({
+      requestId: "request-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+
+    control.submit({
+      requestId: "request-2",
+      actor,
+      action: { kind: "resume", executionId: started.executionId!, checkpointId: "c" },
+    });
+
+    expect(invalidated).toEqual([`${started.executionId}:1`]);
+    expect(control.generationOf(started.executionId!)).toBe("2");
+  });
+});
+
+describe("ControlService durable request log", () => {
+  it("returns the recorded outcome after a restart instead of creating a second execution", () => {
+    const entries = new Map<string, { payloadHash: string; resultRef: string }>();
+    const requests = {
+      read: (requestId: string) => entries.get(requestId),
+      record: (entry: { requestId: string; payloadHash: string; resultRef: string }) => {
+        entries.set(entry.requestId, { payloadHash: entry.payloadHash, resultRef: entry.resultRef });
+      },
+    };
+    const first = service({ requests });
+    const action = {
+      requestId: "request-1",
+      actor,
+      action: { kind: "start" as const, aboutMeRef: "a", whitherRef: "w" },
+    };
+    const outcome = first.submit(action);
+
+    // A fresh service stands in for a restarted host.
+    const second = service({ requests });
+    const replayed = second.submit(action);
+
+    expect(replayed).toEqual(outcome);
+    expect(second.stateOf(outcome.executionId!)).toBeUndefined();
+  });
+
+  it("rejects a replayed request whose payload changed", () => {
+    const entries = new Map<string, { payloadHash: string; resultRef: string }>();
+    const requests = {
+      read: (requestId: string) => entries.get(requestId),
+      record: (entry: { requestId: string; payloadHash: string; resultRef: string }) => {
+        entries.set(entry.requestId, { payloadHash: entry.payloadHash, resultRef: entry.resultRef });
+      },
+    };
+    service({ requests }).submit({
+      requestId: "request-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+
+    expect(() =>
+      service({ requests }).submit({
+        requestId: "request-1",
+        actor,
+        action: { kind: "start", aboutMeRef: "other", whitherRef: "w" },
+      }),
+    ).toThrow(ControlError);
+  });
+});

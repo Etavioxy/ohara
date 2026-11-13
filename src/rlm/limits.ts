@@ -5,6 +5,10 @@
  * runnable children. Cumulative launched count never decreases when a child
  * finishes; only a reservation cancelled before launch is refunded. Depth is
  * computed from the persisted parent chain, not accepted from the model.
+ *
+ * A reservation is a token: refunding it twice, or refunding one that already
+ * launched, is an error rather than a silent no-op, because a drifted counter
+ * would quietly change how much budget the tree has left.
  */
 
 export interface RecursionLimitConfig {
@@ -32,28 +36,41 @@ export interface Reservation {
   depth: number;
 }
 
+export interface QueuedWork {
+  id: number;
+  depth: number;
+  state: "queued" | "started" | "cancelled";
+}
+
 export class RecursionLimits {
   #config: RecursionLimitConfig;
-  #launched = 0;
-  #reserved = 0;
-  #runnable = 0;
-  #nextReservation = 1;
-  #suspended = 0;
+  #launchedCount = 0;
+  #reservedCount = 0;
+  #runnableCount = 0;
+  #suspendedCount = 0;
+  #nextReservationId = 1;
+  #nextQueuedId = 1;
+  readonly #openReservations = new Set<number>();
+  readonly #queue: QueuedWork[] = [];
 
   constructor(config: RecursionLimitConfig) {
     this.#config = { ...config };
   }
 
   get launched(): number {
-    return this.#launched;
+    return this.#launchedCount;
   }
 
   get reserved(): number {
-    return this.#reserved;
+    return this.#reservedCount;
   }
 
   get runnable(): number {
-    return this.#runnable;
+    return this.#runnableCount;
+  }
+
+  get queued(): QueuedWork[] {
+    return this.#queue.filter((work) => work.state === "queued");
   }
 
   get config(): RecursionLimitConfig {
@@ -74,61 +91,112 @@ export class RecursionLimits {
     if (input.depth > this.#config.maxDepth) {
       throw new LimitError("depth", [`depth ${input.depth} exceeds the ceiling ${this.#config.maxDepth}`]);
     }
-    if (this.#launched + this.#reserved >= this.#config.maxInvocations) {
+    if (this.#launchedCount + this.#reservedCount >= this.#config.maxInvocations) {
       throw new LimitError("cumulative", [
-        `cumulative launches ${this.#launched + this.#reserved} reached the ceiling ${this.#config.maxInvocations}`,
+        `cumulative launches ${this.#launchedCount + this.#reservedCount} reached the ceiling ${this.#config.maxInvocations}`,
       ]);
     }
-    this.#reserved += 1;
-    return { id: this.#nextReservation++, depth: input.depth };
+    this.#reservedCount += 1;
+    const reservation: Reservation = { id: this.#nextReservationId++, depth: input.depth };
+    this.#openReservations.add(reservation.id);
+    return reservation;
   }
 
-  /** Converts a reservation into a launch and takes a runnable permit. */
-  launch(): void {
-    if (this.#reserved === 0) {
-      throw new Error("no reservation is pending");
+  /**
+   * Converts a reservation into a launch and takes a runnable permit.
+   *
+   * The concurrency ceiling is enforced here: a launch beyond it is refused
+   * rather than silently exceeding the configured capacity.
+   */
+  launch(reservation: Reservation): void {
+    if (!this.#openReservations.has(reservation.id)) {
+      throw new Error(`reservation ${reservation.id} is not open`);
     }
-    this.#reserved -= 1;
-    this.#launched += 1;
-    this.#runnable += 1;
+    if (this.#runnableCount >= this.#config.maxRunnableChildren) {
+      throw new LimitError("concurrency", [
+        `runnable children ${this.#runnableCount} reached the ceiling ${this.#config.maxRunnableChildren}`,
+      ]);
+    }
+    this.#openReservations.delete(reservation.id);
+    this.#reservedCount -= 1;
+    this.#launchedCount += 1;
+    this.#runnableCount += 1;
   }
 
   /** Refunds a reservation cancelled before launch. */
-  cancelReservation(_reservation: Reservation): void {
-    if (this.#reserved > 0) this.#reserved -= 1;
+  cancelReservation(reservation: Reservation): void {
+    if (!this.#openReservations.has(reservation.id)) {
+      throw new Error(`reservation ${reservation.id} is not open and cannot be refunded`);
+    }
+    this.#openReservations.delete(reservation.id);
+    this.#reservedCount -= 1;
   }
 
   /** A finished child releases its runnable permit; the cumulative count stays. */
   complete(): void {
-    if (this.#runnable > 0) this.#runnable -= 1;
+    if (this.#runnableCount > 0) this.#runnableCount -= 1;
   }
 
-  /** Queues work at concurrency capacity; limits are rechecked before launch. */
-  enqueue(input: { depth: number }): { state: "queued"; depth: number } {
+  /**
+   * Queues work that cannot start at the current concurrency.
+   *
+   * The entry is cancellable and is rechecked against the limits before it
+   * starts.
+   */
+  enqueue(input: { depth: number }): QueuedWork {
     if (input.depth > this.#config.maxDepth) {
       throw new LimitError("depth", [`depth ${input.depth} exceeds the ceiling ${this.#config.maxDepth}`]);
     }
-    return { state: "queued", depth: input.depth };
+    const work: QueuedWork = { id: this.#nextQueuedId++, depth: input.depth, state: "queued" };
+    this.#queue.push(work);
+    return work;
+  }
+
+  /** Starts the oldest queued entry that the current limits admit. */
+  dequeue(): QueuedWork | undefined {
+    const work = this.#queue.find((candidate) => candidate.state === "queued");
+    if (work === undefined) return undefined;
+    if (this.#runnableCount >= this.#config.maxRunnableChildren) return undefined;
+    if (this.#launchedCount + this.#reservedCount >= this.#config.maxInvocations) return undefined;
+    work.state = "started";
+    this.#launchedCount += 1;
+    this.#runnableCount += 1;
+    return work;
+  }
+
+  /** Cancels a queued entry before it starts. */
+  cancelQueued(workId: number): QueuedWork {
+    const work = this.#queue.find((candidate) => candidate.id === workId);
+    if (work === undefined) {
+      throw new Error(`unknown queued work: ${workId}`);
+    }
+    if (work.state === "queued") work.state = "cancelled";
+    return work;
   }
 
   /** A child waiting for its own descendants releases its runnable permit. */
   suspendForDescendants(): void {
-    if (this.#runnable > 0) {
-      this.#runnable -= 1;
-      this.#suspended += 1;
+    if (this.#runnableCount > 0) {
+      this.#runnableCount -= 1;
+      this.#suspendedCount += 1;
     }
   }
 
   /** It reacquires a permit before requesting another model turn. */
   resumeAfterDescendants(): void {
-    if (this.#suspended > 0) {
-      this.#suspended -= 1;
-      this.#runnable += 1;
+    if (this.#suspendedCount > 0) {
+      this.#suspendedCount -= 1;
+      this.#runnableCount += 1;
     }
   }
 
   /** A lowered limit prevents additional launches that exceed it. */
   lower(patch: Partial<RecursionLimitConfig>): void {
+    for (const [key, value] of Object.entries(patch) as [keyof RecursionLimitConfig, number][]) {
+      if (value > this.#config[key]) {
+        throw new Error(`lowering ${key} cannot raise it from ${this.#config[key]} to ${value}`);
+      }
+    }
     this.#config = { ...this.#config, ...patch };
   }
 }

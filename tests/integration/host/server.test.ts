@@ -18,20 +18,25 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-async function startServer(): Promise<{ server: HostServer; origin: string; control: ControlService }> {
+async function startServer(): Promise<{
+  server: HostServer;
+  origin: string;
+  control: ControlService;
+  credential: string;
+}> {
   const control = new ControlService({ readInput: () => "input" });
   const server = new HostServer({ port: 0, control });
   const published = await server.listen();
-  return { server, origin: published.origin, control };
+  return { server, origin: published.origin, control, credential: server.credential };
 }
 
 describe("HostServer", () => {
   it("accepts a control request and returns 202 with a request ID", async () => {
-    const { server, origin } = await startServer();
+    const { server, origin, credential } = await startServer();
 
     const response = await fetch(`${origin}/api/requests`, {
       method: "POST",
-      headers: { "content-type": "application/json", origin },
+      headers: { "content-type": "application/json", origin, authorization: `Bearer ${credential}` },
       body: JSON.stringify({
         requestId: "request-1",
         action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
@@ -45,7 +50,7 @@ describe("HostServer", () => {
   });
 
   it("rejects a mutating request without a matching Origin", async () => {
-    const { server, origin } = await startServer();
+    const { server, origin, credential } = await startServer();
 
     const response = await fetch(`${origin}/api/requests`, {
       method: "POST",
@@ -58,11 +63,11 @@ describe("HostServer", () => {
   });
 
   it("returns 400 for malformed input", async () => {
-    const { server, origin } = await startServer();
+    const { server, origin, credential } = await startServer();
 
     const response = await fetch(`${origin}/api/requests`, {
       method: "POST",
-      headers: { "content-type": "application/json", origin },
+      headers: { "content-type": "application/json", origin, authorization: `Bearer ${credential}` },
       body: JSON.stringify({ nope: true }),
     });
 
@@ -73,17 +78,17 @@ describe("HostServer", () => {
   });
 
   it("returns 409 for a revision conflict", async () => {
-    const { server, origin } = await startServer();
+    const { server, origin, credential } = await startServer();
     const started = await fetch(`${origin}/api/requests`, {
       method: "POST",
-      headers: { "content-type": "application/json", origin },
+      headers: { "content-type": "application/json", origin, authorization: `Bearer ${credential}` },
       body: JSON.stringify({ requestId: "r1", action: { kind: "start", aboutMeRef: "a", whitherRef: "w" } }),
     });
     const { executionId } = (await started.json()) as { executionId: string };
 
     const response = await fetch(`${origin}/api/requests`, {
       method: "POST",
-      headers: { "content-type": "application/json", origin },
+      headers: { "content-type": "application/json", origin, authorization: `Bearer ${credential}` },
       body: JSON.stringify({
         requestId: "r2",
         expectedRevision: 99,
@@ -96,10 +101,10 @@ describe("HostServer", () => {
   });
 
   it("returns 404 for an unknown execution", async () => {
-    const { server, origin } = await startServer();
+    const { server, origin, credential } = await startServer();
 
     const response = await fetch(`${origin}/api/executions/absent`, {
-      headers: { origin },
+      headers: { origin, authorization: `Bearer ${credential}` },
     });
 
     expect(response.status).toBe(404);
@@ -107,7 +112,7 @@ describe("HostServer", () => {
   });
 
   it("rejects a non-loopback Host header to resist DNS rebinding", async () => {
-    const { server, origin } = await startServer();
+    const { server, origin, credential } = await startServer();
     const port = Number(new URL(origin).port);
 
     // `fetch` refuses to set Host, so the header is sent over a raw socket.
@@ -158,11 +163,11 @@ describe("HostServer", () => {
 
 describe("HostServer action validation", () => {
   it("rejects an unknown action kind as malformed input rather than an unknown execution", async () => {
-    const { server, origin } = await startServer();
+    const { server, origin, credential } = await startServer();
 
     const response = await fetch(`${origin}/api/requests`, {
       method: "POST",
-      headers: { "content-type": "application/json", origin },
+      headers: { "content-type": "application/json", origin, authorization: `Bearer ${credential}` },
       body: JSON.stringify({ requestId: "r1", action: { kind: "bogus" } }),
     });
 
@@ -172,11 +177,11 @@ describe("HostServer action validation", () => {
   });
 
   it("rejects an action missing a required field", async () => {
-    const { server, origin } = await startServer();
+    const { server, origin, credential } = await startServer();
 
     const response = await fetch(`${origin}/api/requests`, {
       method: "POST",
-      headers: { "content-type": "application/json", origin },
+      headers: { "content-type": "application/json", origin, authorization: `Bearer ${credential}` },
       body: JSON.stringify({ requestId: "r1", action: { kind: "start", aboutMeRef: "a" } }),
     });
 
@@ -191,7 +196,11 @@ describe("HostServer action validation", () => {
 
     const response = await fetch(`${published.origin}/api/requests`, {
       method: "POST",
-      headers: { "content-type": "application/json", origin: published.origin },
+      headers: {
+        "content-type": "application/json",
+        origin: published.origin,
+        authorization: `Bearer ${server.credential}`,
+      },
       body: JSON.stringify({
         requestId: "r1",
         action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
@@ -200,6 +209,38 @@ describe("HostServer action validation", () => {
 
     expect(response.status).toBe(404);
     expect(((await response.json()) as { code: string }).code).toBe("unreadable_input");
+    await server.close();
+  });
+});
+
+describe("HostServer authentication", () => {
+  it("rejects an API call without a bearer token", async () => {
+    const { server, origin } = await startServer();
+
+    const response = await fetch(`${origin}/api/executions/absent`, { headers: { origin } });
+
+    expect(response.status).toBe(401);
+    await server.close();
+  });
+
+  it("rejects an API call with the wrong bearer token", async () => {
+    const { server, origin } = await startServer();
+
+    const response = await fetch(`${origin}/api/executions/absent`, {
+      headers: { origin, authorization: "Bearer wrong" },
+    });
+
+    expect(response.status).toBe(401);
+    await server.close();
+  });
+
+  it("publishes the local credential beside the endpoint record", async () => {
+    const dir = await root();
+    const control = new ControlService({ readInput: () => "input" });
+    const server = new HostServer({ port: 0, control, runtimeDirectory: dir });
+    await server.listen();
+
+    expect((await readFile(join(dir, "credential"), "utf8")).trim()).toBe(server.credential);
     await server.close();
   });
 });
