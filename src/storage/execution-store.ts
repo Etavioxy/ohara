@@ -644,18 +644,6 @@ export class ExecutionStore {
   }
 
   /**
-   * Records that a payload moved, so a later read resolves it at its new home.
-   *
-   * The identity does not change when a payload is archived; only where it lives
-   * does.
-   */
-  updateRecordLocator(id: string, revision: string, contentLocator: string): void {
-    this.#database
-      .prepare(`update records set content_locator = ? where id = ? and revision = ?`)
-      .run(contentLocator, id, revision);
-  }
-
-  /**
    * Records a published archive.
    *
    * The row is written only after the bundle exists and has been verified, so a

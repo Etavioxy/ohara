@@ -75,6 +75,7 @@ const dependencies: CliDependencies = {
     const { ExecutionStore } = await import("../storage/execution-store.js");
     const { ContentObjectStore } = await import("../storage/content-objects.js");
     const { RecordService } = await import("../storage/records.js");
+    const { PolicyStore } = await import("../storage/policies.js");
     const { readInputFor } = await import("../host/inputs.js");
 
     const store = await ExecutionStore.open(dataRoot());
@@ -86,6 +87,7 @@ const dependencies: CliDependencies = {
     // names a checkpoint that does not exist is refused instead of starting a
     // generation with nothing behind it.
     const records = new RecordService(store, new ContentObjectStore(join(dataRoot(), "objects")));
+    const policies = new PolicyStore(store);
     const checkpoints = new CheckpointService({ store, records });
     const server = new HostServer({
       port: options.port ?? 4511,
@@ -98,12 +100,18 @@ const dependencies: CliDependencies = {
         // no implementation and the execution stays `stopping`.
         cancelOwnedWork: (executionId) => orchestration.invalidateAllFor(executionId),
         // A resume or fork that names a checkpoint the caller may not read is
-        // refused here, before the active generation is disturbed.
-        preflightResume: (executionId, checkpointId) => {
-          checkpoints.resolve(checkpointId, () => true);
+        // refused here, before the active generation is disturbed. The policy is
+        // resolved from the execution the checkpoint belongs to, so the check is
+        // a real authorization rather than an existence test.
+        preflightResume: (executionId, checkpointId, actor) => {
+          checkpoints.resolve(checkpointId, (policyRef) =>
+            policies.authorizes(policyRef, actor.principalId, executionId, "control"),
+          );
         },
-        preflightFork: (executionId, checkpointId) => {
-          checkpoints.resolve(checkpointId, () => true);
+        preflightFork: (executionId, checkpointId, actor) => {
+          checkpoints.resolve(checkpointId, (policyRef) =>
+            policies.authorizes(policyRef, actor.principalId, executionId, "control"),
+          );
         },
         requests: {
           read: (requestId) => store.readRequest(requestId),

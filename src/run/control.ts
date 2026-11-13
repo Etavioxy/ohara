@@ -82,10 +82,15 @@ export interface ControlServiceOptions {
   cancelOwnedWork?(executionId: string): void;
   /** Invalidates pending deliveries from a superseded generation. */
   invalidateDeliveries?(executionId: string, generation: string): void;
-  /** Preflights a resume against the checkpoint service. */
-  preflightResume?(executionId: string, checkpointId: string): void;
+  /**
+   * Preflights a resume against the checkpoint service.
+   *
+   * The actor is passed so the preflight can decide whether this caller may read
+   * the checkpoint, rather than only whether the checkpoint exists.
+   */
+  preflightResume?(executionId: string, checkpointId: string, actor: ControlActor): void;
   /** Preflights a fork against the checkpoint service. */
-  preflightFork?(executionId: string, checkpointId: string): void;
+  preflightFork?(executionId: string, checkpointId: string, actor: ControlActor): void;
   /**
    * Durable request log.
    *
@@ -212,7 +217,7 @@ export class ControlService {
         return this.#outcome(request, execution);
       }
       case "resume": {
-        this.#options.preflightResume?.(execution.id, action.checkpointId);
+        this.#options.preflightResume?.(execution.id, action.checkpointId, request.actor);
         // The superseded generation's pending deliveries are invalidated, not
         // deleted: they stay inspectable but can no longer be delivered.
         this.#options.invalidateDeliveries?.(execution.id, execution.generation);
@@ -222,7 +227,7 @@ export class ControlService {
         return this.#outcome(request, execution);
       }
       case "fork": {
-        this.#options.preflightFork?.(execution.id, action.checkpointId);
+        this.#options.preflightFork?.(execution.id, action.checkpointId, request.actor);
         const id = randomUUID();
         this.#executions.set(id, { id, state: "running", revision: 1, generation: "1" });
         return { requestId: request.requestId, accepted: true, state: "running", executionId: id, revision: 1 };

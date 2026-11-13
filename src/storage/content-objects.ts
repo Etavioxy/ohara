@@ -89,11 +89,19 @@ export class ContentObjectStore {
    * digest is passed alongside: it is the identity the locator is expected to
    * still describe.
    */
+  /**
+   * Reads a payload at a recorded locator.
+   *
+   * A locator that still names the content-object path resolves there. A locator
+   * that names an archive bundle is not resolvable here: the archive service owns
+   * bundle reads and applies its own authorization, so this reports that the
+   * payload has moved rather than reading around that check.
+   */
   async readAt(locator: string, sha256: string): Promise<Buffer> {
     if (locator === contentLocatorOf(sha256)) {
       return this.read(sha256);
     }
-    throw new Error(`the payload has moved and its new home is not resolvable here: ${locator}`);
+    throw new Error(`the payload has moved into an archive and is read through the archive service: ${locator}`);
   }
 
   /**
