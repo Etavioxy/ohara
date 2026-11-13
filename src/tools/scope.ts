@@ -1,8 +1,9 @@
 /**
  * Intersects a caller's scope with a requested child scope.
  *
- * A child scope can only narrow. Collection access and member policy are both
- * checked, and creation requires collection write authority.
+ * A child scope can only narrow. Collection access and member policy are checked
+ * by `ManagedAccess` in the storage layer; this module only intersects the
+ * caller's scope with the requested one.
  */
 
 import { isCommandPathAdmitted } from "./invocation-entry.js";

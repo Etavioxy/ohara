@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ExecutionStore } from "../../../src/storage/execution-store.js";
-import { PolicyStore } from "../../../src/storage/policies.js";
+import { ManagedAccess, PolicyStore } from "../../../src/storage/policies.js";
 
 const roots: string[] = [];
 
@@ -140,6 +140,66 @@ describe("PolicyStore", () => {
 
     expect(policies.authorizes("policy-1", "user-1", "memory:notes", "read")).toBe(false);
     expect(policies.authorizes("policy-absent", "user-1", "memory:notes", "read")).toBe(false);
+    await executionStore.close();
+  });
+});
+
+describe("ManagedAccess", () => {
+  async function seeded(): Promise<{ policies: PolicyStore; access: ManagedAccess; store: ExecutionStore }> {
+    const executionStore = await store();
+    const policies = new PolicyStore(executionStore);
+    policies.publish({
+      id: "collection-policy",
+      grants: [{ principalId: "user-1", resourceId: "memory:notes", actions: ["read", "write"] }],
+      inheritedRefs: [],
+    });
+    policies.publish({
+      id: "member-policy",
+      grants: [{ principalId: "user-1", resourceId: "memory:notes/doc-1", actions: ["read"] }],
+      inheritedRefs: [],
+    });
+    return { policies, access: new ManagedAccess(policies), store: executionStore };
+  }
+
+  const document = {
+    collectionId: "memory:notes",
+    memberId: "memory:notes/doc-1",
+    collectionPolicyRef: "collection-policy",
+    memberPolicyRef: "member-policy",
+  };
+
+  it("requires both the collection policy and the member policy", async () => {
+    const { access, store: executionStore } = await seeded();
+    const scope = [{ resourceId: "memory:notes/doc-1", actions: ["read" as const] }];
+
+    expect(access.authorizes(document, "user-1", "read", scope)).toBe(true);
+    await executionStore.close();
+  });
+
+  it("denies when the member policy does not grant the action", async () => {
+    const { access, store: executionStore } = await seeded();
+    const scope = [{ resourceId: "memory:notes/doc-1", actions: ["write" as const] }];
+
+    expect(access.authorizes(document, "user-1", "write", scope)).toBe(false);
+    await executionStore.close();
+  });
+
+  it("denies when the execution scope does not carry the action", async () => {
+    const { access, store: executionStore } = await seeded();
+
+    expect(access.authorizes(document, "user-1", "read", [])).toBe(false);
+    await executionStore.close();
+  });
+
+  it("requires collection write authority to create a member", async () => {
+    const { access, store: executionStore } = await seeded();
+
+    expect(
+      access.authorizesCreation(document, "user-1", [{ resourceId: "memory:notes", actions: ["write"] }]),
+    ).toBe(true);
+    expect(access.authorizesCreation(document, "user-1", [{ resourceId: "memory:notes", actions: ["read"] }])).toBe(
+      false,
+    );
     await executionStore.close();
   });
 });

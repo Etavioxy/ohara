@@ -145,3 +145,78 @@ export class PolicyStore {
     };
   }
 }
+
+/**
+ * Evaluates access to a managed document.
+ *
+ * A managed document belongs to a collection resource, and policies attach to
+ * both the collection and the member. Effective access intersects the resource
+ * grant with the execution scope, so a grant the scope does not carry is not
+ * access.
+ */
+export interface ManagedDocument {
+  collectionId: string;
+  memberId: string;
+  collectionPolicyRef: string;
+  memberPolicyRef: string;
+}
+
+export interface ScopeGrant {
+  resourceId: string;
+  actions: readonly ResourceAction[];
+}
+
+export class ManagedAccess {
+  readonly #policies: PolicyStore;
+
+  constructor(policies: PolicyStore) {
+    this.#policies = policies;
+  }
+
+  /**
+   * Reports whether `principalId` may perform `action` on `document`.
+   *
+   * Both the collection policy and the member policy must authorize it, and the
+   * execution scope must carry the same action on the same resource.
+   */
+  authorizes(
+    document: ManagedDocument,
+    principalId: string,
+    action: ResourceAction,
+    scope: readonly ScopeGrant[],
+  ): boolean {
+    const collectionGranted = this.#policies.authorizes(
+      document.collectionPolicyRef,
+      principalId,
+      document.collectionId,
+      action,
+    );
+    if (!collectionGranted) return false;
+
+    const memberGranted = this.#policies.authorizes(
+      document.memberPolicyRef,
+      principalId,
+      document.memberId,
+      action,
+    );
+    if (!memberGranted) return false;
+
+    return scope.some((grant) => grant.resourceId === document.memberId && grant.actions.includes(action));
+  }
+
+  /** Creating a member requires write authority on the collection. */
+  authorizesCreation(
+    document: Pick<ManagedDocument, "collectionId" | "collectionPolicyRef">,
+    principalId: string,
+    scope: readonly ScopeGrant[],
+  ): boolean {
+    const collectionGranted = this.#policies.authorizes(
+      document.collectionPolicyRef,
+      principalId,
+      document.collectionId,
+      "write",
+    );
+    if (!collectionGranted) return false;
+    return scope.some((grant) => grant.resourceId === document.collectionId && grant.actions.includes("write"));
+  }
+}
