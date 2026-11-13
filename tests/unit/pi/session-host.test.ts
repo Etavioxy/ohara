@@ -6,6 +6,7 @@ import {
   type SessionPort,
 } from "../../../src/pi/session-host.js";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import type { NormalizedSessionEvent } from "../../../src/pi/session-events.js";
 
@@ -22,6 +23,7 @@ const launch: SessionLaunch = {
 class FakeSession implements ControllableSession {
   readonly sessionId = "session-1";
   readonly sessionFile = "/tmp/sessions/session-1.jsonl";
+  readonly sessionManager = SessionManager.inMemory();
   readonly calls: string[] = [];
   disposed = false;
   private listeners = new Set<(event: AgentSessionEvent) => void>();

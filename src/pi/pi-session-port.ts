@@ -15,9 +15,11 @@ import {
   type AgentSession,
   type AgentSessionEvent,
   type ProviderConfig,
+  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
+import type { ApplicationToolRegistry } from "./application-tools.js";
 import { ModelProfileResolver, type ModelProfileSource } from "./model-profile.js";
-import { ResourcePolicyResolver, type ResourceRequest } from "./resource-policy.js";
+import { ResourcePolicyResolver, type ResolvedResourcePolicy, type ResourceRequest } from "./resource-policy.js";
 import type { ControllableSession, SessionLaunch, SessionPort } from "./session-host.js";
 
 /** Host-private provider configuration, keyed by the provider id a profile names. */
@@ -36,6 +38,8 @@ export interface PiSessionPortOptions {
    * same execution can run under different tool scopes.
    */
   resolveResources(launch: SessionLaunch): ResourceRequest;
+  /** Application tools the host registers on every session it opens. */
+  applicationTools?: ApplicationToolRegistry;
   sessionsDir: string;
   /** Resolves the credential value at request time; never stored in a profile record. */
   readCredential(credentialRef: string): string | undefined;
@@ -47,6 +51,9 @@ export interface PiSessionPortOptions {
    */
   resolveSessionPath?(sessionId: string): string | undefined;
 }
+
+/** The settings shape `SettingsManager.applyOverrides` accepts, taken from its own signature. */
+type SettingsOverrides = Parameters<SettingsManager["applyOverrides"]>[0];
 
 class PiControllableSession implements ControllableSession {
   readonly #session: AgentSession;
@@ -61,6 +68,10 @@ class PiControllableSession implements ControllableSession {
 
   get sessionFile(): string | undefined {
     return this.#session.sessionManager.getSessionFile();
+  }
+
+  get sessionManager(): SessionManager {
+    return this.#session.sessionManager;
   }
 
   subscribe(listener: (event: AgentSessionEvent) => void): () => void {
@@ -127,9 +138,24 @@ export class PiSessionPort implements SessionPort {
     return SessionManager.open(path, this.#options.sessionsDir);
   }
 
+  /**
+   * Resolves the resource policy for a launch.
+   *
+   * The launch carries the scope reference; resolving it here is what makes the
+   * scope per generation rather than a fixed list chosen at construction.
+   */
+  resolveResourceRequest(launch: SessionLaunch): ResolvedResourcePolicy {
+    return this.#resources.resolve(this.#options.resolveResources(launch));
+  }
+
+  /** The application tools `createAgentSession` receives as `customTools`. */
+  applicationToolDefinitions(): ToolDefinition[] {
+    return this.#options.applicationTools?.definitions() ?? [];
+  }
+
   async open(launch: SessionLaunch): Promise<ControllableSession> {
     const profile = this.#profiles.resolve(launch.modelProfileRef);
-    const policy = this.#resources.resolve(this.#options.resolveResources(launch));
+    const policy = this.resolveResourceRequest(launch);
 
     const providerConfig = this.#options.providers.read(profile.provider);
     if (providerConfig === undefined) {
@@ -174,9 +200,10 @@ export class PiSessionPort implements SessionPort {
         : { systemPrompt: policy.loaderOptions.systemPrompt }),
     });
     await loader.reload();
-    settingsManager.applyOverrides(policy.settings as never);
+    settingsManager.applyOverrides(policy.settings as SettingsOverrides);
 
     const sessionManager = this.#sessionManagerFor(launch, policy.cwd);
+    const customTools = this.applicationToolDefinitions();
 
     const { session } = await createAgentSession({
       cwd: policy.cwd,
@@ -187,6 +214,7 @@ export class PiSessionPort implements SessionPort {
       resourceLoader: loader,
       sessionManager,
       settingsManager,
+      ...(customTools.length === 0 ? {} : { customTools }),
     });
 
     if (policy.extensions.length > 0) {

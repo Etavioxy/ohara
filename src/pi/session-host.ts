@@ -10,7 +10,7 @@
  * session.
  */
 
-import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { AgentSessionEvent, SessionManager } from "@earendil-works/pi-coding-agent";
 import { normalizeSessionEvent, type NormalizedSessionEvent } from "./session-events.js";
 
 export interface SessionLaunch {
@@ -29,6 +29,13 @@ export interface SessionLaunch {
 export interface ControllableSession {
   readonly sessionId: string;
   readonly sessionFile: string | undefined;
+  /**
+   * The native history, which `SessionManager` owns.
+   *
+   * The host reads entries and appends through this manager rather than keeping
+   * a parallel message array: assigning message arrays is not persistence.
+   */
+  readonly sessionManager: SessionManager;
   subscribe(listener: (event: AgentSessionEvent) => void): () => void;
   prompt(text: string): Promise<void>;
   steer(text: string): Promise<void>;
