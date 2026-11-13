@@ -55,7 +55,7 @@ describe("ExecutionDriver", () => {
     const executionId = started.executionId!;
     const driver = new ExecutionDriver({
       host: new SessionHost({ async open() { return session; } }),
-      control,
+      control: () => control,
     });
 
     await driver.start({ ...launch, executionId }, "do the thing");
@@ -80,7 +80,7 @@ describe("ExecutionDriver", () => {
     const executionId = started.executionId!;
     const driver = new ExecutionDriver({
       host: new SessionHost({ async open() { return session; } }),
-      control,
+      control: () => control,
     });
 
     await driver.start({ ...launch, executionId }, "do the thing");
@@ -100,7 +100,7 @@ describe("ExecutionDriver", () => {
     const executionId = started.executionId!;
     const driver = new ExecutionDriver({
       host: new SessionHost({ async open() { return session; } }),
-      control,
+      control: () => control,
     });
 
     await driver.start({ ...launch, executionId }, "do the thing");

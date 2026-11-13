@@ -22,6 +22,18 @@ function dataRoot(): string {
   return resolveDataRoot(process.env, homedir(), process.env["OHARA_DATA_ROOT"]);
 }
 
+/**
+ * The environment variable a credential reference names.
+ *
+ * A credential reference is an opaque `ohara://` URI; the host maps it to a
+ * variable name so the value never enters a profile record, a prompt or a viewer
+ * payload.
+ */
+function credentialVariable(credentialRef: string): string {
+  const name = credentialRef.replace(/^ohara:\/\//, "").replace(/[^A-Za-z0-9]+/g, "_").toUpperCase();
+  return `OHARA_CREDENTIAL_${name}`;
+}
+
 function runtimeDirectory(): string {
   return join(dataRoot(), "runtime");
 }
@@ -92,44 +104,109 @@ const dependencies: CliDependencies = {
     const records = new RecordService(store, new ContentObjectStore(join(dataRoot(), "objects")));
     const policies = new PolicyStore(store);
     const checkpoints = new CheckpointService({ store, records });
+
+    // The session port resolves a Model Profile from the configuration store and
+    // reads the credential at request time. Provider configuration comes from the
+    // host's own environment, never from a launch payload.
+    const { PiSessionPort } = await import("../pi/pi-session-port.js");
+    const { StoredProfileSource } = await import("../pi/stored-profile-source.js");
+    const { SessionHost } = await import("../pi/session-host.js");
+    const { ExecutionDriver } = await import("../run/execution-driver.js");
+    const profiles = new StoredProfileSource({
+      store,
+      readPayload: (payloadRef) => store.readRecordLocator(payloadRef, "1"),
+    });
+    const sessionPort = new PiSessionPort({
+      profiles,
+      credentials: { isAvailable: (ref) => process.env[credentialVariable(ref)] !== undefined },
+      providers: {
+        read: (providerId) => {
+          const raw = process.env[`OHARA_PROVIDER_${providerId.toUpperCase()}`];
+          if (raw === undefined) return undefined;
+          try {
+            return JSON.parse(raw) as never;
+          } catch {
+            return undefined;
+          }
+        },
+      },
+      resolveResources: (launch) => ({
+        cwd: launch.cwd,
+        agentDir: launch.agentDir,
+        tools: ["read", "bash", "edit", "write"],
+      }),
+      sessionsDir: join(dataRoot(), "sessions"),
+      readCredential: (ref) => process.env[credentialVariable(ref)],
+    });
+    const sessions = new SessionHost(sessionPort);
+    // The driver needs the control service to settle executions, and the control
+    // service needs the driver to start them. The driver is created first with a
+    // late-bound control reference, which is set before any action can arrive.
+    let control: InstanceType<typeof ControlService>;
+    const driver = new ExecutionDriver({
+      host: sessions,
+      control: () => control,
+    });
+
+    control = new ControlService({
+      readInput: readInputFor(dataRoot()),
+      // An accepted start is what makes the execution run; without this the
+      // execution stays running with no session behind it.
+      startExecution: (request) => {
+        void driver.start(
+          {
+            executionId: request.executionId,
+            generation: request.generation,
+            cwd: dataRoot(),
+            agentDir: join(dataRoot(), "agent"),
+            modelProfileRef: process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
+            scopeRef: "ohara://scope/main?revision=1",
+            configurationRef: "ohara://configuration/runtime?revision=1",
+          },
+          request.prompt,
+        );
+      },
+      invalidateDeliveries: (executionId, generation) =>
+        orchestration.invalidateGeneration(executionId, generation),
+      // Stop disables new deliveries and then requests cancellation of the work
+      // the execution owns. Without this the second half of the stop order has
+      // no implementation and the execution stays `stopping`.
+      cancelOwnedWork: (executionId) => {
+        orchestration.invalidateAllFor(executionId);
+        void driver.stop(executionId);
+      },
+      // A resume or fork that names a checkpoint the caller may not read is
+      // refused here, before the active generation is disturbed. The policy is
+      // resolved from the execution the checkpoint belongs to, so the check is
+      // a real authorization rather than an existence test.
+      preflightResume: (executionId, checkpointId, actor) => {
+        checkpoints.resolve(checkpointId, (policyRef) =>
+          policies.authorizes(policyRef, actor.principalId, executionId, "control"),
+        );
+      },
+      preflightFork: (executionId, checkpointId, actor) => {
+        checkpoints.resolve(checkpointId, (policyRef) =>
+          policies.authorizes(policyRef, actor.principalId, executionId, "control"),
+        );
+      },
+      requests: {
+        read: (requestId) => store.readRequest(requestId),
+        record: (entry) =>
+          store.recordRequest({
+            id: entry.requestId,
+            actorId: entry.actorId,
+            payloadRef: entry.requestId,
+            payloadHash: entry.payloadHash,
+            ...(entry.executionId === undefined ? {} : { executionId: entry.executionId }),
+            state: entry.state,
+            resultRef: entry.resultRef,
+          }),
+      },
+    });
+
     const server = new HostServer({
       port: options.port ?? 4511,
-      control: new ControlService({
-        readInput: readInputFor(dataRoot()),
-        invalidateDeliveries: (executionId, generation) =>
-          orchestration.invalidateGeneration(executionId, generation),
-        // Stop disables new deliveries and then requests cancellation of the work
-        // the execution owns. Without this the second half of the stop order has
-        // no implementation and the execution stays `stopping`.
-        cancelOwnedWork: (executionId) => orchestration.invalidateAllFor(executionId),
-        // A resume or fork that names a checkpoint the caller may not read is
-        // refused here, before the active generation is disturbed. The policy is
-        // resolved from the execution the checkpoint belongs to, so the check is
-        // a real authorization rather than an existence test.
-        preflightResume: (executionId, checkpointId, actor) => {
-          checkpoints.resolve(checkpointId, (policyRef) =>
-            policies.authorizes(policyRef, actor.principalId, executionId, "control"),
-          );
-        },
-        preflightFork: (executionId, checkpointId, actor) => {
-          checkpoints.resolve(checkpointId, (policyRef) =>
-            policies.authorizes(policyRef, actor.principalId, executionId, "control"),
-          );
-        },
-        requests: {
-          read: (requestId) => store.readRequest(requestId),
-          record: (entry) =>
-            store.recordRequest({
-              id: entry.requestId,
-              actorId: entry.actorId,
-              payloadRef: entry.requestId,
-              payloadHash: entry.payloadHash,
-              ...(entry.executionId === undefined ? {} : { executionId: entry.executionId }),
-              state: entry.state,
-              resultRef: entry.resultRef,
-            }),
-        },
-      }),
+      control,
       runtimeDirectory: runtimeDirectory(),
       store,
       // The browser obtains its session token by exchanging a one-time pairing

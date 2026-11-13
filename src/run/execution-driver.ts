@@ -13,7 +13,14 @@ import type { NormalizedSessionEvent } from "../pi/session-events.js";
 
 export interface ExecutionDriverOptions {
   host: SessionHost;
-  control: ControlService;
+  /**
+   * The control service to settle executions through.
+   *
+   * A resolver rather than the service itself: the control service starts
+   * executions through this driver, so the two are mutually dependent and one of
+   * them has to be late-bound.
+   */
+  control(): ControlService;
   /** Records a durable event for the trajectory; the observation endpoint reads it. */
   recordEvent?(executionId: string, generation: string, event: NormalizedSessionEvent): void;
 }
@@ -47,7 +54,7 @@ export class ExecutionDriver {
     session.subscribe((event) => {
       this.#options.recordEvent?.(launch.executionId, launch.generation, event);
       if (event.kind === "settled") {
-        this.#options.control.settleExecution(launch.executionId, event.aborted ? "failed" : "completed");
+        this.#options.control().settleExecution(launch.executionId, event.aborted ? "failed" : "completed");
         this.#sessions.delete(launch.executionId);
       }
     });
@@ -67,12 +74,12 @@ export class ExecutionDriver {
     const session = this.#sessions.get(executionId);
     if (session === undefined) {
       // Nothing is running, so the stop is already settled.
-      this.#options.control.settleStop(executionId);
+      this.#options.control().settleStop(executionId);
       return;
     }
     await session.abort();
     this.#sessions.delete(executionId);
-    this.#options.control.settleStop(executionId);
+    this.#options.control().settleStop(executionId);
   }
 
   /** Reports whether an execution has a live session. */

@@ -664,6 +664,39 @@ export class ExecutionStore {
   }
 
   /**
+   * Records a configuration revision.
+   *
+   * A configuration entry is revisioned: a later revision is a new row, so a
+   * running execution that pinned an earlier one keeps resolving it.
+   */
+  recordConfiguration(row: { id: string; revision: string; kind: string; payloadRef: string }): void {
+    this.#database
+      .prepare(
+        `insert into configuration (id, revision, kind, payload_ref) values (?, ?, ?, ?)
+         on conflict(id, revision) do nothing`,
+      )
+      .run(row.id, row.revision, row.kind, row.payloadRef);
+  }
+
+  /** The configuration revision named by a reference, or the latest for its id. */
+  readConfiguration(id: string, revision?: string): { id: string; revision: string; kind: string; payloadRef: string } | undefined {
+    const row = (
+      revision === undefined
+        ? this.#database
+            .prepare(`select * from configuration where id = ? order by cast(revision as integer) desc limit 1`)
+            .get(id)
+        : this.#database.prepare(`select * from configuration where id = ? and revision = ?`).get(id, revision)
+    ) as Record<string, unknown> | undefined;
+    if (row === undefined) return undefined;
+    return {
+      id: String(row["id"]),
+      revision: String(row["revision"]),
+      kind: String(row["kind"]),
+      payloadRef: String(row["payload_ref"]),
+    };
+  }
+
+  /**
    * Records a published archive.
    *
    * The row is written only after the bundle exists and has been verified, so a
