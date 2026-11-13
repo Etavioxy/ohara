@@ -1,0 +1,37 @@
+{
+  "name": "ohara",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "ohara": "./dist/cli/main.js",
+    "_": "./dist/cli/invocation-entry.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
+    "test:integration": "vitest run tests/integration",
+    "test:e2e": "vitest run tests/e2e"
+  },
+  "dependencies": {
+    "@earendil-works/pi-agent-core": "1.5.2",
+    "@earendil-works/pi-ai": "1.5.2",
+    "@earendil-works/pi-coding-agent": "1.5.2",
+    "better-sqlite3": "^12.4.1",
+    "proper-lockfile": "^4.1.2",
+    "remark-parse": "^11.0.0",
+    "typebox": "^1.0.0",
+    "unified": "^11.0.5",
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^24.10.1",
+    "@types/proper-lockfile": "^4.1.4",
+    "@types/ws": "^8.18.1",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}
