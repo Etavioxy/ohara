@@ -14,11 +14,12 @@
 
 import { spawn } from "node:child_process";
 import { resolveCatalogPath, type CatalogView, type ResolvedInvocation } from "./invocation-entry.js";
-import { checkTraits, type CommandTraits, type TraitScope } from "./traits.js";
+import { checkTraits, TraitError, type CommandTraits, type TraitScope } from "./traits.js";
 
 export interface InvocationResult {
   kind: "executable" | "category";
-  exitCode: number;
+  /** The child's exit code, or null when a signal ended it instead of an exit. */
+  exitCode: number | null;
   stdout: string;
   stderr: string;
   children?: string[];
@@ -27,10 +28,15 @@ export interface InvocationResult {
 }
 
 export interface InvocationEntryOptions extends CatalogView {
-  /** Declared traits per classification path; a path without traits is unavailable. */
-  traits?: ReadonlyMap<string, CommandTraits>;
-  /** What the execution's scope admits. */
-  scope?: TraitScope;
+  /**
+   * Declared traits per classification path; a path without traits is unavailable.
+   *
+   * Required, not optional: an optional check is skipped by every caller that
+   * omits it, and the command then runs with no trait check at all.
+   */
+  traits: ReadonlyMap<string, CommandTraits>;
+  /** What the execution's scope admits. Required for the same reason. */
+  scope: TraitScope;
   /** Cancels the child when the owning call is cancelled. */
   signal?: AbortSignal;
 }
@@ -58,13 +64,11 @@ export class InvocationEntry {
       return { kind: "category", exitCode: 0, stdout: "", stderr: "", children: resolved.children };
     }
 
-    if (this.#options.traits !== undefined && this.#options.scope !== undefined) {
-      const traits = this.#options.traits.get(resolved.path);
-      if (traits === undefined) {
-        throw new Error(`the command's traits cannot be resolved; it is unavailable: ${resolved.path}`);
-      }
-      checkTraits({ traits, scope: this.#options.scope });
+    const traits = this.#options.traits.get(resolved.path);
+    if (traits === undefined) {
+      throw new TraitError(`the command's traits cannot be resolved; it is unavailable: ${resolved.path}`);
     }
+    checkTraits({ traits, scope: this.#options.scope });
 
     return new Promise<InvocationResult>((resolve, reject) => {
       const child = spawn(resolved.executable, resolved.argv, { stdio: ["ignore", "pipe", "pipe"] });
@@ -84,9 +88,12 @@ export class InvocationEntry {
       });
       child.on("close", (code, signal) => {
         this.#options.signal?.removeEventListener("abort", onAbort);
+        // A child killed by a signal has no exit code. Reporting one would make
+        // "terminated" and "exited with that code" indistinguishable, so the
+        // result carries `exitCode: null` and the signal that ended it.
         resolve({
           kind: "executable",
-          exitCode: code ?? 1,
+          exitCode: code,
           stdout: Buffer.concat(stdout).toString("utf8"),
           stderr: Buffer.concat(stderr).toString("utf8"),
           ...(signal === null ? {} : { signal }),

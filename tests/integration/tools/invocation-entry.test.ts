@@ -35,6 +35,8 @@ describe("InvocationEntry", () => {
       commandPaths: ["finance/tax/*"],
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
+      traits: new Map([["finance/tax/e-tax", { effects: ["read"], resourceClasses: [] }]]),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
     const result = await entry.run("finance/tax/e-tax", ["submit", "return.csv"]);
@@ -50,6 +52,8 @@ describe("InvocationEntry", () => {
       commandPaths: ["finance/tax/*"],
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
+      traits: new Map([["finance/tax/e-tax", { effects: ["read"], resourceClasses: [] }]]),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
     const result = await entry.run("finance/tax", []);
@@ -66,6 +70,8 @@ describe("InvocationEntry", () => {
       commandPaths: ["finance/tax/*"],
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
+      traits: new Map(),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
     await expect(entry.run("../../bin/sh", ["-c", "echo escaped"])).rejects.toThrow(/escapes/);
@@ -78,6 +84,8 @@ describe("InvocationEntry", () => {
       commandPaths: [],
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
+      traits: new Map(),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
     await expect(entry.run("finance/tax/e-tax", [])).rejects.toThrow(/commandPaths/);
@@ -96,6 +104,8 @@ describe("InvocationEntry", () => {
       commandPaths: [],
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
+      traits: new Map(),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
     await expect(entry.run("finance/tax/e-tax", [])).rejects.toThrow();
@@ -117,6 +127,8 @@ describe("InvocationEntry failure reporting", () => {
       commandPaths: ["ops/*"],
       categories: new Set(["ops"]),
       executables: new Set(["ops/sleeper"]),
+      traits: new Map([["ops/sleeper", { effects: ["process"], resourceClasses: [] }]]),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
       signal: controller.signal,
     });
 
@@ -124,8 +136,10 @@ describe("InvocationEntry failure reporting", () => {
     controller.abort();
     const result = await running;
 
+    // A child killed by a signal has no exit code. Reporting one would make
+    // "terminated" and "exited with that code" indistinguishable.
     expect(result.signal).toBeDefined();
-    expect(result.exitCode).not.toBe(0);
+    expect(result.exitCode).toBeNull();
   });
 
   it("rejects a command whose traits the scope does not admit, before spawning", async () => {

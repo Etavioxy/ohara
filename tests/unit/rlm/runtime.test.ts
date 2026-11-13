@@ -155,13 +155,21 @@ describe("RlmRuntime", () => {
     expect(rlm.invocations()).toHaveLength(1);
   });
 
-  it("propagates cancellation to owned descendants", async () => {
+  it("cancels an invocation and every descendant it owns", async () => {
     const rlm = runtime();
     const invocation = rlm.begin(request);
+    // A grandchild is reachable only through the child, so a one-level walk would
+    // leave it running.
+    const child = rlm.begin({ ...request, requestId: "request-child", callerExecutionId: "child-1" });
+    const grandchild = rlm.begin({ ...request, requestId: "request-grandchild", callerExecutionId: "child-2" });
+    rlm.linkChild(invocation.invocationId, "child-1");
+    rlm.linkChild(child.invocationId, "child-2");
 
-    rlm.cancel(invocation.invocationId);
+    rlm.cancel(invocation.invocationId, "execution-1");
 
-    expect(rlm.status(invocation.invocationId).state).toBe("cancelled");
+    expect(rlm.status(invocation.invocationId, "execution-1").state).toBe("cancelled");
+    expect(rlm.status(child.invocationId, "child-1").state).toBe("cancelled");
+    expect(rlm.status(grandchild.invocationId, "child-2").state).toBe("cancelled");
   });
 
   it("addresses only invocations owned by the caller", async () => {
@@ -171,24 +179,36 @@ describe("RlmRuntime", () => {
     expect(() => rlm.status(invocation.invocationId, "another-caller")).toThrow(RlmError);
   });
 
+  it("refuses a request ID that another caller already used", async () => {
+    const rlm = runtime();
+    rlm.begin(request);
+
+    // Reusing the ID would otherwise hand the second caller the first one's
+    // invocation and its result.
+    expect(() => rlm.begin({ ...request, callerExecutionId: "another-caller" })).toThrow(RlmError);
+  });
+
   it("retains a late result without settling a superseded caller generation", async () => {
     const rlm = runtime();
     const invocation = rlm.begin(request);
     rlm.supersedeCaller("execution-1");
 
-    rlm.settle(invocation.invocationId, { outcome: "completed", reportRef: "ohara://report/late?revision=1" });
+    rlm.settle(invocation.invocationId, "execution-1", {
+      outcome: "completed",
+      reportRef: "ohara://report/late?revision=1",
+    });
 
-    expect(rlm.status(invocation.invocationId).state).toBe("retained");
+    expect(rlm.status(invocation.invocationId, "execution-1").state).toBe("retained");
   });
 
   it("records a failed invocation with missing_result when the turn ends without one", async () => {
     const rlm = runtime();
     const invocation = rlm.begin(request);
 
-    rlm.finishWithoutResult(invocation.invocationId);
+    rlm.finishWithoutResult(invocation.invocationId, "execution-1");
 
-    expect(rlm.status(invocation.invocationId).state).toBe("failed");
-    expect(rlm.status(invocation.invocationId).result?.error?.code).toBe("missing_result");
+    expect(rlm.status(invocation.invocationId, "execution-1").state).toBe("failed");
+    expect(rlm.status(invocation.invocationId, "execution-1").result?.error?.code).toBe("missing_result");
   });
 
   it("does not treat a completed invocation as proof that the caller's goal is complete", async () => {
@@ -273,12 +293,12 @@ describe("RlmRuntime caller authority", () => {
     const rlm = runtime();
     const invocation = rlm.begin(request);
 
-    rlm.finishWithoutResult(invocation.invocationId, {
+    rlm.finishWithoutResult(invocation.invocationId, "execution-1", {
       reportRef: "ohara://report/partial?revision=1",
       unresolved: ["family route"],
     });
 
-    expect(rlm.status(invocation.invocationId).result).toMatchObject({
+    expect(rlm.status(invocation.invocationId, "execution-1").result).toMatchObject({
       reportRef: "ohara://report/partial?revision=1",
       unresolved: ["family route"],
     });

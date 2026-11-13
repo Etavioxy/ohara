@@ -15,7 +15,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
-import { runExecutable, type CliDependencies, type CliRequest } from "./run-executable.js";
+import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest } from "./run-executable.js";
 import { resolveDataRoot } from "../storage/layout.js";
 
 function dataRoot(): string {
@@ -136,14 +136,20 @@ const dependencies: CliDependencies = {
 
   async tool(path: string, argv: string[]) {
     const { InvocationEntry } = await import("../tools/invocation-entry-runner.js");
-    const entry = new InvocationEntry({
-      root: process.env["OHARA_TOOLSET_ROOT"] ?? join(dataRoot(), "toolset"),
-      commandPaths: [],
-      categories: new Set(),
-      executables: new Set(),
-    });
+    const { loadCatalogView } = await import("../tools/catalog-view.js");
+    // The catalog and scope come from the toolset root, the same root `_` reads,
+    // so the two entry points cannot disagree about what is registered.
+    const entry = new InvocationEntry(
+      loadCatalogView(process.env["OHARA_TOOLSET_ROOT"] ?? join(dataRoot(), "toolset")),
+    );
     const result = await entry.run(path, argv);
-    return { exitCode: result.exitCode, stdout: result.stdout };
+    // A child killed by a signal has no exit code. The CLI contract reports one
+    // number, so a terminated child is reported as a rejected action rather than
+    // as an arbitrary code that would look like the child's own.
+    return {
+      exitCode: result.exitCode ?? EXIT_CODES.rejected,
+      stdout: result.stdout,
+    };
   },
 };
 

@@ -121,11 +121,24 @@ export class RlmRuntime {
     return [...this.#invocations.values()];
   }
 
-  /** Starts an invocation without waiting for its child. */
+  /**
+   * Starts an invocation without waiting for its child.
+   *
+   * A repeated request ID returns the recorded invocation only when the same
+   * caller asks again. Keying on the request ID alone would let one caller read
+   * another's invocation and its result by reusing the ID.
+   */
   begin(request: InvocationRequest): InvocationRecord {
     const existingId = this.#invocationIdByRequest.get(request.requestId);
     if (existingId !== undefined) {
-      return this.#invocations.get(existingId)!;
+      const existing = this.#invocations.get(existingId);
+      if (existing !== undefined && existing.callerExecutionId === request.callerExecutionId) {
+        return existing;
+      }
+      throw new RlmError(
+        "request_id_conflict",
+        `request ${request.requestId} belongs to another caller`,
+      );
     }
 
     const record: InvocationRecord = {
@@ -138,6 +151,21 @@ export class RlmRuntime {
     this.#invocations.set(record.invocationId, record);
     this.#invocationIdByRequest.set(request.requestId, record.invocationId);
     return record;
+  }
+
+  /**
+   * Records the child an invocation launched.
+   *
+   * `invoke` sets this when the child is launched; the seam exists so a caller
+   * that launches children out of band can still make the ownership chain
+   * visible to cancellation.
+   */
+  linkChild(invocationId: string, childExecutionId: string): void {
+    const record = this.#invocations.get(invocationId);
+    if (record === undefined) {
+      throw new RlmError("unknown_invocation", `unknown invocation: ${invocationId}`);
+    }
+    record.childExecutionId = childExecutionId;
   }
 
   /**
@@ -239,12 +267,19 @@ export class RlmRuntime {
     }
   }
 
-  status(invocationId: string, callerExecutionId?: string): InvocationRecord {
+  /**
+   * Reads an invocation, for its caller only.
+   *
+   * The caller is required rather than optional: an optional ownership check is
+   * skipped by every caller that omits it, which is how `cancel`, `settle` and
+   * `finishWithoutResult` used to reach any invocation.
+   */
+  status(invocationId: string, callerExecutionId: string): InvocationRecord {
     const record = this.#invocations.get(invocationId);
     if (record === undefined) {
       throw new RlmError("unknown_invocation", `unknown invocation: ${invocationId}`);
     }
-    if (callerExecutionId !== undefined && record.callerExecutionId !== callerExecutionId) {
+    if (record.callerExecutionId !== callerExecutionId) {
       throw new RlmError("not_owned", "an invocation is addressable only by its caller");
     }
     return record;
@@ -256,15 +291,28 @@ export class RlmRuntime {
    * Cancellation propagates through the recorded caller chain, so a cancelled
    * parent does not leave its descendants running.
    */
-  cancel(invocationId: string): InvocationRecord {
-    const record = this.status(invocationId);
+  cancel(invocationId: string, callerExecutionId: string): InvocationRecord {
+    const record = this.status(invocationId, callerExecutionId);
     const cancelled = this.#cancelOne(record);
-    for (const candidate of this.#invocations.values()) {
-      if (candidate.callerExecutionId === record.childExecutionId) {
-        this.#cancelOne(candidate);
-      }
-    }
+    this.#cancelDescendantsOf(record);
     return cancelled;
+  }
+
+  /**
+   * Cancels every invocation reachable from `record` through the caller chain.
+   *
+   * The chain is walked to its end rather than one level: a grandchild whose
+   * caller is the child is still owned by the cancelled invocation, and leaving
+   * it running would let a cancelled subtree keep producing effects.
+   */
+  #cancelDescendantsOf(record: InvocationRecord): void {
+    const owned = [...this.#invocations.values()].filter(
+      (candidate) => candidate.callerExecutionId === record.childExecutionId,
+    );
+    for (const candidate of owned) {
+      this.#cancelOne(candidate);
+      this.#cancelDescendantsOf(candidate);
+    }
   }
 
   #cancelOne(record: InvocationRecord): InvocationRecord {
@@ -291,8 +339,8 @@ export class RlmRuntime {
    * A superseded caller keeps the result for inspection but does not settle it,
    * and an already decided slot is never rewritten.
    */
-  settle(invocationId: string, result: Partial<InvocationResult>): InvocationRecord {
-    const record = this.status(invocationId);
+  settle(invocationId: string, callerExecutionId: string, result: Partial<InvocationResult>): InvocationRecord {
+    const record = this.status(invocationId, callerExecutionId);
     if (DECIDED.has(record.state)) return record;
 
     const settled: InvocationResult = {
@@ -316,8 +364,12 @@ export class RlmRuntime {
   }
 
   /** A turn that ends without a valid result records `failed` with `missing_result`. */
-  finishWithoutResult(invocationId: string, partial?: { reportRef?: string; unresolved?: string[] }): InvocationRecord {
-    const record = this.status(invocationId);
+  finishWithoutResult(
+    invocationId: string,
+    callerExecutionId: string,
+    partial?: { reportRef?: string; unresolved?: string[] },
+  ): InvocationRecord {
+    const record = this.status(invocationId, callerExecutionId);
     if (DECIDED.has(record.state)) return record;
     this.#decide(record, {
       invocationId,

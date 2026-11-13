@@ -10,6 +10,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { InvocationEntry } from "../tools/invocation-entry-runner.js";
+import { loadCatalogView } from "../tools/catalog-view.js";
 
 const [path, ...argv] = process.argv.slice(2);
 
@@ -17,12 +18,13 @@ if (path === undefined) {
   process.stderr.write("usage: _ <catalog-path> [args...]\n");
   process.exitCode = 2;
 } else {
-  const entry = new InvocationEntry({
-    root: process.env["OHARA_TOOLSET_ROOT"] ?? join(homedir(), ".local", "share", "ohara", "toolset"),
-    commandPaths: [],
-    categories: new Set(),
-    executables: new Set(),
-  });
+  // The catalog and the execution scope are read from the host's configuration.
+  // An empty catalog is not a default: it would make every path unavailable while
+  // looking like a working entry point.
+  const view = loadCatalogView(
+    process.env["OHARA_TOOLSET_ROOT"] ?? join(homedir(), ".local", "share", "ohara", "toolset"),
+  );
+  const entry = new InvocationEntry(view);
 
   try {
     const result = await entry.run(path, argv);

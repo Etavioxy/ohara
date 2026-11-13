@@ -190,11 +190,24 @@ export class RecursionLimits {
     }
   }
 
-  /** A lowered limit prevents additional launches that exceed it. */
+  /**
+   * A lowered limit prevents additional launches that exceed it.
+   *
+   * A patch value that is not a number is rejected rather than written through:
+   * `exactOptionalPropertyTypes` is off, so `lower({ maxDepth: undefined })`
+   * compiles, and writing it would make every depth comparison false and turn the
+   * ceiling off without saying so.
+   */
   lower(patch: Partial<RecursionLimitConfig>): void {
-    for (const [key, value] of Object.entries(patch) as [keyof RecursionLimitConfig, number][]) {
-      if (value > this.#config[key]) {
-        throw new Error(`lowering ${key} cannot raise it from ${this.#config[key]} to ${value}`);
+    for (const [key, value] of Object.entries(patch)) {
+      if (value === undefined) continue;
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        throw new Error(`lowering ${key} needs a finite number, not ${String(value)}`);
+      }
+      if (value > this.#config[key as keyof RecursionLimitConfig]) {
+        throw new Error(
+          `lowering ${key} cannot raise it from ${this.#config[key as keyof RecursionLimitConfig]} to ${value}`,
+        );
       }
     }
     this.#config = { ...this.#config, ...patch };
