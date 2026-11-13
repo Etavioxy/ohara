@@ -1,0 +1,88 @@
+/**
+ * The `ohara` executable entry point.
+ *
+ * Reads the published endpoint and local credential, submits the requested
+ * control action and prints one JSON object. Exit codes follow
+ * [run-lifecycle](../../docs/run-lifecycle.md): `0` accepted or read, `2`
+ * malformed arguments, `3` unavailable host, `4` revision conflict, `5`
+ * rejected action.
+ */
+
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { discoverHost, HostUnavailableError } from "./discovery.js";
+import { runExecutable, type CliDependencies, type CliRequest } from "./run-executable.js";
+import { resolveDataRoot } from "../storage/layout.js";
+
+function runtimeDirectory(): string {
+  const root = resolveDataRoot(process.env, homedir(), process.env["OHARA_DATA_ROOT"]);
+  return join(root, "runtime");
+}
+
+async function post(origin: string, credential: string, path: string, body: unknown): Promise<Response> {
+  return fetch(new URL(path, origin), {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${credential}`, origin },
+    body: JSON.stringify(body),
+  });
+}
+
+const dependencies: CliDependencies = {
+  async submit(request: CliRequest) {
+    const { endpoint, credential } = await discoverHost(runtimeDirectory());
+    const response = await post(endpoint.origin, credential, "/api/requests", request);
+    const body = (await response.json()) as Record<string, unknown>;
+    if (response.status === 409) {
+      throw Object.assign(new Error(String(body["message"] ?? "revision conflict")), { code: "revision_conflict" });
+    }
+    if (response.status === 404) {
+      throw Object.assign(new Error(String(body["message"] ?? "not found")), {
+        code: String(body["code"] ?? "unknown_execution"),
+      });
+    }
+    return body;
+  },
+
+  async status(executionId: string) {
+    const { endpoint, credential } = await discoverHost(runtimeDirectory());
+    const response = await fetch(new URL(`/api/executions/${encodeURIComponent(executionId)}`, endpoint.origin), {
+      headers: { authorization: `Bearer ${credential}`, origin: endpoint.origin },
+    });
+    if (response.status === 404) {
+      throw Object.assign(new Error("no such execution"), { code: "unknown_execution" });
+    }
+    return (await response.json()) as Record<string, unknown>;
+  },
+
+  async serve(options: { port?: number }) {
+    const { HostServer } = await import("../host/server.js");
+    const { ControlService } = await import("../run/control.js");
+    const server = new HostServer({
+      port: options.port ?? 4511,
+      control: new ControlService({ readInput: () => undefined }),
+      runtimeDirectory: runtimeDirectory(),
+    });
+    const published = await server.listen();
+    return { origin: published.origin, port: published.port, instanceId: published.instanceId };
+  },
+
+  async tool(path: string, argv: string[]) {
+    const { InvocationEntry } = await import("../tools/invocation-entry-runner.js");
+    const entry = new InvocationEntry({
+      root: process.env["OHARA_TOOLSET_ROOT"] ?? join(homedir(), ".local", "share", "ohara", "toolset"),
+      commandPaths: [],
+      categories: new Set(),
+      executables: new Set(),
+    });
+    const result = await entry.run(path, argv);
+    return { exitCode: result.exitCode, stdout: result.stdout };
+  },
+};
+
+const result = await runExecutable(process.argv.slice(2), dependencies).catch((error: unknown) => {
+  const message = error instanceof HostUnavailableError ? error.message : String(error);
+  return { exitCode: 3, stdout: JSON.stringify({ code: "host_unavailable", message }) };
+});
+
+process.stdout.write(`${result.stdout}\n`);
+process.exitCode = result.exitCode;

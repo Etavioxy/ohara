@@ -1,0 +1,40 @@
+#!/usr/bin/env node
+/**
+ * `_`: the invocation entry for managed CLIs.
+ *
+ * A single executable on `PATH`, equivalent to `ohara tool`. It takes the
+ * classification path as its first argument, so the shell never parses the path
+ * and a file placed at a matching relative path is never executed.
+ */
+
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { InvocationEntry } from "../tools/invocation-entry-runner.js";
+
+const [path, ...argv] = process.argv.slice(2);
+
+if (path === undefined) {
+  process.stderr.write("usage: _ <catalog-path> [args...]\n");
+  process.exitCode = 2;
+} else {
+  const entry = new InvocationEntry({
+    root: process.env["OHARA_TOOLSET_ROOT"] ?? join(homedir(), ".local", "share", "ohara", "toolset"),
+    commandPaths: [],
+    categories: new Set(),
+    executables: new Set(),
+  });
+
+  try {
+    const result = await entry.run(path, argv);
+    if (result.kind === "category") {
+      process.stdout.write(`${(result.children ?? []).join("\n")}\n`);
+    } else {
+      process.stdout.write(result.stdout);
+      process.stderr.write(result.stderr);
+      process.exitCode = result.exitCode;
+    }
+  } catch (error) {
+    process.stderr.write(`${(error as Error).message}\n`);
+    process.exitCode = 5;
+  }
+}

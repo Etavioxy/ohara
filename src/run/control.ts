@@ -71,8 +71,21 @@ interface ExecutionRecord {
 }
 
 export interface ControlServiceOptions {
-  /** Resolves a readable input reference; an unreadable one prevents activation. */
-  readInput?(reference: string): string | undefined;
+  /**
+   * Resolves an input reference for a principal.
+   *
+   * `undefined` means the input is missing or the principal may not read it; the
+   * two are deliberately indistinguishable, and either prevents activation.
+   */
+  readInput(reference: string, principalId: string): string | undefined;
+  /** Cancels work owned by an execution when it stops. */
+  cancelOwnedWork?(executionId: string): void;
+  /** Invalidates pending deliveries from a superseded generation. */
+  invalidateDeliveries?(executionId: string, generation: string): void;
+  /** Preflights a resume against the checkpoint service. */
+  preflightResume?(executionId: string, checkpointId: string): void;
+  /** Preflights a fork against the checkpoint service. */
+  preflightFork?(executionId: string, checkpointId: string): void;
 }
 
 const TERMINAL: ReadonlySet<ExecutionState> = new Set(["stopped", "completed", "failed", "interrupted"]);
@@ -82,7 +95,7 @@ export class ControlService {
   readonly #requests = new Map<string, { payloadHash: string; outcome: ControlOutcome }>();
   readonly #options: ControlServiceOptions;
 
-  constructor(options: ControlServiceOptions = {}) {
+  constructor(options: ControlServiceOptions) {
     this.#options = options;
   }
 
@@ -121,11 +134,11 @@ export class ControlService {
     const { action } = request;
 
     if (action.kind === "start") {
-      if (this.#options.readInput !== undefined) {
-        for (const reference of [action.aboutMeRef, action.whitherRef]) {
-          if (this.#options.readInput(reference) === undefined) {
-            throw new ControlError("unreadable_input", `input is not readable: ${reference}`);
-          }
+      // Activation resolves both inputs for the authenticated principal before any
+      // work is submitted; a missing or unauthorized input prevents activation.
+      for (const reference of [action.aboutMeRef, action.whitherRef]) {
+        if (this.#options.readInput(reference, request.actor.principalId) === undefined) {
+          throw new ControlError("unreadable_input", `input is not readable: ${reference}`);
         }
       }
       const id = randomUUID();
@@ -146,7 +159,9 @@ export class ControlService {
 
     switch (action.kind) {
       case "wake": {
-        if (TERMINAL.has(execution.state)) {
+        // A stopping execution stays stopping until it terminates or acknowledges
+        // settlement; wake must not undo a stop.
+        if (TERMINAL.has(execution.state) || execution.state === "stopping") {
           throw new ControlError("rejected_action", `a ${execution.state} execution rejects wake`);
         }
         execution.state = "running";
@@ -154,20 +169,26 @@ export class ControlService {
         return this.#outcome(request, execution);
       }
       case "stop": {
-        if (TERMINAL.has(execution.state)) {
+        if (TERMINAL.has(execution.state) || execution.state === "stopping") {
           throw new ControlError("rejected_action", `a ${execution.state} execution cannot be stopped again`);
         }
+        // Stop disables new deliveries and child launches before it requests
+        // cancellation, so nothing new starts while the stop is settling.
+        this.#options.invalidateDeliveries?.(execution.id, execution.generation);
+        this.#options.cancelOwnedWork?.(execution.id);
         execution.state = "stopping";
         execution.revision += 1;
         return this.#outcome(request, execution);
       }
       case "resume": {
+        this.#options.preflightResume?.(execution.id, action.checkpointId);
         execution.state = "running";
         execution.revision += 1;
         execution.generation = String(Number(execution.generation) + 1);
         return this.#outcome(request, execution);
       }
       case "fork": {
+        this.#options.preflightFork?.(execution.id, action.checkpointId);
         const id = randomUUID();
         this.#executions.set(id, { id, state: "running", revision: 1, generation: "1" });
         return { requestId: request.requestId, accepted: true, state: "running", executionId: id, revision: 1 };

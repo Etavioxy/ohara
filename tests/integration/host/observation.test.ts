@@ -41,7 +41,7 @@ async function harness(): Promise<Harness> {
     revision: 1,
   });
 
-  const control = new ControlService();
+  const control = new ControlService({ readInput: () => "input" });
   const server = new HostServer({ port: 0, control });
   const published = await server.listen();
   const cursors = await CursorCodec.open(join(dir, "runtime"));

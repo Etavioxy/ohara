@@ -169,13 +169,14 @@ export class CheckpointService {
       throw new CheckpointError(`checkpoint ${checkpoint.checkpointId} has no session position`);
     }
 
-    let branchSessionPath = `branch:${position.sessionId}:${position.resumeEntryId}`;
-    if (this.#options.constructBranch !== undefined) {
-      const constructed = this.#options.constructBranch(position.sessionId, position.resumeEntryId);
-      if (constructed === undefined) {
-        throw new CheckpointError("session-branch construction failed; no active generation was published");
-      }
-      branchSessionPath = constructed;
+    // Branch construction is the only way to obtain a real native session file.
+    // A fabricated path would start a generation that has no file behind it.
+    if (this.#options.constructBranch === undefined) {
+      throw new CheckpointError("no session-branch constructor is configured; resume cannot start a generation");
+    }
+    const branchSessionPath = this.#options.constructBranch(position.sessionId, position.resumeEntryId);
+    if (branchSessionPath === undefined) {
+      throw new CheckpointError("session-branch construction failed; no active generation was published");
     }
 
     request.stopGeneration();
@@ -194,11 +195,14 @@ export class CheckpointService {
     if (position === undefined) {
       throw new CheckpointError(`checkpoint ${checkpoint.checkpointId} has no session position`);
     }
-    if (this.#options.constructBranch !== undefined) {
-      const constructed = this.#options.constructBranch(position.sessionId, position.resumeEntryId);
-      if (constructed === undefined) {
-        throw new CheckpointError("session-branch construction failed; no fork was started");
-      }
+    if (!checkpoint.resumable) {
+      throw new CheckpointError(`checkpoint  is not resumable`);
+    }
+    if (this.#options.constructBranch === undefined) {
+      throw new CheckpointError("no session-branch constructor is configured; fork cannot start");
+    }
+    if (this.#options.constructBranch(position.sessionId, position.resumeEntryId) === undefined) {
+      throw new CheckpointError("session-branch construction failed; no fork was started");
     }
 
     return {

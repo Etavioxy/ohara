@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { ControlService, ControlError } from "../../../src/run/control.js";
+import { ControlService, ControlError, type ControlServiceOptions } from "../../../src/run/control.js";
 
 const actor = { principalId: "user-1" };
 
-function service(): ControlService {
-  return new ControlService();
+function service(options: Partial<ControlServiceOptions> = {}): ControlService {
+  return new ControlService({ readInput: () => "input", ...options });
 }
 
 describe("ControlService", () => {
@@ -208,5 +208,118 @@ describe("ControlService settlement", () => {
     control.settleStop(started.executionId!);
 
     expect(control.stateOf(started.executionId!)).toBe("stopped");
+  });
+});
+
+describe("ControlService landing points", () => {
+  it("rejects wake while an execution is stopping", () => {
+    const control = service();
+    const started = control.submit({
+      requestId: "request-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+    control.submit({
+      requestId: "request-2",
+      actor,
+      action: { kind: "stop", executionId: started.executionId! },
+    });
+
+    expect(() =>
+      control.submit({
+        requestId: "request-3",
+        actor,
+        action: { kind: "wake", executionId: started.executionId!, prompt: "again" },
+      }),
+    ).toThrow(ControlError);
+    expect(control.stateOf(started.executionId!)).toBe("stopping");
+  });
+
+  it("invalidates deliveries and cancels owned work before settling a stop", () => {
+    const order: string[] = [];
+    const control = service({
+      invalidateDeliveries: () => order.push("invalidate"),
+      cancelOwnedWork: () => order.push("cancel"),
+    });
+    const started = control.submit({
+      requestId: "request-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+
+    control.submit({
+      requestId: "request-2",
+      actor,
+      action: { kind: "stop", executionId: started.executionId! },
+    });
+
+    expect(order).toEqual(["invalidate", "cancel"]);
+  });
+
+  it("preflights a resume and a fork before changing anything", () => {
+    const preflights: string[] = [];
+    const control = service({
+      preflightResume: (_executionId, checkpointId) => preflights.push(`resume:${checkpointId}`),
+      preflightFork: (_executionId, checkpointId) => preflights.push(`fork:${checkpointId}`),
+    });
+    const started = control.submit({
+      requestId: "request-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+
+    control.submit({
+      requestId: "request-2",
+      actor,
+      action: { kind: "resume", executionId: started.executionId!, checkpointId: "checkpoint-1" },
+    });
+    control.submit({
+      requestId: "request-3",
+      actor,
+      action: { kind: "fork", executionId: started.executionId!, checkpointId: "checkpoint-2", question: "q" },
+    });
+
+    expect(preflights).toEqual(["resume:checkpoint-1", "fork:checkpoint-2"]);
+  });
+
+  it("does not activate when the preflight rejects", () => {
+    const control = service({
+      preflightResume: () => {
+        throw new ControlError("rejected_action", "the checkpoint is not resumable");
+      },
+    });
+    const started = control.submit({
+      requestId: "request-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+    const before = control.revisionOf(started.executionId!);
+
+    expect(() =>
+      control.submit({
+        requestId: "request-2",
+        actor,
+        action: { kind: "resume", executionId: started.executionId!, checkpointId: "c" },
+      }),
+    ).toThrow(ControlError);
+    expect(control.revisionOf(started.executionId!)).toBe(before);
+  });
+
+  it("passes the authenticated principal to input resolution", () => {
+    const seen: string[] = [];
+    const control = new ControlService({
+      readInput: (_reference, principalId) => {
+        seen.push(principalId);
+        return "input";
+      },
+    });
+
+    control.submit({
+      requestId: "request-1",
+      actor: { principalId: "user-7" },
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+
+    expect(seen).toEqual(["user-7", "user-7"]);
   });
 });

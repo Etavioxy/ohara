@@ -98,7 +98,7 @@ describe("CheckpointService", () => {
   });
 
   it("preflights authority and revision before disturbing the active generation", () => {
-    const checkpoints = new CheckpointService();
+    const checkpoints = new CheckpointService({ constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
     const order: string[] = [];
 
@@ -118,7 +118,7 @@ describe("CheckpointService", () => {
   });
 
   it("does not disturb the active generation when the preflight fails", () => {
-    const checkpoints = new CheckpointService();
+    const checkpoints = new CheckpointService({ constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
     let stopped = false;
 
@@ -138,7 +138,7 @@ describe("CheckpointService", () => {
   });
 
   it("revalidates scope against present authority rather than historical configuration", () => {
-    const checkpoints = new CheckpointService();
+    const checkpoints = new CheckpointService({ constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
 
     expect(() =>
@@ -154,26 +154,30 @@ describe("CheckpointService", () => {
   });
 
   it("constructs a fork without stopping or changing the source execution", () => {
-    const checkpoints = new CheckpointService();
+    const constructed: string[] = [];
+    const checkpoints = new CheckpointService({
+      constructBranch: (sessionId, resumeEntryId) => {
+        constructed.push(`${sessionId}:${resumeEntryId}`);
+        return `/tmp/branch-${constructed.length}.jsonl`;
+      },
+    });
     const checkpoint = checkpoints.capture(base);
-    let stopped = false;
 
     const fork = checkpoints.fork({
       checkpointId: checkpoint.checkpointId,
       question: "how would relocation affect my responsibilities?",
-      stopSource: () => {
-        stopped = true;
-      },
     });
 
-    expect(stopped).toBe(false);
+    // Fork builds a branch and returns an independent identity; it never asks the
+    // source to stop, and it has no parent result slot.
+    expect(constructed).toEqual(["session-1:entry-8"]);
     expect(fork.role).toBe("fork");
     expect(fork.sourceExecutionId).toBe("execution-1");
     expect(fork.parentResultSlot).toBeUndefined();
   });
 
   it("gives each fork an independent identity and control revision", () => {
-    const checkpoints = new CheckpointService();
+    const checkpoints = new CheckpointService({ constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
 
     const first = checkpoints.fork({ checkpointId: checkpoint.checkpointId, question: "a" });

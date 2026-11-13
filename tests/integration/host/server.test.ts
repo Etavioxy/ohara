@@ -19,7 +19,7 @@ afterEach(async () => {
 });
 
 async function startServer(): Promise<{ server: HostServer; origin: string; control: ControlService }> {
-  const control = new ControlService();
+  const control = new ControlService({ readInput: () => "input" });
   const server = new HostServer({ port: 0, control });
   const published = await server.listen();
   return { server, origin: published.origin, control };
@@ -132,7 +132,7 @@ describe("HostServer", () => {
   it("serves the built SPA assets when a directory is configured", async () => {
     const dir = await root();
     await writeFile(join(dir, "index.html"), "<!doctype html><title>O'Hara</title>");
-    const control = new ControlService();
+    const control = new ControlService({ readInput: () => "input" });
     const server = new HostServer({ port: 0, control, assetsDirectory: dir });
     const published = await server.listen();
 
@@ -145,7 +145,7 @@ describe("HostServer", () => {
 
   it("writes its endpoint record so a CLI client does not assume the port", async () => {
     const dir = await root();
-    const control = new ControlService();
+    const control = new ControlService({ readInput: () => "input" });
     const server = new HostServer({ port: 0, control, runtimeDirectory: dir });
     const published = await server.listen();
 
