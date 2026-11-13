@@ -350,3 +350,35 @@ describe("RetrievalService", () => {
     await store.close();
   });
 });
+
+describe("RetrievalService fragments", () => {
+  it("keeps the original byte range of a fragment", async () => {
+    const { probes, retrieval, store } = await seeded();
+    probes.publish({
+      requestId: "publish-fragment",
+      inquiry: "fragment offsets",
+      brief: "A fragment starts at the matched term.",
+      report: "prefix text then dependants follow",
+      sources: [{ sourceRef: "ohara://material/f?revision=1", retrievedAt: "2026-01-01T00:00:00Z" }],
+      applicability: { premises: [], coverage: [] },
+      producerExecutionId: "execution-1",
+      policyRef: "ohara://policy/probe?revision=1",
+    });
+    retrieval.reindex();
+
+    const page = retrieval.search({
+      need: "dependants",
+      queryTerms: ["dependants"],
+      matchPolicy: { tolerance: "strict", desiredCandidates: 5 },
+      temporalWeight: { basis: "recorded", referenceTime: "2026-01-01T00:00:00Z", influence: "none" },
+    });
+    const fragment = page.candidates
+      .find((candidate) => candidate.fragments.length > 0)!
+      .fragments[0]!;
+
+    // The fragment begins at the matched term, not at the start of the report.
+    expect(fragment.text.startsWith("dependants")).toBe(true);
+    expect(fragment.offset).toBeGreaterThan(0);
+    await store.close();
+  });
+});

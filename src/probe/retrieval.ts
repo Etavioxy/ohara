@@ -189,18 +189,28 @@ export class RetrievalService {
     return record;
   }
 
+  /**
+   * Emits one fragment per match.
+   *
+   * `offset` is a byte offset into the original report, and the text is taken
+   * from the original bytes at that offset, so a fragment never invents an
+   * offset in normalized text.
+   */
   #fragments(record: ProbeRecord, terms: readonly string[]): Fragment[] {
     const { normalized, offsets } = normalizeSegments(record.report);
+    const bytes = Buffer.from(record.report, "utf8");
     const fragments: Fragment[] = [];
+
     for (const term of terms) {
       let index = normalized.indexOf(term);
       while (index !== -1) {
         const segmentIndex = offsets.findLastIndex((offset) => offset <= index);
         const offset = offsets[segmentIndex] ?? 0;
+        const end = Math.min(bytes.byteLength, offset + FRAGMENT_BYTES);
         fragments.push({
           revision: record.revision,
           offset,
-          text: record.report.slice(0, offset).length === 0 ? record.report.slice(0, 80) : record.report.slice(offset, offset + 80),
+          text: bytes.subarray(offset, end).toString("utf8"),
         });
         index = normalized.indexOf(term, index + term.length);
       }
@@ -208,6 +218,9 @@ export class RetrievalService {
     return fragments;
   }
 }
+
+/** How many bytes of the source a fragment carries. */
+const FRAGMENT_BYTES = 80;
 
 function compareCandidates(left: Candidate, right: Candidate): number {
   if (left.matchedTerms !== right.matchedTerms) return right.matchedTerms - left.matchedTerms;
