@@ -15,7 +15,17 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { parseReference } from "../storage/reference.js";
 import type { ProducerAuthority } from "../storage/records.js";
+
+/** The revision a checkpoint reference names, or undefined when it names none. */
+function revisionOfReference(reference: string): string | undefined {
+  try {
+    return parseReference(reference).revision;
+  } catch {
+    return undefined;
+  }
+}
 
 export interface SessionPosition {
   executionId: string;
@@ -216,25 +226,31 @@ export class CheckpointService {
     });
   }
 
+  /**
+   * Reports whether every reference resolves and every pending effect is settled.
+   *
+   * A missing resolver is not a pass. The contract requires a checkpoint to be
+   * resumable only when its references resolve and its pending external effects
+   * have a reconciled disposition, so a host that cannot answer either question
+   * cannot claim the checkpoint is resumable.
+   */
   #isResumable(input: CheckpointInput): boolean {
+    const resolveReference = this.#options.resolveReference;
+    const pendingEffectsReconciled = this.#options.pendingEffectsReconciled;
+    if (resolveReference === undefined || pendingEffectsReconciled === undefined) {
+      return false;
+    }
+
     const references = [
       input.continuationRef,
       input.memoryVersionRef,
       input.configurationRef,
       ...input.pendingActionRefs,
     ];
-    if (this.#options.resolveReference !== undefined) {
-      for (const reference of references) {
-        if (this.#options.resolveReference(reference) === undefined) return false;
-      }
+    for (const reference of references) {
+      if (resolveReference(reference) === undefined) return false;
     }
-    if (
-      this.#options.pendingEffectsReconciled !== undefined &&
-      !this.#options.pendingEffectsReconciled(input.pendingActionRefs)
-    ) {
-      return false;
-    }
-    return true;
+    return pendingEffectsReconciled(input.pendingActionRefs);
   }
 
   /**
@@ -290,8 +306,13 @@ export class CheckpointService {
     if (stored === undefined) {
       throw new CheckpointError(`unknown checkpoint: ${checkpointId}`);
     }
-    const payload = await records.read(checkpointId, "1", authorize);
-    if (payload === undefined) {
+    // The row names the published revision; reading it from the reference keeps
+    // the row and the record in step instead of assuming revision 1.
+    const revision = revisionOfReference(stored.stateRef);
+    if (revision === undefined) {
+      throw new CheckpointError(`the checkpoint row names no readable revision: ${checkpointId}`);
+    }
+    const payload = await records.read(checkpointId, revision, authorize);    if (payload === undefined) {
       // Denial and absence are reported the same way, so a caller cannot use
       // this path to learn that a checkpoint it may not read exists.
       throw new CheckpointError(`unknown checkpoint: ${checkpointId}`);

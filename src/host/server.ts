@@ -14,6 +14,7 @@ import type { ExecutionStore } from "../storage/execution-store.js";
 import {
   ControlError,
   type ControlFailureCode,
+  type ControlOutcome,
   type ControlService,
   type ExecutionAction,
 } from "../run/control.js";
@@ -163,48 +164,20 @@ export class HostServer {
           ? { expectedRevision: payload["expectedRevision"] as number }
           : {}),
       });
-      // Only a start creates an execution row, and only the first time it is
-      // accepted. A replayed request returns the recorded outcome, so writing the
-      // row again would restore the state that outcome recorded — undoing a stop
-      // that happened in between.
-      if (
-        parsed.kind === "start" &&
-        outcome.accepted &&
-        outcome.executionId !== undefined &&
-        this.#options.store !== undefined &&
-        this.#options.store.readExecution(outcome.executionId) === undefined
-      ) {
-        this.#options.store.recordExecution({
-          id: outcome.executionId,
-          rootRunId: outcome.executionId,
-          role: "main",
-          activeGeneration: this.#options.control.generationOf(outcome.executionId) ?? "1",
-          state: outcome.state,
-          revision: outcome.revision ?? 1,
-        });
+      // The row is written after the action is accepted, because the execution
+      // identity comes from the control service. A failure to persist it must not
+      // be reported as a failed action: the action already happened, so the
+      // response says so and the persistence failure is reported separately.
+      let persistenceFailure: string | undefined;
+      try {
+        this.#persistExecutionRow(parsed, outcome);
+      } catch (error) {
+        persistenceFailure = error instanceof Error ? error.message : String(error);
       }
-      // A fork is a new execution with its own identity, but it is not an Agent
-      // Run: it keeps the source as its root run and records the fork role, so a
-      // path that decides by role does not treat it as a main execution.
-      if (
-        parsed.kind === "fork" &&
-        outcome.accepted &&
-        outcome.executionId !== undefined &&
-        this.#options.store !== undefined &&
-        this.#options.store.readExecution(outcome.executionId) === undefined
-      ) {
-        const source = this.#options.store.readExecution(parsed.executionId);
-        this.#options.store.recordExecution({
-          id: outcome.executionId,
-          rootRunId: source?.rootRunId ?? parsed.executionId,
-          role: "fork",
-          parentId: parsed.executionId,
-          activeGeneration: this.#options.control.generationOf(outcome.executionId) ?? "1",
-          state: outcome.state,
-          revision: outcome.revision ?? 1,
-        });
-      }
-      this.#json(response, 202, outcome);
+      this.#json(response, 202, {
+        ...outcome,
+        ...(persistenceFailure === undefined ? {} : { persistenceFailure }),
+      });
     } catch (error) {
       if (error instanceof ControlError) {
         this.#json(response, statusOfControlFailure(error.code), {
@@ -215,6 +188,45 @@ export class HostServer {
         return;
       }
       throw error;
+    }
+  }
+
+  /**
+   * Writes the durable row for an accepted action.
+   *
+   * Only a start creates an execution row, and only the first time it is
+   * accepted: a replayed request returns the recorded outcome, so writing the row
+   * again would restore the state that outcome recorded and undo a stop that
+   * happened in between. A fork gets its own row with the fork role and the
+   * source's root run, because it is not an Agent Run.
+   */
+  #persistExecutionRow(action: ExecutionAction, outcome: ControlOutcome): void {
+    const store = this.#options.store;
+    if (store === undefined || !outcome.accepted || outcome.executionId === undefined) return;
+    if (store.readExecution(outcome.executionId) !== undefined) return;
+
+    if (action.kind === "start") {
+      store.recordExecution({
+        id: outcome.executionId,
+        rootRunId: outcome.executionId,
+        role: "main",
+        activeGeneration: this.#options.control.generationOf(outcome.executionId) ?? "1",
+        state: outcome.state,
+        revision: outcome.revision ?? 1,
+      });
+      return;
+    }
+    if (action.kind === "fork") {
+      const source = store.readExecution(action.executionId);
+      store.recordExecution({
+        id: outcome.executionId,
+        rootRunId: source?.rootRunId ?? action.executionId,
+        role: "fork",
+        parentId: action.executionId,
+        activeGeneration: this.#options.control.generationOf(outcome.executionId) ?? "1",
+        state: outcome.state,
+        revision: outcome.revision ?? 1,
+      });
     }
   }
 

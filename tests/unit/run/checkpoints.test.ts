@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { CheckpointService, CheckpointError } from "../../../src/run/checkpoints.js";
 
+/**
+ * The two callbacks a checkpoint needs to be resumable.
+ *
+ * A host that cannot answer "does this reference resolve" and "are the pending
+ * effects settled" cannot claim a checkpoint is resumable, so the tests supply
+ * both unless they are testing the absence.
+ */
+const resumable = {
+  resolveReference: (reference: string) => reference,
+  pendingEffectsReconciled: () => true,
+};
+
 const base = {
   runId: "execution-1",
   generation: "1",
@@ -67,6 +79,7 @@ describe("CheckpointService", () => {
   it("makes a checkpoint resumable once references resolve and effects are reconciled", () => {
     const checkpoints = new CheckpointService({
       resolveReference: (ref) => ref,
+      pendingEffectsReconciled: () => true,
       isResumableLeaf: () => true,
       verifyPrefix: () => true,
     });
@@ -98,7 +111,7 @@ describe("CheckpointService", () => {
   });
 
   it("preflights authority and revision before disturbing the active generation", () => {
-    const checkpoints = new CheckpointService({ constructBranch: () => "/tmp/branch.jsonl" });
+    const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
     const order: string[] = [];
 
@@ -118,7 +131,7 @@ describe("CheckpointService", () => {
   });
 
   it("does not disturb the active generation when the preflight fails", () => {
-    const checkpoints = new CheckpointService({ constructBranch: () => "/tmp/branch.jsonl" });
+    const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
     let stopped = false;
 
@@ -138,7 +151,7 @@ describe("CheckpointService", () => {
   });
 
   it("revalidates scope against present authority rather than historical configuration", () => {
-    const checkpoints = new CheckpointService({ constructBranch: () => "/tmp/branch.jsonl" });
+    const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
 
     expect(() =>
@@ -158,6 +171,7 @@ describe("CheckpointService", () => {
   it("constructs a fork without stopping or changing the source execution", () => {
     const constructed: string[] = [];
     const checkpoints = new CheckpointService({
+      ...resumable,
       constructBranch: (sessionId, resumeEntryId) => {
         constructed.push(`${sessionId}:${resumeEntryId}`);
         return `/tmp/branch-${constructed.length}.jsonl`;
@@ -180,7 +194,7 @@ describe("CheckpointService", () => {
   });
 
   it("gives each fork an independent identity and control revision", () => {
-    const checkpoints = new CheckpointService({ constructBranch: () => "/tmp/branch.jsonl" });
+    const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
 
     const first = checkpoints.fork({
@@ -196,7 +210,7 @@ describe("CheckpointService", () => {
   });
 
   it("does not publish an active generation when branch construction fails", () => {
-    const checkpoints = new CheckpointService({ constructBranch: () => undefined });
+    const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => undefined });
     const checkpoint = checkpoints.capture(base);
     let started = false;
 

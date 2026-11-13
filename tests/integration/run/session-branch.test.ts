@@ -83,7 +83,11 @@ describe("session-branch construction", () => {
   });
 
   it("does not publish an active generation when branch construction fails", async () => {
-    const checkpoints = new CheckpointService({ constructBranch: () => undefined });
+    const checkpoints = new CheckpointService({
+      resolveReference: (reference) => reference,
+      pendingEffectsReconciled: () => true,
+      constructBranch: () => undefined,
+    });
     const checkpoint = checkpoints.capture({
       runId: "execution-1",
       generation: "1",
@@ -132,6 +136,8 @@ describe("CheckpointService over a real SessionManager", () => {
     // The adapter the host supplies: session identity to manager, entry to leaf.
     const managers = new Map([[sourceId, source]]);
     const checkpoints = new CheckpointService({
+      resolveReference: (reference) => reference,
+      pendingEffectsReconciled: () => true,
       constructBranch: (sessionId, resumeEntryId) => {
         const manager = managers.get(sessionId);
         if (manager === undefined) return undefined;

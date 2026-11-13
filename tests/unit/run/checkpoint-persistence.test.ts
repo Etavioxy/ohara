@@ -37,7 +37,13 @@ async function harness(options: Omit<CheckpointServiceOptions, "store" | "payloa
     revision: 1,
   });
   const records = new RecordService(store, new ContentObjectStore(join(dir, "objects")));
-  const service = new CheckpointService({ store, records, ...options });
+  const service = new CheckpointService({
+    store,
+    records,
+    resolveReference: (reference: string) => reference,
+    pendingEffectsReconciled: () => true,
+    ...options,
+  });
   return { service, store, records };
 }
 
