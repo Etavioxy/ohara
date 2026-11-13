@@ -19,6 +19,23 @@ export interface TraitScope {
   resourceClasses: readonly string[];
 }
 
+/**
+ * Derives the trait scope from a capability scope.
+ *
+ * A scope admits state-changing commands only when it grants the resource
+ * classes those commands reach; the two are read from the same scope so a
+ * caller cannot widen one without the other.
+ */
+export function traitScopeOf(scope: {
+  resources: { id: string; actions: readonly string[] }[];
+}): TraitScope {
+  const resourceClasses = scope.resources.map((resource) => resource.id);
+  return {
+    admitsStateChanging: scope.resources.some((resource) => resource.actions.includes("write")),
+    resourceClasses,
+  };
+}
+
 export class TraitError extends Error {
   constructor(message: string) {
     super(message);

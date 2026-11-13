@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkTraits, TraitError } from "../../../src/tools/traits.js";
+import { checkTraits, traitScopeOf, TraitError } from "../../../src/tools/traits.js";
 
 const readOnly = { effects: ["read" as const], resourceClasses: ["filesystem"] };
 const stateChanging = { effects: ["write" as const], resourceClasses: ["filesystem"] };
@@ -49,5 +49,33 @@ describe("checkTraits", () => {
         scope: { admitsStateChanging: false, resourceClasses: [] },
       }),
     ).toThrow(TraitError);
+  });
+});
+
+describe("traitScopeOf", () => {
+  it("admits state-changing commands only when the scope grants write", () => {
+    const readOnly = traitScopeOf({ resources: [{ id: "filesystem", actions: ["read"] }] });
+    const writable = traitScopeOf({ resources: [{ id: "filesystem", actions: ["read", "write"] }] });
+
+    expect(readOnly.admitsStateChanging).toBe(false);
+    expect(writable.admitsStateChanging).toBe(true);
+  });
+
+  it("carries the resource classes the scope grants", () => {
+    const scope = traitScopeOf({
+      resources: [
+        { id: "filesystem", actions: ["read"] },
+        { id: "network", actions: ["read"] },
+      ],
+    });
+
+    expect(scope.resourceClasses).toEqual(["filesystem", "network"]);
+  });
+
+  it("produces a scope checkTraits accepts", () => {
+    const scope = traitScopeOf({ resources: [{ id: "filesystem", actions: ["read"] }] });
+
+    expect(() => checkTraits({ traits: readOnly, scope })).not.toThrow();
+    expect(() => checkTraits({ traits: stateChanging, scope })).toThrow(TraitError);
   });
 });

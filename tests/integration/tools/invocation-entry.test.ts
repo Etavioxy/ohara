@@ -102,3 +102,69 @@ describe("InvocationEntry", () => {
     await expect(readFile(marker, "utf8")).rejects.toThrow();
   });
 });
+
+describe("InvocationEntry failure reporting", () => {
+  it("reports a terminated child as a signal rather than an exit code", async () => {
+    const dir = await temporaryDirectory();
+    const toolsetRoot = join(dir, "toolset");
+    await mkdir(join(toolsetRoot, "ops"), { recursive: true });
+    await writeFile(join(toolsetRoot, "ops", "sleeper"), "#!/bin/sh\nsleep 30\n", { mode: 0o700 });
+    await chmod(join(toolsetRoot, "ops", "sleeper"), 0o700);
+
+    const controller = new AbortController();
+    const entry = new InvocationEntry({
+      root: toolsetRoot,
+      commandPaths: ["ops/*"],
+      categories: new Set(["ops"]),
+      executables: new Set(["ops/sleeper"]),
+      signal: controller.signal,
+    });
+
+    const running = entry.run("ops/sleeper", []);
+    controller.abort();
+    const result = await running;
+
+    expect(result.signal).toBeDefined();
+    expect(result.exitCode).not.toBe(0);
+  });
+
+  it("rejects a command whose traits the scope does not admit, before spawning", async () => {
+    const dir = await temporaryDirectory();
+    const toolsetRoot = join(dir, "toolset");
+    await mkdir(join(toolsetRoot, "ops"), { recursive: true });
+    const marker = join(dir, "spawned");
+    await writeFile(join(toolsetRoot, "ops", "writer"), `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o700 });
+    await chmod(join(toolsetRoot, "ops", "writer"), 0o700);
+
+    const entry = new InvocationEntry({
+      root: toolsetRoot,
+      commandPaths: ["ops/*"],
+      categories: new Set(["ops"]),
+      executables: new Set(["ops/writer"]),
+      traits: new Map([["ops/writer", { effects: ["write"], resourceClasses: ["filesystem"] }]]),
+      scope: { admitsStateChanging: false, resourceClasses: ["filesystem"] },
+    });
+
+    await expect(entry.run("ops/writer", [])).rejects.toThrow(/state-changing/);
+    await expect(readFile(marker, "utf8")).rejects.toThrow();
+  });
+
+  it("rejects a command whose traits cannot be resolved", async () => {
+    const dir = await temporaryDirectory();
+    const toolsetRoot = join(dir, "toolset");
+    await mkdir(join(toolsetRoot, "ops"), { recursive: true });
+    await writeFile(join(toolsetRoot, "ops", "unknown"), "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    await chmod(join(toolsetRoot, "ops", "unknown"), 0o700);
+
+    const entry = new InvocationEntry({
+      root: toolsetRoot,
+      commandPaths: ["ops/*"],
+      categories: new Set(["ops"]),
+      executables: new Set(["ops/unknown"]),
+      traits: new Map(),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
+    });
+
+    await expect(entry.run("ops/unknown", [])).rejects.toThrow(/unavailable/);
+  });
+});

@@ -6,10 +6,15 @@
  * root, rejects a path that escapes that root, checks the resolved path against
  * the execution's `commandPaths`, and only then executes the executable named
  * by the last segment. Everything after the path is passed through unchanged.
+ *
+ * A terminated child is reported as terminated, not as an exit code: a signal
+ * and a command that exits non-zero are different outcomes, and collapsing them
+ * would make a killed invocation look like a failed one.
  */
 
 import { spawn } from "node:child_process";
 import { resolveCatalogPath, type CatalogView, type ResolvedInvocation } from "./invocation-entry.js";
+import { checkTraits, type CommandTraits, type TraitScope } from "./traits.js";
 
 export interface InvocationResult {
   kind: "executable" | "category";
@@ -17,29 +22,48 @@ export interface InvocationResult {
   stdout: string;
   stderr: string;
   children?: string[];
+  /** Set when the child was terminated by a signal rather than exiting. */
+  signal?: string;
+}
+
+export interface InvocationEntryOptions extends CatalogView {
+  /** Declared traits per classification path; a path without traits is unavailable. */
+  traits?: ReadonlyMap<string, CommandTraits>;
+  /** What the execution's scope admits. */
+  scope?: TraitScope;
+  /** Cancels the child when the owning call is cancelled. */
+  signal?: AbortSignal;
 }
 
 export class InvocationEntry {
-  readonly #catalog: CatalogView;
+  readonly #options: InvocationEntryOptions;
 
-  constructor(catalog: CatalogView) {
-    this.#catalog = catalog;
+  constructor(options: InvocationEntryOptions) {
+    this.#options = options;
   }
 
   resolve(path: string, argv: readonly string[]): ResolvedInvocation {
-    return resolveCatalogPath(this.#catalog, path, argv);
+    return resolveCatalogPath(this.#options, path, argv);
   }
 
   /**
    * Resolves and, for an executable, runs it.
    *
    * A category path is a discovery request: it lists children and executes
-   * nothing.
+   * nothing. Declared traits are checked before the child is spawned.
    */
   async run(path: string, argv: readonly string[]): Promise<InvocationResult> {
     const resolved = this.resolve(path, argv);
     if (resolved.kind === "category") {
       return { kind: "category", exitCode: 0, stdout: "", stderr: "", children: resolved.children };
+    }
+
+    if (this.#options.traits !== undefined && this.#options.scope !== undefined) {
+      const traits = this.#options.traits.get(resolved.path);
+      if (traits === undefined) {
+        throw new Error(`the command's traits cannot be resolved; it is unavailable: ${resolved.path}`);
+      }
+      checkTraits({ traits, scope: this.#options.scope });
     }
 
     return new Promise<InvocationResult>((resolve, reject) => {
@@ -48,13 +72,24 @@ export class InvocationEntry {
       const stderr: Buffer[] = [];
       child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
       child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
-      child.on("error", reject);
-      child.on("close", (code) => {
+
+      const onAbort = (): void => {
+        child.kill("SIGTERM");
+      };
+      this.#options.signal?.addEventListener("abort", onAbort, { once: true });
+
+      child.on("error", (error) => {
+        this.#options.signal?.removeEventListener("abort", onAbort);
+        reject(error);
+      });
+      child.on("close", (code, signal) => {
+        this.#options.signal?.removeEventListener("abort", onAbort);
         resolve({
           kind: "executable",
           exitCode: code ?? 1,
           stdout: Buffer.concat(stdout).toString("utf8"),
           stderr: Buffer.concat(stderr).toString("utf8"),
+          ...(signal === null ? {} : { signal }),
         });
       });
     });

@@ -32,11 +32,17 @@ export class ScopeError extends Error {
   }
 }
 
+/**
+ * Narrows a list by literal membership.
+ *
+ * Tool names and recipient IDs are exact identifiers, so a child may only name
+ * ones the caller already holds; there is no admission pattern to widen them.
+ */
 function narrowList(label: string, callerValues: readonly string[], requested: readonly string[] | undefined): string[] {
   if (requested === undefined) return [...callerValues];
   for (const value of requested) {
     if (!callerValues.includes(value)) {
-      throw new ScopeError(`a child scope cannot add  the caller does not have: `);
+      throw new ScopeError(`a child scope cannot add ${label} the caller does not have: ${value}`);
     }
   }
   return [...requested];
@@ -51,7 +57,7 @@ function narrowCommandPaths(callerValues: readonly string[], requested: readonly
   if (requested === undefined) return [...callerValues];
   for (const value of requested) {
     if (!isCommandPathAdmitted(callerValues, value)) {
-      throw new ScopeError(`a child scope cannot add command paths the caller does not have: `);
+      throw new ScopeError(`a child scope cannot add command paths the caller does not have: ${value}`);
     }
   }
   return [...requested];
