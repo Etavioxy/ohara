@@ -808,12 +808,19 @@ export class ExecutionStore {
    * Records an accepted control request so a replay after restart returns the
    * recorded outcome instead of creating a second execution.
    */
+  /**
+   * Records an accepted control request.
+   *
+   * The execution row may not exist yet: the request is recorded while the
+   * control service is still deciding, and the row is written afterwards. The
+   * execution reference is therefore attached by `attachRequestExecution` once
+   * the row exists, rather than being written here and failing the foreign key.
+   */
   recordRequest(row: {
     id: string;
     actorId: string;
     payloadRef: string;
     payloadHash: string;
-    executionId?: string;
     expectedRevision?: number;
     state: string;
     resultRef: string;
@@ -822,7 +829,7 @@ export class ExecutionStore {
       .prepare(
         `insert into requests
            (id, actor_id, payload_ref, payload_hash, execution_id, expected_revision, state, result_ref)
-         values (?, ?, ?, ?, ?, ?, ?, ?)
+         values (?, ?, ?, ?, null, ?, ?, ?)
          on conflict(id) do nothing`,
       )
       .run(
@@ -830,11 +837,20 @@ export class ExecutionStore {
         row.actorId,
         row.payloadRef,
         row.payloadHash,
-        row.executionId ?? null,
         row.expectedRevision ?? null,
         row.state,
         row.resultRef,
       );
+  }
+
+  /**
+   * Attaches the execution a recorded request produced.
+   *
+   * The request is recorded while the control service is still deciding, so the
+   * execution row does not exist yet; the reference is attached once it does.
+   */
+  attachRequestExecution(requestId: string, executionId: string): void {
+    this.#database.prepare(`update requests set execution_id = ? where id = ?`).run(executionId, requestId);
   }
 
   readRequest(id: string): { payloadHash: string; resultRef: string } | undefined {

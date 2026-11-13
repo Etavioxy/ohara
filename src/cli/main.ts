@@ -197,7 +197,6 @@ const dependencies: CliDependencies = {
             actorId: entry.actorId,
             payloadRef: entry.requestId,
             payloadHash: entry.payloadHash,
-            ...(entry.executionId === undefined ? {} : { executionId: entry.executionId }),
             state: entry.state,
             resultRef: entry.resultRef,
           }),

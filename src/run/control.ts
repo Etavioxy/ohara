@@ -128,6 +128,10 @@ const TERMINAL: ReadonlySet<ExecutionState> = new Set(["stopped", "completed", "
 
 export class ControlService {
   readonly #executions = new Map<string, ExecutionRecord>();
+  readonly #pendingStarts = new Map<
+    string,
+    { executionId: string; generation: string; aboutMe: string; whither: string; prompt: string }
+  >();
   readonly #requests = new Map<string, { payloadHash: string; outcome: ControlOutcome }>();
   readonly #options: ControlServiceOptions;
 
@@ -196,9 +200,10 @@ export class ControlService {
       }
       const id = randomUUID();
       this.#executions.set(id, { id, state: "running", revision: 1, generation: "1" });
-      // The execution is recorded before the work starts, so a session that
-      // settles immediately still finds its execution.
-      this.#options.startExecution?.({
+      // The resolved inputs are kept so the caller can start the work after it has
+      // recorded the execution row: a session that writes an event before the row
+      // exists would fail the foreign key.
+      this.#pendingStarts.set(id, {
         executionId: id,
         generation: "1",
         aboutMe: inputs[0]!,
@@ -322,6 +327,22 @@ export class ControlService {
   /** Records a failure that has no reconciled completion record. */
   recordFailure(executionId: string): void {
     this.settleExecution(executionId, "failed");
+  }
+
+  /**
+   * Starts the work an accepted `start` describes.
+   *
+   * Called by the caller after it has recorded the execution row, not from
+   * `submit`: a session that writes an event before the row exists would fail the
+   * foreign key. Returns false when the execution has no pending start, which is
+   * the case for a replayed request.
+   */
+  startPending(executionId: string): boolean {
+    const pending = this.#pendingStarts.get(executionId);
+    if (pending === undefined) return false;
+    this.#pendingStarts.delete(executionId);
+    this.#options.startExecution?.(pending);
+    return true;
   }
 
   #require(executionId: string): ExecutionRecord {

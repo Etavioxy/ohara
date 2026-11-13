@@ -1,0 +1,147 @@
+/**
+ * Starts a real host process for a scenario.
+ *
+ * The host is the built CLI, not an in-process import: a scenario exercises the
+ * program a user runs, including its argument parsing, its endpoint publication
+ * and its exit codes. The data root points at a temporary directory, so a
+ * scenario never touches the user's real data root.
+ */
+
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+export interface HostProcess {
+  /** The data root the host was given. */
+  dataRoot: string;
+  /** The origin the host published. */
+  origin: string;
+  /** The host's local credential, read from its runtime directory. */
+  credential: string;
+  /** The child process, for a scenario that stops it. */
+  child: ChildProcess;
+  /** Stops the host and removes its data root. */
+  stop(): Promise<void>;
+}
+
+export interface StartHostOptions {
+  /** Environment additions, such as the stub provider configuration. */
+  env?: Record<string, string>;
+  /** The port to ask for; the host may bind the next one if it is taken. */
+  port?: number;
+  /** How long to wait for the endpoint before giving up. */
+  timeoutMs?: number;
+  /** The About Me and Whither content the run reads. */
+  inputs?: { aboutMe: string; whither: string };
+}
+
+/**
+ * The fixture the plan pins to `docs/concrete-insight.md`.
+ *
+ * The scenario compares what the run read against these exact strings, so the
+ * content is fixed here rather than invented per test.
+ */
+export const INPUT_FIXTURE = {
+  aboutMe: "# About Me\n\nI plan trips and need the visa route settled before booking.\n",
+  whither: "# Whither\n\nA three-week trip that does not require a visa I cannot obtain.\n",
+} as const;
+
+async function writeInputs(
+  dataRoot: string,
+  inputs: { aboutMe: string; whither: string } | undefined,
+): Promise<void> {
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  await mkdir(dataRoot, { recursive: true, mode: 0o700 });
+  const chosen = inputs ?? INPUT_FIXTURE;
+  await writeFile(join(dataRoot, "about-me.md"), chosen.aboutMe, { mode: 0o600 });
+  await writeFile(join(dataRoot, "whither.md"), chosen.whither, { mode: 0o600 });
+}
+
+/**
+ * Starts the host and waits for it to publish its endpoint.
+ *
+ * The timeout is small on purpose: a scenario that cannot start the host should
+ * fail fast rather than consume the round.
+ */
+export async function startHost(options: StartHostOptions = {}): Promise<HostProcess> {
+  const dataRoot = await mkdtemp(join(tmpdir(), "ohara-e2e-"));
+  // The inputs a start resolves live under the data root. A scenario that does
+  // not supply its own gets the fixture the plan pins to the concrete-insight
+  // document, so the content a run reads is the content the scenario expects.
+  await writeInputs(dataRoot, options.inputs);
+  const child = spawn(
+    process.execPath,
+    [join(process.cwd(), "dist", "cli", "main.js"), "serve", ...(options.port === undefined ? [] : ["--port", String(options.port)])],
+    {
+      env: { ...process.env, OHARA_DATA_ROOT: dataRoot, ...options.env },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+
+  const published = await waitForEndpoint(child, options.timeoutMs ?? 5_000);
+  const credential = await readCredential(dataRoot);
+
+  return {
+    dataRoot,
+    origin: published.origin,
+    credential,
+    child,
+    async stop() {
+      child.kill("SIGTERM");
+      await new Promise<void>((resolve) => {
+        child.once("exit", () => resolve());
+        // A host that ignores the signal is still stopped, so the scenario does
+        // not hang on cleanup.
+        setTimeout(() => {
+          child.kill("SIGKILL");
+          resolve();
+        }, 2_000).unref();
+      });
+      await rm(dataRoot, { recursive: true, force: true });
+    },
+  };
+}
+
+interface PublishedEndpoint {
+  origin: string;
+  port: number;
+}
+
+function waitForEndpoint(child: ChildProcess, timeoutMs: number): Promise<PublishedEndpoint> {
+  return new Promise((resolve, reject) => {
+    let buffered = "";
+    const timer = setTimeout(() => {
+      reject(new Error(`the host did not publish an endpoint within ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      buffered += chunk.toString("utf8");
+      const line = buffered.split("\n").find((candidate) => candidate.trim().length > 0);
+      if (line === undefined) return;
+      try {
+        const parsed = JSON.parse(line) as PublishedEndpoint;
+        if (typeof parsed.origin === "string") {
+          clearTimeout(timer);
+          resolve(parsed);
+        }
+      } catch {
+        // Not the endpoint line yet.
+      }
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      buffered += chunk.toString("utf8");
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`the host exited with ${String(code)} before publishing: ${buffered}`));
+    });
+  });
+}
+
+async function readCredential(dataRoot: string): Promise<string> {
+  const { readFile } = await import("node:fs/promises");
+  // The credential is written beside the endpoint record, in the same host-only
+  // directory, as its own file.
+  return (await readFile(join(dataRoot, "runtime", "credential"), "utf8")).trim();
+}

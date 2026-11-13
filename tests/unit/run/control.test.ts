@@ -40,8 +40,11 @@ describe("ControlService", () => {
       },
     });
 
-    // The execution is recorded before the work starts, so a session that settles
-    // immediately still finds its execution.
+    // The work starts only after the caller has recorded the execution row, so
+    // submit alone does not start it.
+    expect(started).toHaveLength(0);
+    expect(control.startPending(result.executionId!)).toBe(true);
+
     expect(started).toHaveLength(1);
     expect(started[0]).toMatchObject({
       executionId: result.executionId,
@@ -49,6 +52,26 @@ describe("ControlService", () => {
       whither: "whither body",
       prompt: "plan the trip",
     });
+  });
+
+  it("starts the work only once, so a replayed request does not start it again", () => {
+    let count = 0;
+    const control = new ControlService({
+      readInput: () => "input",
+      startExecution: () => {
+        count += 1;
+      },
+    });
+
+    const result = control.submit({
+      requestId: "request-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+
+    expect(control.startPending(result.executionId!)).toBe(true);
+    expect(control.startPending(result.executionId!)).toBe(false);
+    expect(count).toBe(1);
   });
 
   it("does not start work when an input is unreadable", () => {

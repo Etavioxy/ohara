@@ -225,8 +225,18 @@ export class HostServer {
       let persistenceFailure: string | undefined;
       try {
         this.#persistExecutionRow(parsed, outcome);
+        // The request was recorded before the execution existed, so the reference
+        // is attached once the row is there.
+        if (outcome.executionId !== undefined) {
+          this.#options.store?.attachRequestExecution(requestId, outcome.executionId);
+        }
       } catch (error) {
         persistenceFailure = error instanceof Error ? error.message : String(error);
+      }
+      // The work starts only after the row exists: a session that writes an event
+      // before the row would fail the foreign key.
+      if (persistenceFailure === undefined && outcome.executionId !== undefined) {
+        this.#options.control.startPending(outcome.executionId);
       }
       this.#json(response, 202, {
         ...outcome,
@@ -260,13 +270,25 @@ export class HostServer {
     if (store.readExecution(outcome.executionId) !== undefined) return;
 
     if (action.kind === "start") {
+      const generation = this.#options.control.generationOf(outcome.executionId) ?? "1";
       store.recordExecution({
         id: outcome.executionId,
         rootRunId: outcome.executionId,
         role: "main",
-        activeGeneration: this.#options.control.generationOf(outcome.executionId) ?? "1",
+        activeGeneration: generation,
         state: outcome.state,
         revision: outcome.revision ?? 1,
+      });
+      // An event row references its generation, so the generation row has to
+      // exist before the session writes anything.
+      store.recordGeneration({
+        executionId: outcome.executionId,
+        generation,
+        sessionId: "",
+        scopeRef: "ohara://scope/main?revision=1",
+        configurationRef: "ohara://configuration/runtime?revision=1",
+        readPolicies: [],
+        state: outcome.state,
       });
       return;
     }
