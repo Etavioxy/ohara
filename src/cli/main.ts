@@ -105,13 +105,26 @@ const dependencies: CliDependencies = {
     // generation with nothing behind it.
     const records = new RecordService(store, new ContentObjectStore(join(dataRoot(), "objects")));
     const policies = new PolicyStore(store);
+    // A managed document belongs to a collection and carries its own policy; the
+    // effective access is the intersection of both with the execution scope. The
+    // registry is the store, so a caller cannot name the policies it wants
+    // evaluated.
+    const { ManagedAccess } = await import("../storage/policies.js");
+    const managedAccess = new ManagedAccess(policies, store);
     // The Probe services are one unit: a record published through the store is
     // findable through the retrieval service, and the index is derived from the
     // same database.
     const { buildProbeServices } = await import("../probe/services.js");
     const probes = buildProbeServices({
       store,
-      authorize: (probeId, policyRef) => policies.authorizes(policyRef, "host-user", probeId, "read"),
+      authorize: (probeId, policyRef) =>
+        // A registered member is authorized through its collection and member
+        // policies; an unregistered one falls back to the record's own policy, so
+        // a record published before the registry existed is still readable by the
+        // principal its policy names.
+        managedAccess.authorizesStored(probeId, "host-user", "read", [
+          { resourceId: probeId, actions: ["read"] },
+        ]) || policies.authorizes(policyRef, "host-user", probeId, "read"),
     });
     // The Memory services are one unit: a document written through the store is
     // navigable through the link index and delivered to a subscription.
