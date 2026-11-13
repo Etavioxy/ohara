@@ -1,0 +1,242 @@
+import { describe, expect, it } from "vitest";
+import { MemoryStore, MemoryError } from "../../../src/memory/store.js";
+
+function store(): MemoryStore {
+  return new MemoryStore({
+    repositoryDirectory: "/tmp/memory",
+    authorize: () => true,
+  });
+}
+
+describe("MemoryStore reads", () => {
+  it("resolves a document at the latest published revision", async () => {
+    const memory = store();
+    await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# Travel\n\nprefers trains" }],
+      rationale: "record a preference",
+    });
+
+    const read = await memory.read({ documentId: "doc-1" });
+
+    expect(read.markdown).toContain("prefers trains");
+  });
+
+  it("resolves a document at a requested published revision", async () => {
+    const memory = store();
+    const first = await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# Travel\n\nprefers trains" }],
+      rationale: "first",
+    });
+    await memory.change({
+      requestId: "request-2",
+      expectedRepositoryRevision: first.repositoryRevision,
+      edits: [{ documentId: "doc-1", expectedContentRef: first.contentRef, markdown: "# Travel\n\nprefers flights" }],
+      rationale: "second",
+    });
+
+    const historical = await memory.read({ documentId: "doc-1", repositoryRevision: first.repositoryRevision });
+
+    expect(historical.markdown).toContain("trains");
+    expect(historical.markdown).not.toContain("flights");
+  });
+
+  it("makes denial and unavailability indistinguishable", async () => {
+    let allowed = true;
+    const memory = new MemoryStore({ repositoryDirectory: "/tmp/memory", authorize: () => allowed });
+    await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# Secret" }],
+      rationale: "x",
+    });
+
+    allowed = false;
+
+    const denied = await memory.read({ documentId: "doc-1" });
+    const absent = await memory.read({ documentId: "doc-absent" });
+
+    // The echoed document ID is the caller's own input; nothing else distinguishes
+    // a denied read from an absent one.
+    expect(denied.available).toBe(false);
+    expect(absent.available).toBe(false);
+    expect(denied.markdown).toBeUndefined();
+    expect(absent.markdown).toBeUndefined();
+    expect(denied.repositoryRevision).toBeUndefined();
+    expect(absent.repositoryRevision).toBeUndefined();
+  });
+
+  it("cannot restore revoked access by referring to an old revision", async () => {
+    let allowed = true;
+    const memory = new MemoryStore({ repositoryDirectory: "/tmp/memory", authorize: () => allowed });
+    const first = await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# Secret" }],
+      rationale: "x",
+    });
+
+    allowed = false;
+
+    const read = await memory.read({ documentId: "doc-1", repositoryRevision: first.repositoryRevision });
+
+    expect(read.available).toBe(false);
+  });
+
+  it("treats an absent policyRef as ordinary shared memory still bounded by execution scope", async () => {
+    const memory = store();
+    await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# Shared" }],
+      rationale: "x",
+    });
+
+    const read = await memory.read({ documentId: "doc-1" });
+
+    expect(read.policyRef).toBeUndefined();
+    expect(read.available).toBe(true);
+  });
+});
+
+describe("MemoryStore writes", () => {
+  it("produces exactly one independent commit per accepted change", async () => {
+    const memory = store();
+
+    const result = await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "record it",
+    });
+
+    expect(memory.commits()).toHaveLength(1);
+    expect(result.repositoryRevision).toBe(memory.commits()[0]?.commit);
+  });
+
+  it("records the rationale in the commit", async () => {
+    const memory = store();
+
+    await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "the user changed their travel preference",
+    });
+
+    expect(memory.commits()[0]?.rationale).toBe("the user changed their travel preference");
+  });
+
+  it("does not create a second commit when the same request ID is replayed", async () => {
+    const memory = store();
+    const request = {
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "x",
+    };
+
+    const first = await memory.change(request);
+    const second = await memory.change(request);
+
+    expect(second.repositoryRevision).toBe(first.repositoryRevision);
+    expect(memory.commits()).toHaveLength(1);
+  });
+
+  it("returns a conflict for a stale expected repository revision", async () => {
+    const memory = store();
+    await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "x",
+    });
+
+    await expect(
+      memory.change({
+        requestId: "request-2",
+        expectedRepositoryRevision: "0",
+        edits: [{ documentId: "doc-1", markdown: "# Two" }],
+        rationale: "y",
+      }),
+    ).rejects.toThrow(MemoryError);
+  });
+
+  it("rejects an edit that both replaces and deletes", async () => {
+    const memory = store();
+
+    await expect(
+      memory.change({
+        requestId: "request-1",
+        expectedRepositoryRevision: "0",
+        edits: [{ documentId: "doc-1", markdown: "# One", delete: true }],
+        rationale: "x",
+      }),
+    ).rejects.toThrow(/replace and delete/);
+  });
+
+  it("rejects an empty change", async () => {
+    const memory = store();
+
+    await expect(
+      memory.change({ requestId: "request-1", expectedRepositoryRevision: "0", edits: [], rationale: "x" }),
+    ).rejects.toThrow(/empty/);
+  });
+
+  it("accepts a missing expected content only for creating an absent document", async () => {
+    const memory = store();
+    await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "x",
+    });
+
+    await expect(
+      memory.change({
+        requestId: "request-2",
+        expectedRepositoryRevision: memory.currentRevision(),
+        edits: [{ documentId: "doc-1", markdown: "# Two" }],
+        rationale: "y",
+      }),
+    ).rejects.toThrow(/expected content/);
+  });
+
+  it("keeps the candidate invisible until publication", async () => {
+    const memory = store();
+    const observed: string[] = [];
+    memory.subscribe((event) => observed.push(event.kind));
+
+    await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "x",
+    });
+
+    expect(observed).toEqual(["published"]);
+  });
+
+  it("does not rewind the published pointer when a historical revision is read", async () => {
+    const memory = store();
+    const first = await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "x",
+    });
+    const second = await memory.change({
+      requestId: "request-2",
+      expectedRepositoryRevision: first.repositoryRevision,
+      edits: [{ documentId: "doc-1", expectedContentRef: first.contentRef, markdown: "# Two" }],
+      rationale: "y",
+    });
+
+    await memory.read({ documentId: "doc-1", repositoryRevision: first.repositoryRevision });
+
+    expect(memory.currentRevision()).toBe(second.repositoryRevision);
+  });
+});
