@@ -22,8 +22,6 @@ export interface ToolAuthority {
 export interface ApplicationToolContext {
   toolCallId: string;
   signal: AbortSignal | undefined;
-  /** The upstream extension context, for tools that reach other tools. */
-  upstream: ExtensionToolContext;
 }
 
 export interface ApplicationToolResult {
@@ -90,33 +88,57 @@ export class ApplicationToolRegistry {
     return [...this.#tools.values()].map((tool) => this.#definitionOf(tool));
   }
 
+  /**
+   * Runs one registered tool as the session would.
+   *
+   * This is the registry's own entry point: it takes the arguments a caller
+   * controls and supplies the upstream context itself, so a test does not have
+   * to fabricate an `ExtensionToolContext` to exercise the callback.
+   */
+  async invoke(
+    name: string,
+    toolCallId: string,
+    params: unknown,
+    signal?: AbortSignal,
+  ): Promise<AgentToolResult<unknown>> {
+    const tool = this.#tools.get(name);
+    if (tool === undefined) {
+      return failure(`no tool named ${name} is registered`);
+    }
+    return this.#run(tool, toolCallId, params, signal);
+  }
+
+  async #run(
+    tool: ApplicationTool,
+    toolCallId: string,
+    params: unknown,
+    signal: AbortSignal | undefined,
+  ): Promise<AgentToolResult<unknown>> {
+    if (!this.#options.authority().permits(tool.name)) {
+      return failure(`the current scope does not permit the ${tool.name} tool`);
+    }
+    try {
+      const result = await tool.execute({ toolCallId, signal }, params as Static<TSchema>);
+      return {
+        content: [{ type: "text", text: result.content }],
+        details: result.details ?? {},
+        ...(result.isError === undefined ? {} : { isError: result.isError }),
+      };
+    } catch (error) {
+      // A missing capability and any other callback failure both surface as a
+      // tool failure: the model must not receive a raw filesystem or shell
+      // fallback in place of the capability it asked for.
+      return failure(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   #definitionOf(tool: ApplicationTool): ToolDefinition {
     return {
       name: tool.name,
       label: tool.label,
       description: tool.description,
       parameters: tool.parameters,
-      execute: async (toolCallId, params, signal, _onUpdate, upstream) => {
-        if (!this.#options.authority().permits(tool.name)) {
-          return failure(`the current scope does not permit the ${tool.name} tool`);
-        }
-        try {
-          const result = await tool.execute(
-            { toolCallId, signal, upstream },
-            params as Static<TSchema>,
-          );
-          return {
-            content: [{ type: "text", text: result.content }],
-            details: result.details ?? {},
-            ...(result.isError === undefined ? {} : { isError: result.isError }),
-          };
-        } catch (error) {
-          // A missing capability and any other callback failure both surface as a
-          // tool failure: the model must not receive a raw filesystem or shell
-          // fallback in place of the capability it asked for.
-          return failure(error instanceof Error ? error.message : String(error));
-        }
-      },
+      execute: async (toolCallId, params, signal) => this.#run(tool, toolCallId, params, signal),
     };
   }
 }

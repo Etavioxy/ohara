@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxText } from "@earendil-works/pi-ai";
 import { PiSessionPort, type PiSessionPortOptions } from "../../../src/pi/pi-session-port.js";
+import { ApplicationToolRegistry } from "../../../src/pi/application-tools.js";
+import { Type } from "typebox";
 import type { SessionLaunch } from "../../../src/pi/session-host.js";
 import type { ModelProfileRecord } from "../../../src/pi/model-profile.js";
 
@@ -115,6 +117,38 @@ describe("PiSessionPort construction", () => {
       const header = JSON.parse(raw.split("\n")[0]!) as { type: string; id: string };
       expect(header.type).toBe("session");
       expect(header.id).toBe(session.sessionId);
+    } finally {
+      session.dispose();
+    }
+  }, 30_000);
+
+  it("opens a session that carries the application's own tools", async () => {
+    const root = await temporaryRoot();
+    const registry = new ApplicationToolRegistry({ authority: () => ({ permits: () => true }) });
+    registry.register({
+      name: "memory_read",
+      label: "Memory Read",
+      description: "Read a Memory document",
+      parameters: Type.Object({ id: Type.String() }),
+      async execute() {
+        return { content: "ok" };
+      },
+    });
+    // The scope names the application tool as well as a built-in: `tools` is an
+    // allowlist that also filters custom tools, so a scope naming only built-ins
+    // would drop the registered tool without an error.
+    const port = portFor(root, {
+      applicationTools: registry,
+      resolveResources: () => ({
+        cwd: root,
+        agentDir: join(root, "agent"),
+        tools: ["read", "memory_read"],
+      }),
+    });
+
+    const session = await port.open(launch);
+    try {
+      expect(session.getAllTools().map((tool) => tool.name)).toContain("memory_read");
     } finally {
       session.dispose();
     }

@@ -74,6 +74,10 @@ class PiControllableSession implements ControllableSession {
     return this.#session.sessionManager;
   }
 
+  getAllTools(): { name: string }[] {
+    return this.#session.getAllTools();
+  }
+
   subscribe(listener: (event: AgentSessionEvent) => void): () => void {
     return this.#session.subscribe(listener);
   }
@@ -200,6 +204,9 @@ export class PiSessionPort implements SessionPort {
         : { systemPrompt: policy.loaderOptions.systemPrompt }),
     });
     await loader.reload();
+    // The keys were checked against the SDK's setting names when the policy was
+    // resolved, so this is a narrowing of a validated record rather than an
+    // unchecked assertion over arbitrary keys.
     settingsManager.applyOverrides(policy.settings as SettingsOverrides);
 
     const sessionManager = this.#sessionManagerFor(launch, policy.cwd);

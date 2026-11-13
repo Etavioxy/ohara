@@ -61,7 +61,7 @@ describe("ApplicationToolRegistry", () => {
     );
     const controller = new AbortController();
 
-    await registry.definitions()[0]!.execute("call-1", { text: "hi" }, controller.signal, undefined, {} as never);
+    await registry.invoke("echo", "call-1", { text: "hi" }, controller.signal);
 
     expect(seen).toHaveLength(1);
     expect(seen[0]?.toolCallId).toBe("call-1");
@@ -80,10 +80,9 @@ describe("ApplicationToolRegistry", () => {
         },
       }),
     );
-    const definition = registry.definitions()[0]!;
 
     permitted = false;
-    const result = await definition.execute("call-1", { text: "hi" }, undefined, undefined, {} as never);
+    const result = await registry.invoke("echo", "call-1", { text: "hi" }, undefined);
 
     expect(ran).toBe(false);
     expect(result.isError).toBe(true);
@@ -94,11 +93,10 @@ describe("ApplicationToolRegistry", () => {
     let permitted = false;
     const registry = registryWith(() => ({ permits: () => permitted }));
     registry.register(echoTool());
-    const definition = registry.definitions()[0]!;
 
-    const denied = await definition.execute("call-1", { text: "hi" }, undefined, undefined, {} as never);
+    const denied = await registry.invoke("echo", "call-1", { text: "hi" }, undefined);
     permitted = true;
-    const allowed = await definition.execute("call-2", { text: "hi" }, undefined, undefined, {} as never);
+    const allowed = await registry.invoke("echo", "call-2", { text: "hi" }, undefined);
 
     expect(denied.isError).toBe(true);
     expect(allowed.isError).toBeUndefined();
@@ -114,7 +112,7 @@ describe("ApplicationToolRegistry", () => {
       }),
     );
 
-    const result = await registry.definitions()[0]!.execute("call-1", { text: "hi" }, undefined, undefined, {} as never);
+    const result = await registry.invoke("echo", "call-1", { text: "hi" }, undefined);
 
     expect(result.isError).toBe(true);
     expect(result.content[0]).toMatchObject({ type: "text" });
@@ -131,7 +129,7 @@ describe("ApplicationToolRegistry", () => {
       }),
     );
 
-    const result = await registry.definitions()[0]!.execute("call-1", { text: "hi" }, undefined, undefined, {} as never);
+    const result = await registry.invoke("echo", "call-1", { text: "hi" }, undefined);
 
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain("module exploded");

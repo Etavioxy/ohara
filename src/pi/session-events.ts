@@ -1,9 +1,11 @@
 /**
  * Normalizes Pi session events into the application's observation vocabulary.
  *
- * Upstream event shapes come from the installed type declarations, so the
- * switch below is exhaustive over `AgentSessionEvent`: adding an upstream event
- * kind fails the type check here instead of silently becoming `unhandled`.
+ * Upstream event shapes come from the installed type declarations. The switch
+ * names every kind this application gives meaning to; a kind it does not name
+ * falls through to `transient`, which carries the upstream type so an operator
+ * can still see that it arrived. Adding an upstream kind therefore does not fail
+ * the type check — it becomes `transient` until this module gives it a meaning.
  */
 
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
@@ -13,15 +15,25 @@ export interface SessionIdentity {
   generation: string;
 }
 
+/**
+ * `durable` marks an event that is itself a persistence boundary.
+ *
+ * Only two upstream events qualify: `message_end` is where a completed message
+ * is appended to the native session, and `entry_appended` is where an entry
+ * becomes part of the native history. `agent_end`, `agent_settled`,
+ * `tool_execution_end` and `compaction_start` are lifecycle signals — upstream
+ * does not define them as the point where anything is persisted, and a run-end
+ * event may still be followed by a retry or a continuation.
+ */
 export type NormalizedSessionEvent =
   | (SessionIdentity & { kind: "message_end"; durable: true; message: unknown })
   | (SessionIdentity & { kind: "message_update"; durable: false; text?: string })
   | (SessionIdentity & { kind: "entry_appended"; durable: true; entryId: string; entry: unknown })
-  | (SessionIdentity & { kind: "agent_end"; durable: true; willRetry: boolean })
-  | (SessionIdentity & { kind: "settled"; durable: true; aborted: boolean })
+  | (SessionIdentity & { kind: "agent_end"; durable: false; willRetry: boolean })
+  | (SessionIdentity & { kind: "settled"; durable: false; aborted: boolean })
   | (SessionIdentity & { kind: "tool_execution_start"; durable: false; toolCallId: string; toolName: string })
-  | (SessionIdentity & { kind: "tool_execution_end"; durable: true; toolCallId: string; toolName: string; isError: boolean })
-  | (SessionIdentity & { kind: "compaction"; durable: true; phase: "start" | "end"; reason: string })
+  | (SessionIdentity & { kind: "tool_execution_end"; durable: false; toolCallId: string; toolName: string; isError: boolean })
+  | (SessionIdentity & { kind: "compaction"; durable: false; phase: "start" | "end"; reason: string })
   | (SessionIdentity & { kind: "queue_update"; durable: false; steering: number; followUp: number })
   | (SessionIdentity & { kind: "transient"; durable: false; upstreamType: string });
 
@@ -61,9 +73,9 @@ export function normalizeSessionEvent(
         entry: event.entry,
       };
     case "agent_end":
-      return { ...identity, kind: "agent_end", durable: true, willRetry: event.willRetry };
+      return { ...identity, kind: "agent_end", durable: false, willRetry: event.willRetry };
     case "agent_settled":
-      return { ...identity, kind: "settled", durable: true, aborted: event.aborted };
+      return { ...identity, kind: "settled", durable: false, aborted: event.aborted };
     case "tool_execution_start":
       return {
         ...identity,
@@ -76,15 +88,15 @@ export function normalizeSessionEvent(
       return {
         ...identity,
         kind: "tool_execution_end",
-        durable: true,
+        durable: false,
         toolCallId: event.toolCallId,
         toolName: event.toolName,
         isError: event.isError,
       };
     case "compaction_start":
-      return { ...identity, kind: "compaction", durable: true, phase: "start", reason: event.reason };
+      return { ...identity, kind: "compaction", durable: false, phase: "start", reason: event.reason };
     case "compaction_end":
-      return { ...identity, kind: "compaction", durable: true, phase: "end", reason: event.reason };
+      return { ...identity, kind: "compaction", durable: false, phase: "end", reason: event.reason };
     case "queue_update":
       return {
         ...identity,

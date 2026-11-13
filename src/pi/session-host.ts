@@ -6,8 +6,10 @@
  * require independent operating-system processes; session independence is not
  * filesystem, network or credential isolation.
  *
- * A viewer subscription is released on detach; only host shutdown disposes a
- * session.
+ * A viewer subscription is released on detach. A session is disposed when the
+ * host shuts down, and when a replacement generation supersedes it: the old
+ * session's listeners would otherwise keep receiving events for an execution
+ * that moved on.
  */
 
 import type { AgentSessionEvent, SessionManager } from "@earendil-works/pi-coding-agent";
@@ -36,6 +38,8 @@ export interface ControllableSession {
    * a parallel message array: assigning message arrays is not persistence.
    */
   readonly sessionManager: SessionManager;
+  /** The tools this session can call, including the application's own. */
+  getAllTools(): { name: string }[];
   subscribe(listener: (event: AgentSessionEvent) => void): () => void;
   prompt(text: string): Promise<void>;
   steer(text: string): Promise<void>;

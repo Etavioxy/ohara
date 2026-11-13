@@ -70,7 +70,7 @@ describe("PiSessionPort resource resolution", () => {
 });
 
 describe("PiSessionPort application tools", () => {
-  it("carries the registered application tools into the session options", () => {
+  it("exposes the registered application tools as custom tool definitions", () => {
     const registry = new ApplicationToolRegistry({ authority: () => ({ permits: () => true }) });
     const tool: ApplicationTool = {
       name: "memory_read",
@@ -89,7 +89,7 @@ describe("PiSessionPort application tools", () => {
     expect(definitions.map((definition) => definition.name)).toEqual(["memory_read"]);
   });
 
-  it("passes no custom tools when the host registered none", () => {
+  it("exposes no custom tool definitions when the host registered none", () => {
     expect(new PiSessionPort(portOptions()).applicationToolDefinitions()).toEqual([]);
   });
 });

@@ -28,6 +28,10 @@ class FakeSession implements ControllableSession {
   disposed = false;
   private listeners = new Set<(event: AgentSessionEvent) => void>();
 
+  getAllTools(): { name: string }[] {
+    return [];
+  }
+
   subscribe(listener: (event: AgentSessionEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);

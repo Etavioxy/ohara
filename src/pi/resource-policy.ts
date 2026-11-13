@@ -53,6 +53,54 @@ export class ResourcePolicyError extends Error {
   }
 }
 
+/**
+ * The settings keys the session SDK accepts.
+ *
+ * The SDK's own schema is not exported at runtime, so the key set is declared
+ * here. A settings record is checked against it before it reaches
+ * `SettingsManager.applyOverrides`, which merges whatever it is given into the
+ * live settings without validating key names.
+ */
+const SETTINGS_KEYS: ReadonlySet<string> = new Set([
+  "compaction",
+  "branchSummary",
+  "retry",
+  "terminal",
+  "images",
+  "enabledModels",
+  "defaultTools",
+  "doubleEscapeAction",
+  "treeFilterMode",
+  "thinkingBudgets",
+  "editorPaddingX",
+  "outputPad",
+  "autocompleteMaxVisible",
+  "showHardwareCursor",
+  "markdown",
+  "warnings",
+  "codemode",
+  "sessionDir",
+  "httpProxy",
+  "httpIdleTimeoutMs",
+  "cacheWarming",
+  "websocketConnectTimeoutMs",
+  "tuiMode",
+  "fullscreenExitOutput",
+  "fullscreenScrollbar",
+  "fullscreenCopyOnSelect",
+  "fullscreenWheelScrollLines",
+  "queueMode",
+  "websockets",
+]);
+
+function assertSettings(settings: Record<string, unknown>): void {
+  for (const key of Object.keys(settings)) {
+    if (!SETTINGS_KEYS.has(key)) {
+      throw new ResourcePolicyError(`unknown session setting: ${key}`);
+    }
+  }
+}
+
 function assertAbsolute(label: string, value: string): void {
   if (!isAbsolute(value)) {
     throw new ResourcePolicyError(`${label} must be an absolute host path: ${value}`);
@@ -89,6 +137,7 @@ export class ResourcePolicyResolver {
     assertAbsolute("cwd", request.cwd);
     assertAbsolute("agentDir", request.agentDir);
     assertAllowlist(request.tools);
+    assertSettings(request.settings ?? {});
 
     const instructions = request.instructions ?? [];
     const extensions = request.extensions ?? [];
