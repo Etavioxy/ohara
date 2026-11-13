@@ -66,6 +66,8 @@ export interface NormalizedText {
   normalized: string;
   /** For each segment, its start offset in the original text's UTF-8 bytes. */
   segmentByteOffsets: number[];
+  /** For each segment, its end offset in the original text's UTF-8 bytes. */
+  segmentByteEnds: number[];
   /** For each segment, its start index in `normalized` (UTF-16 units). */
   segmentNormalizedStarts: number[];
 }
@@ -82,6 +84,7 @@ export interface NormalizedText {
 export function normalizeSegments(text: string): NormalizedText {
   const segments: string[] = [];
   const segmentByteOffsets: number[] = [];
+  const segmentByteEnds: number[] = [];
   const segmentNormalizedStarts: number[] = [];
   let byteOffset = 0;
   let normalizedLength = 0;
@@ -92,10 +95,11 @@ export function normalizeSegments(text: string): NormalizedText {
     segmentNormalizedStarts.push(normalizedLength);
     segments.push(normalizedSegment);
     byteOffset += Buffer.byteLength(segment, "utf8");
+    segmentByteEnds.push(byteOffset);
     normalizedLength += normalizedSegment.length;
   }
 
-  return { normalized: segments.join(""), segmentByteOffsets, segmentNormalizedStarts };
+  return { normalized: segments.join(""), segmentByteOffsets, segmentByteEnds, segmentNormalizedStarts };
 }
 
 /** Counts left-to-right non-overlapping occurrences of `term` in `text`. */
@@ -138,6 +142,12 @@ export class RetrievalService {
   search(request: RetrievalRequest): CandidatePage {
     if (request.queryTerms.length === 0) {
       throw new RetrievalError("a retrieval request needs at least one non-empty term; an empty list is not unrestricted enumeration");
+    }
+    // An empty term is rejected rather than filtered out: `normalized.includes("")`
+    // is always true, so it would count as a match, and `indexOf("")` never
+    // advances, so fragment extraction would not terminate.
+    if (request.queryTerms.some((term) => term.trim().length === 0)) {
+      throw new RetrievalError("a retrieval request cannot carry an empty term");
     }
     if (!Number.isInteger(request.matchPolicy.desiredCandidates) || request.matchPolicy.desiredCandidates <= 0) {
       throw new RetrievalError("desiredCandidates must be a positive integer");
@@ -218,10 +228,14 @@ export class RetrievalService {
    *
    * `offset` is a byte offset into the original report, and the text is taken
    * from the original bytes at that offset, so a fragment never invents an
-   * offset in normalized text.
+   * offset in normalized text. The end is the end of the last whole grapheme that
+   * fits the budget, not a fixed byte count: cutting at an arbitrary byte would
+   * split a multi-byte character and produce a replacement character.
    */
   #fragments(record: ProbeRecord, terms: readonly string[]): Fragment[] {
-    const { normalized, segmentByteOffsets, segmentNormalizedStarts } = normalizeSegments(record.report);
+    const { normalized, segmentByteOffsets, segmentByteEnds, segmentNormalizedStarts } = normalizeSegments(
+      record.report,
+    );
     const bytes = Buffer.from(record.report, "utf8");
     const fragments: Fragment[] = [];
 
@@ -232,7 +246,7 @@ export class RetrievalService {
         // the same coordinate system, then read the byte offset of that segment.
         const segmentIndex = segmentNormalizedStarts.findLastIndex((start) => start <= index);
         const offset = segmentByteOffsets[segmentIndex] ?? 0;
-        const end = Math.min(bytes.byteLength, offset + FRAGMENT_BYTES);
+        const end = this.#graphemeAlignedEnd(segmentByteEnds, offset, bytes.byteLength);
         fragments.push({
           revision: record.revision,
           offset,
@@ -242,6 +256,27 @@ export class RetrievalService {
       }
     }
     return fragments;
+  }
+
+  /**
+   * The end offset of the last whole grapheme that fits the fragment budget.
+   *
+   * A grapheme that would cross the budget is left out rather than split, so the
+   * fragment never ends mid-character.
+   */
+  #graphemeAlignedEnd(segmentByteEnds: readonly number[], offset: number, total: number): number {
+    const budget = offset + FRAGMENT_BYTES;
+    if (budget >= total) return total;
+    let end = offset;
+    for (const segmentEnd of segmentByteEnds) {
+      if (segmentEnd <= offset) continue;
+      if (segmentEnd > budget) break;
+      end = segmentEnd;
+    }
+    // A single grapheme longer than the budget still has to produce something;
+    // taking its whole extent keeps the text valid even though it exceeds the
+    // budget.
+    return end === offset ? (segmentByteEnds.find((segmentEnd) => segmentEnd > offset) ?? total) : end;
   }
 }
 

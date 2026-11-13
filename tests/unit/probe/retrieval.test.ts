@@ -113,6 +113,22 @@ describe("RetrievalService", () => {
     await store.close();
   });
 
+  it("rejects an empty term inside a non-empty list", async () => {
+    const { retrieval, store } = await seeded();
+
+    // An empty term would count as a match for every record and would never
+    // advance the fragment scan, so it is refused rather than filtered out.
+    expect(() =>
+      retrieval.search({
+        need: "x",
+        queryTerms: ["dependants", ""],
+        matchPolicy: { tolerance: "strict", desiredCandidates: 5 },
+        temporalWeight: { basis: "recorded", referenceTime: "2026-01-01T00:00:00Z", influence: "none" },
+      }),
+    ).toThrow(/empty term/);
+    await store.close();
+  });
+
   it("rejects a non-positive desiredCandidates", async () => {
     const { retrieval, store } = await seeded();
 
@@ -379,6 +395,34 @@ describe("RetrievalService fragments", () => {
     // The fragment begins at the matched term, not at the start of the report.
     expect(fragment.text.startsWith("dependants")).toBe(true);
     expect(fragment.offset).toBeGreaterThan(0);
+    await store.close();
+  });
+
+  it("ends a fragment on a grapheme boundary rather than a byte count", async () => {
+    const { probes, retrieval, store } = await seeded();
+    // The report is long enough that the fragment budget falls inside the run of
+    // multi-byte characters. A fixed byte cut would split one and produce U+FFFD.
+    probes.publish({
+      requestId: "publish-grapheme",
+      inquiry: "grapheme boundary",
+      brief: "A fragment ends on a whole grapheme.",
+      report: `dependants ${"签".repeat(60)}`,
+      sources: [{ sourceRef: "ohara://material/g?revision=1", retrievedAt: "2026-01-01T00:00:00Z" }],
+      applicability: { premises: [], coverage: [] },
+      producerExecutionId: "execution-1",
+      policyRef: "ohara://policy/probe?revision=1",
+    });
+    retrieval.reindex();
+
+    const page = retrieval.search({
+      need: "dependants",
+      queryTerms: ["dependants"],
+      matchPolicy: { tolerance: "strict", desiredCandidates: 5 },
+      temporalWeight: { basis: "recorded", referenceTime: "2026-01-01T00:00:00Z", influence: "none" },
+    });
+    const fragment = page.candidates.find((candidate) => candidate.fragments.length > 0)!.fragments[0]!;
+
+    expect(fragment.text).not.toContain("\uFFFD");
     await store.close();
   });
 });
