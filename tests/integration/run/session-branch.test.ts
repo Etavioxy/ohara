@@ -118,3 +118,62 @@ describe("session-branch construction", () => {
     expect(started).toBe(false);
   });
 });
+
+describe("CheckpointService over a real SessionManager", () => {
+  it("resumes through createBranchedSession and produces a new native file", async () => {
+    const dir = await root();
+    const sessionsDir = join(dir, "sessions");
+    const source = SessionManager.create(dir, sessionsDir);
+    const firstEntry = source.appendMessage(assistant("first") as never);
+    source.appendMessage(assistant("second") as never);
+    const sourceFile = source.getSessionFile()!;
+    const sourceId = source.getSessionId();
+
+    // The adapter the host supplies: session identity to manager, entry to leaf.
+    const managers = new Map([[sourceId, source]]);
+    const checkpoints = new CheckpointService({
+      constructBranch: (sessionId, resumeEntryId) => {
+        const manager = managers.get(sessionId);
+        if (manager === undefined) return undefined;
+        return manager.createBranchedSession(resumeEntryId);
+      },
+    });
+
+    const checkpoint = checkpoints.capture({
+      runId: "execution-1",
+      generation: "1",
+      sessionPositions: [
+        {
+          executionId: "execution-1",
+          sessionId: sourceId,
+          observedEntryId: firstEntry,
+          resumeEntryId: firstEntry,
+          snapshotRef: `ohara://session_entry/${sourceId}/${firstEntry}?revision=1`,
+        },
+      ],
+      continuationRef: "ohara://context/c?revision=1",
+      memoryVersionRef: "ohara://memory_revision/m?revision=1",
+      configurationRef: "ohara://configuration/runtime?revision=1",
+      pendingActionRefs: [],
+    });
+
+    let startedWith = "";
+    const resumed = checkpoints.resume({
+      checkpointId: checkpoint.checkpointId,
+      expectedRevision: 1,
+      currentRevision: 1,
+      authorize: () => true,
+      stopGeneration: () => {},
+      startGeneration: (branchSessionPath) => {
+        startedWith = branchSessionPath;
+      },
+    });
+
+    expect(startedWith).toBe(resumed.branchSessionPath);
+    expect(startedWith).not.toBe(sourceFile);
+    const branch = SessionManager.open(startedWith);
+    expect(branch.getSessionId()).not.toBe(sourceId);
+    // The source file is still on disk and still resolvable.
+    expect(SessionManager.open(sourceFile).getSessionId()).toBe(sourceId);
+  });
+});
