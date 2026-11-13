@@ -1,0 +1,82 @@
+/**
+ * Drives one execution from a launch to a terminal state.
+ *
+ * The control service records what an execution is; this module is what moves it.
+ * It opens a session, forwards the prompt, and settles the execution when the
+ * session reports that no further automatic continuation is pending. Without it
+ * an execution stays `running` forever, because nothing else advances the state.
+ */
+
+import type { ControlService } from "./control.js";
+import type { LaunchedSession, SessionHost, SessionLaunch } from "../pi/session-host.js";
+import type { NormalizedSessionEvent } from "../pi/session-events.js";
+
+export interface ExecutionDriverOptions {
+  host: SessionHost;
+  control: ControlService;
+  /** Records a durable event for the trajectory; the observation endpoint reads it. */
+  recordEvent?(executionId: string, generation: string, event: NormalizedSessionEvent): void;
+}
+
+export interface StartedExecution {
+  executionId: string;
+  generation: string;
+  sessionId: string;
+  sessionFile: string | undefined;
+}
+
+export class ExecutionDriver {
+  readonly #options: ExecutionDriverOptions;
+  readonly #sessions = new Map<string, LaunchedSession>();
+
+  constructor(options: ExecutionDriverOptions) {
+    this.#options = options;
+  }
+
+  /**
+   * Launches a session for an execution and starts forwarding its events.
+   *
+   * The execution is settled on `settled`, which is the only event that reports
+   * no further automatic continuation. `agent_end` is not terminal: Pi may still
+   * retry or continue after it.
+   */
+  async start(launch: SessionLaunch, prompt: string): Promise<StartedExecution> {
+    const session = await this.#options.host.launch(launch);
+    this.#sessions.set(launch.executionId, session);
+
+    session.subscribe((event) => {
+      this.#options.recordEvent?.(launch.executionId, launch.generation, event);
+      if (event.kind === "settled") {
+        this.#options.control.settleExecution(launch.executionId, event.aborted ? "failed" : "completed");
+        this.#sessions.delete(launch.executionId);
+      }
+    });
+
+    await session.prompt(prompt);
+
+    return {
+      executionId: launch.executionId,
+      generation: launch.generation,
+      sessionId: session.sessionId,
+      sessionFile: session.sessionFile,
+    };
+  }
+
+  /** Stops an execution: cancels its work, then settles the stop. */
+  async stop(executionId: string): Promise<void> {
+    const session = this.#sessions.get(executionId);
+    if (session === undefined) {
+      // Nothing is running, so the stop is already settled.
+      this.#options.control.settleStop(executionId);
+      return;
+    }
+    await session.abort();
+    this.#sessions.delete(executionId);
+    this.#options.control.settleStop(executionId);
+  }
+
+  /** Reports whether an execution has a live session. */
+  isRunning(executionId: string): boolean {
+    return this.#sessions.has(executionId);
+  }
+}

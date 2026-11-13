@@ -78,6 +78,20 @@ export interface ControlServiceOptions {
    * two are deliberately indistinguishable, and either prevents activation.
    */
   readInput(reference: string, principalId: string): string | undefined;
+  /**
+   * Starts the work an accepted `start` describes.
+   *
+   * The control service records that an execution is running; this is what makes
+   * it run. Without it the execution stays `running` with no session behind it,
+   * and nothing ever settles it.
+   */
+  startExecution?(request: {
+    executionId: string;
+    generation: string;
+    aboutMe: string;
+    whither: string;
+    prompt: string;
+  }): void;
   /** Cancels work owned by an execution when it stops. */
   cancelOwnedWork?(executionId: string): void;
   /** Invalidates pending deliveries from a superseded generation. */
@@ -172,13 +186,25 @@ export class ControlService {
     if (action.kind === "start") {
       // Activation resolves both inputs for the authenticated principal before any
       // work is submitted; a missing or unauthorized input prevents activation.
+      const inputs: string[] = [];
       for (const reference of [action.aboutMeRef, action.whitherRef]) {
-        if (this.#options.readInput(reference, request.actor.principalId) === undefined) {
+        const content = this.#options.readInput(reference, request.actor.principalId);
+        if (content === undefined) {
           throw new ControlError("unreadable_input", `input is not readable: ${reference}`);
         }
+        inputs.push(content);
       }
       const id = randomUUID();
       this.#executions.set(id, { id, state: "running", revision: 1, generation: "1" });
+      // The execution is recorded before the work starts, so a session that
+      // settles immediately still finds its execution.
+      this.#options.startExecution?.({
+        executionId: id,
+        generation: "1",
+        aboutMe: inputs[0]!,
+        whither: inputs[1]!,
+        prompt: action.prompt ?? "",
+      });
       return { requestId: request.requestId, accepted: true, state: "running", executionId: id, revision: 1 };
     }
 

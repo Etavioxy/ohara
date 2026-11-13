@@ -22,6 +22,54 @@ describe("ControlService", () => {
     expect(result.executionId).toBeDefined();
   });
 
+  it("starts the work an accepted start describes, with the resolved inputs", () => {
+    const started: { executionId: string; aboutMe: string; whither: string; prompt: string }[] = [];
+    const control = new ControlService({
+      readInput: (reference) => (reference.includes("about-me") ? "about me body" : "whither body"),
+      startExecution: (request) => started.push(request),
+    });
+
+    const result = control.submit({
+      requestId: "request-1",
+      actor,
+      action: {
+        kind: "start",
+        aboutMeRef: "ohara://material/about-me?revision=1",
+        whitherRef: "ohara://material/whither?revision=1",
+        prompt: "plan the trip",
+      },
+    });
+
+    // The execution is recorded before the work starts, so a session that settles
+    // immediately still finds its execution.
+    expect(started).toHaveLength(1);
+    expect(started[0]).toMatchObject({
+      executionId: result.executionId,
+      aboutMe: "about me body",
+      whither: "whither body",
+      prompt: "plan the trip",
+    });
+  });
+
+  it("does not start work when an input is unreadable", () => {
+    let started = false;
+    const control = new ControlService({
+      readInput: () => undefined,
+      startExecution: () => {
+        started = true;
+      },
+    });
+
+    expect(() =>
+      control.submit({
+        requestId: "request-1",
+        actor,
+        action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+      }),
+    ).toThrow(/not readable/);
+    expect(started).toBe(false);
+  });
+
   it("returns the recorded outcome for a repeated request with the same payload", () => {
     const control = service();
     const action = {
