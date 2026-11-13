@@ -166,22 +166,42 @@ export class ProbeStore {
     return record;
   }
 
+  /**
+   * One published revision, when the caller may read it.
+   *
+   * A record carries its report, so this is an authorization landing point: the
+   * retrieval service's own check would otherwise be bypassable by reading the
+   * store directly. Denial and absence return the same nothing.
+   */
   revision(probeId: string, revision: string): ProbeRecord | undefined {
-    return this.#records.get(probeId)?.find((record) => record.revision === revision);
+    const record = this.#records.get(probeId)?.find((candidate) => candidate.revision === revision);
+    if (record === undefined) return undefined;
+    return this.#options.authorize(record.probeId, record.policyRef) ? record : undefined;
   }
 
+  /** The latest published revision, when the caller may read it. */
   latest(probeId: string): ProbeRecord | undefined {
     const revisions = this.#records.get(probeId);
-    return revisions?.[revisions.length - 1];
+    const record = revisions?.[revisions.length - 1];
+    if (record === undefined) return undefined;
+    return this.#options.authorize(record.probeId, record.policyRef) ? record : undefined;
   }
 
+  /** Every published revision the caller may read. */
   all(): ProbeRecord[] {
-    return [...this.#records.values()].flat();
+    return [...this.#records.values()]
+      .flat()
+      .filter((record) => this.#options.authorize(record.probeId, record.policyRef));
   }
 
-  /** Every published revision, used to rebuild the lexical index. */
+  /**
+   * Every published revision, used to rebuild the lexical index.
+   *
+   * The index rebuild is a host operation over the whole corpus, so it is not
+   * filtered: the index itself authorizes each candidate before projecting it.
+   */
   publishedRevisions(): ProbeRecord[] {
-    return this.all();
+    return [...this.#records.values()].flat();
   }
 
   #findByInquiry(inquiry: string): ProbeRecord | undefined {

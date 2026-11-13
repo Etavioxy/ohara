@@ -64,29 +64,41 @@ export class MemoryLinks {
     this.#memory = memory;
   }
 
-  /** Outgoing links of the document at its current published revision. */
+  /**
+   * Outgoing links of the document at its current published revision.
+   *
+   * Both the source and each target are authorized: a link does not grant access
+   * to a target protected by the Identity Gate, and a restricted target's
+   * identity is not disclosed by listing it.
+   */
   outgoing(documentId: string): MemoryLink[] {
+    if (!this.#memory.isReadable(documentId)) return [];
     const revision = this.#memory.currentRevision();
-    const documents = this.#memory.documentsAt(revision);
+    const documents = this.#memory.documentsAt(revision, (id) => this.#memory.isReadable(id));
     const document = documents.get(documentId);
     if (document === undefined) return [];
 
-    return extractLinkTargets(document.markdown).map((target) => ({
-      sourceId: documentId,
-      targetId: target.targetId,
-      sourceRevision: revision,
-      ...(target.revision === undefined ? {} : { targetRevision: target.revision }),
-    }));
+    return extractLinkTargets(document.markdown)
+      .filter((target) => this.#memory.isReadable(target.targetId))
+      .map((target) => ({
+        sourceId: documentId,
+        targetId: target.targetId,
+        sourceRevision: revision,
+        ...(target.revision === undefined ? {} : { targetRevision: target.revision }),
+      }));
   }
 
   /**
    * Incoming references, computed by reversing the stored directed relation.
    *
-   * Restricted sources are excluded before any count is exposed.
+   * Both the source and the target are authorized before any count is exposed: a
+   * restricted target does not leak its identity through the links that point at
+   * it, and a restricted source is excluded.
    */
   incoming(documentId: string): MemoryLink[] {
+    if (!this.#memory.isReadable(documentId)) return [];
     const revision = this.#memory.currentRevision();
-    const documents = this.#memory.documentsAt(revision);
+    const documents = this.#memory.documentsAt(revision, (id) => this.#memory.isReadable(id));
     const links: MemoryLink[] = [];
 
     for (const [sourceId, document] of documents) {
@@ -100,13 +112,21 @@ export class MemoryLinks {
     return links;
   }
 
-  /** Resolves a link target, reporting an unavailable target rather than substituting one. */
+  /**
+   * Resolves a link target, reporting an unavailable target rather than
+   * substituting one.
+   *
+   * The target is authorized before its body is returned: following a link is a
+   * read of the target, so it goes through the same gate as a direct read, and a
+   * target the caller may not read is reported as unavailable rather than
+   * distinguished from one that does not exist.
+   */
   navigate(sourceId: string, targetId: string): LinkNavigation {
     const link = this.outgoing(sourceId).find((candidate) => candidate.targetId === targetId);
     if (link === undefined) return { available: false, targetId };
 
     const revision = link.targetRevision ?? this.#memory.currentRevision();
-    const documents = this.#memory.documentsAt(revision);
+    const documents = this.#memory.documentsAt(revision, (id) => this.#memory.isReadable(id));
     const document = documents.get(targetId);
     if (document === undefined) return { available: false, targetId };
 

@@ -109,14 +109,24 @@ export class MemoryStore {
     return this.#published;
   }
 
-  commits(): MemoryCommit[] {
+  /**
+   * The published commits, with the edits the caller may read.
+   *
+   * An edit carries the document body, so the list is an authorization landing
+   * point: an edit to a document the caller may not read is absent rather than
+   * redacted, and a deleted document's body does not survive here after its
+   * access is revoked.
+   */
+  commits(authorize: (documentId: string) => boolean): MemoryCommit[] {
     return this.#revisions
       .filter((revision) => revision.commit !== INITIAL_REVISION)
       .map((revision) => ({
         commit: revision.commit,
         parent: revision.parent,
         rationale: revision.rationale,
-        edits: revision.edits.map((edit) => ({ ...edit })),
+        edits: revision.edits
+          .filter((edit) => authorize(edit.documentId))
+          .map((edit) => ({ ...edit })),
       }));
   }
 
@@ -277,13 +287,21 @@ export class MemoryStore {
     return [...changed];
   }
 
-  /** The document set at a published revision; an unknown revision is an error. */
-  documentsAt(revision: string): Map<string, DocumentState> {
+  /**
+   * The document set at a published revision, for the documents the caller may
+   * read.
+   *
+   * The set carries document bodies, so it is an authorization landing point of
+   * its own: a caller that may read one document is not thereby allowed to read
+   * every document at that revision. A document the caller may not read is absent
+   * rather than redacted.
+   */
+  documentsAt(revision: string, authorize: (documentId: string) => boolean): Map<string, DocumentState> {
     const snapshot = this.#revisions.find((candidate) => candidate.commit === revision);
     if (snapshot === undefined) {
       throw new MemoryError("unknown_revision", `unknown memory revision: ${revision}`);
     }
-    return new Map(snapshot.documents);
+    return new Map([...snapshot.documents].filter(([documentId]) => authorize(documentId)));
   }
 
   /** Reports whether the current authorization permits reading a document. */

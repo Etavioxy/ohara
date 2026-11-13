@@ -113,8 +113,8 @@ describe("MemoryStore writes", () => {
       rationale: "record it",
     });
 
-    expect(memory.commits()).toHaveLength(1);
-    expect(result.repositoryRevision).toBe(memory.commits()[0]?.commit);
+    expect(memory.commits(() => true)).toHaveLength(1);
+    expect(result.repositoryRevision).toBe(memory.commits(() => true)[0]?.commit);
   });
 
   it("records the rationale in the commit", async () => {
@@ -127,7 +127,7 @@ describe("MemoryStore writes", () => {
       rationale: "the user changed their travel preference",
     });
 
-    expect(memory.commits()[0]?.rationale).toBe("the user changed their travel preference");
+    expect(memory.commits(() => true)[0]?.rationale).toBe("the user changed their travel preference");
   });
 
   it("does not create a second commit when the same request ID is replayed", async () => {
@@ -143,7 +143,7 @@ describe("MemoryStore writes", () => {
     const second = await memory.change(request);
 
     expect(second.repositoryRevision).toBe(first.repositoryRevision);
-    expect(memory.commits()).toHaveLength(1);
+    expect(memory.commits(() => true)).toHaveLength(1);
   });
 
   it("returns a conflict for a stale expected repository revision", async () => {

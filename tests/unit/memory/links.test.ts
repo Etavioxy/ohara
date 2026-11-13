@@ -97,6 +97,44 @@ describe("MemoryLinks", () => {
     expect(links.incoming("doc-b")).toEqual([]);
   });
 
+  it("does not disclose a restricted target through outgoing links", async () => {
+    const memory = new MemoryStore({
+      repositoryDirectory: "/tmp/memory",
+      authorize: (documentId) => documentId !== "doc-b",
+    });
+    await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-a", markdown: "# A\n\nsee [B](ohara://memory_revision/doc-b)" }],
+      rationale: "seed",
+    });
+    const links = new MemoryLinks(memory);
+
+    // The source is readable, but the target is not: listing it would disclose
+    // the target's identity.
+    expect(links.outgoing("doc-a")).toEqual([]);
+  });
+
+  it("reports a restricted navigation target as unavailable", async () => {
+    let allowed = true;
+    const memory = new MemoryStore({ repositoryDirectory: "/tmp/memory", authorize: () => allowed });
+    await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [
+        { documentId: "doc-a", markdown: "# A\n\nsee [B](ohara://memory_revision/doc-b)" },
+        { documentId: "doc-b", markdown: "# B secret" },
+      ],
+      rationale: "seed",
+    });
+    const links = new MemoryLinks(memory);
+    allowed = false;
+
+    // Following a link is a read of the target, so it goes through the same gate
+    // as a direct read.
+    expect(links.navigate("doc-a", "doc-b")).toEqual({ available: false, targetId: "doc-b" });
+  });
+
   it("replaces the outgoing set when the Markdown changes", async () => {
     const memory = await seeded();
     const links = new MemoryLinks(memory);

@@ -118,12 +118,20 @@ export class MemorySubscriptions {
   /**
    * Supplies an authorized change batch from a checkpoint reference without
    * creating a subscription.
+   *
+   * The batch is filtered like any other delivery: a document the caller may not
+   * read contributes nothing, and a revoked document does not contribute its
+   * body. The execution identity is what the authorization is resolved against,
+   * so a caller cannot obtain another execution's changes by naming its
+   * checkpoint.
    */
   recoveryBatch(input: { executionId: string; fromRevision: string }): DeliveryBatch {
     const toRevision = this.#memory.currentRevision();
     const changes: DeliveryChange[] = [];
     for (const documentId of this.#memory.changedBetween(input.fromRevision, toRevision)) {
-      const document = this.#memory.documentsAt(toRevision).get(documentId);
+      // A revoked document contributes no content to the batch.
+      if (!this.#memory.isReadable(documentId)) continue;
+      const document = this.#memory.documentsAt(toRevision, (id) => this.#memory.isReadable(id)).get(documentId);
       changes.push(
         document === undefined
           ? { documentId, deleted: true }
@@ -145,7 +153,7 @@ export class MemorySubscriptions {
       if (!subscription.documentIds.includes(documentId)) continue;
       // A revoked document contributes no content to the batch.
       if (!this.#memory.isReadable(documentId)) continue;
-      const document = this.#memory.documentsAt(toRevision).get(documentId);
+      const document = this.#memory.documentsAt(toRevision, (id) => this.#memory.isReadable(id)).get(documentId);
       if (document === undefined) {
         changes.push({ documentId, deleted: true });
         continue;
