@@ -7,7 +7,7 @@
  * there is no write path at all.
  */
 
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface InputFiles {
@@ -47,4 +47,32 @@ export function inputNameOf(reference: string): string | undefined {
     return INPUT_FILENAMES.whither;
   }
   return undefined;
+}
+
+/** An agent identity is never the host user, whatever it calls itself. */
+function isAgentPrincipal(principalId: string): boolean {
+  return principalId.startsWith("agent:") || principalId.startsWith("agent/");
+}
+
+/**
+ * Writes an input on behalf of the host user.
+ *
+ * About Me and Whither are user-authored and agent-read-only. The write path
+ * exists for the user's own editing surface and refuses an agent principal
+ * outright, so an agent cannot reach these files through any host capability.
+ * A reference that does not name one of the two inputs is refused as well.
+ */
+export function writeInputFor(
+  dataRoot: string,
+): (reference: string, principalId: string, content: string) => void {
+  return (reference, principalId, content) => {
+    if (isAgentPrincipal(principalId)) {
+      throw new Error(`the inputs are read-only for an agent principal: ${principalId}`);
+    }
+    const name = inputNameOf(reference);
+    if (name === undefined) {
+      throw new Error(`the reference is not an input: ${reference}`);
+    }
+    writeFileSync(join(dataRoot, name), content, { encoding: "utf8", mode: 0o600 });
+  };
 }
