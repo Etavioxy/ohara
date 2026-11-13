@@ -23,6 +23,8 @@ export interface CliDependencies {
   backup(destination: string): Promise<Record<string, unknown>>;
   /** Searches the published Probe records. */
   probe(terms: string[]): Promise<Record<string, unknown>>;
+  /** Reads or changes Memory, or lists a document's links. */
+  memory(action: string, rest: string[]): Promise<Record<string, unknown>>;
   tool(path: string, argv: string[]): Promise<{ exitCode: number; stdout: string }>;
 }
 
@@ -166,6 +168,14 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         }
         const page = await dependencies.probe(terms);
         return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(page) };
+      }
+      case "memory": {
+        const action = rest[0];
+        if (action === undefined) {
+          return fail(EXIT_CODES.malformed, "malformed_arguments", "memory needs read, change or links");
+        }
+        const result = await dependencies.memory(action, rest.slice(1));
+        return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(result) };
       }
       case "tool": {        const path = rest[0];
         if (path === undefined) {

@@ -18,6 +18,9 @@ function dependencies(overrides: Partial<CliDependencies> = {}): CliDependencies
     async probe() {
       return { queryId: "query-1", total: 0, truncated: false, candidates: [] };
     },
+    async memory() {
+      return { available: true, documentId: "doc-1", markdown: "# One" };
+    },
     async tool() {
       return { exitCode: 0, stdout: "ok" };
     },

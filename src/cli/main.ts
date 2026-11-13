@@ -12,6 +12,7 @@
  * two writers.
  */
 
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
@@ -110,6 +111,14 @@ const dependencies: CliDependencies = {
     const probes = buildProbeServices({
       store,
       authorize: (probeId, policyRef) => policies.authorizes(policyRef, "host-user", probeId, "read"),
+    });
+    // The Memory services are one unit: a document written through the store is
+    // navigable through the link index and delivered to a subscription.
+    const { buildMemoryServices } = await import("../memory/services.js");
+    const memory = buildMemoryServices({
+      repositoryDirectory: join(dataRoot(), "memory"),
+      authorize: (documentId, revision) =>
+        policies.authorizes("memory-policy", "host-user", documentId, revision === undefined ? "write" : "read"),
     });
     const checkpoints = new CheckpointService({ store, records });
 
@@ -369,6 +378,80 @@ const dependencies: CliDependencies = {
       };
     } finally {
       await store.close();
+    }
+  },
+
+  async memory(action: string, rest: string[]) {
+    const { buildMemoryServices } = await import("../memory/services.js");
+    const { PolicyStore } = await import("../storage/policies.js");
+    const { ExecutionStore } = await import("../storage/execution-store.js");
+
+    // Memory is a file-backed repository: it does not need the database. The
+    // policy store does, and a data root with no database yet has no policies, so
+    // the store is opened only when it exists and the policy check falls back to
+    // the host user's own access.
+    const hasDatabase = existsSync(join(dataRoot(), "state.sqlite"));
+    const store = hasDatabase ? ExecutionStore.openReadOnly(dataRoot()) : undefined;
+    try {
+      const policies = store === undefined ? undefined : new PolicyStore(store);
+      const memory = buildMemoryServices({
+        repositoryDirectory: join(dataRoot(), "memory"),
+        authorize: (documentId, revision) =>
+          policies === undefined
+            ? true
+            : policies.authorizes(
+                "memory-policy",
+                "host-user",
+                documentId,
+                revision === undefined ? "write" : "read",
+              ),
+      });
+
+      if (action === "read") {
+        const documentId = rest[0];
+        if (documentId === undefined) {
+          throw new Error("memory read needs a document ID");
+        }
+        const read = await memory.store.read({ documentId });
+        return {
+          ...read,
+          // The store keeps its history in memory, so a read from a separate
+          // process cannot see a document another process wrote. Saying so is
+          // better than returning "unavailable", which reads as "no such document".
+          ...(read.available
+            ? {}
+            : {
+                note: "Memory is not persisted yet; a read from a separate process cannot see documents another process wrote.",
+              }),
+        };
+      }
+      if (action === "links") {
+        const documentId = rest[0];
+        if (documentId === undefined) {
+          throw new Error("memory links needs a document ID");
+        }
+        return {
+          outgoing: memory.links.outgoing(documentId),
+          incoming: memory.links.incoming(documentId),
+        };
+      }
+      if (action === "change") {
+        const documentId = rest[0];
+        const markdown = rest[1];
+        if (documentId === undefined || markdown === undefined) {
+          throw new Error("memory change needs a document ID and the new Markdown");
+        }
+        const revision = await memory.store.change({
+          requestId: `cli-${Date.now()}`,
+          expectedRepositoryRevision: memory.store.currentRevision(),
+          edits: [{ documentId, markdown }],
+          rationale: "changed from the command line",
+        });
+        return { ...revision };
+      }
+      throw new Error(`unknown memory action: ${action}`);
+    } finally {
+      await store?.close();
     }
   },
 
