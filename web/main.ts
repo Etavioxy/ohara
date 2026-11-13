@@ -11,7 +11,7 @@ import { mount } from "svelte";
 import App from "./render/App.svelte";
 import { ObservationSocket, type ServerFrame } from "./link/observation-socket.ts";
 import { InMemoryProjectionStore } from "./link/projection-store.ts";
-import { deriveViewModel } from "./link/view-model.ts";
+import { deriveViewModel, type WorkspaceViewModel } from "./link/view-model.ts";
 import "./render/app.css";
 
 const store = new InMemoryProjectionStore();
@@ -45,21 +45,67 @@ const socket = new ObservationSocket({
   heartbeatMs: 15_000,
 });
 
-socket.onStateChange((state) => store.setConnection(state));
+/** The run this workspace is attached to, from the page's own query string. */
+const runId = new URLSearchParams(window.location.search).get("run") ?? undefined;
 
+/**
+ * Exchanges the pairing token in the fragment for a browser session token.
+ *
+ * The token is removed from the address bar before the exchange, so it never
+ * reaches history or a referrer.
+ */
+async function exchangePairingToken(): Promise<string | undefined> {
+  const fragment = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const pairing = fragment.get("pair");
+  if (pairing === null) {
+    return sessionStorage.getItem("ohara.session") ?? undefined;
+  }
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+
+  const response = await fetch("/auth/exchange", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token: pairing }),
+  });
+  if (!response.ok) return undefined;
+  const body = (await response.json()) as { token?: string };
+  if (typeof body.token !== "string") return undefined;
+  sessionStorage.setItem("ohara.session", body.token);
+  return body.token;
+}
+
+// The socket emits its own state as a frame, so the projection has one entry
+// point and a recorded sequence replays the same connection state.
 void (async () => {
   for await (const frame of socket.frames()) {
-    store.apply(frame);
+    const outcome = store.apply(frame);
+    if (outcome.kind === "reset_required" && runId !== undefined) {
+      // The durable projection is gone; reattach without a cursor.
+      socket.attach(runId);
+    }
   }
 })();
 
 const app = mount(App, {
   target: document.getElementById("app")!,
   props: {
-    get view() {
+    get view(): WorkspaceViewModel {
       return deriveViewModel(store.state());
     },
   },
 });
+
+// The view is derived from the projection, so a projection change is what
+// re-renders the shell.
+store.subscribe(() => {
+  app.$set({ view: deriveViewModel(store.state()) });
+});
+
+void (async () => {
+  const token = await exchangePairingToken();
+  if (token === undefined) return;
+  socket.connect(window.location.origin, token);
+  if (runId !== undefined) socket.attach(runId);
+})();
 
 export default app;

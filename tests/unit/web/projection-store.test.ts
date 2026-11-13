@@ -99,7 +99,7 @@ describe("ProjectionStore", () => {
   it("clears the durable projection on reset_required without going offline", () => {
     const store = new InMemoryProjectionStore();
     store.apply(snapshotFrame());
-    store.setConnection("live");
+    store.apply({ type: "connection", state: "live" });
 
     const outcome = store.apply({ type: "reset_required", runId: "execution-1" });
 
@@ -124,5 +124,42 @@ describe("ProjectionStore", () => {
 
     expect(state.executions.size).toBe(0);
     expect(state.confirmedRevision).toBe(0);
+  });
+});
+
+describe("ProjectionStore connection frames", () => {
+  it("takes the connection state through apply so a recorded sequence replays it", () => {
+    const store = new InMemoryProjectionStore();
+    const recorded: ServerFrame[] = [
+      { type: "connection", state: "live" },
+      snapshotFrame(),
+      { type: "connection", state: "reconnecting" },
+    ];
+
+    for (const frame of recorded) store.apply(frame);
+
+    expect(store.state().connection).toBe("reconnecting");
+  });
+
+  it("replays the same connection state from the same recorded sequence", () => {
+    const recorded: ServerFrame[] = [
+      { type: "connection", state: "live" },
+      snapshotFrame(),
+    ];
+    const first = new InMemoryProjectionStore();
+    const second = new InMemoryProjectionStore();
+
+    for (const frame of recorded) first.apply(frame);
+    for (const frame of recorded) second.apply(frame);
+
+    expect(first.state().connection).toBe(second.state().connection);
+  });
+
+  it("ignores a connection frame whose state is not a known one", () => {
+    const store = new InMemoryProjectionStore();
+
+    const outcome = store.apply({ type: "connection", state: "bogus" });
+
+    expect(outcome).toEqual({ kind: "ignored", reason: "unknown_run" });
   });
 });

@@ -49,7 +49,7 @@ describe("deriveViewModel", () => {
 
   it("reports connection state separately from execution state", () => {
     const store = seeded();
-    store.setConnection("offline");
+    store.apply({ type: "connection", state: "offline" });
 
     const view = deriveViewModel(store.state());
 
@@ -59,7 +59,7 @@ describe("deriveViewModel", () => {
 
   it("disables mutating controls while offline", () => {
     const store = seeded();
-    store.setConnection("offline");
+    store.apply({ type: "connection", state: "offline" });
 
     const view = deriveViewModel(store.state());
 
@@ -68,7 +68,7 @@ describe("deriveViewModel", () => {
 
   it("reports control availability without constructing an action payload", () => {
     const store = seeded();
-    store.setConnection("live");
+    store.apply({ type: "connection", state: "live" });
 
     const view = deriveViewModel(store.state());
 

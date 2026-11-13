@@ -98,11 +98,6 @@ export class InMemoryProjectionStore implements ProjectionStore {
     };
   }
 
-  /** Sets the connection state; the transport owns it, the projection mirrors it. */
-  setConnection(connection: ProjectionState["connection"]): void {
-    this.#commit({ ...this.#state, connection });
-  }
-
   apply(frame: ServerFrame): ProjectionOutcome {
     switch (frame.type) {
       case "snapshot":
@@ -117,6 +112,14 @@ export class InMemoryProjectionStore implements ProjectionStore {
         return this.#applyReset(frame);
       case "authenticated":
         return { kind: "applied", advanced: false };
+      case "connection": {
+        const connection = frame["state"];
+        if (connection !== "connecting" && connection !== "live" && connection !== "reconnecting" && connection !== "offline") {
+          return { kind: "ignored", reason: "unknown_run" };
+        }
+        this.#commit({ ...this.#state, connection });
+        return { kind: "applied", advanced: false };
+      }
       case "error":
         return { kind: "ignored", reason: "unknown_run" };
       default:

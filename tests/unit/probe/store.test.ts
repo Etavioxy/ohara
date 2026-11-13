@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ProbeStore, ProbeError } from "../../../src/probe/store.js";
 
 function store(): ProbeStore {
-  return new ProbeStore({ authorize: () => true, briefMaxCharacters: 200 });
+  return new ProbeStore({ authorize: () => true, briefMaxCharacters: 200, resolveSource: () => true });
 }
 
 const publication = {
@@ -49,7 +49,7 @@ describe("ProbeStore publication", () => {
   });
 
   it("rejects a brief longer than the configured maximum rather than truncating it", () => {
-    const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 10 });
+    const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 10, resolveSource: () => true });
 
     expect(() => probes.publish(publication)).toThrow(/length/);
   });

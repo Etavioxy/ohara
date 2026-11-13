@@ -49,9 +49,11 @@ export interface ProbePublication {
 }
 
 export interface ProbeStoreOptions {
-  authorize(probeId: string, policyRef: string): boolean;
+  /** Authorizes the producer to publish under the record's policy. */
+  authorize(producerExecutionId: string, policyRef: string): boolean;
   briefMaxCharacters: number;
-  resolveSource?(sourceRef: string): boolean;
+  /** Reports whether a source reference resolves; an unresolvable one is rejected. */
+  resolveSource(sourceRef: string): boolean;
   now?(): string;
 }
 
@@ -114,11 +116,25 @@ export class ProbeStore {
     if (publication.inquiry.trim().length === 0) {
       throw new ProbeError("a publication needs an inquiry");
     }
+    if (publication.policyRef.trim().length === 0) {
+      throw new ProbeError("a publication needs an effective policy");
+    }
+    if (publication.producerExecutionId.trim().length === 0) {
+      throw new ProbeError("a publication needs a producer");
+    }
+    if (publication.sources.length === 0) {
+      throw new ProbeError("a publication needs at least one source reference");
+    }
     validateBrief(publication.brief, this.#options.briefMaxCharacters);
 
+    // The producer must be authorized under the record's own policy, and every
+    // source must resolve; neither check is optional.
+    if (!this.#options.authorize(publication.producerExecutionId, publication.policyRef)) {
+      throw new ProbeError("the producer is not authorized to publish under this policy");
+    }
     for (const source of publication.sources) {
-      if (this.#options.resolveSource !== undefined && !this.#options.resolveSource(source.sourceRef)) {
-        throw new ProbeError(`the source reference does not resolve: ${source.sourceRef}`);
+      if (!this.#options.resolveSource(source.sourceRef)) {
+        throw new ProbeError(`the source reference does not resolve: `);
       }
     }
 

@@ -12,7 +12,16 @@
 export type ConnectionState = "connecting" | "live" | "reconnecting" | "offline";
 
 export interface ServerFrame {
-  type: "authenticated" | "snapshot" | "event" | "delta" | "caught_up" | "reset_required" | "error";
+  type:
+    | "authenticated"
+    | "snapshot"
+    | "event"
+    | "delta"
+    | "caught_up"
+    | "reset_required"
+    | "error"
+    /** The transport's own state, so a recorded frame sequence replays it. */
+    | "connection";
   [key: string]: unknown;
 }
 
@@ -172,9 +181,17 @@ export class ObservationSocket {
     transport.send({ type: "authenticate", token });
   }
 
+  /**
+   * Records the transport state and emits it as a frame.
+   *
+   * The state travels through the frame stream so the projection has one entry
+   * point and a recorded sequence replays the same connection state.
+   */
   #setState(state: ConnectionState): void {
     if (this.#state === state) return;
     this.#state = state;
+    const frame: ServerFrame = { type: "connection", state };
+    for (const listener of this.#listeners) listener(frame);
     for (const listener of this.#stateListeners) listener(state);
   }
 }

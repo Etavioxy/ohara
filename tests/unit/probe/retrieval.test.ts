@@ -23,7 +23,7 @@ afterEach(async () => {
 async function seeded(): Promise<{ probes: ProbeStore; retrieval: RetrievalService; store: ExecutionStore }> {
   const executionStore = await ExecutionStore.open(await root());
   const index = new LexicalIndex(executionStore);
-  const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 200 });
+  const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 200, resolveSource: () => true });
   const retrieval = new RetrievalService({ probes, index, authorize: () => true });
 
   probes.publish({
@@ -211,7 +211,7 @@ describe("RetrievalService", () => {
   it("filters unauthorized records before exposing fragments, identifiers or counts", async () => {
     const executionStore = await ExecutionStore.open(await root());
     const index = new LexicalIndex(executionStore);
-    const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 200 });
+    const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 200, resolveSource: () => true });
     const retrieval = new RetrievalService({
       probes,
       index,
@@ -283,7 +283,7 @@ describe("RetrievalService", () => {
     let allowed = true;
     const executionStore = await ExecutionStore.open(await root());
     const index = new LexicalIndex(executionStore);
-    const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 200 });
+    const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 200, resolveSource: () => true });
     const retrieval = new RetrievalService({ probes, index, authorize: () => allowed });
     const record = probes.publish({
       requestId: "publish-1",
@@ -420,7 +420,10 @@ describe("RetrievalService fragment offsets", () => {
       matchPolicy: { tolerance: "strict", desiredCandidates: 5 },
       temporalWeight: { basis: "recorded", referenceTime: "2026-01-01T00:00:00Z", influence: "none" },
     });
-    const fragment = page.candidates.find((candidate) => candidate.fragments.length > 0)!.fragments[0]!;
+    const candidate = page.candidates.find((entry) =>
+      entry.brief.startsWith("A multibyte prefix"),
+    )!;
+    const fragment = candidate.fragments[0]!;
     const report = "签证要求 dependants follow";
 
     // The byte offset must land on the match, not before the multibyte prefix.
