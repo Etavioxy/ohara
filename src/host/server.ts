@@ -163,6 +163,19 @@ export class HostServer {
           ? { expectedRevision: payload["expectedRevision"] as number }
           : {}),
       });
+      // An accepted start creates an execution; the row is what a restarted host
+      // reads back, so it is written before the caller is told the request was
+      // accepted.
+      if (outcome.accepted && outcome.executionId !== undefined && this.#options.store !== undefined) {
+        this.#options.store.recordExecution({
+          id: outcome.executionId,
+          rootRunId: outcome.executionId,
+          role: "main",
+          activeGeneration: outcome.revision === undefined ? "1" : String(outcome.revision),
+          state: outcome.state,
+          revision: outcome.revision ?? 1,
+        });
+      }
       this.#json(response, 202, outcome);
     } catch (error) {
       if (error instanceof ControlError) {
@@ -183,11 +196,16 @@ export class HostServer {
       this.#json(response, 404, { code: "not_found", message: "no such execution" });
       return;
     }
+    // The durable row is the record of what this execution is; the control
+    // service holds the live state. A host that restarted reads the row back
+    // rather than reporting an execution it no longer remembers.
+    const stored = this.#options.store?.readExecution(executionId);
     this.#json(response, 200, {
       id: executionId,
       state,
       revision: this.#options.control.revisionOf(executionId),
       generation: this.#options.control.generationOf(executionId),
+      ...(stored === undefined ? {} : { role: stored.role, rootRunId: stored.rootRunId }),
     });
   }
 

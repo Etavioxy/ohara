@@ -483,7 +483,17 @@ export class ExecutionStore {
     return { seq: Number(result.lastInsertRowid), inserted: true };
   }
 
-  readEvents(executionId: string, options: { generation?: string; afterSeq?: number } = {}): EventRow[] {
+  /**
+   * Reads the events of an execution under an authorization check.
+   *
+   * `events.policy_ref` is consulted before a row is projected, so an event the
+   * caller may not read is absent rather than redacted: a caller cannot tell a
+   * hidden event from one that never happened.
+   */
+  readEvents(
+    executionId: string,
+    options: { generation?: string; afterSeq?: number; authorize?: (policyRef: string) => boolean } = {},
+  ): EventRow[] {
     const clauses = ["execution_id = ?"];
     const parameters: unknown[] = [executionId];
     if (options.generation !== undefined) {
@@ -497,19 +507,22 @@ export class ExecutionStore {
     const rows = this.#database
       .prepare(`select * from events where ${clauses.join(" and ")} order by seq`)
       .all(...parameters) as Record<string, unknown>[];
-    return rows.map((row) => ({
-      seq: Number(row["seq"]),
-      rootRunId: String(row["root_run_id"]),
-      executionId: String(row["execution_id"]),
-      generation: String(row["generation"]),
-      kind: String(row["kind"]),
-      ...(row["payload_ref"] === null ? {} : { payloadRef: String(row["payload_ref"]) }),
-      ...(row["native_session_id"] === null ? {} : { nativeSessionId: String(row["native_session_id"]) }),
-      ...(row["native_entry_id"] === null ? {} : { nativeEntryId: String(row["native_entry_id"]) }),
-      sourceKey: String(row["source_key"]),
-      policyRef: String(row["policy_ref"]),
-      recordedAt: String(row["recorded_at"]),
-    }));
+    const authorize = options.authorize;
+    return rows
+      .filter((row) => authorize === undefined || authorize(String(row["policy_ref"])))
+      .map((row) => ({
+        seq: Number(row["seq"]),
+        rootRunId: String(row["root_run_id"]),
+        executionId: String(row["execution_id"]),
+        generation: String(row["generation"]),
+        kind: String(row["kind"]),
+        ...(row["payload_ref"] === null ? {} : { payloadRef: String(row["payload_ref"]) }),
+        ...(row["native_session_id"] === null ? {} : { nativeSessionId: String(row["native_session_id"]) }),
+        ...(row["native_entry_id"] === null ? {} : { nativeEntryId: String(row["native_entry_id"]) }),
+        sourceKey: String(row["source_key"]),
+        policyRef: String(row["policy_ref"]),
+        recordedAt: String(row["recorded_at"]),
+      }));
   }
 
   highWaterSequence(): number {
@@ -546,8 +559,28 @@ export class ExecutionStore {
    * A member must name a collection that is already registered: a member with no
    * parent would have no collection policy to intersect with, so it would either
    * be unreachable or silently unrestricted.
+   *
+   * Re-pointing an existing resource is refused rather than applied. A member
+   * that could be re-parented to a permissive collection, or have its policy
+   * swapped, would widen its effective access without a revision change; the
+   * contract requires a policy change to increment the revision and invalidate
+   * cached decisions, so a change goes through a new registration instead.
    */
   recordResource(row: ResourceInput): void {
+    const existing = this.readResource(row.id);
+    if (existing !== undefined) {
+      const unchanged =
+        existing.kind === row.kind &&
+        existing.parentId === row.parentId &&
+        existing.policyRef === row.policyRef;
+      if (!unchanged) {
+        throw new Error(
+          `a registered resource cannot be re-pointed: ${row.id} already names ${existing.policyRef}`,
+        );
+      }
+      return;
+    }
+
     if (row.kind === "member") {
       if (row.parentId === undefined) {
         throw new Error(`a member resource needs a parent collection: ${row.id}`);
@@ -558,11 +591,7 @@ export class ExecutionStore {
       }
     }
     this.#database
-      .prepare(
-        `insert into resources (id, kind, parent_id, policy_ref) values (?, ?, ?, ?)
-         on conflict(id) do update set kind = excluded.kind, parent_id = excluded.parent_id,
-           policy_ref = excluded.policy_ref`,
-      )
+      .prepare(`insert into resources (id, kind, parent_id, policy_ref) values (?, ?, ?, ?)`)
       .run(row.id, row.kind, row.parentId ?? null, row.policyRef);
   }
 
@@ -579,17 +608,26 @@ export class ExecutionStore {
     };
   }
 
-  /** The members of a collection, ordered by identity. */
-  readMembers(collectionId: string): ResourceRow[] {
+  /**
+   * The members of a collection, ordered by identity.
+   *
+   * Enumeration is an authorization landing point of its own: a caller that may
+   * read one member is not thereby allowed to learn which other members exist.
+   * A member the caller may not read is absent from the result rather than
+   * counted.
+   */
+  readMembers(collectionId: string, authorize?: (policyRef: string) => boolean): ResourceRow[] {
     const rows = this.#database
       .prepare(`select * from resources where parent_id = ? order by id`)
       .all(collectionId) as Record<string, unknown>[];
-    return rows.map((row) => ({
-      id: String(row["id"]),
-      kind: String(row["kind"]) as ResourceInput["kind"],
-      ...(row["parent_id"] === null ? {} : { parentId: String(row["parent_id"]) }),
-      policyRef: String(row["policy_ref"]),
-    }));
+    return rows
+      .filter((row) => authorize === undefined || authorize(String(row["policy_ref"])))
+      .map((row) => ({
+        id: String(row["id"]),
+        kind: String(row["kind"]) as ResourceInput["kind"],
+        ...(row["parent_id"] === null ? {} : { parentId: String(row["parent_id"]) }),
+        policyRef: String(row["policy_ref"]),
+      }));
   }
 
   /**

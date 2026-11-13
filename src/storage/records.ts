@@ -30,6 +30,14 @@ export interface PublishedRecord {
   sha256: string;
 }
 
+/**
+ * Reports whether the producer may publish under a policy.
+ *
+ * Publication validates producer authority: a producer that cannot write under
+ * `policyRef` cannot create a record governed by it.
+ */
+export type ProducerAuthority = (policyRef: string) => boolean;
+
 export class RecordService {
   readonly #store: ExecutionStore;
   readonly #objects: ContentObjectStore;
@@ -42,14 +50,19 @@ export class RecordService {
   /**
    * Writes the payload and records its identity.
    *
-   * A revision that already exists is not republished: the first published
-   * payload for an identity is the one later reads resolve. The returned digest
-   * is read back from the row rather than taken from this call's write, so a
-   * concurrent publish of the same identity reports the payload that actually
-   * won instead of the one that lost.
+   * Publication checks producer authority before anything is written, so a
+   * producer cannot create a record under a policy it may not write. A revision
+   * that already exists is not republished: the first published payload for an
+   * identity is the one later reads resolve. The returned digest is read back
+   * from the row rather than taken from this call's write, so a concurrent
+   * publish of the same identity reports the payload that actually won.
    */
-  async publish(input: PublishRecordInput): Promise<PublishedRecord> {
-    const existing = this.#store.readRecord(input.id, input.revision, () => true);
+  async publish(input: PublishRecordInput, authority: ProducerAuthority): Promise<PublishedRecord> {
+    if (!authority(input.policyRef)) {
+      throw new Error(`the producer may not publish under ${input.policyRef}`);
+    }
+
+    const existing = this.#store.readRecord(input.id, input.revision, authority);
     if (existing !== undefined) {
       return { id: existing.id, revision: existing.revision, sha256: existing.sha256 };
     }
@@ -69,7 +82,7 @@ export class RecordService {
 
     // `putRecord` keeps the first row for an identity, so the row is the
     // authority on which payload holds this revision.
-    const stored = this.#store.readRecord(input.id, input.revision, () => true);
+    const stored = this.#store.readRecord(input.id, input.revision, authority);
     if (stored === undefined) {
       throw new Error(`the record row disappeared after it was written: ${input.id}@${input.revision}`);
     }

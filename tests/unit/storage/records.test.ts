@@ -39,7 +39,7 @@ describe("RecordService", () => {
       content: "a report body",
       policyRef: "probe-policy",
       recordedAt: "2026-01-01T00:00:00.000Z",
-    });
+    }, allowAll);
 
     expect(written.sha256).toHaveLength(64);
     expect(store.readRecord("probe-1", "1", allowAll)).toMatchObject({
@@ -62,7 +62,7 @@ describe("RecordService", () => {
       content: "a report body",
       policyRef: "probe-policy",
       recordedAt: "2026-01-01T00:00:00.000Z",
-    });
+    }, allowAll);
 
     const content = await records.read("probe-1", "1", allowAll);
 
@@ -80,7 +80,7 @@ describe("RecordService", () => {
       content: "a report body",
       policyRef: "probe-policy",
       recordedAt: "2026-01-01T00:00:00.000Z",
-    });
+    }, allowAll);
 
     expect(await records.read("probe-1", "1", denyAll)).toBeUndefined();
 
@@ -96,7 +96,7 @@ describe("RecordService", () => {
       content: "a report body",
       policyRef: "probe-policy",
       recordedAt: "2026-01-01T00:00:00.000Z",
-    });
+    }, allowAll);
 
     const denied = await records.read("probe-1", "1", denyAll);
     const missing = await records.read("probe-9", "1", allowAll);
@@ -116,7 +116,7 @@ describe("RecordService", () => {
       content: "first",
       policyRef: "probe-policy",
       recordedAt: "2026-01-01T00:00:00.000Z",
-    });
+    }, allowAll);
     await records.publish({
       id: "probe-1",
       revision: "2",
@@ -124,10 +124,33 @@ describe("RecordService", () => {
       content: "second",
       policyRef: "probe-policy",
       recordedAt: "2026-01-02T00:00:00.000Z",
-    });
+    }, allowAll);
 
     expect((await records.read("probe-1", "1", allowAll))?.toString("utf8")).toBe("first");
     expect((await records.read("probe-1", "2", allowAll))?.toString("utf8")).toBe("second");
+
+    await store.close();
+  });
+
+  it("refuses a publish from a producer that may not write under the policy", async () => {
+    const { records, store } = await service();
+
+    await expect(
+      records.publish(
+        {
+          id: "probe-1",
+          revision: "1",
+          kind: "report",
+          content: "a report body",
+          policyRef: "probe-policy",
+          recordedAt: "2026-01-01T00:00:00.000Z",
+        },
+        denyAll,
+      ),
+    ).rejects.toThrow(/may not publish/);
+
+    // Nothing was written: a refused publish must not leave a row behind.
+    expect(store.readRecord("probe-1", "1", allowAll)).toBeUndefined();
 
     await store.close();
   });
@@ -141,7 +164,7 @@ describe("RecordService", () => {
       content: "first",
       policyRef: "probe-policy",
       recordedAt: "2026-01-01T00:00:00.000Z",
-    });
+    }, allowAll);
     const second = await records.publish({
       id: "probe-1",
       revision: "1",
@@ -149,7 +172,7 @@ describe("RecordService", () => {
       content: "different",
       policyRef: "probe-policy",
       recordedAt: "2026-01-02T00:00:00.000Z",
-    });
+    }, allowAll);
 
     expect(second.sha256).toBe(first.sha256);
     expect((await records.read("probe-1", "1", allowAll))?.toString("utf8")).toBe("first");

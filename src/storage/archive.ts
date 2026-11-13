@@ -166,7 +166,7 @@ export class ArchiveService {
     this.#entries.set(request.reference, entry);
     await this.#persistManifest();
 
-    const verified = await this.readBundle(bundlePath);
+    const verified = await this.#readBundle(bundlePath);
     const member = verified.find((candidate) => candidate.name === request.sha256);
     if (member === undefined) {
       throw new ArchiveError(`archive bundle is missing its member for ${request.reference}`);
@@ -206,7 +206,7 @@ export class ArchiveService {
     const bundlePath = join(this.#root(), entry.bundleLocator);
     let members: BundleMember[];
     try {
-      members = await this.readBundle(bundlePath);
+      members = await this.#readBundle(bundlePath);
     } catch (error) {
       throw new ArchiveError(`archive bundle failed verification for ${reference}`, { cause: error });
     }
@@ -236,7 +236,7 @@ export class ArchiveService {
     for (const entry of this.#entries.values()) {
       if (entry.state !== "publishing") continue;
       try {
-        const members = await this.readBundle(join(this.#root(), entry.bundleLocator));
+        const members = await this.#readBundle(join(this.#root(), entry.bundleLocator));
         const member = members.find((candidate) => candidate.name === entry.sha256);
         if (member === undefined) continue;
         const digest = createHash("sha256").update(member.content).digest("hex");
@@ -280,7 +280,7 @@ export class ArchiveService {
    * and links of any kind are rejected.
    */
   async restoreBundle(bundlePath: string, destination: string): Promise<string> {
-    const members = await this.readBundle(bundlePath);
+    const members = await this.#readBundle(bundlePath);
     const declared = new Set([...this.#entries.values()].map((entry) => entry.sha256));
 
     // Every declared member must be readable by the caller before anything is
@@ -322,7 +322,7 @@ export class ArchiveService {
   }
 
   /** Reads a bundle for internal verification; callers outside this module use `resolve`. */
-  async readBundle(bundlePath: string): Promise<BundleMember[]> {
+  async #readBundle(bundlePath: string): Promise<BundleMember[]> {
     const compressed = await readFile(bundlePath);
     const raw = await new Promise<Buffer>((resolve, reject) => {
       const gunzip = createGunzip();
@@ -386,11 +386,16 @@ export class ArchiveService {
    * Removes the redundant active copy after publication.
    *
    * Only an entry that has actually been published may lose its active copy; a
-   * half-moved payload would otherwise have no verified copy left.
+   * half-moved payload would otherwise have no verified copy left. The caller
+   * must be authorized for the reference: deleting a protected record's active
+   * copy is a write to it, whatever the archive already holds.
    */
   async removeActiveCopy(reference: string): Promise<void> {
     const entry = this.#entries.get(reference);
     if (entry === undefined || entry.state !== "archived") {
+      throw new ArchiveError(`reference is not published to an archive: `);
+    }
+    if (!this.#options.authorize(reference, entry.policyRef)) {
       throw new ArchiveError(`reference is not published to an archive: `);
     }
     await rm(join(this.#root(), "objects", entry.sha256.slice(0, 2), entry.sha256), { force: true });

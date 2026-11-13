@@ -170,10 +170,11 @@ describe("ArchiveService", () => {
   it("refuses to resolve an archived reference the caller may not read", async () => {
     const dir = await root();
     const objects = new ContentObjectStore(join(dir, "objects"));
+    let readable = true;
     const archive = new ArchiveService({
       root: dir,
       objects,
-      authorize: () => false,
+      authorize: () => readable,
       policyOfRecord: () => "ohara://policy/record?revision=1",
     });
     const stored = await objects.write(Buffer.from("restricted"));
@@ -185,6 +186,8 @@ describe("ArchiveService", () => {
       originalLocator: "objects/original",
     });
 
+    // The move itself was authorized; the read afterwards is not.
+    readable = false;
     await expect(archive.resolve("ohara://report/report-1?revision=1")).rejects.toThrow(/not archived/);
   });
 

@@ -163,6 +163,15 @@ export interface ManagedDocument {
   memberId: string;
   collectionPolicyRef: string;
   memberPolicyRef: string;
+  /**
+   * The policy revisions that applied when the content was published.
+   *
+   * A historical read must satisfy both the revision that applied then and the
+   * current one, so a policy that is later loosened cannot retroactively grant
+   * access to content published under a stricter one.
+   */
+  collectionPolicyRevision?: string;
+  memberPolicyRevision?: string;
 }
 
 export interface ScopeGrant {
@@ -219,7 +228,10 @@ export class ManagedAccess {
    * Reports whether `principalId` may perform `action` on `document`.
    *
    * Both the collection policy and the member policy must authorize it, and the
-   * execution scope must carry the same action on the same resource.
+   * execution scope must carry the same action on the same resource. When the
+   * document names the revisions that applied at publication, the historical
+   * revision must authorize as well: a policy that was loosened afterwards does
+   * not retroactively grant access to content published under a stricter one.
    */
   authorizes(
     document: ManagedDocument,
@@ -227,20 +239,33 @@ export class ManagedAccess {
     action: ResourceAction,
     scope: readonly ScopeGrant[],
   ): boolean {
-    const collectionGranted = this.#policies.authorizes(
-      document.collectionPolicyRef,
-      principalId,
-      document.collectionId,
-      action,
-    );
+    const collectionGranted =
+      document.collectionPolicyRevision === undefined
+        ? this.#policies.authorizes(
+            document.collectionPolicyRef,
+            principalId,
+            document.collectionId,
+            action,
+          )
+        : this.#policies.authorizesRevision(
+            document.collectionPolicyRef,
+            document.collectionPolicyRevision,
+            principalId,
+            document.collectionId,
+            action,
+          );
     if (!collectionGranted) return false;
 
-    const memberGranted = this.#policies.authorizes(
-      document.memberPolicyRef,
-      principalId,
-      document.memberId,
-      action,
-    );
+    const memberGranted =
+      document.memberPolicyRevision === undefined
+        ? this.#policies.authorizes(document.memberPolicyRef, principalId, document.memberId, action)
+        : this.#policies.authorizesRevision(
+            document.memberPolicyRef,
+            document.memberPolicyRevision,
+            principalId,
+            document.memberId,
+            action,
+          );
     if (!memberGranted) return false;
 
     return scope.some((grant) => grant.resourceId === document.memberId && grant.actions.includes(action));
