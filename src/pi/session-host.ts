@@ -21,7 +21,8 @@ export interface SessionLaunch {
   modelProfileRef: string;
   scopeRef: string;
   configurationRef: string;
-  sourceSessionPath?: string;
+  /** A retained session identity to continue from; the host resolves its file. */
+  sourceSessionId?: string;
 }
 
 /** The subset of `AgentSession` the host depends on. */

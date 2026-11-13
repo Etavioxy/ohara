@@ -17,6 +17,8 @@ export interface ResourceRequest {
   tools: string[];
   extensions?: string[];
   settings?: Record<string, unknown>;
+  /** The application's own system prompt; the SDK default is a coding assistant. */
+  systemPrompt?: string;
 }
 
 export interface ResourceLoaderOptions {
@@ -57,6 +59,25 @@ function assertAbsolute(label: string, value: string): void {
   }
 }
 
+/**
+ * Rejects a tool list that is not an allowlist.
+ *
+ * The SDK treats a list made only of `+name` and `-name` entries as modifiers on
+ * the default selection, which would hand a restricted scope the default
+ * built-in tools. A scope that names tools must name them plainly.
+ */
+function assertAllowlist(tools: readonly string[]): void {
+  if (tools.length === 0) {
+    throw new ResourcePolicyError("a session must declare at least one tool; an empty list is not a default");
+  }
+  const modifiersOnly = tools.every((tool) => tool.startsWith("+") || tool.startsWith("-"));
+  if (modifiersOnly) {
+    throw new ResourcePolicyError(
+      "a tool list of only +name and -name entries is not an allowlist; it would fall back to the default tools",
+    );
+  }
+}
+
 export class ResourcePolicyResolver {
   /**
    * Produces the explicit resource policy for one session.
@@ -67,9 +88,7 @@ export class ResourcePolicyResolver {
   resolve(request: ResourceRequest): ResolvedResourcePolicy {
     assertAbsolute("cwd", request.cwd);
     assertAbsolute("agentDir", request.agentDir);
-    if (request.tools.length === 0) {
-      throw new ResourcePolicyError("a session must declare at least one tool; an empty list is not a default");
-    }
+    assertAllowlist(request.tools);
 
     const instructions = request.instructions ?? [];
     const extensions = request.extensions ?? [];
@@ -80,7 +99,9 @@ export class ResourcePolicyResolver {
     const loaderOptions: ResourceLoaderOptions = {
       cwd: request.cwd,
       agentDir: request.agentDir,
-      noExtensions: extensions.length === 0,
+      // Extensions are disabled outright: enabling the kind would also load the
+      // extensions the SDK discovers on its own, not just the named ones.
+      noExtensions: true,
       noSkills: true,
       noPromptTemplates: true,
       noThemes: true,
@@ -95,6 +116,9 @@ export class ResourcePolicyResolver {
       // to prompt input, so it would leave the file unread and the prefix in the
       // system prompt.
       loaderOptions.appendSystemPrompt = [...instructions];
+    }
+    if (request.systemPrompt !== undefined) {
+      loaderOptions.systemPrompt = request.systemPrompt;
     }
 
     return {

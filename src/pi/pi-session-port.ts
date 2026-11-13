@@ -29,10 +29,23 @@ export interface PiSessionPortOptions {
   profiles: ModelProfileSource;
   credentials: { isAvailable(credentialRef: string): boolean };
   providers: ProviderConfiguration;
-  resources: ResourceRequest;
+  /**
+   * Resolves the resources for one launch.
+   *
+   * The scope reference is resolved per generation, so two generations of the
+   * same execution can run under different tool scopes.
+   */
+  resolveResources(launch: SessionLaunch): ResourceRequest;
   sessionsDir: string;
   /** Resolves the credential value at request time; never stored in a profile record. */
   readCredential(credentialRef: string): string | undefined;
+  /**
+   * Resolves a retained native session file by identity.
+   *
+   * A caller names a session, not a path: host-private paths are resolved here
+   * and cannot be chosen through a launch payload.
+   */
+  resolveSessionPath?(sessionId: string): string | undefined;
 }
 
 class PiControllableSession implements ControllableSession {
@@ -97,9 +110,26 @@ export class PiSessionPort implements SessionPort {
     return this.#modelRuntime;
   }
 
+  /**
+   * Opens the native session a launch continues from, or creates a new one.
+   *
+   * A continuation names a session identity; the host resolves the file, so a
+   * launch payload cannot point the session at an arbitrary path.
+   */
+  #sessionManagerFor(launch: SessionLaunch, cwd: string): SessionManager {
+    if (launch.sourceSessionId === undefined) {
+      return SessionManager.create(cwd, this.#options.sessionsDir);
+    }
+    const path = this.#options.resolveSessionPath?.(launch.sourceSessionId);
+    if (path === undefined) {
+      throw new Error(`the retained session is not resolvable: ${launch.sourceSessionId}`);
+    }
+    return SessionManager.open(path, this.#options.sessionsDir);
+  }
+
   async open(launch: SessionLaunch): Promise<ControllableSession> {
     const profile = this.#profiles.resolve(launch.modelProfileRef);
-    const policy = this.#resources.resolve(this.#options.resources);
+    const policy = this.#resources.resolve(this.#options.resolveResources(launch));
 
     const providerConfig = this.#options.providers.read(profile.provider);
     if (providerConfig === undefined) {
@@ -119,10 +149,10 @@ export class PiSessionPort implements SessionPort {
       throw new Error(`model ${profile.model} is not served by provider ${profile.provider}`);
     }
 
-    // The resolved settings are the session's settings: applying them here is
-    // what makes an explicit resource policy differ from the SDK defaults.
+    // The resolved settings are the session's settings. They are applied after
+    // `loader.reload()`, because reload re-reads the manager and would otherwise
+    // discard them before the session is created.
     const settingsManager = SettingsManager.inMemory();
-    settingsManager.applyOverrides(policy.settings as never);
 
     const loader = new DefaultResourceLoader({
       cwd: policy.loaderOptions.cwd,
@@ -139,13 +169,14 @@ export class PiSessionPort implements SessionPort {
       ...(policy.loaderOptions.appendSystemPrompt === undefined
         ? {}
         : { appendSystemPrompt: policy.loaderOptions.appendSystemPrompt }),
+      ...(policy.loaderOptions.systemPrompt === undefined
+        ? {}
+        : { systemPrompt: policy.loaderOptions.systemPrompt }),
     });
     await loader.reload();
+    settingsManager.applyOverrides(policy.settings as never);
 
-    const sessionManager =
-      launch.sourceSessionPath === undefined
-        ? SessionManager.create(policy.cwd, this.#options.sessionsDir)
-        : SessionManager.open(launch.sourceSessionPath, this.#options.sessionsDir);
+    const sessionManager = this.#sessionManagerFor(launch, policy.cwd);
 
     const { session } = await createAgentSession({
       cwd: policy.cwd,

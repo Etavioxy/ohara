@@ -29,7 +29,7 @@ describe("ResourcePolicyResolver", () => {
     expect(policy.loaderOptions.noContextFiles).toBe(true);
   });
 
-  it("re-enables only the resource kinds that were supplied explicitly", () => {
+  it("names the supplied extensions without enabling default discovery", () => {
     const policy = resolver.resolve({
       cwd: "/tmp/work",
       agentDir: "/tmp/agent",
@@ -37,7 +37,9 @@ describe("ResourcePolicyResolver", () => {
       extensions: ["/tmp/ext/web-access.ts"],
     });
 
-    expect(policy.loaderOptions.noExtensions).toBe(false);
+    // Enabling the extension kind would also load the extensions the SDK
+    // discovers on its own, so the kind stays disabled and the paths are named.
+    expect(policy.loaderOptions.noExtensions).toBe(true);
     expect(policy.loaderOptions.additionalExtensionPaths).toEqual(["/tmp/ext/web-access.ts"]);
     expect(policy.loaderOptions.noSkills).toBe(true);
   });
@@ -55,5 +57,30 @@ describe("ResourcePolicyResolver", () => {
   it("rejects a relative cwd or agentDir", () => {
     expect(() => resolver.resolve({ cwd: "work", agentDir: "/tmp/agent", tools: ["read"] })).toThrow(ResourcePolicyError);
     expect(() => resolver.resolve({ cwd: "/tmp/work", agentDir: "agent", tools: ["read"] })).toThrow(ResourcePolicyError);
+  });
+});
+
+describe("ResourcePolicyResolver allowlist", () => {
+  it("rejects a tool list made only of modifiers", () => {
+    expect(() =>
+      resolver.resolve({ cwd: "/tmp/work", agentDir: "/tmp/agent", tools: ["+read"] }),
+    ).toThrow(/not an allowlist/);
+  });
+
+  it("accepts a plain tool name alongside a modifier", () => {
+    const policy = resolver.resolve({ cwd: "/tmp/work", agentDir: "/tmp/agent", tools: ["read", "-bash"] });
+
+    expect(policy.tools).toEqual(["read", "-bash"]);
+  });
+
+  it("carries an application system prompt when one is given", () => {
+    const policy = resolver.resolve({
+      cwd: "/tmp/work",
+      agentDir: "/tmp/agent",
+      tools: ["read"],
+      systemPrompt: "You are O'Hara.",
+    });
+
+    expect(policy.loaderOptions.systemPrompt).toBe("You are O'Hara.");
   });
 });
