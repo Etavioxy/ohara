@@ -18,6 +18,15 @@ export interface StoredProfileSourceOptions {
   store: ExecutionStore;
   /** Reads the payload a configuration row names. */
   readPayload(payloadRef: string): string | undefined;
+  /**
+   * Reads a profile from the host's environment.
+   *
+   * A host that has not been given a configuration store entry can still be
+   * configured, which is what a scenario needs: the profile is host
+   * configuration either way, and the environment is the simplest place to put it
+   * before there is a subcommand for writing one.
+   */
+  readFromEnvironment?(profileId: string): string | undefined;
 }
 
 export class StoredProfileSource implements ModelProfileSource {
@@ -45,8 +54,11 @@ export class StoredProfileSource implements ModelProfileSource {
     }
 
     const row = this.#options.store.readConfiguration(id, revision);
-    if (row === undefined || row.kind !== "model_profile") return undefined;
-    const payload = this.#options.readPayload(row.payloadRef);
+    // A profile the store does not hold may still be configured on the host.
+    const payload =
+      row === undefined || row.kind !== "model_profile"
+        ? this.#options.readFromEnvironment?.(id)
+        : this.#options.readPayload(row.payloadRef);
     if (payload === undefined) return undefined;
 
     let parsed: unknown;
@@ -66,7 +78,7 @@ export class StoredProfileSource implements ModelProfileSource {
     }
     return {
       id,
-      revision: row.revision,
+      revision: row?.revision ?? revision ?? "1",
       provider: candidate.provider,
       model: candidate.model,
       settings: typeof candidate.settings === "object" && candidate.settings !== null ? candidate.settings : {},

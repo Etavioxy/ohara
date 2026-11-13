@@ -112,16 +112,20 @@ const dependencies: CliDependencies = {
     const { StoredProfileSource } = await import("../pi/stored-profile-source.js");
     const { SessionHost } = await import("../pi/session-host.js");
     const { ExecutionDriver } = await import("../run/execution-driver.js");
+    const { captureCheckpoint } = await import("../run/checkpoint-capture.js");
     const profiles = new StoredProfileSource({
       store,
       readPayload: (payloadRef) => store.readRecordLocator(payloadRef, "1"),
+      // A host configured through its environment can resolve a profile before
+      // there is a subcommand for writing one into the store.
+      readFromEnvironment: (profileId) => process.env[`OHARA_PROFILE_${profileId.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`],
     });
     const sessionPort = new PiSessionPort({
       profiles,
       credentials: { isAvailable: (ref) => process.env[credentialVariable(ref)] !== undefined },
       providers: {
         read: (providerId) => {
-          const raw = process.env[`OHARA_PROVIDER_${providerId.toUpperCase()}`];
+          const raw = process.env[`OHARA_PROVIDER_${providerId.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`];
           if (raw === undefined) return undefined;
           try {
             return JSON.parse(raw) as never;
@@ -146,6 +150,20 @@ const dependencies: CliDependencies = {
     const driver = new ExecutionDriver({
       host: sessions,
       control: () => control,
+      // A stop is the observable task transition the checkpoint hook listens for.
+      // The capture runs before the abort, so the position it records is one the
+      // session actually reached.
+      captureCheckpoint: async (executionId, generation, session) => {
+        await captureCheckpoint({
+          checkpoints,
+          manager: session.sessionManager,
+          runId: executionId,
+          generation,
+          continuationRef: `ohara://context/${executionId}?revision=${generation}`,
+          memoryVersionRef: "ohara://memory_revision/current?revision=1",
+          configurationRef: "ohara://configuration/runtime?revision=1",
+        });
+      },
     });
 
     control = new ControlService({
@@ -153,18 +171,28 @@ const dependencies: CliDependencies = {
       // An accepted start is what makes the execution run; without this the
       // execution stays running with no session behind it.
       startExecution: (request) => {
-        void driver.start(
-          {
-            executionId: request.executionId,
-            generation: request.generation,
-            cwd: dataRoot(),
-            agentDir: join(dataRoot(), "agent"),
-            modelProfileRef: process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
-            scopeRef: "ohara://scope/main?revision=1",
-            configurationRef: "ohara://configuration/runtime?revision=1",
-          },
-          request.prompt,
-        );
+        // A launch that fails must settle the execution as failed, not take the
+        // host down: an unhandled rejection here would kill the process and every
+        // other execution with it.
+        void driver
+          .start(
+            {
+              executionId: request.executionId,
+              generation: request.generation,
+              cwd: dataRoot(),
+              agentDir: join(dataRoot(), "agent"),
+              modelProfileRef:
+                process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
+              scopeRef: "ohara://scope/main?revision=1",
+              configurationRef: "ohara://configuration/runtime?revision=1",
+            },
+            request.prompt,
+          )
+          .catch((error: unknown) => {
+            const message = error instanceof Error ? error.message : String(error);
+            process.stderr.write(`the execution could not start: ${message}\n`);
+            control.recordFailure(request.executionId);
+          });
       },
       invalidateDeliveries: (executionId, generation) =>
         orchestration.invalidateGeneration(executionId, generation),

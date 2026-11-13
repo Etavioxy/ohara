@@ -23,6 +23,14 @@ export interface ExecutionDriverOptions {
   control(): ControlService;
   /** Records a durable event for the trajectory; the observation endpoint reads it. */
   recordEvent?(executionId: string, generation: string, event: NormalizedSessionEvent): void;
+  /**
+   * Captures a checkpoint before an execution is stopped.
+   *
+   * A stop is the observable task transition the checkpoint hook listens for. The
+   * capture runs before the session is aborted, so the position it records is one
+   * the session actually reached.
+   */
+  captureCheckpoint?(executionId: string, generation: string, session: LaunchedSession): Promise<void>;
 }
 
 export interface StartedExecution {
@@ -69,7 +77,13 @@ export class ExecutionDriver {
     };
   }
 
-  /** Stops an execution: cancels its work, then settles the stop. */
+  /**
+   * Stops an execution: captures a checkpoint, cancels its work, then settles the
+   * stop.
+   *
+   * The capture runs before the abort, so the position it records is one the
+   * session actually reached rather than one it was interrupted at.
+   */
   async stop(executionId: string): Promise<void> {
     const session = this.#sessions.get(executionId);
     if (session === undefined) {
@@ -77,6 +91,7 @@ export class ExecutionDriver {
       this.#options.control().settleStop(executionId);
       return;
     }
+    await this.#options.captureCheckpoint?.(executionId, session.generation, session);
     await session.abort();
     this.#sessions.delete(executionId);
     this.#options.control().settleStop(executionId);

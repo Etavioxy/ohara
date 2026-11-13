@@ -59,6 +59,8 @@ export interface LaunchedSession {
   readonly generation: string;
   readonly sessionId: string;
   readonly sessionFile: string | undefined;
+  /** The native history, which a checkpoint position is read from. */
+  readonly sessionManager: SessionManager;
   subscribe(listener: (event: NormalizedSessionEvent) => void): () => void;
   prompt(text: string): Promise<void>;
   steer(text: string): Promise<void>;
@@ -121,6 +123,7 @@ export class SessionHost {
       generation: launch.generation,
       sessionId: session.sessionId,
       sessionFile: session.sessionFile,
+      sessionManager: session.sessionManager,
       subscribe: (listener) => {
         listeners.add(listener);
         return () => {
