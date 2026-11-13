@@ -382,3 +382,51 @@ describe("RetrievalService fragments", () => {
     await store.close();
   });
 });
+
+describe("RetrievalService instants", () => {
+  it("rejects an unparsable reference time instead of degrading the ranking", async () => {
+    const { retrieval, store } = await seeded();
+
+    expect(() =>
+      retrieval.search({
+        need: "dependants",
+        queryTerms: ["dependants"],
+        matchPolicy: { tolerance: "strict", desiredCandidates: 5 },
+        temporalWeight: { basis: "recorded", referenceTime: "not-a-date", influence: "prefer_near" },
+      }),
+    ).toThrow(/reference time/);
+    await store.close();
+  });
+});
+
+describe("RetrievalService fragment offsets", () => {
+  it("places the fragment at the match even when the text before it is not ASCII", async () => {
+    const { probes, retrieval, store } = await seeded();
+    probes.publish({
+      requestId: "publish-multibyte",
+      inquiry: "multibyte prefix",
+      brief: "A multibyte prefix does not shift the fragment offset.",
+      report: "签证要求 dependants follow",
+      sources: [{ sourceRef: "ohara://material/m?revision=1", retrievedAt: "2026-01-01T00:00:00Z" }],
+      applicability: { premises: [], coverage: [] },
+      producerExecutionId: "execution-1",
+      policyRef: "ohara://policy/probe?revision=1",
+    });
+    retrieval.reindex();
+
+    const page = retrieval.search({
+      need: "dependants",
+      queryTerms: ["dependants"],
+      matchPolicy: { tolerance: "strict", desiredCandidates: 5 },
+      temporalWeight: { basis: "recorded", referenceTime: "2026-01-01T00:00:00Z", influence: "none" },
+    });
+    const fragment = page.candidates.find((candidate) => candidate.fragments.length > 0)!.fragments[0]!;
+    const report = "签证要求 dependants follow";
+
+    // The byte offset must land on the match, not before the multibyte prefix.
+    expect(Buffer.from(report, "utf8").subarray(fragment.offset).toString("utf8").startsWith("dependants")).toBe(
+      true,
+    );
+    await store.close();
+  });
+});

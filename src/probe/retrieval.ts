@@ -61,17 +61,41 @@ export class RetrievalError extends Error {
 
 const SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** Segments text at grapheme boundaries, normalizes each segment and lowercases it. */
-export function normalizeSegments(text: string): { normalized: string; offsets: number[] } {
+export interface NormalizedText {
+  /** The concatenated normalized segments, used for literal substring matching. */
+  normalized: string;
+  /** For each segment, its start offset in the original text's UTF-8 bytes. */
+  segmentByteOffsets: number[];
+  /** For each segment, its start index in `normalized` (UTF-16 units). */
+  segmentNormalizedStarts: number[];
+}
+
+/**
+ * Segments text at grapheme boundaries, normalizes each segment and lowercases
+ * it.
+ *
+ * The two offset arrays are kept separate because they are different
+ * coordinate systems: a match index in `normalized` is not a byte offset in the
+ * original text, and comparing them directly would place a fragment before its
+ * match whenever the text before it is not ASCII.
+ */
+export function normalizeSegments(text: string): NormalizedText {
   const segments: string[] = [];
-  const offsets: number[] = [];
+  const segmentByteOffsets: number[] = [];
+  const segmentNormalizedStarts: number[] = [];
   let byteOffset = 0;
+  let normalizedLength = 0;
+
   for (const { segment } of SEGMENTER.segment(text)) {
-    offsets.push(byteOffset);
-    segments.push(segment.normalize("NFKC").toLowerCase());
+    const normalizedSegment = segment.normalize("NFKC").toLowerCase();
+    segmentByteOffsets.push(byteOffset);
+    segmentNormalizedStarts.push(normalizedLength);
+    segments.push(normalizedSegment);
     byteOffset += Buffer.byteLength(segment, "utf8");
+    normalizedLength += normalizedSegment.length;
   }
-  return { normalized: segments.join(""), offsets };
+
+  return { normalized: segments.join(""), segmentByteOffsets, segmentNormalizedStarts };
 }
 
 /** Counts left-to-right non-overlapping occurrences of `term` in `text`. */
@@ -197,15 +221,17 @@ export class RetrievalService {
    * offset in normalized text.
    */
   #fragments(record: ProbeRecord, terms: readonly string[]): Fragment[] {
-    const { normalized, offsets } = normalizeSegments(record.report);
+    const { normalized, segmentByteOffsets, segmentNormalizedStarts } = normalizeSegments(record.report);
     const bytes = Buffer.from(record.report, "utf8");
     const fragments: Fragment[] = [];
 
     for (const term of terms) {
       let index = normalized.indexOf(term);
       while (index !== -1) {
-        const segmentIndex = offsets.findLastIndex((offset) => offset <= index);
-        const offset = offsets[segmentIndex] ?? 0;
+        // Map the match index back through the normalized-start array, which is
+        // the same coordinate system, then read the byte offset of that segment.
+        const segmentIndex = segmentNormalizedStarts.findLastIndex((start) => start <= index);
+        const offset = segmentByteOffsets[segmentIndex] ?? 0;
         const end = Math.min(bytes.byteLength, offset + FRAGMENT_BYTES);
         fragments.push({
           revision: record.revision,
@@ -238,29 +264,43 @@ function compareCandidates(left: Candidate, right: Candidate): number {
  * distance is measured to the nearest known endpoint. A missing endpoint does
  * not invent an expiry.
  */
+/**
+ * Parses an instant, rejecting an unparsable one.
+ *
+ * A `NaN` distance would make the comparator return `NaN`, which the sort treats
+ * as zero and silently degrades the ranking.
+ */
+function parseInstant(value: string, label: string): number {
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) {
+    throw new RetrievalError(`the ${label} is not a valid instant: ${value}`);
+  }
+  return parsed;
+}
+
 function temporalDistanceOf(
   record: ProbeRecord,
   weight: RetrievalRequest["temporalWeight"],
 ): number | undefined {
-  const reference = Date.parse(weight.referenceTime);
+  const reference = parseInstant(weight.referenceTime, "reference time");
 
   if (weight.basis === "recorded") {
-    return Math.abs(reference - Date.parse(record.recordedAt));
+    return Math.abs(reference - parseInstant(record.recordedAt, "recorded time"));
   }
 
   if (weight.basis === "verified") {
     const verified = record.sources
       .map((source) => source.verifiedAt)
       .filter((value): value is string => value !== undefined)
-      .map((value) => Date.parse(value));
+      .map((value) => parseInstant(value, "verification time"));
     if (verified.length === 0) return undefined;
     return Math.abs(reference - Math.max(...verified));
   }
 
   const period = record.applicability.period;
   if (period === undefined) return undefined;
-  const from = period.from === undefined ? undefined : Date.parse(period.from);
-  const to = period.to === undefined ? undefined : Date.parse(period.to);
+  const from = period.from === undefined ? undefined : parseInstant(period.from, "applicability start");
+  const to = period.to === undefined ? undefined : parseInstant(period.to, "applicability end");
   if (from !== undefined && to !== undefined && reference >= from && reference <= to) return 0;
   const endpoints = [from, to].filter((value): value is number => value !== undefined);
   if (endpoints.length === 0) return undefined;
