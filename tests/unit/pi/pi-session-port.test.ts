@@ -84,12 +84,12 @@ describe("PiSessionPort application tools", () => {
     registry.register(tool);
     const options = portOptions({ applicationTools: registry });
 
-    const definitions = new PiSessionPort(options).applicationToolDefinitions();
+    const definitions = new PiSessionPort(options).applicationToolDefinitions(launch);
 
     expect(definitions.map((definition) => definition.name)).toEqual(["memory_read"]);
   });
 
   it("exposes no custom tool definitions when the host registered none", () => {
-    expect(new PiSessionPort(portOptions()).applicationToolDefinitions()).toEqual([]);
+    expect(new PiSessionPort(portOptions()).applicationToolDefinitions(launch)).toEqual([]);
   });
 });

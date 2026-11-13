@@ -54,14 +54,26 @@ export class MissingCapabilityError extends Error {
   }
 }
 
+/**
+ * Identifies the session a tool call belongs to.
+ *
+ * One registry serves every session the host opens, so the authority question is
+ * "may this session call this tool", not "may any session call it". Without the
+ * identity a narrowed scope on one generation would answer for all of them.
+ */
+export interface ToolCallScope {
+  executionId: string;
+  generation: string;
+}
+
 export interface ApplicationToolRegistryOptions {
   /**
-   * Resolves the authority for the current call.
+   * Resolves the authority for one session's call.
    *
    * Read per call, not once at registration: a scope can be narrowed while a
    * session is live, and a cached answer would keep the old permission.
    */
-  authority(): ToolAuthority;
+  authority(scope: ToolCallScope): ToolAuthority;
 }
 
 function failure(message: string): AgentToolResult<unknown> {
@@ -83,9 +95,14 @@ export class ApplicationToolRegistry {
     this.#tools.set(tool.name, tool);
   }
 
-  /** The definitions `createAgentSession` receives as `customTools`. */
-  definitions(): ToolDefinition[] {
-    return [...this.#tools.values()].map((tool) => this.#definitionOf(tool));
+  /**
+   * The definitions `createAgentSession` receives as `customTools`.
+   *
+   * The scope is bound here, so every call the session makes is answered for that
+   * session rather than for whichever session the registry was built for.
+   */
+  definitions(scope: ToolCallScope): ToolDefinition[] {
+    return [...this.#tools.values()].map((tool) => this.#definitionOf(tool, scope));
   }
 
   /**
@@ -96,6 +113,7 @@ export class ApplicationToolRegistry {
    * to fabricate an `ExtensionToolContext` to exercise the callback.
    */
   async invoke(
+    scope: ToolCallScope,
     name: string,
     toolCallId: string,
     params: unknown,
@@ -105,16 +123,17 @@ export class ApplicationToolRegistry {
     if (tool === undefined) {
       return failure(`no tool named ${name} is registered`);
     }
-    return this.#run(tool, toolCallId, params, signal);
+    return this.#run(tool, scope, toolCallId, params, signal);
   }
 
   async #run(
     tool: ApplicationTool,
+    scope: ToolCallScope,
     toolCallId: string,
     params: unknown,
     signal: AbortSignal | undefined,
   ): Promise<AgentToolResult<unknown>> {
-    if (!this.#options.authority().permits(tool.name)) {
+    if (!this.#options.authority(scope).permits(tool.name)) {
       return failure(`the current scope does not permit the ${tool.name} tool`);
     }
     try {
@@ -132,13 +151,13 @@ export class ApplicationToolRegistry {
     }
   }
 
-  #definitionOf(tool: ApplicationTool): ToolDefinition {
+  #definitionOf(tool: ApplicationTool, scope: ToolCallScope): ToolDefinition {
     return {
       name: tool.name,
       label: tool.label,
       description: tool.description,
       parameters: tool.parameters,
-      execute: async (toolCallId, params, signal) => this.#run(tool, toolCallId, params, signal),
+      execute: async (toolCallId, params, signal) => this.#run(tool, scope, toolCallId, params, signal),
     };
   }
 }

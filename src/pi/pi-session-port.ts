@@ -153,8 +153,13 @@ export class PiSessionPort implements SessionPort {
   }
 
   /** The application tools `createAgentSession` receives as `customTools`. */
-  applicationToolDefinitions(): ToolDefinition[] {
-    return this.#options.applicationTools?.definitions() ?? [];
+  applicationToolDefinitions(launch: SessionLaunch): ToolDefinition[] {
+    return (
+      this.#options.applicationTools?.definitions({
+        executionId: launch.executionId,
+        generation: launch.generation,
+      }) ?? []
+    );
   }
 
   async open(launch: SessionLaunch): Promise<ControllableSession> {
@@ -171,9 +176,11 @@ export class PiSessionPort implements SessionPort {
     }
 
     const modelRuntime = await this.#runtime();
-    if (modelRuntime.getProvider(profile.provider) === undefined) {
-      modelRuntime.registerProvider(profile.provider, { ...providerConfig, apiKey: credential });
-    }
+    // The host's provider configuration and credential are applied whether or not
+    // the provider is built in. Guarding on `getProvider(...) === undefined` would
+    // skip both for every builtin id, and the session would then authenticate from
+    // Pi's global auth file instead of the protected host configuration.
+    modelRuntime.registerProvider(profile.provider, { ...providerConfig, apiKey: credential });
     const model = modelRuntime.getModel(profile.provider, profile.model);
     if (model === undefined) {
       throw new Error(`model ${profile.model} is not served by provider ${profile.provider}`);
@@ -210,7 +217,7 @@ export class PiSessionPort implements SessionPort {
     settingsManager.applyOverrides(policy.settings as SettingsOverrides);
 
     const sessionManager = this.#sessionManagerFor(launch, policy.cwd);
-    const customTools = this.applicationToolDefinitions();
+    const customTools = this.applicationToolDefinitions(launch);
 
     const { session } = await createAgentSession({
       cwd: policy.cwd,

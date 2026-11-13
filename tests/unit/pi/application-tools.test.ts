@@ -6,6 +6,7 @@ import {
   type ApplicationTool,
   type ApplicationToolContext,
   type ToolAuthority,
+  type ToolCallScope,
 } from "../../../src/pi/application-tools.js";
 
 const parameters = Type.Object({ text: Type.String() });
@@ -23,19 +24,20 @@ function echoTool(overrides: Partial<ApplicationTool> = {}): ApplicationTool {
   };
 }
 
-function registryWith(authority: () => ToolAuthority): ApplicationToolRegistry {
+function registryWith(authority: (scope: ToolCallScope) => ToolAuthority): ApplicationToolRegistry {
   return new ApplicationToolRegistry({ authority });
 }
 
-const allowAll: () => ToolAuthority = () => ({ permits: () => true });
-const denyAll: () => ToolAuthority = () => ({ permits: () => false });
+const scope: ToolCallScope = { executionId: "execution-1", generation: "1" };
+const allowAll: (scope: ToolCallScope) => ToolAuthority = () => ({ permits: () => true });
+const denyAll: (scope: ToolCallScope) => ToolAuthority = () => ({ permits: () => false });
 
 describe("ApplicationToolRegistry", () => {
   it("exposes a registered tool with its TypeBox parameter schema", () => {
     const registry = registryWith(allowAll);
     registry.register(echoTool());
 
-    const [definition] = registry.definitions();
+    const [definition] = registry.definitions(scope);
 
     expect(definition?.name).toBe("echo");
     expect(definition?.parameters).toBe(parameters);
@@ -61,7 +63,7 @@ describe("ApplicationToolRegistry", () => {
     );
     const controller = new AbortController();
 
-    await registry.invoke("echo", "call-1", { text: "hi" }, controller.signal);
+    await registry.invoke(scope, "echo", "call-1", { text: "hi" }, controller.signal);
 
     expect(seen).toHaveLength(1);
     expect(seen[0]?.toolCallId).toBe("call-1");
@@ -82,7 +84,7 @@ describe("ApplicationToolRegistry", () => {
     );
 
     permitted = false;
-    const result = await registry.invoke("echo", "call-1", { text: "hi" }, undefined);
+    const result = await registry.invoke(scope, "echo", "call-1", { text: "hi" }, undefined);
 
     expect(ran).toBe(false);
     expect(result.isError).toBe(true);
@@ -94,12 +96,44 @@ describe("ApplicationToolRegistry", () => {
     const registry = registryWith(() => ({ permits: () => permitted }));
     registry.register(echoTool());
 
-    const denied = await registry.invoke("echo", "call-1", { text: "hi" }, undefined);
+    const denied = await registry.invoke(scope, "echo", "call-1", { text: "hi" }, undefined);
     permitted = true;
-    const allowed = await registry.invoke("echo", "call-2", { text: "hi" }, undefined);
+    const allowed = await registry.invoke(scope, "echo", "call-2", { text: "hi" }, undefined);
 
     expect(denied.isError).toBe(true);
     expect(allowed.isError).toBeUndefined();
+  });
+
+  it("answers authority for the calling session, not for the registry", async () => {
+    const seen: ToolCallScope[] = [];
+    const registry = registryWith((callScope) => {
+      seen.push(callScope);
+      // Only the first generation may call the tool.
+      return { permits: () => callScope.generation === "1" };
+    });
+    registry.register(echoTool());
+
+    const first = await registry.invoke(
+      { executionId: "execution-1", generation: "1" },
+      "echo",
+      "call-1",
+      { text: "hi" },
+      undefined,
+    );
+    const second = await registry.invoke(
+      { executionId: "execution-1", generation: "2" },
+      "echo",
+      "call-2",
+      { text: "hi" },
+      undefined,
+    );
+
+    expect(seen).toEqual([
+      { executionId: "execution-1", generation: "1" },
+      { executionId: "execution-1", generation: "2" },
+    ]);
+    expect(first.isError).toBeUndefined();
+    expect(second.isError).toBe(true);
   });
 
   it("reports a missing host capability as a tool failure instead of throwing", async () => {
@@ -112,7 +146,7 @@ describe("ApplicationToolRegistry", () => {
       }),
     );
 
-    const result = await registry.invoke("echo", "call-1", { text: "hi" }, undefined);
+    const result = await registry.invoke(scope, "echo", "call-1", { text: "hi" }, undefined);
 
     expect(result.isError).toBe(true);
     expect(result.content[0]).toMatchObject({ type: "text" });
@@ -129,7 +163,7 @@ describe("ApplicationToolRegistry", () => {
       }),
     );
 
-    const result = await registry.invoke("echo", "call-1", { text: "hi" }, undefined);
+    const result = await registry.invoke(scope, "echo", "call-1", { text: "hi" }, undefined);
 
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain("module exploded");
