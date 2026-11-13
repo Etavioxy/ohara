@@ -166,11 +166,49 @@ export interface ScopeGrant {
   actions: readonly ResourceAction[];
 }
 
+/** The resource registry `ManagedAccess` resolves policy references from. */
+export interface ResourceSource {
+  readResource(id: string): { id: string; kind: string; parentId?: string; policyRef: string } | undefined;
+}
+
 export class ManagedAccess {
   readonly #policies: PolicyStore;
+  readonly #resources: ResourceSource;
 
-  constructor(policies: PolicyStore) {
+  constructor(policies: PolicyStore, resources: ResourceSource) {
     this.#policies = policies;
+    this.#resources = resources;
+  }
+
+  /**
+   * Reports whether `principalId` may perform `action` on a stored member.
+   *
+   * The collection and member policies are read from the resource registry, so
+   * the caller cannot supply the policy references it wants evaluated. An
+   * unregistered member is denied rather than treated as unrestricted.
+   */
+  authorizesStored(
+    memberId: string,
+    principalId: string,
+    action: ResourceAction,
+    scope: readonly ScopeGrant[],
+  ): boolean {
+    const member = this.#resources.readResource(memberId);
+    if (member === undefined || member.kind !== "member" || member.parentId === undefined) return false;
+    const collection = this.#resources.readResource(member.parentId);
+    if (collection === undefined) return false;
+
+    return this.authorizes(
+      {
+        collectionId: collection.id,
+        memberId: member.id,
+        collectionPolicyRef: collection.policyRef,
+        memberPolicyRef: member.policyRef,
+      },
+      principalId,
+      action,
+      scope,
+    );
   }
 
   /**

@@ -81,6 +81,23 @@ export interface RecordRow {
   recordedAt: string;
 }
 
+/**
+ * A managed resource: a Memory or Probe collection, or one of its members.
+ *
+ * A member names its collection through `parentId`; policies attach to both, and
+ * effective access intersects the two grants with the execution scope.
+ */
+export interface ResourceInput {
+  id: string;
+  kind: "collection" | "member";
+  parentId?: string;
+  policyRef: string;
+}
+
+export interface ResourceRow extends ResourceInput {
+  parentId?: string;
+}
+
 const SCHEMA = `
 create table if not exists executions (
   id text primary key,
@@ -495,6 +512,58 @@ export class ExecutionStore {
       ...(row["parent_entry_id"] === null ? {} : { parentEntryId: String(row["parent_entry_id"]) }),
       position: Number(row["position"]),
       sessionLocator: String(row["session_locator"]),
+    }));
+  }
+
+  /**
+   * Registers a managed resource.
+   *
+   * A member must name a collection that is already registered: a member with no
+   * parent would have no collection policy to intersect with, so it would either
+   * be unreachable or silently unrestricted.
+   */
+  recordResource(row: ResourceInput): void {
+    if (row.kind === "member") {
+      if (row.parentId === undefined) {
+        throw new Error(`a member resource needs a parent collection: ${row.id}`);
+      }
+      const parent = this.readResource(row.parentId);
+      if (parent === undefined || parent.kind !== "collection") {
+        throw new Error(`the parent of ${row.id} is not a registered collection: ${row.parentId}`);
+      }
+    }
+    this.#database
+      .prepare(
+        `insert into resources (id, kind, parent_id, policy_ref) values (?, ?, ?, ?)
+         on conflict(id) do update set kind = excluded.kind, parent_id = excluded.parent_id,
+           policy_ref = excluded.policy_ref`,
+      )
+      .run(row.id, row.kind, row.parentId ?? null, row.policyRef);
+  }
+
+  readResource(id: string): ResourceRow | undefined {
+    const row = this.#database.prepare(`select * from resources where id = ?`).get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (row === undefined) return undefined;
+    return {
+      id: String(row["id"]),
+      kind: String(row["kind"]) as ResourceInput["kind"],
+      ...(row["parent_id"] === null ? {} : { parentId: String(row["parent_id"]) }),
+      policyRef: String(row["policy_ref"]),
+    };
+  }
+
+  /** The members of a collection, ordered by identity. */
+  readMembers(collectionId: string): ResourceRow[] {
+    const rows = this.#database
+      .prepare(`select * from resources where parent_id = ? order by id`)
+      .all(collectionId) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      id: String(row["id"]),
+      kind: String(row["kind"]) as ResourceInput["kind"],
+      ...(row["parent_id"] === null ? {} : { parentId: String(row["parent_id"]) }),
+      policyRef: String(row["policy_ref"]),
     }));
   }
 

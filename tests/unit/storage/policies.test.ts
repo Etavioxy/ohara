@@ -158,7 +158,7 @@ describe("ManagedAccess", () => {
       grants: [{ principalId: "user-1", resourceId: "memory:notes/doc-1", actions: ["read"] }],
       inheritedRefs: [],
     });
-    return { policies, access: new ManagedAccess(policies), store: executionStore };
+    return { policies, access: new ManagedAccess(policies, executionStore), store: executionStore };
   }
 
   const document = {
