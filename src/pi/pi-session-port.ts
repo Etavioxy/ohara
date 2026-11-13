@@ -13,12 +13,12 @@ import {
   SessionManager,
   SettingsManager,
   type AgentSession,
+  type AgentSessionEvent,
   type ProviderConfig,
 } from "@earendil-works/pi-coding-agent";
 import { ModelProfileResolver, type ModelProfileSource } from "./model-profile.js";
 import { ResourcePolicyResolver, type ResourceRequest } from "./resource-policy.js";
 import type { ControllableSession, SessionLaunch, SessionPort } from "./session-host.js";
-import type { UpstreamSessionEvent } from "./session-events.js";
 
 /** Host-private provider configuration, keyed by the provider id a profile names. */
 export interface ProviderConfiguration {
@@ -50,8 +50,8 @@ class PiControllableSession implements ControllableSession {
     return this.#session.sessionManager.getSessionFile();
   }
 
-  subscribe(listener: (event: UpstreamSessionEvent) => void): () => void {
-    return this.#session.subscribe((event) => listener(event as unknown as UpstreamSessionEvent));
+  subscribe(listener: (event: AgentSessionEvent) => void): () => void {
+    return this.#session.subscribe(listener);
   }
 
   async prompt(text: string): Promise<void> {
@@ -119,7 +119,11 @@ export class PiSessionPort implements SessionPort {
       throw new Error(`model ${profile.model} is not served by provider ${profile.provider}`);
     }
 
+    // The resolved settings are the session's settings: applying them here is
+    // what makes an explicit resource policy differ from the SDK defaults.
     const settingsManager = SettingsManager.inMemory();
+    settingsManager.applyOverrides(policy.settings as never);
+
     const loader = new DefaultResourceLoader({
       cwd: policy.loaderOptions.cwd,
       agentDir: policy.loaderOptions.agentDir,
@@ -132,6 +136,9 @@ export class PiSessionPort implements SessionPort {
       ...(policy.loaderOptions.additionalExtensionPaths === undefined
         ? {}
         : { additionalExtensionPaths: policy.loaderOptions.additionalExtensionPaths }),
+      ...(policy.loaderOptions.appendSystemPrompt === undefined
+        ? {}
+        : { appendSystemPrompt: policy.loaderOptions.appendSystemPrompt }),
     });
     await loader.reload();
 

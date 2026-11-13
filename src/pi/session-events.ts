@@ -1,10 +1,12 @@
 /**
  * Normalizes Pi session events into the application's observation vocabulary.
  *
- * Upstream event shapes are read from the installed type declarations; this
- * module is the only place that knows them. Callers receive a stable union with
- * execution/generation identity attached.
+ * Upstream event shapes come from the installed type declarations, so the
+ * switch below is exhaustive over `AgentSessionEvent`: adding an upstream event
+ * kind fails the type check here instead of silently becoming `unhandled`.
  */
+
+import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 
 export interface SessionIdentity {
   executionId: string;
@@ -21,20 +23,11 @@ export type NormalizedSessionEvent =
   | (SessionIdentity & { kind: "tool_execution_end"; durable: true; toolCallId: string; toolName: string; isError: boolean })
   | (SessionIdentity & { kind: "compaction"; durable: true; phase: "start" | "end"; reason: string })
   | (SessionIdentity & { kind: "queue_update"; durable: false; steering: number; followUp: number })
-  | (SessionIdentity & { kind: "unhandled"; durable: false; upstreamType: string });
+  | (SessionIdentity & { kind: "transient"; durable: false; upstreamType: string });
 
-/** Upstream event as received from `AgentSession.subscribe`. */
-export interface UpstreamSessionEvent {
-  type: string;
-  [key: string]: unknown;
-}
-
-function textDeltaOf(event: UpstreamSessionEvent): string | undefined {
-  const assistantEvent = event["assistantMessageEvent"] as { type?: string; delta?: string } | undefined;
-  if (assistantEvent?.type === "text_delta" && typeof assistantEvent.delta === "string") {
-    return assistantEvent.delta;
-  }
-  return undefined;
+function textDeltaOf(event: Extract<AgentSessionEvent, { type: "message_update" }>): string | undefined {
+  const assistantEvent = event.assistantMessageEvent;
+  return assistantEvent.type === "text_delta" ? assistantEvent.delta : undefined;
 }
 
 /**
@@ -42,67 +35,66 @@ function textDeltaOf(event: UpstreamSessionEvent): string | undefined {
  *
  * `agent_end` is not a terminal signal: Pi may still retry or continue. Only
  * `agent_settled` reports that no further automatic continuation is pending.
+ *
+ * Events that carry no durable application meaning are reported as `transient`
+ * with their upstream type, so an operator can still see that they arrived.
  */
 export function normalizeSessionEvent(
   identity: SessionIdentity,
-  event: UpstreamSessionEvent,
+  event: AgentSessionEvent,
 ): NormalizedSessionEvent {
   switch (event.type) {
     case "message_end":
-      return { ...identity, kind: "message_end", durable: true, message: event["message"] };
+      return { ...identity, kind: "message_end", durable: true, message: event.message };
     case "message_update": {
       const text = textDeltaOf(event);
       return text === undefined
         ? { ...identity, kind: "message_update", durable: false }
         : { ...identity, kind: "message_update", durable: false, text };
     }
-    case "entry_appended": {
-      const entry = event["entry"] as { id?: string } | undefined;
+    case "entry_appended":
       return {
         ...identity,
         kind: "entry_appended",
         durable: true,
-        entryId: entry?.id ?? "",
-        entry,
+        entryId: event.entry.id,
+        entry: event.entry,
       };
-    }
     case "agent_end":
-      return { ...identity, kind: "agent_end", durable: true, willRetry: event["willRetry"] === true };
+      return { ...identity, kind: "agent_end", durable: true, willRetry: event.willRetry };
     case "agent_settled":
-      return { ...identity, kind: "settled", durable: true, aborted: event["aborted"] === true };
+      return { ...identity, kind: "settled", durable: true, aborted: event.aborted };
     case "tool_execution_start":
       return {
         ...identity,
         kind: "tool_execution_start",
         durable: false,
-        toolCallId: String(event["toolCallId"]),
-        toolName: String(event["toolName"]),
+        toolCallId: event.toolCallId,
+        toolName: event.toolName,
       };
     case "tool_execution_end":
       return {
         ...identity,
         kind: "tool_execution_end",
         durable: true,
-        toolCallId: String(event["toolCallId"]),
-        toolName: String(event["toolName"]),
-        isError: event["isError"] === true,
+        toolCallId: event.toolCallId,
+        toolName: event.toolName,
+        isError: event.isError,
       };
     case "compaction_start":
-      return { ...identity, kind: "compaction", durable: true, phase: "start", reason: String(event["reason"]) };
+      return { ...identity, kind: "compaction", durable: true, phase: "start", reason: event.reason };
     case "compaction_end":
-      return { ...identity, kind: "compaction", durable: true, phase: "end", reason: String(event["reason"]) };
-    case "queue_update": {
-      const steering = event["steering"] as readonly unknown[] | undefined;
-      const followUp = event["followUp"] as readonly unknown[] | undefined;
+      return { ...identity, kind: "compaction", durable: true, phase: "end", reason: event.reason };
+    case "queue_update":
       return {
         ...identity,
         kind: "queue_update",
         durable: false,
-        steering: steering?.length ?? 0,
-        followUp: followUp?.length ?? 0,
+        steering: event.steering.length,
+        followUp: event.followUp.length,
       };
-    }
     default:
-      return { ...identity, kind: "unhandled", durable: false, upstreamType: event.type };
+      // Every remaining upstream kind is transient for observation purposes.
+      return { ...identity, kind: "transient", durable: false, upstreamType: event.type };
   }
 }

@@ -10,7 +10,8 @@
  * session.
  */
 
-import { normalizeSessionEvent, type NormalizedSessionEvent, type UpstreamSessionEvent } from "./session-events.js";
+import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import { normalizeSessionEvent, type NormalizedSessionEvent } from "./session-events.js";
 
 export interface SessionLaunch {
   executionId: string;
@@ -27,7 +28,7 @@ export interface SessionLaunch {
 export interface ControllableSession {
   readonly sessionId: string;
   readonly sessionFile: string | undefined;
-  subscribe(listener: (event: UpstreamSessionEvent) => void): () => void;
+  subscribe(listener: (event: AgentSessionEvent) => void): () => void;
   prompt(text: string): Promise<void>;
   steer(text: string): Promise<void>;
   followUp(text: string): Promise<void>;
@@ -92,6 +93,15 @@ export class SessionHost {
       for (const listener of listeners) listener(normalized);
     });
 
+    // A replacement generation must not leave the previous session subscribed:
+    // its listeners would keep receiving events for an execution that moved on.
+    const previous = this.#live.get(launch.executionId);
+    if (previous !== undefined) {
+      previous.unsubscribeUpstream();
+      previous.listeners.clear();
+      previous.session.dispose();
+    }
+
     this.#live.set(launch.executionId, { launch, session, unsubscribeUpstream, listeners });
 
     return {
@@ -113,13 +123,17 @@ export class SessionHost {
     };
   }
 
-  /** Host lifecycle cleanup: cancels and disposes every live session. */
+  /**
+   * Host lifecycle cleanup: cancels in-flight work, then disposes every live
+   * session. A viewer detach never reaches this path.
+   */
   async shutdown(): Promise<void> {
     const live = [...this.#live.values()];
     this.#live.clear();
     for (const entry of live) {
       entry.unsubscribeUpstream();
       entry.listeners.clear();
+      await entry.session.abort().catch(() => undefined);
       entry.session.dispose();
     }
   }

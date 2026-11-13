@@ -5,7 +5,9 @@ import {
   type SessionLaunch,
   type SessionPort,
 } from "../../../src/pi/session-host.js";
-import type { NormalizedSessionEvent, UpstreamSessionEvent } from "../../../src/pi/session-events.js";
+import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
+import type { NormalizedSessionEvent } from "../../../src/pi/session-events.js";
 
 const launch: SessionLaunch = {
   executionId: "execution-1",
@@ -22,13 +24,13 @@ class FakeSession implements ControllableSession {
   readonly sessionFile = "/tmp/sessions/session-1.jsonl";
   readonly calls: string[] = [];
   disposed = false;
-  private listeners = new Set<(event: UpstreamSessionEvent) => void>();
+  private listeners = new Set<(event: AgentSessionEvent) => void>();
 
-  subscribe(listener: (event: UpstreamSessionEvent) => void): () => void {
+  subscribe(listener: (event: AgentSessionEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-  emit(event: UpstreamSessionEvent): void {
+  emit(event: AgentSessionEvent): void {
     for (const listener of this.listeners) listener(event);
   }
   async prompt(text: string): Promise<void> {
@@ -68,7 +70,7 @@ describe("SessionHost", () => {
     const seen: NormalizedSessionEvent[] = [];
     launched.subscribe((event) => seen.push(event));
 
-    session.emit({ type: "message_end", message: { role: "assistant", content: [] } });
+    session.emit({ type: "message_end", message: fauxAssistantMessage([fauxText("done")]) });
 
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({ executionId: "execution-1", generation: "1", kind: "message_end" });
@@ -123,7 +125,7 @@ describe("SessionHost", () => {
     expect(host.isLive("execution-1")).toBe(false);
   });
 
-  it("gives a replacement generation fresh subscriptions", async () => {
+  it("releases the previous generation when a replacement is launched", async () => {
     const first = new FakeSession();
     const second = new FakeSession();
     const sessions = [first, second];
@@ -142,10 +144,15 @@ describe("SessionHost", () => {
     const secondSeen: NormalizedSessionEvent[] = [];
     launchedSecond.subscribe((event) => secondSeen.push(event));
 
+    // The superseded session is unsubscribed and disposed, so its events no
+    // longer reach the old viewer and the new generation starts clean.
     first.emit({ type: "agent_settled", aborted: false });
+    second.emit({ type: "agent_settled", aborted: false });
 
-    expect(firstSeen).toHaveLength(1);
-    expect(secondSeen).toHaveLength(0);
+    expect(firstSeen).toHaveLength(0);
+    expect(secondSeen).toHaveLength(1);
+    expect(first.disposed).toBe(true);
+    expect(second.disposed).toBe(false);
   });
 
   it("reports a launch failure instead of falling back to another session", async () => {
