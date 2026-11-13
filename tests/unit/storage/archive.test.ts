@@ -1,0 +1,144 @@
+import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { ArchiveService, ArchiveError } from "../../../src/storage/archive.js";
+import { ContentObjectStore } from "../../../src/storage/content-objects.js";
+
+const roots: string[] = [];
+
+async function root(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "ohara-archive-"));
+  roots.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+async function service(): Promise<{ service: ArchiveService; objects: ContentObjectStore; root: string }> {
+  const dir = await root();
+  const objects = new ContentObjectStore(join(dir, "objects"));
+  return { service: new ArchiveService(dir, objects), objects, root: dir };
+}
+
+describe("ArchiveService", () => {
+  it("archives an inactive payload and resolves it by its original reference", async () => {
+    const { service: archive, objects } = await service();
+    const stored = await objects.write(Buffer.from("inactive report"));
+
+    const archived = await archive.archive({
+      reference: "ohara://report/report-1?revision=1",
+      sha256: stored.sha256,
+      policyRef: "ohara://policy/report-1?revision=1",
+      active: false,
+    });
+
+    expect(archived.state).toBe("archived");
+    expect(await archive.resolve("ohara://report/report-1?revision=1")).toEqual(Buffer.from("inactive report"));
+  });
+
+  it("refuses to archive an active payload in place", async () => {
+    const { service: archive, objects } = await service();
+    const stored = await objects.write(Buffer.from("live session"));
+
+    await expect(
+      archive.archive({
+        reference: "ohara://session_entry/session-1/entry-1?revision=1",
+        sha256: stored.sha256,
+        policyRef: "ohara://policy/default?revision=1",
+        active: true,
+      }),
+    ).rejects.toThrow(ArchiveError);
+  });
+
+  it("keeps the access policy with the archived reference", async () => {
+    const { service: archive, objects } = await service();
+    const stored = await objects.write(Buffer.from("restricted"));
+
+    await archive.archive({
+      reference: "ohara://probe/probe-1?revision=1",
+      sha256: stored.sha256,
+      policyRef: "ohara://policy/probe-1?revision=1",
+      active: false,
+    });
+
+    expect(archive.policyOf("ohara://probe/probe-1?revision=1")).toBe("ohara://policy/probe-1?revision=1");
+  });
+
+  it("rejects a manifest whose member hash does not match", async () => {
+    const { service: archive, objects, root: dir } = await service();
+    const stored = await objects.write(Buffer.from("original"));
+    await archive.archive({
+      reference: "ohara://report/report-1?revision=1",
+      sha256: stored.sha256,
+      policyRef: "ohara://policy/report-1?revision=1",
+      active: false,
+    });
+
+    // Rewrite the bundle with different content under the same member name, so the
+    // bundle stays readable and the member hash is what fails.
+    const bundle = archive.bundlePathOf("ohara://report/report-1?revision=1");
+    await archive.writeBundleForTest(bundle, [{ name: stored.sha256, content: Buffer.from("tampered") }]);
+
+    await expect(archive.resolve("ohara://report/report-1?revision=1")).rejects.toThrow(/hash/);
+    expect(dir).toBeDefined();
+  });
+
+  it("rejects an archive containing an absolute path member", async () => {
+    const { service: archive, root: dir } = await service();
+    const malicious = join(dir, "malicious.tar.gz");
+    await mkdir(join(dir, "staging"), { recursive: true });
+    await writeFile(join(dir, "staging", "payload"), Buffer.from("x"));
+    await archive.writeBundleForTest(malicious, [{ name: "/etc/passwd", content: Buffer.from("x") }]);
+
+    await expect(archive.restoreBundle(malicious, join(dir, "restored"))).rejects.toThrow(/absolute/);
+  });
+
+  it("rejects an archive containing a traversal member", async () => {
+    const { service: archive, root: dir } = await service();
+    const malicious = join(dir, "traversal.tar.gz");
+    await archive.writeBundleForTest(malicious, [{ name: "../../escape", content: Buffer.from("x") }]);
+
+    await expect(archive.restoreBundle(malicious, join(dir, "restored"))).rejects.toThrow(/traversal/);
+  });
+
+  it("rejects an archive containing a link member", async () => {
+    const { service: archive, root: dir } = await service();
+    const malicious = join(dir, "link.tar.gz");
+    await archive.writeBundleForTest(malicious, [
+      { name: "link", content: Buffer.from(""), type: "symlink", linkTarget: "/etc/passwd" },
+    ]);
+
+    await expect(archive.restoreBundle(malicious, join(dir, "restored"))).rejects.toThrow(/link/);
+  });
+
+  it("extracts only declared regular files into a private staging directory", async () => {
+    const { service: archive, root: dir } = await service();
+    const bundle = join(dir, "good.tar.gz");
+    await archive.writeBundleForTest(bundle, [{ name: "member.txt", content: Buffer.from("payload") }]);
+
+    const restored = await archive.restoreBundle(bundle, join(dir, "restored"));
+
+    expect(await readFile(join(restored, "member.txt"), "utf8")).toBe("payload");
+  });
+
+  it("recovers an interrupted move from the manifest", async () => {
+    const { service: archive, objects } = await service();
+    const stored = await objects.write(Buffer.from("interrupted"));
+
+    await archive.archive({
+      reference: "ohara://report/report-2?revision=1",
+      sha256: stored.sha256,
+      policyRef: "ohara://policy/report-2?revision=1",
+      active: false,
+    });
+    archive.simulateInterruptedPublication("ohara://report/report-2?revision=1");
+
+    const recovered = await archive.recover();
+
+    expect(recovered).toContain("ohara://report/report-2?revision=1");
+    expect(await archive.resolve("ohara://report/report-2?revision=1")).toEqual(Buffer.from("interrupted"));
+  });
+});
