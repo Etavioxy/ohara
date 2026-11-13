@@ -1,0 +1,111 @@
+import { describe, expect, it } from "vitest";
+import { runExecutable, type CliDependencies } from "../../../src/cli/run-executable.js";
+
+function dependencies(overrides: Partial<CliDependencies> = {}): CliDependencies {
+  return {
+    async submit() {
+      return { requestId: "request-1", accepted: true, state: "running" };
+    },
+    async status() {
+      return { id: "execution-1", state: "running", revision: 1 };
+    },
+    async serve() {
+      return { origin: "http://127.0.0.1:4511" };
+    },
+    async tool() {
+      return { exitCode: 0, stdout: "ok" };
+    },
+    ...overrides,
+  };
+}
+
+describe("runExecutable", () => {
+  it("prints a single JSON object for an accepted control", async () => {
+    const result = await runExecutable(["start", "--about-me", "a", "--whither", "w"], dependencies());
+
+    expect(result.exitCode).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual({ requestId: "request-1", accepted: true, state: "running" });
+  });
+
+  it("exits 2 for malformed arguments", async () => {
+    const result = await runExecutable(["start"], dependencies());
+
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout).code).toBe("malformed_arguments");
+  });
+
+  it("exits 3 when the host is unavailable", async () => {
+    const result = await runExecutable(
+      ["status", "execution-1"],
+      dependencies({
+        async status() {
+          throw Object.assign(new Error("no host"), { code: "host_unavailable" });
+        },
+      }),
+    );
+
+    expect(result.exitCode).toBe(3);
+  });
+
+  it("exits 4 for a revision conflict", async () => {
+    const result = await runExecutable(
+      ["stop", "execution-1", "--expected-revision", "2"],
+      dependencies({
+        async submit() {
+          throw Object.assign(new Error("conflict"), { code: "revision_conflict" });
+        },
+      }),
+    );
+
+    expect(result.exitCode).toBe(4);
+  });
+
+  it("exits 5 for a rejected action and still prints the JSON body", async () => {
+    const result = await runExecutable(
+      ["wake", "execution-1", "--prompt", "again"],
+      dependencies({
+        async submit() {
+          return { requestId: "request-2", accepted: false, state: "completed", reason: "terminal_execution" };
+        },
+      }),
+    );
+
+    expect(result.exitCode).toBe(5);
+    expect(JSON.parse(result.stdout)).toMatchObject({ accepted: false, reason: "terminal_execution" });
+  });
+
+  it("reports the revision it used when --expected-revision is omitted", async () => {
+    const result = await runExecutable(
+      ["stop", "execution-1"],
+      dependencies({
+        async submit(request) {
+          return { requestId: request.requestId, accepted: true, state: "stopping", revision: 7 };
+        },
+      }),
+    );
+
+    expect(JSON.parse(result.stdout).revision).toBe(7);
+  });
+
+  it("maps every documented subcommand", async () => {
+    for (const argv of [
+      ["start", "--about-me", "a", "--whither", "w"],
+      ["wake", "e", "--prompt", "p"],
+      ["stop", "e"],
+      ["resume", "e", "--checkpoint", "c"],
+      ["fork", "e", "--checkpoint", "c", "--question", "q"],
+      ["status", "e"],
+      ["serve"],
+      ["tool", "finance/tax/e-tax", "submit"],
+    ]) {
+      const result = await runExecutable(argv, dependencies());
+      expect(result.exitCode).toBe(0);
+    }
+  });
+
+  it("rejects an unknown subcommand as malformed", async () => {
+    const result = await runExecutable(["nonsense"], dependencies());
+
+    expect(result.exitCode).toBe(2);
+  });
+});

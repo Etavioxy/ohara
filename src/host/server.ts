@@ -1,0 +1,192 @@
+/**
+ * Serves the local HTTP control surface and the built SPA assets.
+ *
+ * Mutating operations require a matching Origin. Host validation rejects
+ * non-loopback hostnames to resist DNS rebinding. JSON failures contain a
+ * `code`, a safe `message` and an optional request ID.
+ */
+
+import { readFile, stat } from "node:fs/promises";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { extname, join, normalize, resolve } from "node:path";
+import { HostEndpoint, type PublishedEndpoint } from "./endpoint.js";
+import { ControlError, type ControlService } from "../run/control.js";
+
+export interface HostServerOptions {
+  port: number;
+  control: ControlService;
+  runtimeDirectory?: string;
+  assetsDirectory?: string;
+}
+
+const CONTENT_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".woff2": "font/woff2",
+};
+
+export class HostServer {
+  readonly #options: HostServerOptions;
+  readonly #endpoint: HostEndpoint;
+  #server: Server | undefined;
+
+  constructor(options: HostServerOptions) {
+    this.#options = options;
+    this.#endpoint = new HostEndpoint({
+      port: options.port,
+      ...(options.runtimeDirectory === undefined ? {} : { runtimeDirectory: options.runtimeDirectory }),
+    });
+  }
+
+  async listen(): Promise<PublishedEndpoint> {
+    const published = await this.#endpoint.listen();
+    const server = this.#endpoint.server!;
+    server.on("request", (request, response) => {
+      void this.#handle(request, response, published.origin);
+    });
+    this.#server = server;
+    return published;
+  }
+
+  async close(): Promise<void> {
+    await this.#endpoint.close();
+    this.#server = undefined;
+  }
+
+  async #handle(request: IncomingMessage, response: ServerResponse, origin: string): Promise<void> {
+    const url = new URL(request.url ?? "/", origin);
+
+    if (!this.#isLoopbackHost(request.headers.host)) {
+      this.#json(response, 403, { code: "forbidden_host", message: "the host serves loopback only" });
+      return;
+    }
+
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      if (request.headers.origin !== origin) {
+        this.#json(response, 403, { code: "forbidden_origin", message: "the request origin does not match" });
+        return;
+      }
+    }
+
+    try {
+      if (url.pathname === "/api/requests" && request.method === "POST") {
+        await this.#handleControl(request, response);
+        return;
+      }
+      if (url.pathname.startsWith("/api/executions/") && request.method === "GET") {
+        this.#handleExecution(url.pathname.split("/")[3] ?? "", response);
+        return;
+      }
+      if (url.pathname.startsWith("/api/")) {
+        this.#json(response, 404, { code: "not_found", message: "no such endpoint" });
+        return;
+      }
+      await this.#serveAsset(url.pathname, response);
+    } catch (error) {
+      this.#json(response, 500, { code: "internal_error", message: (error as Error).message });
+    }
+  }
+
+  #isLoopbackHost(host: string | undefined): boolean {
+    if (host === undefined) return true;
+    const hostname = host.split(":")[0] ?? "";
+    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]";
+  }
+
+  async #handleControl(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const body = await readBody(request);
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(body) as Record<string, unknown>;
+    } catch {
+      this.#json(response, 400, { code: "malformed_input", message: "the request body is not JSON" });
+      return;
+    }
+
+    const requestId = payload["requestId"];
+    const action = payload["action"];
+    if (typeof requestId !== "string" || typeof action !== "object" || action === null) {
+      this.#json(response, 400, { code: "malformed_input", message: "requestId and action are required" });
+      return;
+    }
+
+    try {
+      const outcome = this.#options.control.submit({
+        requestId,
+        actor: { principalId: "host-user" },
+        action: action as never,
+        ...(typeof payload["expectedRevision"] === "number"
+          ? { expectedRevision: payload["expectedRevision"] as number }
+          : {}),
+      });
+      this.#json(response, 202, outcome);
+    } catch (error) {
+      if (error instanceof ControlError) {
+        const status = error.code === "revision_conflict" ? 409 : error.code === "unknown_execution" ? 404 : 400;
+        this.#json(response, status, { code: error.code, message: error.message, requestId });
+        return;
+      }
+      throw error;
+    }
+  }
+
+  #handleExecution(executionId: string, response: ServerResponse): void {
+    const state = this.#options.control.stateOf(executionId);
+    if (state === undefined) {
+      this.#json(response, 404, { code: "not_found", message: "no such execution" });
+      return;
+    }
+    this.#json(response, 200, {
+      id: executionId,
+      state,
+      revision: this.#options.control.revisionOf(executionId),
+      generation: this.#options.control.generationOf(executionId),
+    });
+  }
+
+  async #serveAsset(pathname: string, response: ServerResponse): Promise<void> {
+    const directory = this.#options.assetsDirectory;
+    if (directory === undefined) {
+      this.#json(response, 404, { code: "not_found", message: "no assets are configured" });
+      return;
+    }
+    const root = resolve(directory);
+    const requested = pathname === "/" ? "/index.html" : pathname;
+    const target = resolve(join(root, normalize(requested)));
+    if (!target.startsWith(root)) {
+      this.#json(response, 403, { code: "forbidden_path", message: "the asset path escapes the root" });
+      return;
+    }
+
+    const exists = await stat(target).then(
+      () => true,
+      () => false,
+    );
+    const file = exists ? target : join(root, "index.html");
+    try {
+      const content = await readFile(file);
+      response.writeHead(200, { "content-type": CONTENT_TYPES[extname(file)] ?? "application/octet-stream" });
+      response.end(content);
+    } catch {
+      this.#json(response, 404, { code: "not_found", message: "the asset is unavailable" });
+    }
+  }
+
+  #json(response: ServerResponse, status: number, body: unknown): void {
+    const payload = JSON.stringify(body);
+    response.writeHead(status, {
+      "content-type": "application/json; charset=utf-8",
+      "content-length": Buffer.byteLength(payload),
+    });
+    response.end(payload);
+  }
+}
+
+async function readBody(request: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+}

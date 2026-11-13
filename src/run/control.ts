@@ -1,0 +1,224 @@
+/**
+ * Accepts and records execution control actions.
+ *
+ * Every action carries a request ID and an authenticated actor. A repeated
+ * request ID with the same payload returns the recorded outcome; reuse with a
+ * different payload fails. Control revisions advance on accepted controls and
+ * lifecycle transitions, not on token deltas or ordinary progress events.
+ */
+
+import { randomUUID } from "node:crypto";
+
+export type ExecutionState =
+  | "ready"
+  | "running"
+  | "waiting"
+  | "stopping"
+  | "stopped"
+  | "completed"
+  | "failed"
+  | "interrupted";
+
+export type ExecutionAction =
+  | { kind: "start"; aboutMeRef: string; whitherRef: string; prompt?: string }
+  | { kind: "wake"; executionId: string; prompt: string }
+  | { kind: "stop"; executionId: string }
+  | { kind: "resume"; executionId: string; checkpointId: string }
+  | { kind: "fork"; executionId: string; checkpointId: string; question: string };
+
+export interface ControlActor {
+  principalId: string;
+}
+
+export interface ControlRequest {
+  requestId: string;
+  actor: ControlActor;
+  action: ExecutionAction;
+  expectedRevision?: number;
+}
+
+export interface ControlOutcome {
+  requestId: string;
+  accepted: boolean;
+  state: ExecutionState;
+  executionId?: string;
+  revision?: number;
+  reason?: string;
+}
+
+export type ControlFailureCode =
+  | "revision_conflict"
+  | "rejected_action"
+  | "request_payload_mismatch"
+  | "unreadable_input"
+  | "unknown_execution";
+
+export class ControlError extends Error {
+  readonly code: ControlFailureCode;
+
+  constructor(code: ControlFailureCode, message: string) {
+    super(message);
+    this.name = "ControlError";
+    this.code = code;
+  }
+}
+
+interface ExecutionRecord {
+  id: string;
+  state: ExecutionState;
+  revision: number;
+  generation: string;
+}
+
+export interface ControlServiceOptions {
+  /** Resolves a readable input reference; an unreadable one prevents activation. */
+  readInput?(reference: string): string | undefined;
+}
+
+const TERMINAL: ReadonlySet<ExecutionState> = new Set(["stopped", "completed", "failed", "interrupted"]);
+
+export class ControlService {
+  readonly #executions = new Map<string, ExecutionRecord>();
+  readonly #requests = new Map<string, { payloadHash: string; outcome: ControlOutcome }>();
+  readonly #options: ControlServiceOptions;
+
+  constructor(options: ControlServiceOptions = {}) {
+    this.#options = options;
+  }
+
+  stateOf(executionId: string): ExecutionState | undefined {
+    return this.#executions.get(executionId)?.state;
+  }
+
+  revisionOf(executionId: string): number | undefined {
+    return this.#executions.get(executionId)?.revision;
+  }
+
+  generationOf(executionId: string): string | undefined {
+    return this.#executions.get(executionId)?.generation;
+  }
+
+  /** Records an accepted control action and returns its outcome. */
+  submit(request: ControlRequest): ControlOutcome {
+    const payloadHash = JSON.stringify(request.action);
+    const recorded = this.#requests.get(request.requestId);
+    if (recorded !== undefined) {
+      if (recorded.payloadHash !== payloadHash) {
+        throw new ControlError(
+          "request_payload_mismatch",
+          `request ${request.requestId} was already used with a different payload`,
+        );
+      }
+      return recorded.outcome;
+    }
+
+    const outcome = this.#apply(request);
+    this.#requests.set(request.requestId, { payloadHash, outcome });
+    return outcome;
+  }
+
+  #apply(request: ControlRequest): ControlOutcome {
+    const { action } = request;
+
+    if (action.kind === "start") {
+      if (this.#options.readInput !== undefined) {
+        for (const reference of [action.aboutMeRef, action.whitherRef]) {
+          if (this.#options.readInput(reference) === undefined) {
+            throw new ControlError("unreadable_input", `input is not readable: ${reference}`);
+          }
+        }
+      }
+      const id = randomUUID();
+      this.#executions.set(id, { id, state: "running", revision: 1, generation: "1" });
+      return { requestId: request.requestId, accepted: true, state: "running", executionId: id, revision: 1 };
+    }
+
+    const execution = this.#executions.get(action.executionId);
+    if (execution === undefined) {
+      throw new ControlError("unknown_execution", `unknown execution: ${action.executionId}`);
+    }
+    if (request.expectedRevision !== undefined && request.expectedRevision !== execution.revision) {
+      throw new ControlError(
+        "revision_conflict",
+        `expected revision ${request.expectedRevision} but the execution is at ${execution.revision}`,
+      );
+    }
+
+    switch (action.kind) {
+      case "wake": {
+        if (TERMINAL.has(execution.state)) {
+          throw new ControlError("rejected_action", `a ${execution.state} execution rejects wake`);
+        }
+        execution.state = "running";
+        execution.revision += 1;
+        return this.#outcome(request, execution);
+      }
+      case "stop": {
+        if (TERMINAL.has(execution.state)) {
+          throw new ControlError("rejected_action", `a ${execution.state} execution cannot be stopped again`);
+        }
+        execution.state = "stopping";
+        execution.revision += 1;
+        return this.#outcome(request, execution);
+      }
+      case "resume": {
+        execution.state = "running";
+        execution.revision += 1;
+        execution.generation = String(Number(execution.generation) + 1);
+        return this.#outcome(request, execution);
+      }
+      case "fork": {
+        const id = randomUUID();
+        this.#executions.set(id, { id, state: "running", revision: 1, generation: "1" });
+        return { requestId: request.requestId, accepted: true, state: "running", executionId: id, revision: 1 };
+      }
+    }
+  }
+
+  #outcome(request: ControlRequest, execution: ExecutionRecord): ControlOutcome {
+    return {
+      requestId: request.requestId,
+      accepted: true,
+      state: execution.state,
+      executionId: execution.id,
+      revision: execution.revision,
+    };
+  }
+
+  /** Records a progress event without advancing the control revision. */
+  recordProgress(executionId: string, _kind: string): void {
+    const execution = this.#executions.get(executionId);
+    if (execution === undefined) return;
+    // Progress is observable but is not a control transition.
+  }
+
+  /** Settles a stop request once the execution has terminated or acknowledged settlement. */
+  settleStop(executionId: string): void {
+    const execution = this.#executions.get(executionId);
+    if (execution === undefined || execution.state !== "stopping") return;
+    execution.state = "stopped";
+    execution.revision += 1;
+  }
+
+  /** Records a terminal state reached by the execution itself. */
+  settleExecution(executionId: string, state: ExecutionState): void {
+    const execution = this.#executions.get(executionId);
+    if (execution === undefined) return;
+    execution.state = state;
+    execution.revision += 1;
+  }
+
+  /** A host loss without a reconciled completion record is `interrupted`. */
+  recordHostLoss(executionId: string): void {
+    const execution = this.#executions.get(executionId);
+    if (execution === undefined) return;
+    if (TERMINAL.has(execution.state)) return;
+    execution.state = "interrupted";
+    execution.revision += 1;
+  }
+
+  /** Records a failure that has no reconciled completion record. */
+  recordFailure(executionId: string): void {
+    this.settleExecution(executionId, "failed");
+  }
+}

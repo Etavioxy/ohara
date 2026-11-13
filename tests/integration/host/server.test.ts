@@ -1,0 +1,157 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { connect } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { HostServer } from "../../../src/host/server.js";
+import { ControlService } from "../../../src/run/control.js";
+
+const roots: string[] = [];
+
+async function root(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "ohara-host-"));
+  roots.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+async function startServer(): Promise<{ server: HostServer; origin: string; control: ControlService }> {
+  const control = new ControlService();
+  const server = new HostServer({ port: 0, control });
+  const published = await server.listen();
+  return { server, origin: published.origin, control };
+}
+
+describe("HostServer", () => {
+  it("accepts a control request and returns 202 with a request ID", async () => {
+    const { server, origin } = await startServer();
+
+    const response = await fetch(`${origin}/api/requests`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({
+        requestId: "request-1",
+        action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+      }),
+    });
+
+    expect(response.status).toBe(202);
+    const body = (await response.json()) as { requestId: string };
+    expect(body.requestId).toBe("request-1");
+    await server.close();
+  });
+
+  it("rejects a mutating request without a matching Origin", async () => {
+    const { server, origin } = await startServer();
+
+    const response = await fetch(`${origin}/api/requests`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://evil.example" },
+      body: JSON.stringify({ requestId: "r", action: { kind: "start", aboutMeRef: "a", whitherRef: "w" } }),
+    });
+
+    expect(response.status).toBe(403);
+    await server.close();
+  });
+
+  it("returns 400 for malformed input", async () => {
+    const { server, origin } = await startServer();
+
+    const response = await fetch(`${origin}/api/requests`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({ nope: true }),
+    });
+
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { code: string };
+    expect(body.code).toBe("malformed_input");
+    await server.close();
+  });
+
+  it("returns 409 for a revision conflict", async () => {
+    const { server, origin } = await startServer();
+    const started = await fetch(`${origin}/api/requests`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({ requestId: "r1", action: { kind: "start", aboutMeRef: "a", whitherRef: "w" } }),
+    });
+    const { executionId } = (await started.json()) as { executionId: string };
+
+    const response = await fetch(`${origin}/api/requests`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({
+        requestId: "r2",
+        expectedRevision: 99,
+        action: { kind: "stop", executionId },
+      }),
+    });
+
+    expect(response.status).toBe(409);
+    await server.close();
+  });
+
+  it("returns 404 for an unknown execution", async () => {
+    const { server, origin } = await startServer();
+
+    const response = await fetch(`${origin}/api/executions/absent`, {
+      headers: { origin },
+    });
+
+    expect(response.status).toBe(404);
+    await server.close();
+  });
+
+  it("rejects a non-loopback Host header to resist DNS rebinding", async () => {
+    const { server, origin } = await startServer();
+    const port = Number(new URL(origin).port);
+
+    // `fetch` refuses to set Host, so the header is sent over a raw socket.
+    const status = await new Promise<number>((resolve, reject) => {
+      const socket = connect(port, "127.0.0.1", () => {
+        socket.write(
+          `GET /api/executions/absent HTTP/1.1\r\nHost: evil.example\r\nOrigin: ${origin}\r\nConnection: close\r\n\r\n`,
+        );
+      });
+      socket.once("data", (chunk) => {
+        const line = chunk.toString("utf8").split("\r\n")[0] ?? "";
+        resolve(Number(line.split(" ")[1]));
+        socket.destroy();
+      });
+      socket.once("error", reject);
+    });
+
+    expect(status).toBe(403);
+    await server.close();
+  });
+
+  it("serves the built SPA assets when a directory is configured", async () => {
+    const dir = await root();
+    await writeFile(join(dir, "index.html"), "<!doctype html><title>O'Hara</title>");
+    const control = new ControlService();
+    const server = new HostServer({ port: 0, control, assetsDirectory: dir });
+    const published = await server.listen();
+
+    const response = await fetch(`${published.origin}/`);
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("O'Hara");
+    await server.close();
+  });
+
+  it("writes its endpoint record so a CLI client does not assume the port", async () => {
+    const dir = await root();
+    const control = new ControlService();
+    const server = new HostServer({ port: 0, control, runtimeDirectory: dir });
+    const published = await server.listen();
+
+    const record = JSON.parse(await readFile(join(dir, "endpoint.json"), "utf8")) as { origin: string };
+
+    expect(record.origin).toBe(published.origin);
+    await server.close();
+  });
+});
