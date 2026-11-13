@@ -65,6 +65,20 @@ export class PolicyStore {
     return row === undefined ? undefined : this.#toRow(row);
   }
 
+  /**
+   * A fingerprint of every policy's current revision.
+   *
+   * A cursor is bound to this value: when any policy advances, the fingerprint
+   * changes and a cursor issued under the old one is refused, so a client cannot
+   * replay a projection authorized under a policy that has since been revoked.
+   */
+  currentRevision(): string {
+    const rows = this.#store.query<Record<string, unknown>>(
+      `select id, max(cast(revision as integer)) as revision from policies group by id order by id`,
+    );
+    return rows.map((row) => `${String(row["id"])}@${String(row["revision"])}`).join(",");
+  }
+
   revision(id: string, revision: string): PolicyRow | undefined {
     const row = this.#store.query<Record<string, unknown>>(
       `select * from policies where id = ? and revision = ?`,

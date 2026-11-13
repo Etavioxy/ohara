@@ -326,6 +326,7 @@ export class ExecutionStore {
   readonly #root: string;
   readonly #releaseLease: () => Promise<void>;
   #closed = false;
+  readonly #eventListeners = new Set<(event: EventInput, seq: number) => void>();
 
   private constructor(database: Database.Database, root: string, releaseLease: () => Promise<void>) {
     this.#database = database;
@@ -480,7 +481,26 @@ export class ExecutionStore {
         event.policyRef,
         event.recordedAt,
       );
-    return { seq: Number(result.lastInsertRowid), inserted: true };
+    const seq = Number(result.lastInsertRowid);
+    // A newly inserted event is what the observation endpoint publishes. A
+    // duplicate is not: the source key already existed, so nothing changed and
+    // re-publishing it would deliver the same event twice.
+    for (const listener of this.#eventListeners) listener(event, seq);
+    return { seq, inserted: true };
+  }
+
+  /**
+   * Observes newly appended events.
+   *
+   * The observation endpoint is the consumer: it turns an appended event into a
+   * frame. The listener runs after the row is committed, so a subscriber never
+   * sees an event that a reader cannot.
+   */
+  onEvent(listener: (event: EventInput, seq: number) => void): () => void {
+    this.#eventListeners.add(listener);
+    return () => {
+      this.#eventListeners.delete(listener);
+    };
   }
 
   /**

@@ -78,6 +78,29 @@ describe("ExecutionStore events", () => {
     await store.close();
   });
 
+  it("notifies observers only for an event it actually inserted", async () => {
+    const executionStore = await seeded();
+    const seen: number[] = [];
+    executionStore.onEvent((_event, seq) => seen.push(seq));
+    const event = {
+      rootRunId: "execution-1",
+      executionId: "execution-1",
+      generation: "1",
+      kind: "message_end" as const,
+      sourceKey: "op-1:message_end:1",
+      policyRef: "ohara://policy/default?revision=1",
+      recordedAt: "2026-01-01T00:00:00Z",
+    };
+
+    const first = executionStore.appendEvent(event);
+    // A duplicate changes nothing, so re-publishing it would deliver the same
+    // event twice.
+    executionStore.appendEvent(event);
+
+    expect(seen).toEqual([first.seq]);
+    await executionStore.close();
+  });
+
   it("orders events by sequence and filters by generation", async () => {
     const store = await seeded();
     store.recordGeneration({

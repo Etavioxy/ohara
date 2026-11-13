@@ -69,6 +69,7 @@ const dependencies: CliDependencies = {
     }
 
     const { HostServer } = await import("../host/server.js");
+    const { ObservationEndpoint } = await import("../host/observation.js");
     const { ControlService } = await import("../run/control.js");
     const { OrchestrationService } = await import("../run/orchestration.js");
     const { CheckpointService } = await import("../run/checkpoints.js");
@@ -76,6 +77,7 @@ const dependencies: CliDependencies = {
     const { ContentObjectStore } = await import("../storage/content-objects.js");
     const { RecordService } = await import("../storage/records.js");
     const { PolicyStore } = await import("../storage/policies.js");
+    const { CursorCodec } = await import("../storage/cursor.js");
     const { readInputFor } = await import("../host/inputs.js");
 
     const store = await ExecutionStore.open(dataRoot());
@@ -131,7 +133,43 @@ const dependencies: CliDependencies = {
       store,
     });
     const published = await server.listen();
-    return { origin: published.origin, port: published.port, instanceId: published.instanceId };
+    // The observation socket is served by the same HTTP server: the endpoint
+    // installs the upgrade listener, so without this the host answers HTTP but
+    // never accepts a WebSocket and the workspace can never attach.
+    const cursors = await CursorCodec.open(runtimeDirectory());
+    const observation = new ObservationEndpoint({
+      server: server.server!,
+      store,
+      cursors,
+      origin: published.origin,
+      // The host's own local credential is the only bearer token it issues, so a
+      // token that matches it authenticates as the host user.
+      authenticate: (token) => (token === server.credential ? "host-user" : undefined),
+      // The host user may observe every execution it started; a narrower rule
+      // would need a per-run policy that this host does not yet keep.
+      authorize: () => true,
+      // The authorization revision a cursor is bound to. It advances when the
+      // policy store publishes, so a cursor issued under an older revision is
+      // refused rather than replayed.
+      authorizationRevisionOf: () => policies.currentRevision(),
+    });
+    // An appended event is what the endpoint publishes. Without this the socket
+    // accepts attachments but never sends an event frame.
+    store.onEvent((event, seq) => {
+      observation.publish(event.rootRunId, {
+        seq,
+        executionId: event.executionId,
+        generation: event.generation,
+        kind: event.kind,
+        ...(event.nativeEntryId === undefined ? {} : { nativeEntryId: event.nativeEntryId }),
+        recordedAt: event.recordedAt,
+      });
+    });
+    return {
+      origin: published.origin,
+      port: published.port,
+      instanceId: published.instanceId,
+    };
   },
 
   async tool(path: string, argv: string[]) {
