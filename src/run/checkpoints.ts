@@ -2,16 +2,20 @@
  * Captures, resolves and resumes checkpoints, and constructs forks.
  *
  * A checkpoint records continuation state without exposing checkpoint
- * management to the agent. Publication waits for a coherent native entry
- * boundary: the host flushes the session file and verifies the complete-entry
- * prefix hash, because an incomplete JSONL tail cannot become a position.
+ * management to the agent. Publication is gated on a coherent native entry
+ * boundary: the caller supplies `verifyPrefix`, which the host implements by
+ * flushing the session file and checking the complete-entry prefix hash, because
+ * an incomplete JSONL tail cannot become a position. When no verifier is
+ * configured the gate is absent, so a host that publishes checkpoints must
+ * supply one.
  *
  * Resume preflights authority, revision, references and pending effects before
  * disturbing the active generation. Fork uses the same branch construction
  * without stopping or changing the source execution.
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
+import type { ProducerAuthority } from "../storage/records.js";
 
 export interface SessionPosition {
   executionId: string;
@@ -44,8 +48,10 @@ export interface CheckpointServiceOptions {
    * after a restart would then have nothing to resume from.
    */
   store?: CheckpointStore;
-  /** The content-object store the checkpoint payload is written to. */
-  payloads?: CheckpointPayloads;
+  /** The record service the checkpoint payload is published through. */
+  records?: CheckpointRecords;
+  /** The policy that governs an execution's records. */
+  policyOfExecution?(executionId: string): string | undefined;
   /** Verifies the complete-entry prefix hash of a flushed session file. */
   verifyPrefix?(sessionId: string, entryId: string): boolean;
   /** Reports whether an entry is a resumable model-context leaf. */
@@ -70,6 +76,8 @@ export interface ResumeRequest {
 export interface ForkRequest {
   checkpointId: string;
   question: string;
+  /** Reports whether the caller may read the checkpoint it forks from. */
+  authorize(): boolean;
   stopSource?(): void;
 }
 
@@ -123,9 +131,26 @@ export interface CheckpointStore {
 }
 
 /** Reads a published checkpoint payload back by its digest. */
-export interface CheckpointPayloads {
-  read(sha256: string): Promise<Buffer>;
-  write(content: Buffer): Promise<{ sha256: string }>;
+/**
+ * The record surface a checkpoint publishes through.
+ *
+ * Publication goes through the record service rather than `putRecord`, so a
+ * checkpoint is subject to the same producer-authority check as any other
+ * record instead of being a second, unchecked way to create one.
+ */
+export interface CheckpointRecords {
+  publish(
+    input: {
+      id: string;
+      revision: string;
+      kind: "checkpoint";
+      content: string;
+      policyRef: string;
+      recordedAt: string;
+    },
+    authority: ProducerAuthority,
+  ): Promise<{ sha256: string }>;
+  read(id: string, revision: string, authorize: (policyRef: string) => boolean): Promise<Buffer | undefined>;
 }
 
 export class CheckpointService {
@@ -169,23 +194,33 @@ export class CheckpointService {
    * can read the same state back. This is separate from `capture` because it
    * awaits the payload write; `capture` stays synchronous for the hook that
    * calls it.
+   *
+   * Publication goes through the record service, so a checkpoint is subject to
+   * the same producer-authority check as any other record rather than being a
+   * second, unchecked way to create one.
    */
-  async publish(checkpoint: CheckpointState): Promise<void> {
+  async publish(checkpoint: CheckpointState, authority: ProducerAuthority): Promise<void> {
     const store = this.#options.store;
-    const payloads = this.#options.payloads;
-    if (store === undefined || payloads === undefined) return;
+    const records = this.#options.records;
+    if (store === undefined || records === undefined) {
+      throw new CheckpointError("no record service is configured; the checkpoint cannot be published");
+    }
 
-    const written = await payloads.write(Buffer.from(JSON.stringify(checkpoint), "utf8"));
     const stateRef = `ohara://checkpoint/${checkpoint.checkpointId}?revision=1`;
-    store.putRecord({
-      id: checkpoint.checkpointId,
-      revision: "1",
-      kind: "checkpoint",
-      contentLocator: written.sha256,
-      sha256: written.sha256,
-      policyRef: "checkpoint-policy",
-      recordedAt: new Date().toISOString(),
-    });
+    await records.publish(
+      {
+        id: checkpoint.checkpointId,
+        revision: "1",
+        kind: "checkpoint",
+        content: JSON.stringify(checkpoint),
+        // The policy is the execution's own, not a literal: a checkpoint carries
+        // the execution's continuation state, so it is governed by whatever
+        // governs that execution.
+        policyRef: this.#options.policyOfExecution?.(checkpoint.runId) ?? "checkpoint-policy",
+        recordedAt: new Date().toISOString(),
+      },
+      authority,
+    );
     store.recordCheckpoint({
       checkpointId: checkpoint.checkpointId,
       executionId: checkpoint.runId,
@@ -216,12 +251,28 @@ export class CheckpointService {
     return true;
   }
 
-  resolve(checkpointId: string): CheckpointState {
+  /**
+   * Resolves a checkpoint this process captured.
+   *
+   * The caller must be authorized for it: a checkpoint carries the execution's
+   * continuation state, so knowing its id is not permission to read it. The
+   * authorization is checked here rather than only on the stored path, because
+   * the in-memory map is the same data reached by a second route.
+   */
+  resolve(checkpointId: string, authorize: (policyRef: string) => boolean): CheckpointState {
     const checkpoint = this.#checkpoints.get(checkpointId);
     if (checkpoint === undefined) {
       throw new CheckpointError(`unknown checkpoint: ${checkpointId}`);
     }
+    if (!authorize(this.#policyOf(checkpoint))) {
+      // Denial and absence are reported the same way.
+      throw new CheckpointError(`unknown checkpoint: ${checkpointId}`);
+    }
     return checkpoint;
+  }
+
+  #policyOf(checkpoint: CheckpointState): string {
+    return this.#options.policyOfExecution?.(checkpoint.runId) ?? "checkpoint-policy";
   }
 
   /**
@@ -238,24 +289,27 @@ export class CheckpointService {
     authorize: (policyRef: string) => boolean,
   ): Promise<CheckpointState> {
     const inMemory = this.#checkpoints.get(checkpointId);
-    if (inMemory !== undefined) return inMemory;
+    if (inMemory !== undefined) {
+      // The in-memory copy is the same data as the stored one, so it goes through
+      // the same check rather than short-circuiting it.
+      return this.resolve(checkpointId, authorize);
+    }
 
     const store = this.#options.store;
-    const payloads = this.#options.payloads;
-    if (store === undefined || payloads === undefined) {
+    const records = this.#options.records;
+    if (store === undefined || records === undefined) {
       throw new CheckpointError(`unknown checkpoint: ${checkpointId}`);
     }
     const stored = store.readCheckpoint(checkpointId);
     if (stored === undefined) {
       throw new CheckpointError(`unknown checkpoint: ${checkpointId}`);
     }
-    const record = store.readRecord(checkpointId, "1", authorize);
-    if (record === undefined) {
+    const payload = await records.read(checkpointId, "1", authorize);
+    if (payload === undefined) {
       // Denial and absence are reported the same way, so a caller cannot use
       // this path to learn that a checkpoint it may not read exists.
       throw new CheckpointError(`unknown checkpoint: ${checkpointId}`);
     }
-    const payload = await payloads.read(record.sha256);
     const rebuilt = JSON.parse(payload.toString("utf8")) as CheckpointState;
     this.#checkpoints.set(checkpointId, rebuilt);
     return rebuilt;
@@ -268,15 +322,15 @@ export class CheckpointService {
    * preflight leaves it running.
    */
   resume(request: ResumeRequest): { generation: string; branchSessionPath: string } {
-    const checkpoint = this.resolve(request.checkpointId);
+    // `resolve` runs the authority check, so a checkpoint the caller may not read
+    // is refused here, before the revision comparison and before the active
+    // generation is disturbed.
+    const checkpoint = this.resolve(request.checkpointId, () => request.authorize());
 
     if (request.expectedRevision !== request.currentRevision) {
       throw new CheckpointError(
         `expected revision ${request.expectedRevision} but the execution is at ${request.currentRevision}`,
       );
-    }
-    if (!request.authorize()) {
-      throw new CheckpointError("present authority does not permit resuming this checkpoint");
     }
     // The captured `resumable` flag records what was true at capture time. A
     // reference can stop resolving or a pending effect can lose its reconciled
@@ -311,7 +365,7 @@ export class CheckpointService {
 
   /** Starts an independent inquiry from a checkpoint without touching the source. */
   fork(request: ForkRequest): ForkResult {
-    const checkpoint = this.resolve(request.checkpointId);
+    const checkpoint = this.resolve(request.checkpointId, () => request.authorize());
     const position = checkpoint.sessionPositions[0];
     if (position === undefined) {
       throw new CheckpointError(`checkpoint ${checkpoint.checkpointId} has no session position`);

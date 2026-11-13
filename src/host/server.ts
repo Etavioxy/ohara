@@ -163,15 +163,43 @@ export class HostServer {
           ? { expectedRevision: payload["expectedRevision"] as number }
           : {}),
       });
-      // An accepted start creates an execution; the row is what a restarted host
-      // reads back, so it is written before the caller is told the request was
-      // accepted.
-      if (outcome.accepted && outcome.executionId !== undefined && this.#options.store !== undefined) {
+      // Only a start creates an execution row, and only the first time it is
+      // accepted. A replayed request returns the recorded outcome, so writing the
+      // row again would restore the state that outcome recorded — undoing a stop
+      // that happened in between.
+      if (
+        parsed.kind === "start" &&
+        outcome.accepted &&
+        outcome.executionId !== undefined &&
+        this.#options.store !== undefined &&
+        this.#options.store.readExecution(outcome.executionId) === undefined
+      ) {
         this.#options.store.recordExecution({
           id: outcome.executionId,
           rootRunId: outcome.executionId,
           role: "main",
-          activeGeneration: outcome.revision === undefined ? "1" : String(outcome.revision),
+          activeGeneration: this.#options.control.generationOf(outcome.executionId) ?? "1",
+          state: outcome.state,
+          revision: outcome.revision ?? 1,
+        });
+      }
+      // A fork is a new execution with its own identity, but it is not an Agent
+      // Run: it keeps the source as its root run and records the fork role, so a
+      // path that decides by role does not treat it as a main execution.
+      if (
+        parsed.kind === "fork" &&
+        outcome.accepted &&
+        outcome.executionId !== undefined &&
+        this.#options.store !== undefined &&
+        this.#options.store.readExecution(outcome.executionId) === undefined
+      ) {
+        const source = this.#options.store.readExecution(parsed.executionId);
+        this.#options.store.recordExecution({
+          id: outcome.executionId,
+          rootRunId: source?.rootRunId ?? parsed.executionId,
+          role: "fork",
+          parentId: parsed.executionId,
+          activeGeneration: this.#options.control.generationOf(outcome.executionId) ?? "1",
           state: outcome.state,
           revision: outcome.revision ?? 1,
         });

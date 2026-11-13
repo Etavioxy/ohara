@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CheckpointService, CheckpointError, type CheckpointServiceOptions } from "../../../src/run/checkpoints.js";
 import { ContentObjectStore } from "../../../src/storage/content-objects.js";
+import { RecordService } from "../../../src/storage/records.js";
 import { ExecutionStore } from "../../../src/storage/execution-store.js";
 
 const roots: string[] = [];
@@ -21,7 +22,7 @@ afterEach(async () => {
 interface Harness {
   service: CheckpointService;
   store: ExecutionStore;
-  payloads: ContentObjectStore;
+  records: RecordService;
 }
 
 async function harness(options: Omit<CheckpointServiceOptions, "store" | "payloads"> = {}): Promise<Harness> {
@@ -35,9 +36,9 @@ async function harness(options: Omit<CheckpointServiceOptions, "store" | "payloa
     state: "running",
     revision: 1,
   });
-  const payloads = new ContentObjectStore(join(dir, "objects"));
-  const service = new CheckpointService({ store, payloads, ...options });
-  return { service, store, payloads };
+  const records = new RecordService(store, new ContentObjectStore(join(dir, "objects")));
+  const service = new CheckpointService({ store, records, ...options });
+  return { service, store, records };
 }
 
 const input = {
@@ -63,7 +64,7 @@ describe("CheckpointService persistence", () => {
     const { service, store } = await harness();
 
     const captured = service.capture(input);
-    await service.publish(captured);
+    await service.publish(captured, () => true);
 
     expect(store.readCheckpoint(captured.checkpointId)).toMatchObject({
       checkpointId: captured.checkpointId,
@@ -75,11 +76,11 @@ describe("CheckpointService persistence", () => {
   });
 
   it("rebuilds a checkpoint that an earlier service instance captured", async () => {
-    const { service, store, payloads } = await harness();
+    const { service, store, records } = await harness();
     const captured = service.capture(input);
-    await service.publish(captured);
+    await service.publish(captured, () => true);
 
-    const reopened = new CheckpointService({ store, payloads });
+    const reopened = new CheckpointService({ store, records });
     const rebuilt = await reopened.resolveStored(captured.checkpointId, () => true);
 
     expect(rebuilt.checkpointId).toBe(captured.checkpointId);
@@ -92,7 +93,7 @@ describe("CheckpointService persistence", () => {
   it("reports an unknown checkpoint rather than inventing one", async () => {
     const { service, store } = await harness();
 
-    expect(() => service.resolve("checkpoint-missing")).toThrow(CheckpointError);
+    expect(() => service.resolve("checkpoint-missing", () => true)).toThrow(CheckpointError);
     await expect(service.resolveStored("checkpoint-missing", () => true)).rejects.toThrow(CheckpointError);
 
     await store.close();
@@ -104,7 +105,7 @@ describe("CheckpointService persistence", () => {
     });
 
     const captured = service.capture(input);
-    await service.publish(captured);
+    await service.publish(captured, () => true);
 
     expect(captured.resumable).toBe(false);
     expect((await service.resolveStored(captured.checkpointId, () => true)).resumable).toBe(false);

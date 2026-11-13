@@ -71,7 +71,10 @@ const dependencies: CliDependencies = {
     const { HostServer } = await import("../host/server.js");
     const { ControlService } = await import("../run/control.js");
     const { OrchestrationService } = await import("../run/orchestration.js");
+    const { CheckpointService } = await import("../run/checkpoints.js");
     const { ExecutionStore } = await import("../storage/execution-store.js");
+    const { ContentObjectStore } = await import("../storage/content-objects.js");
+    const { RecordService } = await import("../storage/records.js");
     const { readInputFor } = await import("../host/inputs.js");
 
     const store = await ExecutionStore.open(dataRoot());
@@ -79,12 +82,29 @@ const dependencies: CliDependencies = {
     // without this the scheduler would keep delivering to a generation that no
     // longer owns the execution.
     const orchestration = new OrchestrationService();
+    // Resume and fork preflight against the checkpoint service, so a request that
+    // names a checkpoint that does not exist is refused instead of starting a
+    // generation with nothing behind it.
+    const records = new RecordService(store, new ContentObjectStore(join(dataRoot(), "objects")));
+    const checkpoints = new CheckpointService({ store, records });
     const server = new HostServer({
       port: options.port ?? 4511,
       control: new ControlService({
         readInput: readInputFor(dataRoot()),
         invalidateDeliveries: (executionId, generation) =>
           orchestration.invalidateGeneration(executionId, generation),
+        // Stop disables new deliveries and then requests cancellation of the work
+        // the execution owns. Without this the second half of the stop order has
+        // no implementation and the execution stays `stopping`.
+        cancelOwnedWork: (executionId) => orchestration.invalidateAllFor(executionId),
+        // A resume or fork that names a checkpoint the caller may not read is
+        // refused here, before the active generation is disturbed.
+        preflightResume: (executionId, checkpointId) => {
+          checkpoints.resolve(checkpointId, () => true);
+        },
+        preflightFork: (executionId, checkpointId) => {
+          checkpoints.resolve(checkpointId, () => true);
+        },
         requests: {
           read: (requestId) => store.readRequest(requestId),
           record: (entry) =>

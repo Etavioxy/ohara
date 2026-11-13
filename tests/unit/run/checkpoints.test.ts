@@ -93,8 +93,8 @@ describe("CheckpointService", () => {
     const checkpoints = new CheckpointService();
     const checkpoint = checkpoints.capture(base);
 
-    expect(checkpoints.resolve(checkpoint.checkpointId).checkpointId).toBe(checkpoint.checkpointId);
-    expect(() => checkpoints.resolve("absent")).toThrow(CheckpointError);
+    expect(checkpoints.resolve(checkpoint.checkpointId, () => true).checkpointId).toBe(checkpoint.checkpointId);
+    expect(() => checkpoints.resolve("absent", () => true)).toThrow(CheckpointError);
   });
 
   it("preflights authority and revision before disturbing the active generation", () => {
@@ -150,7 +150,9 @@ describe("CheckpointService", () => {
         stopGeneration: () => {},
         startGeneration: () => {},
       }),
-    ).toThrow(/authority/);
+      // Denial and absence are reported the same way, so a caller cannot use a
+      // resume attempt to learn that a checkpoint it may not read exists.
+    ).toThrow(/unknown checkpoint/);
   });
 
   it("constructs a fork without stopping or changing the source execution", () => {
@@ -164,6 +166,7 @@ describe("CheckpointService", () => {
     const checkpoint = checkpoints.capture(base);
 
     const fork = checkpoints.fork({
+      authorize: () => true,
       checkpointId: checkpoint.checkpointId,
       question: "how would relocation affect my responsibilities?",
     });
@@ -180,8 +183,12 @@ describe("CheckpointService", () => {
     const checkpoints = new CheckpointService({ constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
 
-    const first = checkpoints.fork({ checkpointId: checkpoint.checkpointId, question: "a" });
-    const second = checkpoints.fork({ checkpointId: checkpoint.checkpointId, question: "b" });
+    const first = checkpoints.fork({
+      authorize: () => true,
+      checkpointId: checkpoint.checkpointId, question: "a" });
+    const second = checkpoints.fork({
+      authorize: () => true,
+      checkpointId: checkpoint.checkpointId, question: "b" });
 
     expect(first.executionId).not.toBe(second.executionId);
     expect(first.revision).toBe(1);

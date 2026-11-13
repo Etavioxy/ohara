@@ -87,4 +87,19 @@ export class OrchestrationService {
       }
     }
   }
+
+  /**
+   * Invalidates every pending delivery an execution owns, whatever generation.
+   *
+   * A stop cancels the work the execution owns, and that work is not confined to
+   * one generation: a delivery scheduled before a resume belongs to the earlier
+   * generation and would otherwise still fire.
+   */
+  invalidateAllFor(executionId: string): void {
+    for (const record of this.#deliveries.values()) {
+      if (record.executionId === executionId && record.state === "pending") {
+        record.state = "invalidated";
+      }
+    }
+  }
 }

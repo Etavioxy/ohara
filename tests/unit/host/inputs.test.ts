@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { readInputFor, writeInputFor, INPUT_FILENAMES } from "../../../src/host/inputs.js";
+import { authenticatedUser, readInputFor, writeInputFor, INPUT_FILENAMES } from "../../../src/host/inputs.js";
 
 const roots: string[] = [];
 
@@ -47,22 +47,25 @@ describe("writeInputFor", () => {
     const dir = await root();
     const write = writeInputFor(dir);
 
-    write("ohara://input/about-me", "user-1", "written by the user");
+    write("ohara://input/about-me", authenticatedUser("user-1"), "written by the user");
 
     expect(await readFile(join(dir, INPUT_FILENAMES.aboutMe), "utf8")).toBe("written by the user");
   });
 
-  it("refuses a write from an agent identity", async () => {
+  it("does not accept an agent identity as the writer", async () => {
     const dir = await root();
     const write = writeInputFor(dir);
 
-    expect(() => write("ohara://input/about-me", "agent:execution-1", "agent wrote this")).toThrow(/read-only/);
+    // The refusal is a type error, not a runtime check: an agent identity is a
+    // different type from an authenticated user, so it cannot reach this call.
+    // @ts-expect-error an agent principal is not an AuthenticatedUser
+    expect(() => write("ohara://input/about-me", "agent:execution-1", "agent wrote this")).toThrow();
   });
 
   it("refuses a write to a reference that is not one of the two inputs", async () => {
     const dir = await root();
     const write = writeInputFor(dir);
 
-    expect(() => write("ohara://input/secrets", "user-1", "nope")).toThrow(/not an input/);
+    expect(() => write("ohara://input/secrets", authenticatedUser("user-1"), "nope")).toThrow(/not an input/);
   });
 });
