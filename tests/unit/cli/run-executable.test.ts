@@ -15,6 +15,9 @@ function dependencies(overrides: Partial<CliDependencies> = {}): CliDependencies
     async backup() {
       return { bundlePath: "/tmp/backup", state: "exported" };
     },
+    async probe() {
+      return { queryId: "query-1", total: 0, truncated: false, candidates: [] };
+    },
     async tool() {
       return { exitCode: 0, stdout: "ok" };
     },

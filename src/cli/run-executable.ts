@@ -21,6 +21,8 @@ export interface CliDependencies {
   serve(options: { port?: number }): Promise<Record<string, unknown>>;
   /** Exports a backup bundle to a local directory. */
   backup(destination: string): Promise<Record<string, unknown>>;
+  /** Searches the published Probe records. */
+  probe(terms: string[]): Promise<Record<string, unknown>>;
   tool(path: string, argv: string[]): Promise<{ exitCode: number; stdout: string }>;
 }
 
@@ -157,8 +159,15 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         const exported = await dependencies.backup(destination);
         return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(exported) };
       }
-      case "tool": {
-        const path = rest[0];
+      case "probe": {
+        const terms = rest.filter((argument) => !argument.startsWith("--"));
+        if (terms.length === 0) {
+          return fail(EXIT_CODES.malformed, "malformed_arguments", "probe needs at least one search term");
+        }
+        const page = await dependencies.probe(terms);
+        return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(page) };
+      }
+      case "tool": {        const path = rest[0];
         if (path === undefined) {
           return fail(EXIT_CODES.malformed, "malformed_arguments", "tool needs a catalog path");
         }

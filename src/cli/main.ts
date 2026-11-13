@@ -103,6 +103,14 @@ const dependencies: CliDependencies = {
     // generation with nothing behind it.
     const records = new RecordService(store, new ContentObjectStore(join(dataRoot(), "objects")));
     const policies = new PolicyStore(store);
+    // The Probe services are one unit: a record published through the store is
+    // findable through the retrieval service, and the index is derived from the
+    // same database.
+    const { buildProbeServices } = await import("../probe/services.js");
+    const probes = buildProbeServices({
+      store,
+      authorize: (probeId, policyRef) => policies.authorizes(policyRef, "host-user", probeId, "read"),
+    });
     const checkpoints = new CheckpointService({ store, records });
 
     // The session port resolves a Model Profile from the configuration store and
@@ -307,6 +315,58 @@ const dependencies: CliDependencies = {
         sources,
       });
       return { bundlePath: exported.bundlePath, state: exported.state, manifest: exported.manifest };
+    } finally {
+      await store.close();
+    }
+  },
+
+  async probe(terms: string[]) {
+    const { ExecutionStore } = await import("../storage/execution-store.js");
+    const { PolicyStore } = await import("../storage/policies.js");
+    const { buildProbeServices } = await import("../probe/services.js");
+
+    // A search rebuilds the lexical index, which is a write to a derived table
+    // rather than to the host's own state: it needs a writable handle but not the
+    // host lease.
+    const store = ExecutionStore.openForReader(dataRoot());
+    try {
+      const policies = new PolicyStore(store);
+      const services = buildProbeServices({
+        store,
+        authorize: (probeId, policyRef) => policies.authorizes(policyRef, "host-user", probeId, "read"),
+      });
+      // The index is derived from the store, so a search over a database the host
+      // has been writing needs the index brought up to date first.
+      services.retrieval.reindex();
+      const page = services.retrieval.search({
+        need: terms.join(" "),
+        queryTerms: terms,
+        matchPolicy: { tolerance: "strict", desiredCandidates: 10 },
+        temporalWeight: {
+          basis: "recorded",
+          referenceTime: new Date().toISOString(),
+          influence: "prefer_near",
+        },
+      });
+      return {
+        queryId: page.queryId,
+        total: page.total,
+        truncated: page.truncated,
+        // Probe records are held in memory by the store, so a search from a new
+        // process finds nothing even when the host published records. Saying so is
+        // better than returning an empty page that looks like "no matches".
+        note:
+          page.total === 0
+            ? "Probe records are not persisted yet; a search from a separate process cannot see records the host published."
+            : undefined,
+        candidates: page.candidates.map((candidate) => ({
+          probeId: candidate.probeId,
+          revision: candidate.revision,
+          brief: candidate.brief,
+          matchedTerms: candidate.matchedTerms,
+          occurrences: candidate.occurrences,
+        })),
+      };
     } finally {
       await store.close();
     }

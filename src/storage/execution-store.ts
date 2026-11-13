@@ -6,7 +6,7 @@
  * Transactions contain no network calls and no awaits.
  */
 
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import lockfile from "proper-lockfile";
@@ -370,6 +370,25 @@ export class ExecutionStore {
   }
 
   /**
+   * Opens the store for a reader that maintains a derived structure.
+   *
+   * A search rebuilds the lexical index, which is a write to a derived table
+   * rather than to the host's own state. It therefore needs a writable handle but
+   * not the host lease: requiring the lease would make a search impossible while
+   * the host is running, which is when a search is wanted.
+   */
+  static openForReader(root: string): ExecutionStore {
+    const layout = layoutOf(root);
+    if (!existsSync(layout.database)) {
+      throw new Error(`the data root holds no database yet: ${layout.database}`);
+    }
+    const database = new Database(layout.database);
+    database.pragma("journal_mode = WAL");
+    database.pragma("foreign_keys = ON");
+    return new ExecutionStore(database, root, async () => undefined);
+  }
+
+  /**
    * Opens the store for reading, without taking the host lease.
    *
    * A backup is a read-only export: it reads the database and the files and
@@ -379,6 +398,12 @@ export class ExecutionStore {
    */
   static openReadOnly(root: string): ExecutionStore {
     const layout = layoutOf(root);
+    if (!existsSync(layout.database)) {
+      // A read-only open of a database that does not exist would create nothing
+      // and fail with a driver message; the caller needs to know the data root has
+      // no state yet.
+      throw new Error(`the data root holds no database yet: ${layout.database}`);
+    }
     const database = new Database(layout.database, { readonly: true });
     database.pragma("foreign_keys = ON");
     return new ExecutionStore(database, root, async () => undefined);
