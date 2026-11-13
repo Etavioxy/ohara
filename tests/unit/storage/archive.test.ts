@@ -20,7 +20,11 @@ afterEach(async () => {
 async function service(): Promise<{ service: ArchiveService; objects: ContentObjectStore; root: string }> {
   const dir = await root();
   const objects = new ContentObjectStore(join(dir, "objects"));
-  return { service: new ArchiveService(dir, objects), objects, root: dir };
+  return {
+    service: new ArchiveService({ root: dir, objects, authorize: () => true }),
+    objects,
+    root: dir,
+  };
 }
 
 describe("ArchiveService", () => {
@@ -33,6 +37,7 @@ describe("ArchiveService", () => {
       sha256: stored.sha256,
       policyRef: "ohara://policy/report-1?revision=1",
       active: false,
+      originalLocator: "objects/original",
     });
 
     expect(archived.state).toBe("archived");
@@ -49,6 +54,7 @@ describe("ArchiveService", () => {
         sha256: stored.sha256,
         policyRef: "ohara://policy/default?revision=1",
         active: true,
+        originalLocator: "objects/original",
       }),
     ).rejects.toThrow(ArchiveError);
   });
@@ -62,6 +68,7 @@ describe("ArchiveService", () => {
       sha256: stored.sha256,
       policyRef: "ohara://policy/probe-1?revision=1",
       active: false,
+      originalLocator: "objects/original",
     });
 
     expect(archive.policyOf("ohara://probe/probe-1?revision=1")).toBe("ohara://policy/probe-1?revision=1");
@@ -75,6 +82,7 @@ describe("ArchiveService", () => {
       sha256: stored.sha256,
       policyRef: "ohara://policy/report-1?revision=1",
       active: false,
+      originalLocator: "objects/original",
     });
 
     // Rewrite the bundle with different content under the same member name, so the
@@ -114,14 +122,94 @@ describe("ArchiveService", () => {
     await expect(archive.restoreBundle(malicious, join(dir, "restored"))).rejects.toThrow(/link/);
   });
 
-  it("extracts only declared regular files into a private staging directory", async () => {
-    const { service: archive, root: dir } = await service();
-    const bundle = join(dir, "good.tar.gz");
-    await archive.writeBundle(bundle, [{ name: "member.txt", content: Buffer.from("payload") }]);
+  it("extracts only the members the manifest declares", async () => {
+    const { service: archive, objects, root: dir } = await service();
+    const stored = await objects.write(Buffer.from("payload"));
+    await archive.archive({
+      reference: "ohara://report/report-1?revision=1",
+      sha256: stored.sha256,
+      policyRef: "ohara://policy/report-1?revision=1",
+      active: false,
+      originalLocator: "objects/original",
+    });
 
-    const restored = await archive.restoreBundle(bundle, join(dir, "restored"));
+    const restored = await archive.restoreBundle(
+      archive.bundlePathOf("ohara://report/report-1?revision=1"),
+      join(dir, "restored"),
+    );
 
-    expect(await readFile(join(restored, "member.txt"), "utf8")).toBe("payload");
+    expect(await readFile(join(restored, stored.sha256), "utf8")).toBe("payload");
+  });
+
+  it("refuses to extract a member the manifest does not declare", async () => {
+    const { service: archive, objects, root: dir } = await service();
+    const stored = await objects.write(Buffer.from("payload"));
+    await archive.archive({
+      reference: "ohara://report/report-1?revision=1",
+      sha256: stored.sha256,
+      policyRef: "ohara://policy/report-1?revision=1",
+      active: false,
+      originalLocator: "objects/original",
+    });
+
+    const injected = join(dir, "injected.tar.gz");
+    await archive.writeBundle(injected, [
+      { name: stored.sha256, content: Buffer.from("payload") },
+      { name: "extra.txt", content: Buffer.from("smuggled") },
+    ]);
+
+    await expect(archive.restoreBundle(injected, join(dir, "restored"))).rejects.toThrow(/not declared/);
+  });
+
+  it("refuses to resolve an archived reference the caller may not read", async () => {
+    const dir = await root();
+    const objects = new ContentObjectStore(join(dir, "objects"));
+    const archive = new ArchiveService({ root: dir, objects, authorize: () => false });
+    const stored = await objects.write(Buffer.from("restricted"));
+    await archive.archive({
+      reference: "ohara://report/report-1?revision=1",
+      sha256: stored.sha256,
+      policyRef: "ohara://policy/report-1?revision=1",
+      active: false,
+      originalLocator: "objects/original",
+    });
+
+    await expect(archive.resolve("ohara://report/report-1?revision=1")).rejects.toThrow(/not archived/);
+  });
+
+  it("refuses to archive a session entry or a memory revision in place", async () => {
+    const { service: archive, objects } = await service();
+    const stored = await objects.write(Buffer.from("live"));
+
+    for (const reference of [
+      "ohara://session_entry/session-1/entry-1?revision=1",
+      "ohara://memory_revision/memory-1?revision=abc",
+    ]) {
+      await expect(
+        archive.archive({
+          reference,
+          sha256: stored.sha256,
+          policyRef: "ohara://policy/default?revision=1",
+          active: false,
+          originalLocator: "objects/original",
+        }),
+      ).rejects.toThrow(/never archived in place/);
+    }
+  });
+
+  it("records the original locator in the manifest", async () => {
+    const { service: archive, objects } = await service();
+    const stored = await objects.write(Buffer.from("moved"));
+
+    await archive.archive({
+      reference: "ohara://report/report-1?revision=1",
+      sha256: stored.sha256,
+      policyRef: "ohara://policy/report-1?revision=1",
+      active: false,
+      originalLocator: "objects/aa/moved",
+    });
+
+    expect(archive.originalLocatorOf("ohara://report/report-1?revision=1")).toBe("objects/aa/moved");
   });
 
   it("recovers an interrupted move from the manifest", async () => {
@@ -133,6 +221,7 @@ describe("ArchiveService", () => {
       sha256: stored.sha256,
       policyRef: "ohara://policy/report-2?revision=1",
       active: false,
+      originalLocator: "objects/original",
     });
     archive.simulateInterruptedPublication("ohara://report/report-2?revision=1");
 

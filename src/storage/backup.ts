@@ -2,16 +2,20 @@
  * Exports and restores consistent backup bundles.
  *
  * A backup is a read-only export, never another active writer. The host stops
- * accepting new mutations and waits for Pi to settle at native entry
- * boundaries; if a consistent cut cannot be reached, export fails explicitly
- * rather than publishing a partial backup.
+ * accepting new mutations and waits for Pi to settle at native entry boundaries;
+ * if a consistent cut cannot be reached, export fails explicitly rather than
+ * publishing a partial backup.
+ *
+ * The bundle carries a SQLite snapshot taken through the backup API, the
+ * immutable objects, the native session files and the reachable Memory commits,
+ * so a restore reproduces the records rather than only their hashes.
  *
  * Remote failure marks that export failed without blocking execution or
  * deleting the local bundle.
  */
 
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { ContentObjectStore } from "./content-objects.js";
 
@@ -27,13 +31,21 @@ export interface RemoteExport {
   run(bundlePath: string): Promise<number>;
 }
 
+/** The host surfaces a backup needs; each one is read-only during export. */
+export interface BackupSources {
+  /** Writes a consistent SQLite snapshot to `destination`. */
+  snapshotDatabase(destination: string): Promise<void>;
+  /** Native session files, as absolute paths. */
+  nativeSessionFiles(): Promise<string[]>;
+  /** Reachable Memory commits, as absolute paths under the Memory repository. */
+  memoryCommitFiles(): Promise<string[]>;
+}
+
 export interface BackupRequest {
   destination: "local" | "remote";
-  databaseCut: number;
   objects: BackupObject[];
   policyMetadata: Record<string, string>;
-  /** The caller must confirm a consistent cut; an omitted value is not a confirmation. */
-  consistentCut: boolean;
+  sources: BackupSources;
   remote?: RemoteExport;
 }
 
@@ -41,6 +53,8 @@ export interface BackupManifest {
   databaseCut: number;
   objects: BackupObject[];
   policyMetadata: Record<string, string>;
+  nativeSessions: string[];
+  memoryCommits: string[];
   excluded: string[];
   createdAt: string;
 }
@@ -53,7 +67,7 @@ export interface ExportedBackup {
 
 export class BackupError extends Error {
   constructor(message: string, options?: ErrorOptions) {
-    super(message, options);
+    super(message);
     this.name = "BackupError";
   }
 }
@@ -64,27 +78,32 @@ const EXCLUDED_RUNTIME_STATE = ["runtime", "browser_sessions", "provider_credent
 export class BackupService {
   readonly #root: string;
   readonly #objects: ContentObjectStore;
+  readonly #quiesce: () => Promise<boolean>;
 
-  constructor(root: string, objects: ContentObjectStore) {
+  constructor(root: string, objects: ContentObjectStore, quiesce: () => Promise<boolean>) {
     this.#root = root;
     this.#objects = objects;
+    this.#quiesce = quiesce;
   }
 
   /**
    * Exports one consistent bundle.
    *
-   * The bundle is assembled in a staging directory and renamed into place, so a
-   * failure part-way leaves no half-published export. A remote failure is
-   * recorded on the result and leaves the local bundle in place.
+   * The host is asked to reach a consistent cut first; a refusal fails the
+   * export rather than publishing a partial bundle. The bundle is assembled in a
+   * staging directory and renamed into place.
    */
   async export(request: BackupRequest): Promise<ExportedBackup> {
-    if (!request.consistentCut) {
+    const settled = await this.#quiesce();
+    if (!settled) {
       throw new BackupError("a consistent cut could not be reached; no partial backup is published");
     }
 
-    const bundlePath = join(this.#root, "backups", `backup-${request.databaseCut}-${Date.now()}`);
+    const bundlePath = join(this.#root, "backups", `backup-${Date.now()}`);
     const stagingPath = `${bundlePath}.staging`;
     await mkdir(join(stagingPath, "objects"), { recursive: true, mode: 0o700 });
+    await mkdir(join(stagingPath, "sessions"), { recursive: true, mode: 0o700 });
+    await mkdir(join(stagingPath, "memory"), { recursive: true, mode: 0o700 });
 
     try {
       for (const object of request.objects) {
@@ -96,10 +115,28 @@ export class BackupService {
         await writeFile(join(stagingPath, "objects", object.sha256), content, { mode: 0o600 });
       }
 
+      await request.sources.snapshotDatabase(join(stagingPath, "state.sqlite"));
+
+      const nativeSessions: string[] = [];
+      for (const [index, file] of (await request.sources.nativeSessionFiles()).entries()) {
+        const name = `sessions/${index}.jsonl`;
+        await copyFile(file, join(stagingPath, name));
+        nativeSessions.push(name);
+      }
+
+      const memoryCommits: string[] = [];
+      for (const [index, file] of (await request.sources.memoryCommitFiles()).entries()) {
+        const name = `memory/${index}`;
+        await copyFile(file, join(stagingPath, name));
+        memoryCommits.push(name);
+      }
+
       const manifest: BackupManifest = {
-        databaseCut: request.databaseCut,
+        databaseCut: await this.#databaseCut(stagingPath),
         objects: request.objects,
         policyMetadata: request.policyMetadata,
+        nativeSessions,
+        memoryCommits,
         excluded: [...EXCLUDED_RUNTIME_STATE],
         createdAt: new Date().toISOString(),
       };
@@ -153,6 +190,18 @@ export class BackupService {
       }
       await writeFile(join(destination, "objects", object.sha256), content, { mode: 0o600 });
     }
+
+    await mkdir(join(destination, "sessions"), { recursive: true, mode: 0o700 });
+    for (const name of manifest.nativeSessions) {
+      await copyFile(join(bundlePath, name), join(destination, name));
+    }
+
+    await mkdir(join(destination, "memory"), { recursive: true, mode: 0o700 });
+    for (const name of manifest.memoryCommits) {
+      await copyFile(join(bundlePath, name), join(destination, name));
+    }
+
+    await copyFile(join(bundlePath, "state.sqlite"), join(destination, "state.sqlite"));
     await writeFile(join(destination, "manifest.json"), JSON.stringify(manifest, null, 2), { mode: 0o600 });
     return destination;
   }
@@ -160,5 +209,11 @@ export class BackupService {
   /** Removes a published bundle; used when an operator discards an export. */
   async discard(bundlePath: string): Promise<void> {
     await rm(bundlePath, { recursive: true, force: true });
+  }
+
+  /** The database cut is the snapshot's own page count, not a caller's integer. */
+  async #databaseCut(stagingPath: string): Promise<number> {
+    const snapshot = await stat(join(stagingPath, "state.sqlite"));
+    return snapshot.size;
   }
 }

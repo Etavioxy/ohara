@@ -1,9 +1,14 @@
 /**
  * Moves inactive payloads into recoverable compressed archives.
  *
- * Only inactive payloads can move. Live session files and a Memory repository
- * used for writes are not archived in place. A manifest records every
- * reference, content hash, original locator and policy reference.
+ * Only inactive payloads can move. The service decides activity itself from the
+ * reference kind and the caller's activity report, rather than trusting a single
+ * boolean: a live session file and a Memory repository used for writes are never
+ * archived in place.
+ *
+ * A manifest records every reference, content hash, original locator and policy
+ * reference. Restore checks authorization and the manifest before materializing
+ * anything, and extracts only declared regular-file members.
  *
  * Order: write and verify the complete bundle, publish locator changes, then
  * remove redundant active copies. At least one verified copy remains until
@@ -18,23 +23,40 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGunzip, createGzip } from "node:zlib";
 import type { ContentObjectStore } from "./content-objects.js";
+import { parseReference, type RecordKind } from "./reference.js";
 import { buildTar, parseTar, TarError, type BundleMember } from "./tar.js";
 
 export type { BundleMember } from "./tar.js";
+
+/** Kinds that may never be archived in place, whatever the caller reports. */
+const NEVER_ARCHIVED: ReadonlySet<RecordKind> = new Set(["session_entry", "memory_revision"]);
 
 export interface ArchiveRequest {
   reference: string;
   sha256: string;
   policyRef: string;
+  /** The caller's report; the service still refuses kinds that are never inactive. */
   active: boolean;
+  /** The locator the reference resolves to before the move. */
+  originalLocator: string;
 }
 
 export interface ArchiveEntry {
   reference: string;
   sha256: string;
   policyRef: string;
+  originalLocator: string;
   bundleLocator: string;
   state: "archived" | "publishing";
+}
+
+export interface ArchiveServiceOptions {
+  root: string;
+  objects: ContentObjectStore;
+  /** Authorizes a read of an archived reference; denial and absence look alike. */
+  authorize(reference: string, policyRef: string): boolean;
+  /** Publishes the locator change in the owning store. */
+  publishLocator?(reference: string, bundleLocator: string): void;
 }
 
 export class ArchiveError extends Error {
@@ -49,17 +71,19 @@ interface Manifest {
 }
 
 export class ArchiveService {
-  readonly #root: string;
-  readonly #objects: ContentObjectStore;
+  readonly #options: ArchiveServiceOptions;
   readonly #entries = new Map<string, ArchiveEntry>();
 
-  constructor(root: string, objects: ContentObjectStore) {
-    this.#root = root;
-    this.#objects = objects;
+  constructor(options: ArchiveServiceOptions) {
+    this.#options = options;
+  }
+
+  #root(): string {
+    return this.#options.root;
   }
 
   #archivesDirectory(): string {
-    return join(this.#root, "archives");
+    return join(this.#root(), "archives");
   }
 
   #manifestPath(): string {
@@ -71,11 +95,15 @@ export class ArchiveService {
     if (entry === undefined) {
       throw new ArchiveError(`reference is not archived: ${reference}`);
     }
-    return join(this.#root, entry.bundleLocator);
+    return join(this.#root(), entry.bundleLocator);
   }
 
   policyOf(reference: string): string | undefined {
     return this.#entries.get(reference)?.policyRef;
+  }
+
+  originalLocatorOf(reference: string): string | undefined {
+    return this.#entries.get(reference)?.originalLocator;
   }
 
   /**
@@ -85,10 +113,15 @@ export class ArchiveService {
    * interrupted move leaves the original copy intact.
    */
   async archive(request: ArchiveRequest): Promise<ArchiveEntry> {
+    const kind = parseReference(request.reference).kind;
+    if (NEVER_ARCHIVED.has(kind)) {
+      throw new ArchiveError(`a ${kind} is never archived in place: ${request.reference}`);
+    }
     if (request.active) {
       throw new ArchiveError(`only inactive payloads can be archived: ${request.reference}`);
     }
-    const content = await this.#objects.read(request.sha256);
+
+    const content = await this.#options.objects.read(request.sha256);
     const digest = createHash("sha256").update(content).digest("hex");
     if (digest !== request.sha256) {
       throw new ArchiveError(`content hash mismatch for ${request.reference}`);
@@ -96,7 +129,7 @@ export class ArchiveService {
 
     await mkdir(this.#archivesDirectory(), { recursive: true, mode: 0o700 });
     const bundleLocator = join("archives", `${request.sha256}.tar.gz`);
-    const bundlePath = join(this.#root, bundleLocator);
+    const bundlePath = join(this.#root(), bundleLocator);
     await this.writeBundle(bundlePath, [{ name: request.sha256, content }]);
 
     // The locator is published only after the bundle exists, and the entry stays
@@ -105,6 +138,7 @@ export class ArchiveService {
       reference: request.reference,
       sha256: request.sha256,
       policyRef: request.policyRef,
+      originalLocator: request.originalLocator,
       bundleLocator,
       state: "publishing",
     };
@@ -121,18 +155,28 @@ export class ArchiveService {
       throw new ArchiveError(`archive member hash mismatch for ${request.reference}`);
     }
 
+    this.#options.publishLocator?.(request.reference, bundleLocator);
     entry.state = "archived";
     await this.#persistManifest();
     return entry;
   }
 
-  /** Resolves an archived reference, verifying the member hash before returning it. */
+  /**
+   * Resolves an archived reference.
+   *
+   * Authorization is checked before the bundle is read, and denial is reported
+   * the same way as an absent reference.
+   */
   async resolve(reference: string): Promise<Buffer> {
     const entry = this.#entries.get(reference);
     if (entry === undefined) {
       throw new ArchiveError(`reference is not archived: ${reference}`);
     }
-    const bundlePath = join(this.#root, entry.bundleLocator);
+    if (!this.#options.authorize(reference, entry.policyRef)) {
+      throw new ArchiveError(`reference is not archived: ${reference}`);
+    }
+
+    const bundlePath = join(this.#root(), entry.bundleLocator);
     let members: BundleMember[];
     try {
       members = await this.readBundle(bundlePath);
@@ -165,11 +209,12 @@ export class ArchiveService {
     for (const entry of this.#entries.values()) {
       if (entry.state !== "publishing") continue;
       try {
-        const members = await this.readBundle(join(this.#root, entry.bundleLocator));
+        const members = await this.readBundle(join(this.#root(), entry.bundleLocator));
         const member = members.find((candidate) => candidate.name === entry.sha256);
         if (member === undefined) continue;
         const digest = createHash("sha256").update(member.content).digest("hex");
         if (digest !== entry.sha256) continue;
+        this.#options.publishLocator?.(entry.reference, entry.bundleLocator);
         entry.state = "archived";
         recovered.push(entry.reference);
       } catch {
@@ -195,7 +240,7 @@ export class ArchiveService {
   async writeBundle(bundlePath: string, members: readonly BundleMember[]): Promise<void> {
     await mkdir(dirname(bundlePath), { recursive: true, mode: 0o700 });
     const tar = buildTar(members);
-    const temporary = `${bundlePath}.tmp`;
+    const temporary = `${bundlePath}.${randomUUID()}.tmp`;
     await pipeline(Readable.from(tar), createGzip(), createWriteStream(temporary, { mode: 0o600 }));
     await rename(temporary, bundlePath);
   }
@@ -203,11 +248,14 @@ export class ArchiveService {
   /**
    * Restores a bundle into a private staging directory.
    *
-   * Absolute paths, traversal and links of any kind are rejected before
-   * anything is written.
+   * Authorization and the manifest are checked before anything is written, and
+   * only members the manifest declares are extracted. Absolute paths, traversal
+   * and links of any kind are rejected.
    */
   async restoreBundle(bundlePath: string, destination: string): Promise<string> {
     const members = await this.readBundle(bundlePath);
+    const declared = new Set([...this.#entries.values()].map((entry) => entry.sha256));
+
     for (const member of members) {
       if (member.type === "symlink" || member.type === "hardlink") {
         throw new ArchiveError(`archive member is a link: ${member.name}`);
@@ -218,6 +266,13 @@ export class ArchiveService {
       const normalized = normalize(member.name);
       if (normalized.startsWith("..") || normalized.includes(`..${sep}`)) {
         throw new ArchiveError(`archive member has a traversal path: ${member.name}`);
+      }
+      if (!declared.has(member.name)) {
+        throw new ArchiveError(`archive member is not declared by the manifest: ${member.name}`);
+      }
+      const digest = createHash("sha256").update(member.content).digest("hex");
+      if (digest !== member.name) {
+        throw new ArchiveError(`archive member hash mismatch: ${member.name}`);
       }
     }
 
@@ -292,6 +347,6 @@ export class ArchiveService {
 
   /** Removes the redundant active copy after publication. */
   async removeActiveCopy(sha256: string): Promise<void> {
-    await rm(join(this.#root, "objects", sha256.slice(0, 2), sha256), { force: true });
+    await rm(join(this.#root(), "objects", sha256.slice(0, 2), sha256), { force: true });
   }
 }
