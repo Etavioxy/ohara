@@ -1,0 +1,138 @@
+/**
+ * Evaluates resource policies.
+ *
+ * A policy holds grants for principals and resource actions. Derived policies
+ * retain inherited policy references and require all of them to authorize
+ * access; evaluation resolves their current revisions, so revocation propagates
+ * to derived content. Cyclic inheritance is rejected.
+ *
+ * Denial and unavailability are indistinguishable to unauthorized callers.
+ */
+
+import type { ExecutionStore } from "./execution-store.js";
+
+export type ResourceAction = "read" | "write" | "invoke" | "control" | "present";
+
+export interface PolicyGrant {
+  principalId: string;
+  resourceId: string;
+  actions: ResourceAction[];
+}
+
+export interface PolicyInput {
+  id: string;
+  grants: PolicyGrant[];
+  inheritedRefs: string[];
+}
+
+export interface PolicyRow extends PolicyInput {
+  revision: string;
+}
+
+export class PolicyStore {
+  readonly #store: ExecutionStore;
+
+  constructor(store: ExecutionStore) {
+    this.#store = store;
+  }
+
+  /** Publishes a new revision, rejecting cyclic inheritance. */
+  publish(input: PolicyInput): PolicyRow {
+    const current = this.current(input.id);
+    const revision = current === undefined ? "1" : String(Number(current.revision) + 1);
+
+    for (const inherited of input.inheritedRefs) {
+      if (this.#reaches(inherited, input.id)) {
+        throw new Error(`cyclic policy inheritance: ${input.id} -> ${inherited}`);
+      }
+    }
+
+    this.#store.run(
+      `insert into policies (id, revision, grants_json, inherited_refs_json) values (?, ?, ?, ?)`,
+      input.id,
+      revision,
+      JSON.stringify(input.grants),
+      JSON.stringify(input.inheritedRefs),
+    );
+    return { ...input, revision };
+  }
+
+  current(id: string): PolicyRow | undefined {
+    const row = this.#store.query<Record<string, unknown>>(
+      `select * from policies where id = ? order by cast(revision as integer) desc limit 1`,
+      id,
+    )[0];
+    return row === undefined ? undefined : this.#toRow(row);
+  }
+
+  revision(id: string, revision: string): PolicyRow | undefined {
+    const row = this.#store.query<Record<string, unknown>>(
+      `select * from policies where id = ? and revision = ?`,
+      id,
+      revision,
+    )[0];
+    return row === undefined ? undefined : this.#toRow(row);
+  }
+
+  /** Evaluates the current revision of `policyId`. */
+  authorizes(policyId: string, principalId: string, resourceId: string, action: ResourceAction): boolean {
+    return this.#evaluate(policyId, undefined, principalId, resourceId, action, new Set());
+  }
+
+  /** Evaluates one pinned revision, used for historical reads. */
+  authorizesRevision(
+    policyId: string,
+    revision: string,
+    principalId: string,
+    resourceId: string,
+    action: ResourceAction,
+  ): boolean {
+    return this.#evaluate(policyId, revision, principalId, resourceId, action, new Set());
+  }
+
+  #evaluate(
+    policyId: string,
+    revision: string | undefined,
+    principalId: string,
+    resourceId: string,
+    action: ResourceAction,
+    visited: Set<string>,
+  ): boolean {
+    if (visited.has(policyId)) return false;
+    visited.add(policyId);
+
+    const policy = revision === undefined ? this.current(policyId) : this.revision(policyId, revision);
+    if (policy === undefined) return false;
+
+    const granted = policy.grants.some(
+      (grant) =>
+        grant.principalId === principalId && grant.resourceId === resourceId && grant.actions.includes(action),
+    );
+    if (!granted) return false;
+
+    for (const inherited of policy.inheritedRefs) {
+      if (!this.#evaluate(inherited, undefined, principalId, resourceId, action, visited)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  #reaches(from: string, target: string, visited: Set<string> = new Set()): boolean {
+    if (from === target) return true;
+    if (visited.has(from)) return false;
+    visited.add(from);
+    const policy = this.current(from);
+    if (policy === undefined) return false;
+    return policy.inheritedRefs.some((inherited) => this.#reaches(inherited, target, visited));
+  }
+
+  #toRow(row: Record<string, unknown>): PolicyRow {
+    return {
+      id: String(row["id"]),
+      revision: String(row["revision"]),
+      grants: JSON.parse(String(row["grants_json"])) as PolicyGrant[],
+      inheritedRefs: JSON.parse(String(row["inherited_refs_json"])) as string[],
+    };
+  }
+}

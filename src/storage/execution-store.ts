@@ -1,0 +1,520 @@
+/**
+ * Owns the durable application database.
+ *
+ * One host process opens the database for writing and owns live Pi sessions. A
+ * lease acquired before database or session access prevents a second host.
+ * Transactions contain no network calls and no awaits.
+ */
+
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import Database from "better-sqlite3";
+import lockfile from "proper-lockfile";
+import { layoutOf } from "./layout.js";
+
+export type ExecutionRole = "main" | "child" | "fork";
+
+export interface ExecutionRow {
+  id: string;
+  rootRunId: string;
+  role: ExecutionRole;
+  parentId?: string;
+  activeGeneration: string;
+  state: string;
+  revision: number;
+}
+
+export interface GenerationRow {
+  executionId: string;
+  generation: string;
+  sessionId: string;
+  scopeRef: string;
+  configurationRef: string;
+  readPolicies: string[];
+  state: string;
+}
+
+export interface EventInput {
+  rootRunId: string;
+  executionId: string;
+  generation: string;
+  kind: string;
+  payloadRef?: string;
+  nativeSessionId?: string;
+  nativeEntryId?: string;
+  sourceKey: string;
+  policyRef: string;
+  recordedAt: string;
+}
+
+export interface EventRow extends EventInput {
+  seq: number;
+}
+
+export interface NativeEntryRow {
+  sessionId: string;
+  entryId: string;
+  parentEntryId?: string;
+  position: number;
+  sessionLocator: string;
+}
+
+const SCHEMA = `
+create table if not exists executions (
+  id text primary key,
+  root_run_id text not null,
+  role text not null check (role in ('main', 'child', 'fork')),
+  parent_id text references executions(id),
+  active_generation text not null,
+  state text not null,
+  revision integer not null
+);
+
+create table if not exists execution_generations (
+  execution_id text not null references executions(id),
+  generation text not null,
+  session_id text not null unique,
+  scope_ref text not null,
+  configuration_ref text not null,
+  read_policies_json text not null default '[]',
+  state text not null,
+  primary key (execution_id, generation)
+);
+
+create table if not exists requests (
+  id text primary key,
+  actor_id text not null,
+  payload_ref text not null,
+  payload_hash text not null,
+  execution_id text references executions(id),
+  expected_revision integer,
+  state text not null,
+  result_ref text,
+  native_input_entry_id text
+);
+
+create table if not exists records (
+  id text not null,
+  revision text not null,
+  kind text not null,
+  content_locator text not null,
+  sha256 text not null,
+  policy_ref text not null,
+  producer_id text,
+  recorded_at text not null,
+  primary key (id, revision)
+);
+
+create table if not exists native_entries (
+  session_id text not null,
+  entry_id text not null,
+  parent_entry_id text,
+  position integer not null,
+  session_locator text not null,
+  primary key (session_id, entry_id)
+);
+
+create table if not exists events (
+  seq integer primary key autoincrement,
+  root_run_id text not null,
+  execution_id text not null references executions(id),
+  generation text not null,
+  kind text not null,
+  payload_ref text,
+  native_session_id text,
+  native_entry_id text,
+  source_key text not null unique,
+  policy_ref text not null,
+  recorded_at text not null
+);
+
+create table if not exists checkpoints (
+  id text primary key,
+  execution_id text not null references executions(id),
+  generation text not null,
+  state_ref text not null,
+  event_seq integer not null
+);
+
+create table if not exists invocations (
+  id text primary key,
+  request_id text not null unique,
+  caller_id text not null,
+  child_id text unique,
+  depth integer not null,
+  state text not null,
+  result_ref text,
+  parent_tool_call_id text not null
+);
+
+create table if not exists orchestration (
+  id text primary key,
+  execution_id text not null references executions(id),
+  generation text not null,
+  condition_json text not null,
+  prompt_ref text not null,
+  state text not null,
+  request_id text unique
+);
+
+create table if not exists goals (
+  execution_id text primary key references executions(id),
+  assessment_ref text,
+  rounds_consumed integer not null default 0,
+  round_ceiling integer not null
+);
+
+create table if not exists memory_links (
+  source_id text not null,
+  target_id text not null,
+  source_commit text not null,
+  primary key (source_id, target_id, source_commit)
+);
+
+create table if not exists subscriptions (
+  id text primary key,
+  execution_id text not null references executions(id),
+  documents_json text not null,
+  delivered_commit text,
+  enabled integer not null default 1
+);
+
+create table if not exists inbox (
+  id text primary key,
+  recipient_id text not null,
+  sender_id text,
+  kind text not null,
+  payload_ref text not null,
+  source_refs_json text not null default '[]',
+  state text not null,
+  native_input_entry_id text
+);
+
+create table if not exists probe_revisions (
+  probe_id text not null,
+  revision text not null,
+  record_id text not null,
+  brief text not null,
+  inquiry text not null,
+  applicability_json text not null,
+  sources_json text not null,
+  primary key (probe_id, revision)
+);
+
+create table if not exists adoptions (
+  id text primary key,
+  execution_id text not null references executions(id),
+  decision_ref text not null,
+  probe_id text not null,
+  probe_revision text not null,
+  findings_json text not null,
+  output_ref text not null
+);
+
+create table if not exists presentations (
+  id text primary key,
+  execution_id text not null references executions(id),
+  revision text not null,
+  capability_id text not null,
+  payload_ref text not null,
+  source_refs_json text not null default '[]',
+  state text not null
+);
+
+create table if not exists configuration (
+  id text not null,
+  revision text not null,
+  kind text not null,
+  payload_ref text not null,
+  primary key (id, revision)
+);
+
+create table if not exists resources (
+  id text primary key,
+  kind text not null,
+  parent_id text references resources(id),
+  policy_ref text
+);
+
+create table if not exists policies (
+  id text not null,
+  revision text not null,
+  grants_json text not null,
+  inherited_refs_json text not null,
+  primary key (id, revision)
+);
+
+create table if not exists archives (
+  id text primary key,
+  manifest_ref text not null,
+  bundle_locator text not null,
+  sha256 text not null,
+  state text not null
+);
+
+create index if not exists events_root_run on events(root_run_id, seq);
+create index if not exists events_execution on events(execution_id, seq);
+create index if not exists native_entries_session on native_entries(session_id);
+`;
+
+export class ExecutionStore {
+  readonly #database: Database.Database;
+  readonly #root: string;
+  readonly #releaseLease: () => Promise<void>;
+  #closed = false;
+
+  private constructor(database: Database.Database, root: string, releaseLease: () => Promise<void>) {
+    this.#database = database;
+    this.#root = root;
+    this.#releaseLease = releaseLease;
+  }
+
+  /**
+   * Opens the store for writing, taking the host lease first.
+   *
+   * A second host cannot acquire the lease while the first holds it; the
+   * failure is explicit rather than a silent read-only degradation.
+   */
+  static async open(root: string): Promise<ExecutionStore> {
+    const layout = layoutOf(root);
+    mkdirSync(layout.runtime, { recursive: true, mode: 0o700 });
+    mkdirSync(layout.sessions, { recursive: true, mode: 0o700 });
+    mkdirSync(layout.objects, { recursive: true, mode: 0o700 });
+
+    const leaseTarget = join(layout.runtime, "host.lock");
+    mkdirSync(leaseTarget, { recursive: true, mode: 0o700 });
+    let releaseLease: () => Promise<void>;
+    try {
+      releaseLease = await lockfile.lock(leaseTarget, {
+        stale: 30_000,
+        update: 10_000,
+        retries: 0,
+        realpath: false,
+      });
+    } catch {
+      throw new Error(`host lease is held by another process: ${leaseTarget}`);
+    }
+
+    const database = new Database(layout.database);
+    database.pragma("journal_mode = WAL");
+    database.pragma("foreign_keys = ON");
+    database.pragma("synchronous = FULL");
+    database.exec(SCHEMA);
+
+    return new ExecutionStore(database, root, releaseLease);
+  }
+
+  get root(): string {
+    return this.#root;
+  }
+
+  pragma(name: string): unknown {
+    const row = this.#database.pragma(name, { simple: true });
+    return row;
+  }
+
+  query<T>(sql: string, ...parameters: unknown[]): T[] {
+    return this.#database.prepare(sql).all(...parameters) as T[];
+  }
+
+  run(sql: string, ...parameters: unknown[]): Database.RunResult {
+    return this.#database.prepare(sql).run(...parameters);
+  }
+
+  transaction<T>(work: () => T): T {
+    return this.#database.transaction(work)();
+  }
+
+  recordExecution(row: ExecutionRow): void {
+    this.#database
+      .prepare(
+        `insert into executions (id, root_run_id, role, parent_id, active_generation, state, revision)
+         values (?, ?, ?, ?, ?, ?, ?)
+         on conflict(id) do update set active_generation = excluded.active_generation,
+           state = excluded.state, revision = excluded.revision`,
+      )
+      .run(row.id, row.rootRunId, row.role, row.parentId ?? null, row.activeGeneration, row.state, row.revision);
+  }
+
+  readExecution(id: string): ExecutionRow | undefined {
+    const row = this.#database.prepare(`select * from executions where id = ?`).get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (row === undefined) return undefined;
+    return {
+      id: String(row["id"]),
+      rootRunId: String(row["root_run_id"]),
+      role: String(row["role"]) as ExecutionRole,
+      ...(row["parent_id"] === null ? {} : { parentId: String(row["parent_id"]) }),
+      activeGeneration: String(row["active_generation"]),
+      state: String(row["state"]),
+      revision: Number(row["revision"]),
+    };
+  }
+
+  recordGeneration(row: GenerationRow): void {
+    this.#database
+      .prepare(
+        `insert into execution_generations
+           (execution_id, generation, session_id, scope_ref, configuration_ref, read_policies_json, state)
+         values (?, ?, ?, ?, ?, ?, ?)
+         on conflict(execution_id, generation) do update set state = excluded.state`,
+      )
+      .run(
+        row.executionId,
+        row.generation,
+        row.sessionId,
+        row.scopeRef,
+        row.configurationRef,
+        JSON.stringify(row.readPolicies),
+        row.state,
+      );
+  }
+
+  readGenerations(executionId: string): GenerationRow[] {
+    const rows = this.#database
+      .prepare(`select * from execution_generations where execution_id = ? order by generation`)
+      .all(executionId) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      executionId: String(row["execution_id"]),
+      generation: String(row["generation"]),
+      sessionId: String(row["session_id"]),
+      scopeRef: String(row["scope_ref"]),
+      configurationRef: String(row["configuration_ref"]),
+      readPolicies: JSON.parse(String(row["read_policies_json"])) as string[],
+      state: String(row["state"]),
+    }));
+  }
+
+  /**
+   * Appends an event, or returns the existing row when the source key already
+   * exists. Unique keys make reconciliation idempotent.
+   */
+  appendEvent(event: EventInput): { seq: number; inserted: boolean } {
+    const existing = this.#database.prepare(`select seq from events where source_key = ?`).get(event.sourceKey) as
+      | { seq: number }
+      | undefined;
+    if (existing !== undefined) {
+      return { seq: existing.seq, inserted: false };
+    }
+    const result = this.#database
+      .prepare(
+        `insert into events
+           (root_run_id, execution_id, generation, kind, payload_ref, native_session_id,
+            native_entry_id, source_key, policy_ref, recorded_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        event.rootRunId,
+        event.executionId,
+        event.generation,
+        event.kind,
+        event.payloadRef ?? null,
+        event.nativeSessionId ?? null,
+        event.nativeEntryId ?? null,
+        event.sourceKey,
+        event.policyRef,
+        event.recordedAt,
+      );
+    return { seq: Number(result.lastInsertRowid), inserted: true };
+  }
+
+  readEvents(executionId: string, options: { generation?: string; afterSeq?: number } = {}): EventRow[] {
+    const clauses = ["execution_id = ?"];
+    const parameters: unknown[] = [executionId];
+    if (options.generation !== undefined) {
+      clauses.push("generation = ?");
+      parameters.push(options.generation);
+    }
+    if (options.afterSeq !== undefined) {
+      clauses.push("seq > ?");
+      parameters.push(options.afterSeq);
+    }
+    const rows = this.#database
+      .prepare(`select * from events where ${clauses.join(" and ")} order by seq`)
+      .all(...parameters) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      seq: Number(row["seq"]),
+      rootRunId: String(row["root_run_id"]),
+      executionId: String(row["execution_id"]),
+      generation: String(row["generation"]),
+      kind: String(row["kind"]),
+      ...(row["payload_ref"] === null ? {} : { payloadRef: String(row["payload_ref"]) }),
+      ...(row["native_session_id"] === null ? {} : { nativeSessionId: String(row["native_session_id"]) }),
+      ...(row["native_entry_id"] === null ? {} : { nativeEntryId: String(row["native_entry_id"]) }),
+      sourceKey: String(row["source_key"]),
+      policyRef: String(row["policy_ref"]),
+      recordedAt: String(row["recorded_at"]),
+    }));
+  }
+
+  highWaterSequence(): number {
+    const row = this.#database.prepare(`select coalesce(max(seq), 0) as seq from events`).get() as { seq: number };
+    return row.seq;
+  }
+
+  recordNativeEntry(row: NativeEntryRow): void {
+    this.#database
+      .prepare(
+        `insert into native_entries (session_id, entry_id, parent_entry_id, position, session_locator)
+         values (?, ?, ?, ?, ?)
+         on conflict(session_id, entry_id) do update set parent_entry_id = excluded.parent_entry_id`,
+      )
+      .run(row.sessionId, row.entryId, row.parentEntryId ?? null, row.position, row.sessionLocator);
+  }
+
+  readNativeEntries(sessionId: string): NativeEntryRow[] {
+    const rows = this.#database
+      .prepare(`select * from native_entries where session_id = ? order by position`)
+      .all(sessionId) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      sessionId: String(row["session_id"]),
+      entryId: String(row["entry_id"]),
+      ...(row["parent_entry_id"] === null ? {} : { parentEntryId: String(row["parent_entry_id"]) }),
+      position: Number(row["position"]),
+      sessionLocator: String(row["session_locator"]),
+    }));
+  }
+
+  putRecord(row: {
+    id: string;
+    revision: string;
+    kind: string;
+    contentLocator: string;
+    sha256: string;
+    policyRef: string;
+    producerId?: string;
+    recordedAt: string;
+  }): void {
+    this.#database
+      .prepare(
+        `insert into records (id, revision, kind, content_locator, sha256, policy_ref, producer_id, recorded_at)
+         values (?, ?, ?, ?, ?, ?, ?, ?)
+         on conflict(id, revision) do nothing`,
+      )
+      .run(
+        row.id,
+        row.revision,
+        row.kind,
+        row.contentLocator,
+        row.sha256,
+        row.policyRef,
+        row.producerId ?? null,
+        row.recordedAt,
+      );
+  }
+
+  readRecord(id: string, revision: string): Record<string, unknown> | undefined {
+    return this.#database.prepare(`select * from records where id = ? and revision = ?`).get(id, revision) as
+      | Record<string, unknown>
+      | undefined;
+  }
+
+  /** Releases the database and the host lease. */
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.#database.close();
+    await this.#releaseLease();
+  }
+}

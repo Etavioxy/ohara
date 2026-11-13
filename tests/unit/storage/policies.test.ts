@@ -1,0 +1,143 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { ExecutionStore } from "../../../src/storage/execution-store.js";
+import { PolicyStore } from "../../../src/storage/policies.js";
+
+const roots: string[] = [];
+
+async function root(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "ohara-policy-"));
+  roots.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+async function store(): Promise<ExecutionStore> {
+  return ExecutionStore.open(await root());
+}
+
+describe("PolicyStore", () => {
+  it("grants a resource action to a principal", async () => {
+    const executionStore = await store();
+    const policies = new PolicyStore(executionStore);
+
+    const policy = policies.publish({
+      id: "policy-1",
+      grants: [{ principalId: "user-1", resourceId: "memory:notes", actions: ["read"] }],
+      inheritedRefs: [],
+    });
+
+    expect(policy.revision).toBe("1");
+    expect(policies.authorizes("policy-1", "user-1", "memory:notes", "read")).toBe(true);
+    await executionStore.close();
+  });
+
+  it("denies an action the grant does not name", async () => {
+    const executionStore = await store();
+    const policies = new PolicyStore(executionStore);
+    policies.publish({
+      id: "policy-1",
+      grants: [{ principalId: "user-1", resourceId: "memory:notes", actions: ["read"] }],
+      inheritedRefs: [],
+    });
+
+    expect(policies.authorizes("policy-1", "user-1", "memory:notes", "write")).toBe(false);
+    await executionStore.close();
+  });
+
+  it("requires every inherited policy to authorize access", async () => {
+    const executionStore = await store();
+    const policies = new PolicyStore(executionStore);
+    policies.publish({
+      id: "policy-base",
+      grants: [{ principalId: "user-1", resourceId: "memory:notes", actions: ["read"] }],
+      inheritedRefs: [],
+    });
+    policies.publish({
+      id: "policy-derived",
+      grants: [{ principalId: "user-1", resourceId: "memory:notes", actions: ["read"] }],
+      inheritedRefs: ["policy-base"],
+    });
+
+    expect(policies.authorizes("policy-derived", "user-1", "memory:notes", "read")).toBe(true);
+
+    policies.publish({
+      id: "policy-base",
+      grants: [{ principalId: "user-2", resourceId: "memory:notes", actions: ["read"] }],
+      inheritedRefs: [],
+    });
+
+    expect(policies.authorizes("policy-derived", "user-1", "memory:notes", "read")).toBe(false);
+    await executionStore.close();
+  });
+
+  it("propagates revocation to derived content by resolving current revisions", async () => {
+    const executionStore = await store();
+    const policies = new PolicyStore(executionStore);
+    policies.publish({
+      id: "policy-base",
+      grants: [{ principalId: "user-1", resourceId: "probe:visa", actions: ["read"] }],
+      inheritedRefs: [],
+    });
+    policies.publish({
+      id: "policy-derived",
+      grants: [{ principalId: "user-1", resourceId: "probe:visa", actions: ["read"] }],
+      inheritedRefs: ["policy-base"],
+    });
+
+    policies.publish({ id: "policy-base", grants: [], inheritedRefs: [] });
+
+    expect(policies.authorizes("policy-derived", "user-1", "probe:visa", "read")).toBe(false);
+    await executionStore.close();
+  });
+
+  it("rejects cyclic inheritance", async () => {
+    const executionStore = await store();
+    const policies = new PolicyStore(executionStore);
+    policies.publish({ id: "policy-a", grants: [], inheritedRefs: ["policy-b"] });
+
+    expect(() => policies.publish({ id: "policy-b", grants: [], inheritedRefs: ["policy-a"] })).toThrow(/cyclic/);
+    await executionStore.close();
+  });
+
+  it("increments the revision on every publish", async () => {
+    const executionStore = await store();
+    const policies = new PolicyStore(executionStore);
+
+    policies.publish({ id: "policy-1", grants: [], inheritedRefs: [] });
+    const second = policies.publish({ id: "policy-1", grants: [], inheritedRefs: [] });
+
+    expect(second.revision).toBe("2");
+    await executionStore.close();
+  });
+
+  it("keeps historical policy revisions addressable", async () => {
+    const executionStore = await store();
+    const policies = new PolicyStore(executionStore);
+    policies.publish({
+      id: "policy-1",
+      grants: [{ principalId: "user-1", resourceId: "memory:notes", actions: ["read"] }],
+      inheritedRefs: [],
+    });
+    policies.publish({ id: "policy-1", grants: [], inheritedRefs: [] });
+
+    expect(policies.authorizesRevision("policy-1", "1", "user-1", "memory:notes", "read")).toBe(true);
+    expect(policies.authorizesRevision("policy-1", "2", "user-1", "memory:notes", "read")).toBe(false);
+    await executionStore.close();
+  });
+
+  it("makes denial and unavailability indistinguishable", async () => {
+    const executionStore = await store();
+    const policies = new PolicyStore(executionStore);
+    policies.publish({ id: "policy-1", grants: [], inheritedRefs: [] });
+
+    expect(policies.authorizes("policy-1", "user-1", "memory:notes", "read")).toBe(false);
+    expect(policies.authorizes("policy-absent", "user-1", "memory:notes", "read")).toBe(false);
+    await executionStore.close();
+  });
+});
