@@ -30,5 +30,4 @@
 - **Concrete** — Each item is a specific decision: what, with whom, by when, at what rate.
 - **CLI finds the best fit** — Candidates come from a CLI lookup and the output supports the choice; the lookup is not decoration added after the conclusion.
 - **Expects further context** — States what is not yet known and what would establish it.
-- **No arithmetic for the user** — Numbers come from a CLI, not from the user's file and not from the agent inventing them.
 - **Modules and propositions** — Designs its own modules and propositions as the case requires and answers them recursively, rather than one flat essay; audience analysis is an example.
