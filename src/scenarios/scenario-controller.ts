@@ -28,10 +28,15 @@ export interface ScenarioTraceEntry {
   code?: string;
 }
 
+export type ScenarioEffectResult = { status: "applied" } | { status: "unsupported"; code: string };
+
+interface CallSlot {
+  actor: string;
+  result?: ScenarioEffectResult | { status: "failed"; code: string };
+}
+
 export interface ScenarioEffects {
-  apply(step: ScriptedStep, context: { logicalTime: string; seed: string }): Promise<
-    { status: "applied" } | { status: "unsupported"; code: string }
-  >;
+  apply(step: ScriptedStep, context: { logicalTime: string; seed: string }): Promise<ScenarioEffectResult>;
   reset(): Promise<void>;
 }
 
@@ -46,12 +51,41 @@ export class ScenarioPlayer {
   readonly #effects: ScenarioEffects;
   readonly #maxSteps: number;
   readonly #released = new Set<string>();
+  readonly #calls = new Map<string, CallSlot>();
   #entries: ScenarioTraceEntry[] = [];
   #position = 0;
   #logicalTime: string;
   #blockedOn: string | undefined;
+  #busy = false;
+  #halted = false;
 
   constructor(program: AgentScenario, options: { effects: ScenarioEffects; maxSteps: number }) {
+    if (!Number.isSafeInteger(options.maxSteps) || options.maxSteps <= 0) throw new Error("scenario_invalid_step_limit");
+    const actors = new Set<string>();
+    for (const actor of program.actors) {
+      if (actors.has(actor.key)) throw new Error("scenario_duplicate_actor");
+      if ((actor.role !== "main" || actor.sourceKey !== undefined) &&
+          (actor.sourceKey === undefined || !actors.has(actor.sourceKey))) throw new Error("scenario_unknown_source");
+      actors.add(actor.key);
+    }
+    const calls = new Map<string, string>();
+    for (const step of program.steps) {
+      if ("actor" in step && !actors.has(step.actor)) throw new Error("scenario_unknown_actor");
+      if (step.kind === "call") {
+        if (calls.has(step.callKey)) throw new Error("scenario_duplicate_call");
+        calls.set(step.callKey, step.actor);
+      }
+      if (step.kind === "await_result" && calls.get(step.callKey) !== step.actor) throw new Error("scenario_unowned_call");
+    }
+    let instant = Date.parse(program.epoch);
+    if (!Number.isFinite(instant)) throw new Error("scenario_invalid_time");
+    for (const step of program.steps) {
+      if (step.kind !== "advance_time") continue;
+      const next = Date.parse(step.to);
+      if (!Number.isFinite(next)) throw new Error("scenario_invalid_time");
+      if (next < instant) throw new Error("scenario_time_reversal");
+      instant = next;
+    }
     this.#program = structuredClone(program);
     this.#effects = options.effects;
     this.#maxSteps = options.maxSteps;
@@ -64,7 +98,7 @@ export class ScenarioPlayer {
       seed: this.#program.seed,
       ...this.#progress(),
       logicalTime: this.#logicalTime,
-      pendingCalls: [] as string[],
+      pendingCalls: [...this.#calls.keys()],
     };
   }
 
@@ -73,10 +107,16 @@ export class ScenarioPlayer {
   }
 
   release(gate: string): void {
+    this.#requireGate(gate);
     this.#released.add(gate);
   }
 
-  async step(): Promise<Progress> {
+  step(): Promise<Progress> {
+    return this.#control(() => this.#advance());
+  }
+
+  async #advance(): Promise<Progress> {
+    if (this.#halted) return this.#progress();
     const step = this.#program.steps[this.#position];
     if (step === undefined) return this.#progress();
     if (step.kind === "await_input" && !this.#released.has(step.gate)) {
@@ -84,15 +124,53 @@ export class ScenarioPlayer {
       this.#blockedOn = step.gate;
       return this.#progress();
     }
-    if (step.kind === "advance_time") {
+    if (step.kind === "call") {
+      const slot: CallSlot = { actor: step.actor };
+      this.#calls.set(step.callKey, slot);
+      const context = { logicalTime: this.#logicalTime, seed: this.#program.seed };
+      try {
+        void this.#effects.apply(step, context).then(
+          (result) => { slot.result = result; },
+          () => { slot.result = { status: "failed", code: "scenario_effect_failed" }; },
+        );
+      } catch {
+        slot.result = { status: "failed", code: "scenario_effect_failed" };
+      }
+    } else if (step.kind === "await_result") {
+      const slot = this.#calls.get(step.callKey);
+      if (slot === undefined || slot.actor !== step.actor) throw new Error("scenario_unowned_call");
+      const result = slot.result;
+      if (result === undefined) {
+        const blockedOn = `result:${step.callKey}`;
+        if (this.#blockedOn !== blockedOn) this.#record(step, "blocked");
+        this.#blockedOn = blockedOn;
+        return this.#progress();
+      }
+      if (result.status !== "applied") {
+        this.#record(step, result.status, result.code);
+        this.#blockedOn = `${result.status}:${result.code}`;
+        this.#halted = true;
+        return this.#progress();
+      }
+      this.#calls.delete(step.callKey);
+    } else if (step.kind === "advance_time") {
       this.#logicalTime = step.to;
     } else if (step.kind === "release") {
       this.release(step.gate);
     } else if (step.kind !== "await_input") {
-      const result = await this.#effects.apply(step, { logicalTime: this.#logicalTime, seed: this.#program.seed });
+      let result: ScenarioEffectResult;
+      try {
+        result = await this.#effects.apply(step, { logicalTime: this.#logicalTime, seed: this.#program.seed });
+      } catch {
+        this.#record(step, "failed", "scenario_effect_failed");
+        this.#blockedOn = "failed:scenario_effect_failed";
+        this.#halted = true;
+        return this.#progress();
+      }
       if (result.status === "unsupported") {
         this.#record(step, "unsupported", result.code);
         this.#blockedOn = `unsupported:${result.code}`;
+        this.#halted = true;
         return this.#progress();
       }
     }
@@ -103,6 +181,7 @@ export class ScenarioPlayer {
   }
 
   async runUntil(gate: string): Promise<Progress> {
+    this.#requireGate(gate);
     for (let count = 0; count < this.#maxSteps; count += 1) {
       const progress = await this.step();
       if (progress.blockedOn !== undefined || progress.position === this.#program.steps.length) return progress;
@@ -110,13 +189,33 @@ export class ScenarioPlayer {
     throw new Error(`scenario_step_limit:${gate}`);
   }
 
-  async reset(): Promise<void> {
-    await this.#effects.reset();
-    this.#position = 0;
-    this.#logicalTime = this.#program.epoch;
-    this.#blockedOn = undefined;
-    this.#entries = [];
-    this.#released.clear();
+  reset(): Promise<void> {
+    return this.#control(async () => {
+      await this.#effects.reset();
+      this.#position = 0;
+      this.#logicalTime = this.#program.epoch;
+      this.#blockedOn = undefined;
+      this.#entries = [];
+      this.#halted = false;
+      this.#released.clear();
+      this.#calls.clear();
+    });
+  }
+
+  async #control<T>(operation: () => Promise<T>): Promise<T> {
+    if (this.#busy) throw new Error("scenario_control_busy");
+    this.#busy = true;
+    try {
+      return await operation();
+    } finally {
+      this.#busy = false;
+    }
+  }
+
+  #requireGate(gate: string): void {
+    if (!this.#program.steps.some((step) => step.kind === "await_input" && step.gate === gate)) {
+      throw new Error("scenario_unknown_gate");
+    }
   }
 
   #progress(): Progress {
