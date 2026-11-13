@@ -35,7 +35,7 @@ describe("RecordService", () => {
     const written = await records.publish({
       id: "probe-1",
       revision: "1",
-      kind: "probe_report",
+      kind: "report",
       content: "a report body",
       policyRef: "probe-policy",
       recordedAt: "2026-01-01T00:00:00.000Z",
@@ -45,7 +45,7 @@ describe("RecordService", () => {
     expect(store.readRecord("probe-1", "1", allowAll)).toMatchObject({
       id: "probe-1",
       revision: "1",
-      kind: "probe_report",
+      kind: "report",
       sha256: written.sha256,
       policyRef: "probe-policy",
     });
@@ -58,7 +58,7 @@ describe("RecordService", () => {
     await records.publish({
       id: "probe-1",
       revision: "1",
-      kind: "probe_report",
+      kind: "report",
       content: "a report body",
       policyRef: "probe-policy",
       recordedAt: "2026-01-01T00:00:00.000Z",
@@ -76,7 +76,7 @@ describe("RecordService", () => {
     await records.publish({
       id: "probe-1",
       revision: "1",
-      kind: "probe_report",
+      kind: "report",
       content: "a report body",
       policyRef: "probe-policy",
       recordedAt: "2026-01-01T00:00:00.000Z",
@@ -92,7 +92,7 @@ describe("RecordService", () => {
     await records.publish({
       id: "probe-1",
       revision: "1",
-      kind: "probe_report",
+      kind: "report",
       content: "a report body",
       policyRef: "probe-policy",
       recordedAt: "2026-01-01T00:00:00.000Z",
@@ -112,7 +112,7 @@ describe("RecordService", () => {
     await records.publish({
       id: "probe-1",
       revision: "1",
-      kind: "probe_report",
+      kind: "report",
       content: "first",
       policyRef: "probe-policy",
       recordedAt: "2026-01-01T00:00:00.000Z",
@@ -120,7 +120,7 @@ describe("RecordService", () => {
     await records.publish({
       id: "probe-1",
       revision: "2",
-      kind: "probe_report",
+      kind: "report",
       content: "second",
       policyRef: "probe-policy",
       recordedAt: "2026-01-02T00:00:00.000Z",
@@ -137,7 +137,7 @@ describe("RecordService", () => {
     const first = await records.publish({
       id: "probe-1",
       revision: "1",
-      kind: "probe_report",
+      kind: "report",
       content: "first",
       policyRef: "probe-policy",
       recordedAt: "2026-01-01T00:00:00.000Z",
@@ -145,7 +145,7 @@ describe("RecordService", () => {
     const second = await records.publish({
       id: "probe-1",
       revision: "1",
-      kind: "probe_report",
+      kind: "report",
       content: "different",
       policyRef: "probe-policy",
       recordedAt: "2026-01-02T00:00:00.000Z",

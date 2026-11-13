@@ -12,11 +12,12 @@
 
 import type { ContentObjectStore } from "./content-objects.js";
 import type { ExecutionStore, RecordRow } from "./execution-store.js";
+import type { RecordKind } from "./reference.js";
 
 export interface PublishRecordInput {
   id: string;
   revision: string;
-  kind: string;
+  kind: RecordKind;
   content: string | Buffer;
   policyRef: string;
   producerId?: string;
@@ -42,8 +43,10 @@ export class RecordService {
    * Writes the payload and records its identity.
    *
    * A revision that already exists is not republished: the first published
-   * payload for an identity is the one later reads resolve, so a retry cannot
-   * silently change what an event reference points at.
+   * payload for an identity is the one later reads resolve. The returned digest
+   * is read back from the row rather than taken from this call's write, so a
+   * concurrent publish of the same identity reports the payload that actually
+   * won instead of the one that lost.
    */
   async publish(input: PublishRecordInput): Promise<PublishedRecord> {
     const existing = this.#store.readRecord(input.id, input.revision, () => true);
@@ -63,7 +66,14 @@ export class RecordService {
       ...(input.producerId === undefined ? {} : { producerId: input.producerId }),
       recordedAt: input.recordedAt,
     });
-    return { id: input.id, revision: input.revision, sha256: written.sha256 };
+
+    // `putRecord` keeps the first row for an identity, so the row is the
+    // authority on which payload holds this revision.
+    const stored = this.#store.readRecord(input.id, input.revision, () => true);
+    if (stored === undefined) {
+      throw new Error(`the record row disappeared after it was written: ${input.id}@${input.revision}`);
+    }
+    return { id: stored.id, revision: stored.revision, sha256: stored.sha256 };
   }
 
   /** The record row, when the policy authorizes it. */

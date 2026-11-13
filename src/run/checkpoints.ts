@@ -11,7 +11,7 @@
  * without stopping or changing the source execution.
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 export interface SessionPosition {
   executionId: string;
@@ -37,6 +37,15 @@ export interface CheckpointState extends CheckpointInput {
 }
 
 export interface CheckpointServiceOptions {
+  /**
+   * The durable store.
+   *
+   * A checkpoint that lives only in memory is lost on restart, and a resume
+   * after a restart would then have nothing to resume from.
+   */
+  store?: CheckpointStore;
+  /** The content-object store the checkpoint payload is written to. */
+  payloads?: CheckpointPayloads;
   /** Verifies the complete-entry prefix hash of a flushed session file. */
   verifyPrefix?(sessionId: string, entryId: string): boolean;
   /** Reports whether an entry is a resumable model-context leaf. */
@@ -80,6 +89,45 @@ export class CheckpointError extends Error {
   }
 }
 
+/**
+ * The durable surface a checkpoint needs.
+ *
+ * The checkpoint state is published as an immutable record whose payload is the
+ * serialized state, and the row names that record. A restart resolves the same
+ * checkpoint by reading the payload back, rather than losing it with the
+ * process.
+ */
+export interface CheckpointStore {
+  recordCheckpoint(row: {
+    checkpointId: string;
+    executionId: string;
+    generation: string;
+    stateRef: string;
+    eventSeq: number;
+  }): void;
+  readCheckpoint(checkpointId: string): { stateRef: string } | undefined;
+  putRecord(row: {
+    id: string;
+    revision: string;
+    kind: string;
+    contentLocator: string;
+    sha256: string;
+    policyRef: string;
+    recordedAt: string;
+  }): void;
+  readRecord(
+    id: string,
+    revision: string,
+    authorize: (policyRef: string) => boolean,
+  ): { sha256: string } | undefined;
+}
+
+/** Reads a published checkpoint payload back by its digest. */
+export interface CheckpointPayloads {
+  read(sha256: string): Promise<Buffer>;
+  write(content: Buffer): Promise<{ sha256: string }>;
+}
+
 export class CheckpointService {
   readonly #checkpoints = new Map<string, CheckpointState>();
   readonly #options: CheckpointServiceOptions;
@@ -114,6 +162,39 @@ export class CheckpointService {
     return checkpoint;
   }
 
+  /**
+   * Publishes a captured checkpoint.
+   *
+   * The state is written as a content object and the row names it, so a restart
+   * can read the same state back. This is separate from `capture` because it
+   * awaits the payload write; `capture` stays synchronous for the hook that
+   * calls it.
+   */
+  async publish(checkpoint: CheckpointState): Promise<void> {
+    const store = this.#options.store;
+    const payloads = this.#options.payloads;
+    if (store === undefined || payloads === undefined) return;
+
+    const written = await payloads.write(Buffer.from(JSON.stringify(checkpoint), "utf8"));
+    const stateRef = `ohara://checkpoint/${checkpoint.checkpointId}?revision=1`;
+    store.putRecord({
+      id: checkpoint.checkpointId,
+      revision: "1",
+      kind: "checkpoint",
+      contentLocator: written.sha256,
+      sha256: written.sha256,
+      policyRef: "checkpoint-policy",
+      recordedAt: new Date().toISOString(),
+    });
+    store.recordCheckpoint({
+      checkpointId: checkpoint.checkpointId,
+      executionId: checkpoint.runId,
+      generation: checkpoint.generation,
+      stateRef,
+      eventSeq: 0,
+    });
+  }
+
   #isResumable(input: CheckpointInput): boolean {
     const references = [
       input.continuationRef,
@@ -144,6 +225,36 @@ export class CheckpointService {
   }
 
   /**
+   * Resolves a checkpoint, reading it back from the store when this process did
+   * not capture it.
+   *
+   * The row names the published record and the record names the payload, so a
+   * checkpoint captured before a restart is still resumable.
+   */
+  async resolveStored(checkpointId: string): Promise<CheckpointState> {
+    const inMemory = this.#checkpoints.get(checkpointId);
+    if (inMemory !== undefined) return inMemory;
+
+    const store = this.#options.store;
+    const payloads = this.#options.payloads;
+    if (store === undefined || payloads === undefined) {
+      throw new CheckpointError(`unknown checkpoint: ${checkpointId}`);
+    }
+    const stored = store.readCheckpoint(checkpointId);
+    if (stored === undefined) {
+      throw new CheckpointError(`unknown checkpoint: ${checkpointId}`);
+    }
+    const record = store.readRecord(checkpointId, "1", () => true);
+    if (record === undefined) {
+      throw new CheckpointError(`the checkpoint record is unavailable: ${checkpointId}`);
+    }
+    const payload = await payloads.read(record.sha256);
+    const rebuilt = JSON.parse(payload.toString("utf8")) as CheckpointState;
+    this.#checkpoints.set(checkpointId, rebuilt);
+    return rebuilt;
+  }
+
+  /**
    * Resumes from a checkpoint.
    *
    * Preflight runs before the active generation is disturbed, so a failed
@@ -160,7 +271,10 @@ export class CheckpointService {
     if (!request.authorize()) {
       throw new CheckpointError("present authority does not permit resuming this checkpoint");
     }
-    if (!checkpoint.resumable) {
+    // The captured `resumable` flag records what was true at capture time. A
+    // reference can stop resolving or a pending effect can lose its reconciled
+    // disposition afterwards, so the check is re-run here rather than trusted.
+    if (!checkpoint.resumable || !this.#isResumable(checkpoint)) {
       throw new CheckpointError(`checkpoint ${checkpoint.checkpointId} is not resumable`);
     }
 

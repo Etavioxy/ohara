@@ -109,6 +109,20 @@ export interface ArchiveInput {
 
 export interface ArchiveRow extends ArchiveInput {}
 
+/**
+ * A checkpoint row.
+ *
+ * The row is a lookup projection; `stateRef` names the immutable record that
+ * carries the checkpoint state, so an event can reference a published revision.
+ */
+export interface CheckpointRow {
+  checkpointId: string;
+  executionId: string;
+  generation: string;
+  stateRef: string;
+  eventSeq: number;
+}
+
 const SCHEMA = `
 create table if not exists executions (
   id text primary key,
@@ -605,6 +619,36 @@ export class ExecutionStore {
       bundleLocator: String(row["bundle_locator"]),
       sha256: String(row["sha256"]),
       state: String(row["state"]),
+    };
+  }
+
+  /**
+   * Records a captured checkpoint.
+   *
+   * The row is a lookup projection; the checkpoint state itself is published as
+   * an immutable record named by `stateRef`, so an event can reference a
+   * revision rather than a mutable row.
+   */
+  recordCheckpoint(row: CheckpointRow): void {
+    this.#database
+      .prepare(
+        `insert into checkpoints (id, execution_id, generation, state_ref, event_seq) values (?, ?, ?, ?, ?)
+         on conflict(id) do nothing`,
+      )
+      .run(row.checkpointId, row.executionId, row.generation, row.stateRef, row.eventSeq);
+  }
+
+  readCheckpoint(checkpointId: string): CheckpointRow | undefined {
+    const row = this.#database.prepare(`select * from checkpoints where id = ?`).get(checkpointId) as
+      | Record<string, unknown>
+      | undefined;
+    if (row === undefined) return undefined;
+    return {
+      checkpointId: String(row["id"]),
+      executionId: String(row["execution_id"]),
+      generation: String(row["generation"]),
+      stateRef: String(row["state_ref"]),
+      eventSeq: Number(row["event_seq"]),
     };
   }
 

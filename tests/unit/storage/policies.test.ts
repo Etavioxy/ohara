@@ -105,6 +105,26 @@ describe("PolicyStore", () => {
     await executionStore.close();
   });
 
+  it("authorizes a diamond inheritance where two siblings share one base", async () => {
+    const executionStore = await store();
+    const policies = new PolicyStore(executionStore);
+    const grant = [{ principalId: "user-1", resourceId: "memory:notes", actions: ["read" as const] }];
+    policies.publish({ id: "policy-base", grants: grant, inheritedRefs: [] });
+    policies.publish({ id: "policy-left", grants: grant, inheritedRefs: ["policy-base"] });
+    policies.publish({ id: "policy-right", grants: grant, inheritedRefs: ["policy-base"] });
+    policies.publish({
+      id: "policy-top",
+      grants: grant,
+      inheritedRefs: ["policy-left", "policy-right"],
+    });
+
+    // Both siblings inherit the same base. That is not a cycle, so the shared
+    // base must not be treated as already visited when the second sibling
+    // reaches it.
+    expect(policies.authorizes("policy-top", "user-1", "memory:notes", "read")).toBe(true);
+    await executionStore.close();
+  });
+
   it("increments the revision on every publish", async () => {
     const executionStore = await store();
     const policies = new PolicyStore(executionStore);
@@ -125,6 +145,15 @@ describe("PolicyStore", () => {
       inheritedRefs: [],
     });
     policies.publish({ id: "policy-1", grants: [], inheritedRefs: [] });
+
+    // The historical revision is still readable, and it still carries the grant
+    // that applied when the content was published. Without this assertion the
+    // test would pass even if `revision()` returned undefined for every
+    // historical revision.
+    expect(policies.revision("policy-1", "1")?.grants).toEqual([
+      { principalId: "user-1", resourceId: "memory:notes", actions: ["read"] },
+    ]);
+    expect(policies.revision("policy-1", "2")?.grants).toEqual([]);
 
     // A historical read needs both halves: the revision that applied when the
     // content was published, and current authorization. Revocation wins.

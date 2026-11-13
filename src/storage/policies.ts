@@ -108,7 +108,6 @@ export class PolicyStore {
     visited: Set<string>,
   ): boolean {
     if (visited.has(policyId)) return false;
-    visited.add(policyId);
 
     const policy = revision === undefined ? this.current(policyId) : this.revision(policyId, revision);
     if (policy === undefined) return false;
@@ -120,7 +119,12 @@ export class PolicyStore {
     if (!granted) return false;
 
     for (const inherited of policy.inheritedRefs) {
-      if (!this.#evaluate(inherited, undefined, principalId, resourceId, action, visited)) {
+      // The visited set is per path, not per evaluation: a diamond where two
+      // siblings both inherit the same policy is not a cycle, and sharing one
+      // set across siblings would deny it depending on traversal order.
+      const path = new Set(visited);
+      path.add(policyId);
+      if (!this.#evaluate(inherited, undefined, principalId, resourceId, action, path)) {
         return false;
       }
     }
