@@ -21,7 +21,12 @@ async function service(): Promise<{ service: ArchiveService; objects: ContentObj
   const dir = await root();
   const objects = new ContentObjectStore(join(dir, "objects"));
   return {
-    service: new ArchiveService({ root: dir, objects, authorize: () => true }),
+    service: new ArchiveService({
+      root: dir,
+      objects,
+      authorize: () => true,
+      policyOfRecord: () => "ohara://policy/record?revision=1",
+    }),
     objects,
     root: dir,
   };
@@ -35,7 +40,7 @@ describe("ArchiveService", () => {
     const archived = await archive.archive({
       reference: "ohara://report/report-1?revision=1",
       sha256: stored.sha256,
-      policyRef: "ohara://policy/report-1?revision=1",
+
       active: false,
       originalLocator: "objects/original",
     });
@@ -52,7 +57,7 @@ describe("ArchiveService", () => {
       archive.archive({
         reference: "ohara://session_entry/session-1/entry-1?revision=1",
         sha256: stored.sha256,
-        policyRef: "ohara://policy/default?revision=1",
+
         active: true,
         originalLocator: "objects/original",
       }),
@@ -66,12 +71,13 @@ describe("ArchiveService", () => {
     await archive.archive({
       reference: "ohara://probe/probe-1?revision=1",
       sha256: stored.sha256,
-      policyRef: "ohara://policy/probe-1?revision=1",
+
       active: false,
       originalLocator: "objects/original",
     });
 
-    expect(archive.policyOf("ohara://probe/probe-1?revision=1")).toBe("ohara://policy/probe-1?revision=1");
+    // The policy comes from the record, not from the caller.
+    expect(archive.policyOf("ohara://probe/probe-1?revision=1")).toBe("ohara://policy/record?revision=1");
   });
 
   it("rejects a manifest whose member hash does not match", async () => {
@@ -80,7 +86,7 @@ describe("ArchiveService", () => {
     await archive.archive({
       reference: "ohara://report/report-1?revision=1",
       sha256: stored.sha256,
-      policyRef: "ohara://policy/report-1?revision=1",
+
       active: false,
       originalLocator: "objects/original",
     });
@@ -128,7 +134,7 @@ describe("ArchiveService", () => {
     await archive.archive({
       reference: "ohara://report/report-1?revision=1",
       sha256: stored.sha256,
-      policyRef: "ohara://policy/report-1?revision=1",
+
       active: false,
       originalLocator: "objects/original",
     });
@@ -147,7 +153,7 @@ describe("ArchiveService", () => {
     await archive.archive({
       reference: "ohara://report/report-1?revision=1",
       sha256: stored.sha256,
-      policyRef: "ohara://policy/report-1?revision=1",
+
       active: false,
       originalLocator: "objects/original",
     });
@@ -164,12 +170,17 @@ describe("ArchiveService", () => {
   it("refuses to resolve an archived reference the caller may not read", async () => {
     const dir = await root();
     const objects = new ContentObjectStore(join(dir, "objects"));
-    const archive = new ArchiveService({ root: dir, objects, authorize: () => false });
+    const archive = new ArchiveService({
+      root: dir,
+      objects,
+      authorize: () => false,
+      policyOfRecord: () => "ohara://policy/record?revision=1",
+    });
     const stored = await objects.write(Buffer.from("restricted"));
     await archive.archive({
       reference: "ohara://report/report-1?revision=1",
       sha256: stored.sha256,
-      policyRef: "ohara://policy/report-1?revision=1",
+
       active: false,
       originalLocator: "objects/original",
     });
@@ -189,7 +200,7 @@ describe("ArchiveService", () => {
         archive.archive({
           reference,
           sha256: stored.sha256,
-          policyRef: "ohara://policy/default?revision=1",
+
           active: false,
           originalLocator: "objects/original",
         }),
@@ -204,7 +215,7 @@ describe("ArchiveService", () => {
     await archive.archive({
       reference: "ohara://report/report-1?revision=1",
       sha256: stored.sha256,
-      policyRef: "ohara://policy/report-1?revision=1",
+
       active: false,
       originalLocator: "objects/aa/moved",
     });
@@ -219,7 +230,7 @@ describe("ArchiveService", () => {
     await archive.archive({
       reference: "ohara://report/report-2?revision=1",
       sha256: stored.sha256,
-      policyRef: "ohara://policy/report-2?revision=1",
+
       active: false,
       originalLocator: "objects/original",
     });
@@ -229,5 +240,83 @@ describe("ArchiveService", () => {
 
     expect(recovered).toContain("ohara://report/report-2?revision=1");
     expect(await archive.resolve("ohara://report/report-2?revision=1")).toEqual(Buffer.from("interrupted"));
+  });
+});
+
+describe("ArchiveService authorization", () => {
+  it("refuses to hand out a bundle path the caller may not read", async () => {
+    const dir = await root();
+    const objects = new ContentObjectStore(join(dir, "objects"));
+    let allowed = true;
+    const archive = new ArchiveService({
+      root: dir,
+      objects,
+      authorize: () => allowed,
+      policyOfRecord: () => "ohara://policy/record?revision=1",
+    });
+    const stored = await objects.write(Buffer.from("restricted"));
+    await archive.archive({
+      reference: "ohara://report/report-1?revision=1",
+      sha256: stored.sha256,
+      active: false,
+      originalLocator: "objects/original",
+    });
+
+    allowed = false;
+
+    expect(() => archive.bundlePathOf("ohara://report/report-1?revision=1")).toThrow(/not archived/);
+  });
+
+  it("refuses to restore a bundle whose declared member the caller may not read", async () => {
+    const dir = await root();
+    const objects = new ContentObjectStore(join(dir, "objects"));
+    let allowed = true;
+    const archive = new ArchiveService({
+      root: dir,
+      objects,
+      authorize: () => allowed,
+      policyOfRecord: () => "ohara://policy/record?revision=1",
+    });
+    const stored = await objects.write(Buffer.from("restricted"));
+    await archive.archive({
+      reference: "ohara://report/report-1?revision=1",
+      sha256: stored.sha256,
+      active: false,
+      originalLocator: "objects/original",
+    });
+    const bundle = join(dir, "archives", `${stored.sha256}.tar.gz`);
+
+    allowed = false;
+
+    await expect(archive.restoreBundle(bundle, join(dir, "restored"))).rejects.toThrow(/not readable/);
+  });
+
+  it("refuses to remove an active copy that was never published", async () => {
+    const { service: archive, objects } = await service();
+    const stored = await objects.write(Buffer.from("unpublished"));
+
+    await expect(archive.removeActiveCopy("ohara://report/absent?revision=1")).rejects.toThrow(/not published/);
+    expect(await objects.read(stored.sha256)).toEqual(Buffer.from("unpublished"));
+  });
+
+  it("refuses to archive a reference whose policy cannot be resolved", async () => {
+    const dir = await root();
+    const objects = new ContentObjectStore(join(dir, "objects"));
+    const archive = new ArchiveService({
+      root: dir,
+      objects,
+      authorize: () => true,
+      policyOfRecord: () => undefined,
+    });
+    const stored = await objects.write(Buffer.from("x"));
+
+    await expect(
+      archive.archive({
+        reference: "ohara://report/report-1?revision=1",
+        sha256: stored.sha256,
+        active: false,
+        originalLocator: "objects/original",
+      }),
+    ).rejects.toThrow(/no resolvable policy/);
   });
 });

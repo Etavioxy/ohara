@@ -34,7 +34,6 @@ const NEVER_ARCHIVED: ReadonlySet<RecordKind> = new Set(["session_entry", "memor
 export interface ArchiveRequest {
   reference: string;
   sha256: string;
-  policyRef: string;
   /** The caller's report; the service still refuses kinds that are never inactive. */
   active: boolean;
   /** The locator the reference resolves to before the move. */
@@ -55,6 +54,14 @@ export interface ArchiveServiceOptions {
   objects: ContentObjectStore;
   /** Authorizes a read of an archived reference; denial and absence look alike. */
   authorize(reference: string, policyRef: string): boolean;
+  /**
+   * Resolves the policy that governs a reference.
+   *
+   * The policy comes from the record itself, not from the caller: accepting it as
+   * an argument would let a caller archive restricted content under a looser
+   * policy and keep reading it after the move.
+   */
+  policyOfRecord(reference: string): string | undefined;
   /** Publishes the locator change in the owning store. */
   publishLocator?(reference: string, bundleLocator: string): void;
 }
@@ -90,10 +97,19 @@ export class ArchiveService {
     return join(this.#archivesDirectory(), "manifest.json");
   }
 
+  /**
+   * The bundle path of an archived reference.
+   *
+   * Authorization runs here as well as in `resolve`, because a caller that can
+   * obtain the path could otherwise read the bundle directly and skip the check.
+   */
   bundlePathOf(reference: string): string {
     const entry = this.#entries.get(reference);
     if (entry === undefined) {
-      throw new ArchiveError(`reference is not archived: ${reference}`);
+      throw new ArchiveError(`reference is not archived: `);
+    }
+    if (!this.#options.authorize(reference, entry.policyRef)) {
+      throw new ArchiveError(`reference is not archived: `);
     }
     return join(this.#root(), entry.bundleLocator);
   }
@@ -121,6 +137,11 @@ export class ArchiveService {
       throw new ArchiveError(`only inactive payloads can be archived: ${request.reference}`);
     }
 
+    const policyRef = this.#options.policyOfRecord(request.reference);
+    if (policyRef === undefined) {
+      throw new ArchiveError(`the reference has no resolvable policy: `);
+    }
+
     const content = await this.#options.objects.read(request.sha256);
     const digest = createHash("sha256").update(content).digest("hex");
     if (digest !== request.sha256) {
@@ -137,7 +158,7 @@ export class ArchiveService {
     const entry: ArchiveEntry = {
       reference: request.reference,
       sha256: request.sha256,
-      policyRef: request.policyRef,
+      policyRef,
       originalLocator: request.originalLocator,
       bundleLocator,
       state: "publishing",
@@ -256,6 +277,15 @@ export class ArchiveService {
     const members = await this.readBundle(bundlePath);
     const declared = new Set([...this.#entries.values()].map((entry) => entry.sha256));
 
+    // Every declared member must be readable by the caller before anything is
+    // written; a bundle is not a way around the policy that governs its content.
+    for (const entry of this.#entries.values()) {
+      if (!declared.has(entry.sha256)) continue;
+      if (!this.#options.authorize(entry.reference, entry.policyRef)) {
+        throw new ArchiveError(`archive member is not readable: `);
+      }
+    }
+
     for (const member of members) {
       if (member.type === "symlink" || member.type === "hardlink") {
         throw new ArchiveError(`archive member is a link: ${member.name}`);
@@ -285,6 +315,7 @@ export class ArchiveService {
     return destination;
   }
 
+  /** Reads a bundle for internal verification; callers outside this module use `resolve`. */
   async readBundle(bundlePath: string): Promise<BundleMember[]> {
     const compressed = await readFile(bundlePath);
     const raw = await new Promise<Buffer>((resolve, reject) => {
@@ -345,8 +376,17 @@ export class ArchiveService {
     for (const entry of manifest.entries) this.#entries.set(entry.reference, entry);
   }
 
-  /** Removes the redundant active copy after publication. */
-  async removeActiveCopy(sha256: string): Promise<void> {
-    await rm(join(this.#root(), "objects", sha256.slice(0, 2), sha256), { force: true });
+  /**
+   * Removes the redundant active copy after publication.
+   *
+   * Only an entry that has actually been published may lose its active copy; a
+   * half-moved payload would otherwise have no verified copy left.
+   */
+  async removeActiveCopy(reference: string): Promise<void> {
+    const entry = this.#entries.get(reference);
+    if (entry === undefined || entry.state !== "archived") {
+      throw new ArchiveError(`reference is not published to an archive: `);
+    }
+    await rm(join(this.#root(), "objects", entry.sha256.slice(0, 2), entry.sha256), { force: true });
   }
 }
