@@ -9,7 +9,7 @@
  * One accepted modification transaction produces one independent commit
  * containing that transaction's edits and rationale. The candidate is invisible
  * to readers until publication, and the current published revision is resolved
- * from a ref rather than a database pointer.
+ * from the published ref rather than a database pointer.
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -60,7 +60,7 @@ export interface MemoryStoreOptions {
 export type MemoryEvent = { kind: "published"; commit: string; repositoryRevision: string };
 
 export class MemoryError extends Error {
-  readonly code: "conflict" | "invalid_change" | "unavailable";
+  readonly code: "conflict" | "invalid_change" | "unavailable" | "unknown_revision";
 
   constructor(code: MemoryError["code"], message: string) {
     super(message);
@@ -69,7 +69,7 @@ export class MemoryError extends Error {
   }
 }
 
-interface DocumentState {
+export interface DocumentState {
   markdown: string;
   contentRef: string;
   policyRef?: string;
@@ -79,19 +79,29 @@ interface RevisionSnapshot {
   commit: string;
   parent: string;
   rationale: string;
+  edits: MemoryEdit[];
   documents: Map<string, DocumentState>;
 }
+
+/** The revision before any change; a named constant so callers do not spell it. */
+export const INITIAL_REVISION = "0";
 
 export class MemoryStore {
   readonly #options: MemoryStoreOptions;
   readonly #revisions: RevisionSnapshot[] = [];
-  readonly #byRequest = new Map<string, { commit: string; repositoryRevision: string }>();
+  readonly #commitByRequest = new Map<string, string>();
   readonly #listeners = new Set<(event: MemoryEvent) => void>();
-  #published = "0";
+  #published = INITIAL_REVISION;
 
   constructor(options: MemoryStoreOptions) {
     this.#options = options;
-    this.#revisions.push({ commit: "0", parent: "", rationale: "initial", documents: new Map() });
+    this.#revisions.push({
+      commit: INITIAL_REVISION,
+      parent: "",
+      rationale: "initial",
+      edits: [],
+      documents: new Map(),
+    });
   }
 
   /** The current published revision, resolved from the published ref. */
@@ -101,12 +111,12 @@ export class MemoryStore {
 
   commits(): MemoryCommit[] {
     return this.#revisions
-      .filter((revision) => revision.commit !== "0")
+      .filter((revision) => revision.commit !== INITIAL_REVISION)
       .map((revision) => ({
         commit: revision.commit,
         parent: revision.parent,
         rationale: revision.rationale,
-        edits: [],
+        edits: revision.edits.map((edit) => ({ ...edit })),
       }));
   }
 
@@ -152,9 +162,15 @@ export class MemoryStore {
    * independent commit, pin the candidate, then advance the published ref.
    */
   async change(change: MemoryChange): Promise<MemoryRevision> {
-    const recorded = this.#byRequest.get(change.requestId);
-    if (recorded !== undefined) {
-      return { documentId: change.edits[0]?.documentId ?? "", repositoryRevision: recorded.repositoryRevision, contentRef: recorded.commit };
+    const recordedCommit = this.#commitByRequest.get(change.requestId);
+    if (recordedCommit !== undefined) {
+      const snapshot = this.#revisions.find((candidate) => candidate.commit === recordedCommit)!;
+      const firstEdit = snapshot.edits[0];
+      return {
+        documentId: firstEdit?.documentId ?? "",
+        repositoryRevision: recordedCommit,
+        contentRef: firstEdit === undefined ? "" : (snapshot.documents.get(firstEdit.documentId)?.contentRef ?? ""),
+      };
     }
 
     if (change.edits.length === 0) {
@@ -174,6 +190,12 @@ export class MemoryStore {
       if (edit.markdown !== undefined && edit.delete === true) {
         throw new MemoryError("invalid_change", "an edit cannot both replace and delete");
       }
+      if (edit.markdown === undefined && edit.delete !== true) {
+        throw new MemoryError(
+          "invalid_change",
+          `an edit must replace or delete; a missing body would silently empty the document: ${edit.documentId}`,
+        );
+      }
       const existing = candidate.get(edit.documentId);
       if (edit.expectedContentRef !== undefined && existing?.contentRef !== edit.expectedContentRef) {
         throw new MemoryError("conflict", `expected content ${edit.expectedContentRef} does not match ${edit.documentId}`);
@@ -192,7 +214,7 @@ export class MemoryStore {
         candidate.delete(edit.documentId);
         continue;
       }
-      const markdown = edit.markdown ?? "";
+      const markdown = edit.markdown!;
       candidate.set(edit.documentId, {
         markdown,
         contentRef: createHash("sha256").update(markdown).digest("hex"),
@@ -205,13 +227,14 @@ export class MemoryStore {
       commit,
       parent: this.#published,
       rationale: change.rationale,
+      edits: change.edits.map((edit) => ({ ...edit })),
       documents: candidate,
     };
 
     // The candidate is invisible to readers until publication.
     this.#revisions.push(snapshot);
     this.#published = commit;
-    this.#byRequest.set(change.requestId, { commit, repositoryRevision: commit });
+    this.#commitByRequest.set(change.requestId, commit);
 
     for (const listener of this.#listeners) {
       listener({ kind: "published", commit, repositoryRevision: commit });
@@ -225,11 +248,21 @@ export class MemoryStore {
     };
   }
 
-  /** Documents changed between two published revisions. */
+  /**
+   * Documents changed between two published revisions.
+   *
+   * An unknown revision is an error: treating it as "nothing changed" would let
+   * a subscriber advance past changes it never received.
+   */
   changedBetween(fromRevision: string, toRevision: string): string[] {
     const from = this.#revisions.find((revision) => revision.commit === fromRevision);
     const to = this.#revisions.find((revision) => revision.commit === toRevision);
-    if (from === undefined || to === undefined) return [];
+    if (from === undefined) {
+      throw new MemoryError("unknown_revision", `unknown memory revision: ${fromRevision}`);
+    }
+    if (to === undefined) {
+      throw new MemoryError("unknown_revision", `unknown memory revision: ${toRevision}`);
+    }
 
     const changed = new Set<string>();
     for (const [documentId, document] of to.documents) {
@@ -244,13 +277,17 @@ export class MemoryStore {
     return [...changed];
   }
 
+  /** The document set at a published revision; an unknown revision is an error. */
+  documentsAt(revision: string): Map<string, DocumentState> {
+    const snapshot = this.#revisions.find((candidate) => candidate.commit === revision);
+    if (snapshot === undefined) {
+      throw new MemoryError("unknown_revision", `unknown memory revision: ${revision}`);
+    }
+    return new Map(snapshot.documents);
+  }
+
   /** Reports whether the current authorization permits reading a document. */
   isReadable(documentId: string): boolean {
     return this.#options.authorize(documentId);
-  }
-
-  /** The document set at a published revision. */
-  documentsAt(revision: string): Map<string, DocumentState> {
-    return new Map(this.#revisions.find((candidate) => candidate.commit === revision)?.documents ?? []);
   }
 }

@@ -12,6 +12,7 @@
 
 import { unified } from "unified";
 import remarkParse from "remark-parse";
+import type { Root, RootContent } from "mdast";
 import type { MemoryStore } from "./store.js";
 
 export interface MemoryLink {
@@ -27,19 +28,13 @@ export interface LinkNavigation {
   markdown?: string;
 }
 
-interface MarkdownNode {
-  type: string;
-  url?: string;
-  children?: MarkdownNode[];
-}
-
 /** Collects `ohara://memory_revision/<uuid>` targets from Markdown. */
 export function extractLinkTargets(markdown: string): { targetId: string; revision?: string }[] {
-  const tree = unified().use(remarkParse).parse(markdown) as unknown as MarkdownNode;
+  const tree = unified().use(remarkParse).parse(markdown);
   const targets: { targetId: string; revision?: string }[] = [];
 
-  const visit = (node: MarkdownNode): void => {
-    if (node.type === "link" && typeof node.url === "string") {
+  const visit = (node: Root | RootContent): void => {
+    if (node.type === "link") {
       try {
         const url = new URL(node.url);
         if (url.protocol === "ohara:" && url.hostname === "memory_revision") {
@@ -53,7 +48,9 @@ export function extractLinkTargets(markdown: string): { targetId: string; revisi
         // Not a URL; not a Memory Link.
       }
     }
-    for (const child of node.children ?? []) visit(child);
+    if ("children" in node) {
+      for (const child of node.children) visit(child);
+    }
   };
 
   visit(tree);
