@@ -101,4 +101,29 @@ export class ExecutionDriver {
   isRunning(executionId: string): boolean {
     return this.#sessions.has(executionId);
   }
+
+  /**
+   * Waits for an execution to settle.
+   *
+   * A recursive caller needs the child's result before it can return its own, so
+   * it waits on the settlement rather than polling the control state. The wait
+   * resolves when the session reports `settled`, which is the only event that
+   * reports no further automatic continuation.
+   */
+  waitForSettlement(executionId: string, timeoutMs = 300_000): Promise<void> {
+    const session = this.#sessions.get(executionId);
+    if (session === undefined) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        unsubscribe();
+        reject(new Error(`the execution did not settle within ${timeoutMs}ms: ${executionId}`));
+      }, timeoutMs);
+      const unsubscribe = session.subscribe((event) => {
+        if (event.kind !== "settled") return;
+        clearTimeout(timer);
+        unsubscribe();
+        resolve();
+      });
+    });
+  }
 }

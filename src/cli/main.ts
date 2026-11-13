@@ -12,6 +12,7 @@
  * two writers.
  */
 
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -130,6 +131,13 @@ const dependencies: CliDependencies = {
     const { SessionHost } = await import("../pi/session-host.js");
     const { ExecutionDriver } = await import("../run/execution-driver.js");
     const { captureCheckpoint } = await import("../run/checkpoint-capture.js");
+    const { ApplicationToolRegistry } = await import("../pi/application-tools.js");
+    // The registry is built before the runtime it will carry: the runtime launches
+    // children through the driver, which opens sessions through the port that
+    // carries this registry.
+    const tools = new ApplicationToolRegistry({
+      authority: () => ({ permits: () => true }),
+    });
     const profiles = new StoredProfileSource({
       store,
       readPayload: (payloadRef) => store.readRecordLocator(payloadRef, "1"),
@@ -158,6 +166,10 @@ const dependencies: CliDependencies = {
       }),
       sessionsDir: join(dataRoot(), "sessions"),
       readCredential: (ref) => process.env[credentialVariable(ref)],
+      // The registry is built before the runtime it will carry, because the
+      // runtime launches children through the driver that opens sessions through
+      // this port. The tool is registered once the runtime exists.
+      applicationTools: tools,
     });
     const sessions = new SessionHost(sessionPort);
     // The driver needs the control service to settle executions, and the control
@@ -182,6 +194,82 @@ const dependencies: CliDependencies = {
         });
       },
     });
+
+    // The recursive runtime launches children through the driver, which is built
+    // below; the resolver keeps the two from having to be constructed in order.
+    const { buildRlmRuntime } = await import("../rlm/services.js");
+    const rlm = buildRlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 20, maxRunnableChildren: 4 },
+      resolveProfile: (profileRef) => {
+        const profile = profiles.readProfile(profileRef);
+        if (profile === undefined) {
+          throw new Error(`the model profile is not resolvable: ${profileRef}`);
+        }
+        return {
+          profileId: profile.id,
+          provider: profile.provider,
+          model: profile.model,
+          capabilities: profile.capabilities,
+        };
+      },
+      // A caller's authority comes from its execution identity, never from the
+      // request: a request that named its own authority could widen it.
+      callerScopeOf: (executionId) => store.readExecution(executionId)?.activeGeneration,
+      intersectScope: (callerScopeRef, requestedScopeRef) => {
+        // A child may narrow its caller's scope, never widen it. The host has no
+        // per-scope policy table yet, so the requested scope is accepted only when
+        // it names the same execution the caller does.
+        if (!requestedScopeRef.startsWith(callerScopeRef.split("?")[0] ?? callerScopeRef)) {
+          throw new Error(`the requested scope widens the caller's: ${requestedScopeRef}`);
+        }
+        return requestedScopeRef;
+      },
+      parentChainOf: (executionId) => {
+        const chain: string[] = [];
+        let current = store.readExecution(executionId);
+        while (current?.parentId !== undefined) {
+          chain.push(current.parentId);
+          current = store.readExecution(current.parentId);
+        }
+        return chain;
+      },
+      launchChild: async (request) => {
+        const childExecutionId = randomUUID();
+        store.recordExecution({
+          id: childExecutionId,
+          rootRunId: store.readExecution(request.callerExecutionId)?.rootRunId ?? request.callerExecutionId,
+          role: "child",
+          parentId: request.callerExecutionId,
+          activeGeneration: "1",
+          state: "running",
+          revision: 1,
+        });
+        await driver.start(
+          {
+            executionId: childExecutionId,
+            generation: "1",
+            cwd: dataRoot(),
+            agentDir: join(dataRoot(), "agent"),
+            modelProfileRef: request.modelProfileRef,
+            scopeRef: request.scopeRef,
+            configurationRef: "ohara://configuration/runtime?revision=1",
+          },
+          request.task,
+        );
+        await driver.waitForSettlement(childExecutionId);
+        return { childExecutionId, probeRecordRefs: [], unresolved: [] };
+      },
+    });
+    // The tool is registered once the runtime exists; a session that starts after
+    // this point carries it.
+    const { rlmTool } = await import("../pi/rlm-tool.js");
+    tools.register(
+      rlmTool({
+        runtime: rlm,
+        childProfileRef:
+          process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
+      }),
+    );
 
     control = new ControlService({
       readInput: readInputFor(dataRoot()),

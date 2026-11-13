@@ -22,6 +22,14 @@ export interface ToolAuthority {
 export interface ApplicationToolContext {
   toolCallId: string;
   signal: AbortSignal | undefined;
+  /**
+   * The session the call belongs to.
+   *
+   * A tool that acts on the caller's behalf reads its identity here rather than
+   * from its arguments: a model that could name its own caller could name
+   * another execution's authority.
+   */
+  scope: ToolCallScope;
 }
 
 export interface ApplicationToolResult {
@@ -137,7 +145,7 @@ export class ApplicationToolRegistry {
       return failure(`the current scope does not permit the ${tool.name} tool`);
     }
     try {
-      const result = await tool.execute({ toolCallId, signal }, params as Static<TSchema>);
+      const result = await tool.execute({ toolCallId, signal, scope }, params as Static<TSchema>);
       return {
         content: [{ type: "text", text: result.content }],
         details: result.details ?? {},
