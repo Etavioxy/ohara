@@ -369,6 +369,21 @@ export class ExecutionStore {
     return new ExecutionStore(database, root, releaseLease);
   }
 
+  /**
+   * Opens the store for reading, without taking the host lease.
+   *
+   * A backup is a read-only export: it reads the database and the files and
+   * writes nothing back, so it does not need to be the host. Requiring the lease
+   * would make a backup impossible while the host is running, which is exactly
+   * when a backup is wanted.
+   */
+  static openReadOnly(root: string): ExecutionStore {
+    const layout = layoutOf(root);
+    const database = new Database(layout.database, { readonly: true });
+    database.pragma("foreign_keys = ON");
+    return new ExecutionStore(database, root, async () => undefined);
+  }
+
   get root(): string {
     return this.#root;
   }

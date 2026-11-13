@@ -12,6 +12,9 @@ function dependencies(overrides: Partial<CliDependencies> = {}): CliDependencies
     async serve() {
       return { origin: "http://127.0.0.1:4511" };
     },
+    async backup() {
+      return { bundlePath: "/tmp/backup", state: "exported" };
+    },
     async tool() {
       return { exitCode: 0, stdout: "ok" };
     },

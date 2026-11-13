@@ -19,6 +19,8 @@ export interface CliDependencies {
   submit(request: CliRequest): Promise<Record<string, unknown>>;
   status(executionId: string): Promise<Record<string, unknown>>;
   serve(options: { port?: number }): Promise<Record<string, unknown>>;
+  /** Exports a backup bundle to a local directory. */
+  backup(destination: string): Promise<Record<string, unknown>>;
   tool(path: string, argv: string[]): Promise<{ exitCode: number; stdout: string }>;
 }
 
@@ -146,6 +148,14 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         const port = takeFlag(rest, "--port");
         const published = await dependencies.serve(port === undefined ? {} : { port: Number(port) });
         return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(published) };
+      }
+      case "backup": {
+        const destination = takeFlag(rest, "--to");
+        if (destination === undefined) {
+          return fail(EXIT_CODES.malformed, "malformed_arguments", "backup needs --to <directory>");
+        }
+        const exported = await dependencies.backup(destination);
+        return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(exported) };
       }
       case "tool": {
         const path = rest[0];

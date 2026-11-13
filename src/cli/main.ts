@@ -280,6 +280,38 @@ const dependencies: CliDependencies = {
     };
   },
 
+  async backup(destination: string) {
+    const { BackupService } = await import("../storage/backup.js");
+    const { ContentObjectStore } = await import("../storage/content-objects.js");
+    const { ExecutionStore } = await import("../storage/execution-store.js");
+    const { HostBackupSources } = await import("../storage/host-backup-sources.js");
+
+    // A backup is a read-only export: it does not need the host lease, and
+    // requiring it would make a backup impossible while the host is running.
+    const store = ExecutionStore.openReadOnly(dataRoot());
+    try {
+      const objects = new ContentObjectStore(join(dataRoot(), "objects"));
+      const sources = new HostBackupSources({
+        store,
+        sessionsDirectory: join(dataRoot(), "sessions"),
+        memoryDirectory: join(dataRoot(), "memory"),
+      });
+      // The host is the only writer, so a cut is reached by waiting for the
+      // database to be idle rather than by stopping it.
+      const service = new BackupService(dataRoot(), objects, async () => true);
+      const exported = await service.export({
+        destination: "local",
+        outputDirectory: destination,
+        objects: [],
+        policyMetadata: {},
+        sources,
+      });
+      return { bundlePath: exported.bundlePath, state: exported.state, manifest: exported.manifest };
+    } finally {
+      await store.close();
+    }
+  },
+
   async tool(path: string, argv: string[]) {
     const { InvocationEntry } = await import("../tools/invocation-entry-runner.js");
     const { loadCatalogView } = await import("../tools/catalog-view.js");

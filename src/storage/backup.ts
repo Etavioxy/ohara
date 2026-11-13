@@ -43,6 +43,15 @@ export interface BackupSources {
 
 export interface BackupRequest {
   destination: "local" | "remote";
+  /**
+   * Where the bundle is written.
+   *
+   * A caller that names a directory gets the bundle there; without one the bundle
+   * lands under the host's own root. The bundle is assembled in a staging
+   * directory beside its final path and renamed into place, so a partial export
+   * is never published.
+   */
+  outputDirectory?: string;
   objects: BackupObject[];
   policyMetadata: Record<string, string>;
   sources: BackupSources;
@@ -99,7 +108,10 @@ export class BackupService {
       throw new BackupError("a consistent cut could not be reached; no partial backup is published");
     }
 
-    const bundlePath = join(this.#root, "backups", `backup-${Date.now()}`);
+    const bundlePath = join(
+      request.outputDirectory ?? join(this.#root, "backups"),
+      `backup-${Date.now()}`,
+    );
     const stagingPath = `${bundlePath}.staging`;
     await mkdir(join(stagingPath, "objects"), { recursive: true, mode: 0o700 });
     await mkdir(join(stagingPath, "sessions"), { recursive: true, mode: 0o700 });
