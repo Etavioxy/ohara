@@ -5,13 +5,15 @@
  * the client, so a recorded frame sequence replays to the same view model.
  *
  * A connection must authenticate before any run ID is accepted, and the upgrade
- * checks Origin first. Attach captures a database high-water position and
- * installs a live buffer, so no event can fall between snapshot and
- * subscription.
+ * checks Origin first. Attach captures a database high-water position, sends the
+ * snapshot, and only then marks the connection attached: while it is not
+ * attached, `publish` buffers, so an event published during attach cannot arrive
+ * ahead of the snapshot it belongs after.
  */
 
 import type { IncomingMessage } from "node:http";
 import type { Server } from "node:http";
+import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { CursorCodec } from "../storage/cursor.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
@@ -41,11 +43,12 @@ export class ObservationEndpoint {
   readonly #options: ObservationEndpointOptions;
   readonly #server: WebSocketServer;
   readonly #connections = new Map<WebSocket, Connection>();
+  readonly #onUpgrade: (request: IncomingMessage, socket: Duplex, head: Buffer) => void;
 
   constructor(options: ObservationEndpointOptions) {
     this.#options = options;
     this.#server = new WebSocketServer({ noServer: true });
-    options.server.on("upgrade", (request, socket, head) => {
+    this.#onUpgrade = (request, socket, head) => {
       if (!this.#acceptUpgrade(request)) {
         socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
         socket.destroy();
@@ -54,12 +57,19 @@ export class ObservationEndpoint {
       this.#server.handleUpgrade(request, socket, head, (ws) => {
         this.#server.emit("connection", ws, request);
       });
-    });
+    };
+    options.server.on("upgrade", this.#onUpgrade);
     this.#server.on("connection", (ws) => this.#onConnection(ws));
   }
 
-  /** Closes every connection and the upgrade listener. */
+  /**
+   * Closes every connection and removes the upgrade listener.
+   *
+   * The listener is kept so it can be removed: leaving it registered would let an
+   * upgrade reach a closed server after shutdown.
+   */
   async close(): Promise<void> {
+    this.#options.server.off("upgrade", this.#onUpgrade);
     for (const ws of this.#connections.keys()) ws.close();
     this.#connections.clear();
     await new Promise<void>((resolve) => this.#server.close(() => resolve()));
@@ -90,14 +100,21 @@ export class ObservationEndpoint {
     this.#connections.set(ws, connection);
 
     ws.on("message", (raw) => {
-      let frame: Record<string, unknown>;
+      let parsed: unknown;
       try {
-        frame = JSON.parse(String(raw)) as Record<string, unknown>;
+        parsed = JSON.parse(String(raw));
       } catch {
         ws.send(JSON.stringify({ type: "error", code: "malformed_frame", message: "the frame is not JSON" }));
         return;
       }
-      this.#onFrame(ws, connection, frame);
+      // `JSON.parse("null")` succeeds and yields null, so the shape is checked
+      // rather than asserted: reading a property off it would throw outside the
+      // try and take down the message handler.
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+        ws.send(JSON.stringify({ type: "error", code: "malformed_frame", message: "the frame is not an object" }));
+        return;
+      }
+      this.#onFrame(ws, connection, parsed as Record<string, unknown>);
     });
 
     ws.on("close", () => {
@@ -168,8 +185,11 @@ export class ObservationEndpoint {
     }
 
     connection.runId = runId;
-    connection.attached = true;
 
+    // The snapshot is sent before the connection counts as attached. While it is
+    // not attached, `publish` buffers, so an event published between the
+    // high-water read and the snapshot cannot arrive ahead of the snapshot it
+    // belongs after.
     const snapshot = this.#snapshotOf(runId);
     ws.send(
       JSON.stringify({
@@ -184,6 +204,8 @@ export class ObservationEndpoint {
         state: snapshot,
       }),
     );
+
+    connection.attached = true;
 
     for (const event of connection.buffer) {
       ws.send(JSON.stringify({ type: "event", runId, event }));

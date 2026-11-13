@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryProjectionStore, emptyProjectionState } from "../../../web/link/projection-store.js";
+import { deriveViewModel } from "../../../web/link/view-model.js";
 import type { ServerFrame } from "../../../web/link/observation-socket.js";
 
 function snapshotFrame(): ServerFrame {
@@ -145,6 +146,7 @@ describe("ProjectionStore connection frames", () => {
     const recorded: ServerFrame[] = [
       { type: "connection", state: "live" },
       snapshotFrame(),
+      { type: "connection", state: "reconnecting" },
     ];
     const first = new InMemoryProjectionStore();
     const second = new InMemoryProjectionStore();
@@ -152,7 +154,10 @@ describe("ProjectionStore connection frames", () => {
     for (const frame of recorded) first.apply(frame);
     for (const frame of recorded) second.apply(frame);
 
-    expect(first.state().connection).toBe(second.state().connection);
+    // The point is that the connection state is part of the projection, so a
+    // replay reproduces it rather than leaving it at the initial value.
+    expect(first.state().connection).toBe("reconnecting");
+    expect(deriveViewModel(first.state())).toEqual(deriveViewModel(second.state()));
   });
 
   it("ignores a connection frame whose state is not a known one", () => {
@@ -160,6 +165,8 @@ describe("ProjectionStore connection frames", () => {
 
     const outcome = store.apply({ type: "connection", state: "bogus" });
 
-    expect(outcome).toEqual({ kind: "ignored", reason: "unknown_run" });
+    // The frame is malformed, not about an unknown run; the reason names the
+    // frame's problem rather than a run's.
+    expect(outcome).toEqual({ kind: "ignored", reason: "malformed_frame" });
   });
 });

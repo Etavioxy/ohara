@@ -64,7 +64,7 @@ export interface ProjectionState {
 export type ProjectionOutcome =
   | { kind: "applied"; advanced: boolean }
   | { kind: "reset_required" }
-  | { kind: "ignored"; reason: "stale_revision" | "unknown_run" };
+  | { kind: "ignored"; reason: "stale_revision" | "unknown_run" | "malformed_frame" };
 
 export interface ProjectionStore {
   apply(frame: ServerFrame): ProjectionOutcome;
@@ -115,13 +115,15 @@ export class InMemoryProjectionStore implements ProjectionStore {
       case "connection": {
         const connection = frame["state"];
         if (connection !== "connecting" && connection !== "live" && connection !== "reconnecting" && connection !== "offline") {
-          return { kind: "ignored", reason: "unknown_run" };
+          // The frame is malformed, not about an unknown run: the reason names
+          // the frame's problem rather than a run's.
+          return { kind: "ignored", reason: "malformed_frame" };
         }
         this.#commit({ ...this.#state, connection });
         return { kind: "applied", advanced: false };
       }
       case "error":
-        return { kind: "ignored", reason: "unknown_run" };
+        return { kind: "ignored", reason: "malformed_frame" };
       default:
         return { kind: "ignored", reason: "unknown_run" };
     }

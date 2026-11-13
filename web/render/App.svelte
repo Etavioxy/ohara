@@ -13,31 +13,39 @@
   import ControlBar from "./components/ControlBar.svelte";
 
   interface Props {
-    view: WorkspaceViewModel;
+    /**
+     * The view model to render.
+     *
+     * A getter rather than a value: the composition root derives it from the
+     * projection, and reading it inside the template makes the shell re-render
+     * when the projection changes without the root having to push a new value.
+     */
+    view: () => WorkspaceViewModel;
     onStop?: () => void;
     onResume?: () => void;
     onFork?: () => void;
   }
 
   let { view, onStop, onResume, onFork }: Props = $props();
+  const current = $derived(view());
 </script>
 
 <main class="flex h-screen flex-col bg-neutral-950 text-neutral-100">
   <header class="flex items-center justify-between border-b border-neutral-800 px-4 py-2">
     <h1 class="text-sm font-medium tracking-wide">O'Hara</h1>
-    <ConnectionBadge connection={view.connection} />
+    <ConnectionBadge connection={current.connection} />
   </header>
 
   <div class="flex min-h-0 flex-1">
     <aside class="w-64 shrink-0 border-r border-neutral-800 p-3">
-      <ExecutionList executions={view.executions} checkpoints={view.checkpoints} />
+      <ExecutionList executions={current.executions} checkpoints={current.checkpoints} />
     </aside>
     <section class="min-w-0 flex-1 overflow-auto p-3">
-      <TrajectoryList rows={view.trajectory} />
+      <TrajectoryList rows={current.trajectory} />
     </section>
   </div>
 
   <footer class="border-t border-neutral-800 px-4 py-2">
-    <ControlBar controls={view.controls} {onStop} {onResume} {onFork} />
+    <ControlBar controls={current.controls} {onStop} {onResume} {onFork} />
   </footer>
 </main>

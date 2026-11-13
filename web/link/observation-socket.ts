@@ -52,15 +52,10 @@ export class ObservationSocket {
   #cursor: string | undefined;
   #state: ConnectionState = "offline";
   #listeners = new Set<(frame: ServerFrame) => void>();
-  #stateListeners = new Set<(state: ConnectionState) => void>();
   #closed = false;
 
   constructor(options: ObservationSocketOptions) {
     this.#options = options;
-  }
-
-  get state(): ConnectionState {
-    return this.#state;
   }
 
   /** Connects and authenticates. The token is never placed in a URL. */
@@ -136,13 +131,6 @@ export class ObservationSocket {
     };
   }
 
-  onStateChange(listener: (state: ConnectionState) => void): () => void {
-    this.#stateListeners.add(listener);
-    return () => {
-      this.#stateListeners.delete(listener);
-    };
-  }
-
   #openTransport(): void {
     const origin = this.#origin;
     const token = this.#token;
@@ -185,13 +173,14 @@ export class ObservationSocket {
    * Records the transport state and emits it as a frame.
    *
    * The state travels through the frame stream so the projection has one entry
-   * point and a recorded sequence replays the same connection state.
+   * point and a recorded sequence replays the same connection state. There is no
+   * second accessor: a caller that wants the connection state reads it from the
+   * projection, which is where the frame lands.
    */
   #setState(state: ConnectionState): void {
     if (this.#state === state) return;
     this.#state = state;
     const frame: ServerFrame = { type: "connection", state };
     for (const listener of this.#listeners) listener(frame);
-    for (const listener of this.#stateListeners) listener(state);
   }
 }

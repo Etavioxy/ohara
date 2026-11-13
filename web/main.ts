@@ -21,9 +21,22 @@ const socket = new ObservationSocket({
     const url = new URL("/api/observe", origin);
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(url);
+    // Frames sent before the socket opens are queued rather than dropped: the
+    // socket authenticates immediately after `open` returns, when the transport
+    // is still connecting, and a dropped authenticate frame would leave the
+    // workspace in `connecting` forever.
+    const pending: string[] = [];
+    ws.addEventListener("open", () => {
+      for (const frame of pending.splice(0)) ws.send(frame);
+    });
     return {
       send(frame) {
-        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame));
+        const encoded = JSON.stringify(frame);
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(encoded);
+          return;
+        }
+        if (ws.readyState === WebSocket.CONNECTING) pending.push(encoded);
       },
       close() {
         ws.close();
@@ -89,16 +102,10 @@ void (async () => {
 const app = mount(App, {
   target: document.getElementById("app")!,
   props: {
-    get view(): WorkspaceViewModel {
-      return deriveViewModel(store.state());
-    },
+    // The shell reads the view model through this getter, so a projection change
+    // is what re-renders it. There is no second path that pushes a value in.
+    view: () => deriveViewModel(store.state()),
   },
-});
-
-// The view is derived from the projection, so a projection change is what
-// re-renders the shell.
-store.subscribe(() => {
-  app.$set({ view: deriveViewModel(store.state()) });
 });
 
 void (async () => {

@@ -138,7 +138,7 @@ export class ProbeStore {
     }
     for (const source of publication.sources) {
       if (!this.#options.resolveSource(source.sourceRef)) {
-        throw new ProbeError(`the source reference does not resolve: `);
+        throw new ProbeError(`the source reference does not resolve: ${source.sourceRef}`);
       }
     }
 
