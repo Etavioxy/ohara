@@ -80,7 +80,7 @@ describe("CheckpointService persistence", () => {
     await service.publish(captured);
 
     const reopened = new CheckpointService({ store, payloads });
-    const rebuilt = await reopened.resolveStored(captured.checkpointId);
+    const rebuilt = await reopened.resolveStored(captured.checkpointId, () => true);
 
     expect(rebuilt.checkpointId).toBe(captured.checkpointId);
     expect(rebuilt.sessionPositions).toEqual(input.sessionPositions);
@@ -93,7 +93,7 @@ describe("CheckpointService persistence", () => {
     const { service, store } = await harness();
 
     expect(() => service.resolve("checkpoint-missing")).toThrow(CheckpointError);
-    await expect(service.resolveStored("checkpoint-missing")).rejects.toThrow(CheckpointError);
+    await expect(service.resolveStored("checkpoint-missing", () => true)).rejects.toThrow(CheckpointError);
 
     await store.close();
   });
@@ -107,7 +107,7 @@ describe("CheckpointService persistence", () => {
     await service.publish(captured);
 
     expect(captured.resumable).toBe(false);
-    expect((await service.resolveStored(captured.checkpointId)).resumable).toBe(false);
+    expect((await service.resolveStored(captured.checkpointId, () => true)).resumable).toBe(false);
 
     await store.close();
   });

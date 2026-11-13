@@ -93,7 +93,7 @@ describe("resource registration", () => {
       policyRef: "member-policy",
     });
 
-    expect(executionStore.readMembers("memory:notes").map((row) => row.id)).toEqual([
+    expect(executionStore.readMembers("memory:notes", () => true).map((row) => row.id)).toEqual([
       "memory:notes/doc-1",
       "memory:notes/doc-2",
     ]);

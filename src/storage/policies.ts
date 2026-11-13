@@ -199,24 +199,35 @@ export class ManagedAccess {
    * The collection and member policies are read from the resource registry, so
    * the caller cannot supply the policy references it wants evaluated. An
    * unregistered member is denied rather than treated as unrestricted.
+   *
+   * `publishedRevision` names the policy revisions that applied when the content
+   * was published. When it is given, the historical revision must authorize as
+   * well, so a policy loosened afterwards does not retroactively grant access.
    */
   authorizesStored(
     memberId: string,
     principalId: string,
     action: ResourceAction,
     scope: readonly ScopeGrant[],
+    publishedRevision?: { collection: string; member: string },
   ): boolean {
     const member = this.#resources.readResource(memberId);
     if (member === undefined || member.kind !== "member" || member.parentId === undefined) return false;
     const collection = this.#resources.readResource(member.parentId);
     if (collection === undefined) return false;
 
-    return this.authorizes(
+    return this.#authorizesDocument(
       {
         collectionId: collection.id,
         memberId: member.id,
         collectionPolicyRef: collection.policyRef,
         memberPolicyRef: member.policyRef,
+        ...(publishedRevision === undefined
+          ? {}
+          : {
+              collectionPolicyRevision: publishedRevision.collection,
+              memberPolicyRevision: publishedRevision.member,
+            }),
       },
       principalId,
       action,
@@ -232,8 +243,12 @@ export class ManagedAccess {
    * document names the revisions that applied at publication, the historical
    * revision must authorize as well: a policy that was loosened afterwards does
    * not retroactively grant access to content published under a stricter one.
+   *
+   * This is private: a caller that could name the policy references would choose
+   * which policy gets evaluated, so the public entry point is `authorizesStored`,
+   * which resolves them from the registry.
    */
-  authorizes(
+  #authorizesDocument(
     document: ManagedDocument,
     principalId: string,
     action: ResourceAction,
@@ -271,19 +286,27 @@ export class ManagedAccess {
     return scope.some((grant) => grant.resourceId === document.memberId && grant.actions.includes(action));
   }
 
-  /** Creating a member requires write authority on the collection. */
+  /**
+   * Creating a member requires write authority on the collection.
+   *
+   * The collection policy is resolved from the registry, so the caller names the
+   * collection rather than the policy that governs it.
+   */
   authorizesCreation(
-    document: Pick<ManagedDocument, "collectionId" | "collectionPolicyRef">,
+    collectionId: string,
     principalId: string,
     scope: readonly ScopeGrant[],
   ): boolean {
+    const collection = this.#resources.readResource(collectionId);
+    if (collection === undefined || collection.kind !== "collection") return false;
+
     const collectionGranted = this.#policies.authorizes(
-      document.collectionPolicyRef,
+      collection.policyRef,
       principalId,
-      document.collectionId,
+      collection.id,
       "write",
     );
     if (!collectionGranted) return false;
-    return scope.some((grant) => grant.resourceId === document.collectionId && grant.actions.includes("write"));
+    return scope.some((grant) => grant.resourceId === collection.id && grant.actions.includes("write"));
   }
 }

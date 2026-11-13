@@ -17,6 +17,18 @@ export interface WrittenObject {
   created: boolean;
 }
 
+/**
+ * The locator of a payload in the content-object store.
+ *
+ * The store shards by the first two hex characters of the digest, so the locator
+ * is that relative path. It is not the digest itself: the digest is the
+ * identity, and the same identity can move into an archive bundle, at which
+ * point the locator changes while the identity does not.
+ */
+export function contentLocatorOf(sha256: string): string {
+  return `objects/${sha256.slice(0, 2)}/${sha256}`;
+}
+
 export class ContentObjectStore {
   readonly #root: string;
 
@@ -67,6 +79,21 @@ export class ContentObjectStore {
     } catch {
       throw new Error(`content object not found: ${sha256}`);
     }
+  }
+
+  /**
+   * Reads a payload at a recorded locator.
+   *
+   * A locator that still names the content-object path resolves there; one that
+   * names an archive member is resolved by the archive service, which is why the
+   * digest is passed alongside: it is the identity the locator is expected to
+   * still describe.
+   */
+  async readAt(locator: string, sha256: string): Promise<Buffer> {
+    if (locator === contentLocatorOf(sha256)) {
+      return this.read(sha256);
+    }
+    throw new Error(`the payload has moved and its new home is not resolvable here: ${locator}`);
   }
 
   /**

@@ -10,7 +10,7 @@
  * identity does not overwrite the earlier payload.
  */
 
-import type { ContentObjectStore } from "./content-objects.js";
+import { contentLocatorOf, type ContentObjectStore } from "./content-objects.js";
 import type { ExecutionStore, RecordRow } from "./execution-store.js";
 import type { RecordKind } from "./reference.js";
 
@@ -73,7 +73,10 @@ export class RecordService {
       id: input.id,
       revision: input.revision,
       kind: input.kind,
-      contentLocator: written.sha256,
+      // The locator names where the payload lives, which is the content-object
+      // path rather than the digest: a digest is the identity, and the same
+      // identity can move into an archive bundle.
+      contentLocator: contentLocatorOf(written.sha256),
       sha256: written.sha256,
       policyRef: input.policyRef,
       ...(input.producerId === undefined ? {} : { producerId: input.producerId }),
@@ -100,6 +103,10 @@ export class RecordService {
    * Authorization is resolved before the payload is read, and a denied read
    * returns nothing rather than an error, so denial and absence are
    * indistinguishable.
+   *
+   * The payload is located through the record's locator rather than by rebuilding
+   * the content-object path from the digest: once a payload moves into an archive
+   * bundle, the locator is what still points at it.
    */
   async read(
     id: string,
@@ -108,6 +115,8 @@ export class RecordService {
   ): Promise<Buffer | undefined> {
     const row = this.#store.readRecord(id, revision, authorize);
     if (row === undefined) return undefined;
-    return this.#objects.read(row.sha256);
+    const locator = this.#store.readRecordLocator(id, revision);
+    if (locator === undefined) return undefined;
+    return this.#objects.readAt(locator, row.sha256);
   }
 }

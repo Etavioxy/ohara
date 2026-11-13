@@ -53,7 +53,7 @@ describe("ExecutionStore events", () => {
     });
 
     expect(appended.seq).toBe(1);
-    expect(store.readEvents("execution-1")).toHaveLength(1);
+    expect(store.readEvents("execution-1", () => true)).toHaveLength(1);
     await store.close();
   });
 
@@ -74,7 +74,7 @@ describe("ExecutionStore events", () => {
 
     expect(second.seq).toBe(first.seq);
     expect(second.inserted).toBe(false);
-    expect(store.readEvents("execution-1")).toHaveLength(1);
+    expect(store.readEvents("execution-1", () => true)).toHaveLength(1);
     await store.close();
   });
 
@@ -109,8 +109,8 @@ describe("ExecutionStore events", () => {
       recordedAt: "2026-01-01T00:00:01Z",
     });
 
-    expect(store.readEvents("execution-1").map((event) => event.sourceKey)).toEqual(["a", "b"]);
-    expect(store.readEvents("execution-1", { generation: "2" }).map((event) => event.sourceKey)).toEqual(["b"]);
+    expect(store.readEvents("execution-1", () => true).map((event) => event.sourceKey)).toEqual(["a", "b"]);
+    expect(store.readEvents("execution-1", () => true, { generation: "2" }).map((event) => event.sourceKey)).toEqual(["b"]);
     await store.close();
   });
 
@@ -128,7 +128,7 @@ describe("ExecutionStore events", () => {
       recordedAt: "2026-01-01T00:00:00Z",
     });
 
-    const [event] = store.readEvents("execution-1");
+    const [event] = store.readEvents("execution-1", () => true);
 
     expect(event).toMatchObject({ nativeSessionId: "session-1", nativeEntryId: "entry-1" });
     expect(JSON.stringify(event)).not.toContain("message body");

@@ -187,21 +187,23 @@ describe("ManagedAccess", () => {
       grants: [{ principalId: "user-1", resourceId: "memory:notes/doc-1", actions: ["read"] }],
       inheritedRefs: [],
     });
+    // The registry is what makes the policy references non-negotiable: the
+    // caller names a member, and the policies come from the stored resource.
+    executionStore.recordResource({ id: "memory:notes", kind: "collection", policyRef: "collection-policy" });
+    executionStore.recordResource({
+      id: "memory:notes/doc-1",
+      kind: "member",
+      parentId: "memory:notes",
+      policyRef: "member-policy",
+    });
     return { policies, access: new ManagedAccess(policies, executionStore), store: executionStore };
   }
-
-  const document = {
-    collectionId: "memory:notes",
-    memberId: "memory:notes/doc-1",
-    collectionPolicyRef: "collection-policy",
-    memberPolicyRef: "member-policy",
-  };
 
   it("requires both the collection policy and the member policy", async () => {
     const { access, store: executionStore } = await seeded();
     const scope = [{ resourceId: "memory:notes/doc-1", actions: ["read" as const] }];
 
-    expect(access.authorizes(document, "user-1", "read", scope)).toBe(true);
+    expect(access.authorizesStored("memory:notes/doc-1", "user-1", "read", scope)).toBe(true);
     await executionStore.close();
   });
 
@@ -209,24 +211,31 @@ describe("ManagedAccess", () => {
     const { access, store: executionStore } = await seeded();
     const scope = [{ resourceId: "memory:notes/doc-1", actions: ["write" as const] }];
 
-    expect(access.authorizes(document, "user-1", "write", scope)).toBe(false);
+    expect(access.authorizesStored("memory:notes/doc-1", "user-1", "write", scope)).toBe(false);
     await executionStore.close();
   });
 
   it("denies when the execution scope does not carry the action", async () => {
     const { access, store: executionStore } = await seeded();
 
-    expect(access.authorizes(document, "user-1", "read", [])).toBe(false);
+    expect(access.authorizesStored("memory:notes/doc-1", "user-1", "read", [])).toBe(false);
+    await executionStore.close();
+  });
+
+  it("denies a member that is not registered rather than treating it as unrestricted", async () => {
+    const { access, store: executionStore } = await seeded();
+
+    expect(access.authorizesStored("memory:notes/doc-9", "user-1", "read", [])).toBe(false);
     await executionStore.close();
   });
 
   it("requires collection write authority to create a member", async () => {
     const { access, store: executionStore } = await seeded();
 
-    expect(
-      access.authorizesCreation(document, "user-1", [{ resourceId: "memory:notes", actions: ["write"] }]),
-    ).toBe(true);
-    expect(access.authorizesCreation(document, "user-1", [{ resourceId: "memory:notes", actions: ["read"] }])).toBe(
+    expect(access.authorizesCreation("memory:notes", "user-1", [{ resourceId: "memory:notes", actions: ["write"] }])).toBe(
+      true,
+    );
+    expect(access.authorizesCreation("memory:notes", "user-1", [{ resourceId: "memory:notes", actions: ["read"] }])).toBe(
       false,
     );
     await executionStore.close();

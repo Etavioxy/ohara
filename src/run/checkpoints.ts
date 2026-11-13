@@ -229,9 +229,14 @@ export class CheckpointService {
    * not capture it.
    *
    * The row names the published record and the record names the payload, so a
-   * checkpoint captured before a restart is still resumable.
+   * checkpoint captured before a restart is still resumable. The read is
+   * authorized like any other record read: a checkpoint carries the execution's
+   * continuation state, so it is not readable merely because its id is known.
    */
-  async resolveStored(checkpointId: string): Promise<CheckpointState> {
+  async resolveStored(
+    checkpointId: string,
+    authorize: (policyRef: string) => boolean,
+  ): Promise<CheckpointState> {
     const inMemory = this.#checkpoints.get(checkpointId);
     if (inMemory !== undefined) return inMemory;
 
@@ -244,9 +249,11 @@ export class CheckpointService {
     if (stored === undefined) {
       throw new CheckpointError(`unknown checkpoint: ${checkpointId}`);
     }
-    const record = store.readRecord(checkpointId, "1", () => true);
+    const record = store.readRecord(checkpointId, "1", authorize);
     if (record === undefined) {
-      throw new CheckpointError(`the checkpoint record is unavailable: ${checkpointId}`);
+      // Denial and absence are reported the same way, so a caller cannot use
+      // this path to learn that a checkpoint it may not read exists.
+      throw new CheckpointError(`unknown checkpoint: ${checkpointId}`);
     }
     const payload = await payloads.read(record.sha256);
     const rebuilt = JSON.parse(payload.toString("utf8")) as CheckpointState;

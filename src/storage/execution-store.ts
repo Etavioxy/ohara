@@ -492,7 +492,8 @@ export class ExecutionStore {
    */
   readEvents(
     executionId: string,
-    options: { generation?: string; afterSeq?: number; authorize?: (policyRef: string) => boolean } = {},
+    authorize: (policyRef: string) => boolean,
+    options: { generation?: string; afterSeq?: number } = {},
   ): EventRow[] {
     const clauses = ["execution_id = ?"];
     const parameters: unknown[] = [executionId];
@@ -507,9 +508,8 @@ export class ExecutionStore {
     const rows = this.#database
       .prepare(`select * from events where ${clauses.join(" and ")} order by seq`)
       .all(...parameters) as Record<string, unknown>[];
-    const authorize = options.authorize;
     return rows
-      .filter((row) => authorize === undefined || authorize(String(row["policy_ref"])))
+      .filter((row) => authorize(String(row["policy_ref"])))
       .map((row) => ({
         seq: Number(row["seq"]),
         rootRunId: String(row["root_run_id"]),
@@ -616,18 +616,43 @@ export class ExecutionStore {
    * A member the caller may not read is absent from the result rather than
    * counted.
    */
-  readMembers(collectionId: string, authorize?: (policyRef: string) => boolean): ResourceRow[] {
+  readMembers(collectionId: string, authorize: (policyRef: string) => boolean): ResourceRow[] {
     const rows = this.#database
       .prepare(`select * from resources where parent_id = ? order by id`)
       .all(collectionId) as Record<string, unknown>[];
     return rows
-      .filter((row) => authorize === undefined || authorize(String(row["policy_ref"])))
+      .filter((row) => authorize(String(row["policy_ref"])))
       .map((row) => ({
         id: String(row["id"]),
         kind: String(row["kind"]) as ResourceInput["kind"],
         ...(row["parent_id"] === null ? {} : { parentId: String(row["parent_id"]) }),
         policyRef: String(row["policy_ref"]),
       }));
+  }
+
+  /**
+   * The host-private locator of a record's payload.
+   *
+   * This is deliberately separate from `readRecord`: the locator is not part of
+   * what a caller sees, and only the module that resolves payloads asks for it.
+   */
+  readRecordLocator(id: string, revision: string): string | undefined {
+    const row = this.#database
+      .prepare(`select content_locator from records where id = ? and revision = ?`)
+      .get(id, revision) as { content_locator: string } | undefined;
+    return row?.content_locator;
+  }
+
+  /**
+   * Records that a payload moved, so a later read resolves it at its new home.
+   *
+   * The identity does not change when a payload is archived; only where it lives
+   * does.
+   */
+  updateRecordLocator(id: string, revision: string, contentLocator: string): void {
+    this.#database
+      .prepare(`update records set content_locator = ? where id = ? and revision = ?`)
+      .run(contentLocator, id, revision);
   }
 
   /**
