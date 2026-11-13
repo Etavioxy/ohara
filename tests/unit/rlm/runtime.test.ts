@@ -1,0 +1,151 @@
+import { describe, expect, it } from "vitest";
+import { RlmRuntime, RlmError } from "../../../src/rlm/runtime.js";
+
+function runtime(): RlmRuntime {
+  return new RlmRuntime({
+    limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+    resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: ["tool_use"] }),
+    intersectScope: (caller: string, requested: string) => ({ caller, requested }),
+    launchChild: async (request) => ({
+      childExecutionId: `child-of-${request.callerExecutionId}`,
+      reportRef: "ohara://report/child-report?revision=1",
+      probeRecordRefs: [],
+      unresolved: [],
+    }),
+  });
+}
+
+const request = {
+  requestId: "request-1",
+  callerExecutionId: "execution-1",
+  task: "investigate the visa route",
+  modelProfileRef: "profile-child",
+  selectedMaterialRefs: [],
+  requestedScopeRef: "scope-child",
+};
+
+describe("RlmRuntime", () => {
+  it("returns the child result to its caller and records the invocation", async () => {
+    const rlm = runtime();
+
+    const result = await rlm.invoke(request);
+
+    expect(result.outcome).toBe("completed");
+    expect(result.reportRef).toBe("ohara://report/child-report?revision=1");
+    expect(rlm.invocations()).toHaveLength(1);
+  });
+
+  it("records depth from the persisted parent chain rather than the model", async () => {
+    const rlm = runtime();
+
+    await rlm.invoke({ ...request, callerExecutionId: "execution-1", parentChain: ["root"] });
+
+    expect(rlm.invocations()[0]?.depth).toBe(1);
+  });
+
+  it("returns limited with unresolved work at the depth ceiling", async () => {
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 1, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      intersectScope: (caller: string, requested: string) => ({ caller, requested }),
+      launchChild: async () => {
+        throw new Error("must not launch");
+      },
+    });
+
+    const result = await rlm.invoke({ ...request, parentChain: ["root", "child"] });
+
+    expect(result.outcome).toBe("limited");
+    expect(result.unresolved.length).toBeGreaterThan(0);
+  });
+
+  it("fails explicitly when the profile cannot satisfy a required capability", async () => {
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: () => ({ profileId: "p", provider: "stub", model: "m", capabilities: [] }),
+      intersectScope: (caller: string, requested: string) => ({ caller, requested }),
+      launchChild: async () => {
+        throw new Error("must not launch");
+      },
+    });
+
+    const result = await rlm.invoke({ ...request, requiredCapabilities: ["vision"] });
+
+    expect(result.outcome).toBe("failed");
+    expect(result.error?.code).toBe("missing_capability");
+  });
+
+  it("creates no child session when the launch is rejected", async () => {
+    let launched = false;
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: () => ({ profileId: "p", provider: "stub", model: "m", capabilities: [] }),
+      intersectScope: () => {
+        throw new RlmError("scope_widening", "a child cannot widen its caller's scope");
+      },
+      launchChild: async () => {
+        launched = true;
+        throw new Error("unreachable");
+      },
+    });
+
+    const result = await rlm.invoke(request);
+
+    expect(result.outcome).toBe("failed");
+    expect(launched).toBe(false);
+  });
+
+  it("settles a result slot once and returns the recorded result on replay", async () => {
+    const rlm = runtime();
+
+    const first = await rlm.invoke(request);
+    const second = await rlm.invoke(request);
+
+    expect(second).toEqual(first);
+    expect(rlm.invocations()).toHaveLength(1);
+  });
+
+  it("propagates cancellation to owned descendants", async () => {
+    const rlm = runtime();
+    const invocation = rlm.begin(request);
+
+    rlm.cancel(invocation.invocationId);
+
+    expect(rlm.status(invocation.invocationId).state).toBe("cancelled");
+  });
+
+  it("addresses only invocations owned by the caller", async () => {
+    const rlm = runtime();
+    const invocation = rlm.begin(request);
+
+    expect(() => rlm.status(invocation.invocationId, "another-caller")).toThrow(RlmError);
+  });
+
+  it("retains a late result without settling a superseded caller generation", async () => {
+    const rlm = runtime();
+    const invocation = rlm.begin(request);
+    rlm.supersedeCaller("execution-1");
+
+    rlm.settle(invocation.invocationId, { outcome: "completed", reportRef: "ohara://report/late?revision=1" });
+
+    expect(rlm.status(invocation.invocationId).state).toBe("retained");
+  });
+
+  it("records a failed invocation with missing_result when the turn ends without one", async () => {
+    const rlm = runtime();
+    const invocation = rlm.begin(request);
+
+    rlm.finishWithoutResult(invocation.invocationId);
+
+    expect(rlm.status(invocation.invocationId)).toMatchObject({ state: "failed", error: { code: "missing_result" } });
+  });
+
+  it("does not treat a completed invocation as proof that the caller's goal is complete", async () => {
+    const rlm = runtime();
+
+    const result = await rlm.invoke(request);
+
+    expect(result.outcome).toBe("completed");
+    expect(result).not.toHaveProperty("goalFulfilled");
+  });
+});

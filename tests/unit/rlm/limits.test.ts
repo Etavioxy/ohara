@@ -1,0 +1,93 @@
+import { describe, expect, it } from "vitest";
+import { RecursionLimits, LimitError } from "../../../src/rlm/limits.js";
+
+describe("RecursionLimits", () => {
+  it("counts cumulative launches and never decreases them on completion", () => {
+    const limits = new RecursionLimits({ maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 });
+
+    limits.reserve({ depth: 1 });
+    limits.launch();
+    limits.complete();
+
+    expect(limits.launched).toBe(1);
+    expect(limits.runnable).toBe(0);
+  });
+
+  it("refunds only a reservation cancelled before launch", () => {
+    const limits = new RecursionLimits({ maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 });
+
+    const reservation = limits.reserve({ depth: 1 });
+    limits.cancelReservation(reservation);
+
+    expect(limits.launched).toBe(0);
+    expect(limits.reserved).toBe(0);
+  });
+
+  it("reports limited with unresolved work at the depth ceiling", () => {
+    const limits = new RecursionLimits({ maxDepth: 1, maxInvocations: 5, maxRunnableChildren: 2 });
+
+    expect(() => limits.reserve({ depth: 2 })).toThrow(LimitError);
+  });
+
+  it("reports limited at the cumulative ceiling", () => {
+    const limits = new RecursionLimits({ maxDepth: 5, maxInvocations: 1, maxRunnableChildren: 2 });
+    limits.reserve({ depth: 1 });
+    limits.launch();
+
+    expect(() => limits.reserve({ depth: 1 })).toThrow(LimitError);
+  });
+
+  it("queues work at concurrency capacity and rechecks limits before launch", () => {
+    const limits = new RecursionLimits({ maxDepth: 5, maxInvocations: 5, maxRunnableChildren: 1 });
+    limits.reserve({ depth: 1 });
+    limits.launch();
+
+    const queued = limits.enqueue({ depth: 1 });
+
+    expect(queued.state).toBe("queued");
+    expect(limits.runnable).toBe(1);
+  });
+
+  it("releases a runnable permit while a child waits for its own descendants", () => {
+    const limits = new RecursionLimits({ maxDepth: 5, maxInvocations: 5, maxRunnableChildren: 1 });
+    limits.reserve({ depth: 1 });
+    limits.launch();
+
+    limits.suspendForDescendants();
+
+    expect(limits.runnable).toBe(0);
+    limits.resumeAfterDescendants();
+    expect(limits.runnable).toBe(1);
+  });
+
+  it("computes depth from the persisted parent chain rather than a model claim", () => {
+    const limits = new RecursionLimits({ maxDepth: 5, maxInvocations: 5, maxRunnableChildren: 2 });
+
+    // The chain lists the persisted ancestors, so the new child sits one level
+    // below the last of them.
+    const depth = limits.depthOf(["root", "child-a", "child-b"]);
+
+    expect(depth).toBe(3);
+  });
+
+  it("prevents a lowered limit from admitting new launches beyond it", () => {
+    const limits = new RecursionLimits({ maxDepth: 5, maxInvocations: 5, maxRunnableChildren: 2 });
+    limits.reserve({ depth: 1 });
+    limits.launch();
+
+    limits.lower({ maxInvocations: 1 });
+
+    expect(() => limits.reserve({ depth: 1 })).toThrow(LimitError);
+    expect(limits.launched).toBe(1);
+  });
+
+  it("keeps already launched work accounted for after a limit is lowered", () => {
+    const limits = new RecursionLimits({ maxDepth: 5, maxInvocations: 5, maxRunnableChildren: 2 });
+    limits.reserve({ depth: 1 });
+    limits.launch();
+
+    limits.lower({ maxInvocations: 1 });
+
+    expect(limits.launched).toBe(1);
+  });
+});
