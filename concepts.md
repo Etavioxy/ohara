@@ -34,7 +34,7 @@ The durable, observable execution history of an **Agent Run**, including message
 
 ### 3d. Run Orchestration
 
-Programmable organization of prompts delivered to an **Agent Run**, encompassing initial input and subsequent prompts conditioned on time or runtime hooks. **Run Orchestration** can provide multiple prompts over one execution and coordinates with **Goal Harness**. It is not merely a startup prompt or a requirement for an application-owned cron scheduler.
+Programmable organization of prompts delivered to an **Agent Run**, encompassing initial input and subsequent prompts conditioned on time or runtime hooks. **Run Orchestration** can provide multiple prompts over one execution and coordinates with **Goal Harness**. Its deliveries are triggered by a schedule or an observable runtime event; **Goal Harness** delivers on a goal assessment instead. It is not merely a startup prompt or a requirement for an application-owned cron scheduler.
 
 ## 4. RLM Runtime
 
@@ -54,7 +54,7 @@ The allowed capabilities and resource access for an invocation. **Capability Sco
 
 ### 4d. Goal Harness
 
-A goal-pursuit mechanism that lets the agent assess whether a goal is fulfilled and continue through further rounds subject to a round ceiling. **Goal Harness** works with **Run Orchestration** and **RLM Runtime**, keeping goal assessment distinct from the execution limits in **Recursion Limit Config**. Reaching a round ceiling ends automatic continuation without establishing that the goal has been achieved.
+A goal-pursuit mechanism that lets the agent assess whether a goal is fulfilled and continue through further rounds subject to a round ceiling. **Goal Harness** works with **Run Orchestration** and **RLM Runtime**, keeping goal assessment distinct from the execution limits in **Recursion Limit Config**. Its deliveries follow a goal assessment, where **Run Orchestration** delivers on a schedule or an observable runtime event. Reaching a round ceiling ends automatic continuation without establishing that the goal has been achieved.
 
 ### 4e. RLM Invocation
 
@@ -134,7 +134,7 @@ The tools and evaluation support for deciding whether retrieved **Probe Record**
 
 ## 10. Storage
 
-Local persistence for Pi sessions, **Trajectory**, **Memory** changes, **Probe** information, and **Checkpoint** state and references. **Storage** preserves native Pi session records, supports **RAG** and **Experience Design** through record access and relationships, and provides database-backed recording or VCS support as appropriate to the content. Authoritative records remain distinct from rebuildable indexes and caches; access restrictions apply before search fragments or derived information are exposed. Storage is not a distributed execution or multi-writer synchronization system, and does not require a VCS commit for every record.
+Local persistence for Pi sessions, **Trajectory**, **Memory** changes, **Probe** information, **Checkpoint** state and references, and the application records those depend on. **Storage** preserves native Pi session records, supports **RAG** and **Experience Design** through record access and relationships, and provides database-backed recording or VCS support as appropriate to the content. Authoritative records remain distinct from rebuildable indexes and caches; access restrictions apply before search fragments or derived information are exposed. Storage is not a distributed execution or multi-writer synchronization system, and does not require a VCS commit for every record.
 
 ### 10a. Memory Repository
 
@@ -150,7 +150,7 @@ An extension mechanism for additional **Storage** capabilities, including remote
 
 ## 11. Run Executable
 
-The headless executable entry point for starting, waking, and controlling **Agent Run** through CLI use, including invocation by user-managed cron. **Run Executable** operates independently of **Run Workspace** and accepts **Run Orchestration** without requiring a browser or interactive terminal. Its process lifetime is not owned by an attached workspace.
+The headless executable for O'Hara. In client mode it starts, wakes and controls an **Agent Run** through CLI use, including invocation by user-managed cron. In host mode it runs the process that holds live Pi sessions and serves the local endpoint. **Run Executable** operates independently of **Run Workspace**; its process lifetime is not owned by an attached workspace, and a client invocation does not create a second host.
 
 ## 12. Run Workspace
 
@@ -162,7 +162,7 @@ The usage-accounting presentation associated with execution in **Run Workspace**
 
 ### 12b. Configuration Panel
 
-The configuration interface within **Run Workspace** for editing **Model Profile**, Pi settings, and **Recursion Limit Config**. **Configuration Panel** exposes settings used by headless execution rather than making an open interface a prerequisite for configuration to apply. Editing configuration is distinct from granting new capabilities to an active invocation.
+The configuration interface within **Run Workspace** for editing the settings that headless execution reads: **Model Profile**, Pi settings, **Recursion Limit Config**, and the limits and prices that bound execution. **Configuration Panel** exposes settings used by headless execution rather than making an open interface a prerequisite for configuration to apply. Editing configuration is distinct from granting new capabilities to an active invocation.
 
 ## 13. Experience Design
 
@@ -174,7 +174,7 @@ Guidance that helps users prepare **About Me** and **Whither** and use **Run Wor
 
 ### 13b. Presentation Harness
 
-A collection of reusable presentation capabilities with agent-readable descriptions, information requirements, and supported controls. **Presentation Harness** lets an agent respond to a user's natural-language request with an interactive visual report without making every output a new page or component. Main-agent use is authorized by default, while fork use is enabled on demand; generation is tied to an active viewer. A **Checkpoint** can be an opportunity for presentation, not an unconditional generation trigger. Presentation does not itself grant capabilities or merge a fork's results.
+A collection of reusable presentation capabilities with agent-readable descriptions, information requirements, and supported controls. **Presentation Harness** lets an agent respond to a user's natural-language request with an interactive visual report without making every output a new page or component. Main-agent use is authorized by default, while fork use is enabled on demand; generation targets a recipient that is currently observing the execution. A **Checkpoint** can be an opportunity for presentation, not an unconditional generation trigger. Presentation does not itself grant capabilities or merge a fork's results.
 
 ### 13c. Reuse Heatmap
 

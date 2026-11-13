@@ -4,11 +4,11 @@
 > - **Native payloads** — Pi owns its session format; application metadata points into it.
 > - **Recoverable references** — Moving content changes its locator, not its identity or access policy.
 
-Terminology follows [concepts.md §Storage](../concepts.md). The Node.js owner uses better-sqlite3 for SQLite, node:fs for immutable content, Git for Memory versions and node:zlib with tar for archives. Runtime data is private user data, not source-repository content.
+Terminology follows [concepts.md §Storage](../concepts.md). The Node.js host uses better-sqlite3 for SQLite, node:fs for immutable content, Git for Memory versions and node:zlib with tar for archives. Runtime data is private user data, not source-repository content.
 
 ## Layout and ownership
 
-The root is `$XDG_DATA_HOME/ohara`, falling back to `~/.local/share/ohara`. A configured absolute root overrides this default. Directories are owner-only and files owner-readable/writable; the root is not exposed as a raw filesystem resource to Agent tools or untrusted computation.
+The root is `$XDG_DATA_HOME/ohara`, falling back to `~/.local/share/ohara`. A configured absolute root overrides this default. Directories are host-only and files host-readable/writable; the root is not exposed as a raw filesystem resource to Agent tools or untrusted computation.
 
 ```text
 data/
@@ -21,11 +21,11 @@ data/
 └─ runtime/           Locks and process bookkeeping
 ```
 
-One owner process opens the database for writing and owns live Pi sessions. A proper-lockfile lease acquired before database/session access prevents a second owner; CLI invocations connect to that owner. The owner serializes application mutations. SQLite uses WAL, foreign keys and `synchronous=FULL`; transactions contain no network calls or awaits. The chosen durability setting protects accepted local commits, not external service effects.
+One host process opens the database for writing and owns live Pi sessions. A proper-lockfile lease acquired before database/session access prevents a second host; CLI invocations connect to that host. The host serializes application mutations. SQLite uses WAL, foreign keys and `synchronous=FULL`; transactions contain no network calls or awaits. The chosen durability setting protects accepted local commits, not external service effects.
 
 ## Identities and content
 
-Application IDs are UUIDs. Timestamps are UTC RFC 3339 instants. Content objects are UTF-8 JSON, Markdown or opaque bytes addressed by SHA-256. Write uses a new private temporary file, flush, atomic rename and directory flush before publishing its reference in SQLite. Unreferenced objects can be collected after checking active mutation intents and backup manifests.
+Application IDs are UUIDs. Timestamps are UTC RFC 3339 instants. Content objects are UTF-8 JSON, Markdown or opaque bytes addressed by SHA-256. Write uses a new private temporary file, flush, atomic rename and directory flush before publishing its reference in SQLite. Unreferenced objects can be collected after checking in-flight writes and backup manifests.
 
 ```typescript
 type RecordKind = "session_entry" | "probe" | "report" | "material"
@@ -41,7 +41,7 @@ interface RecordReference {
 }
 ```
 
-Opaque `*Ref` strings in the owning contracts encode this object as a validated `ohara://kind/id?revision=...` URI. A native entry's revision is its session identity plus entry identity; a Memory revision is its Git commit. Database locators map references to owner-private paths or archive members. Public clients never supply arbitrary filesystem paths. Mutable selection of latest content resolves to a concrete reference before use.
+Opaque `*Ref` strings in the owning contracts encode this object as a validated `ohara://kind/id?revision=...` URI. A native entry's revision is its session identity plus entry identity; a Memory revision is its Git commit. Database locators map references to host-private paths or archive members. Public clients never supply arbitrary filesystem paths. Mutable selection of latest content resolves to a concrete reference before use.
 
 ## Database relations
 
@@ -78,10 +78,6 @@ orchestration
   state, request_id UNIQUE FK?
 goals
   execution_id PK FK, assessment_ref?, rounds_consumed, round_ceiling
-memory_publication
-  singleton PK, commit_id, mutation_request_id FK
-memory_mutations
-  request_id PK FK, base_commit, candidate_commit?, edits_ref, state
 memory_links
   source_id, target_id, source_commit,
   PRIMARY KEY(source_id, target_id, source_commit)
@@ -111,17 +107,17 @@ archives
 
 Execution `role` is `main`, `child` or `fork`; only `main` denotes Agent Run. Non-main rows retain their root run and source relation. JSON state references include the continuation-specific fields in [run-lifecycle](run-lifecycle.md). Toolset catalog, Alias bindings and prompting templates are revisioned configuration payloads under this store, not independent authoritative registries. Their payload contracts follow [tool-execution](tool-execution.md). Domain status values come from their owning documents, not a second storage state machine. Mutable domain rows are lookup projections; each published revision also has an immutable `records` payload used by event references. Historical policy revisions remain addressable there even when the current `policies` row advances.
 
-Policies contain principal IDs and allowed resource actions (`read`, `write`, `invoke`, `control`, `present`). Each managed document belongs to its Memory or Probe collection resource, and policies attach to both collection and member. Effective access intersects the resource grant with execution scope. Owner-authenticated user access and Agent identities are distinct. Derived policies retain inherited policy references and require all of them to authorize access; evaluation resolves their current revisions, so revocation propagates to derived content. Cyclic inheritance is rejected. Policy changes increment the policy revision and invalidate cached access decisions.
+The `policies` table is a storage record, not a domain concept: it holds the grants that [tool-execution §Capability enforcement](tool-execution.md#capability-enforcement) evaluates for execution scope and that [concepts.md §Identity Gate](../concepts.md) applies to restricted Memory. Policies contain principal IDs and allowed resource actions (`read`, `write`, `invoke`, `control`, `present`). Each managed document belongs to its Memory or Probe collection resource, and policies attach to both collection and member. Effective access intersects the resource grant with execution scope. User access authenticated by the host and Agent identities are distinct. Derived policies retain inherited policy references and require all of them to authorize access; evaluation resolves their current revisions, so revocation propagates to derived content. Cyclic inheritance is rejected. Policy changes increment the policy revision and invalidate cached access decisions.
 
 ## Events and native history
 
-Trajectory is the projection of `events` and `native_entries`, not a third store. Native messages and tool results remain in Pi session files; `native_entries` indexes their identities and parent relations; `events` records control changes, call relations, delivery outcomes and task transitions. A Trajectory read joins both by session and entry identity, so no message body is copied into the database.
+Trajectory is stored as `events` and `native_entries`. Native messages and tool results remain in Pi session files; `native_entries` indexes their identities and parent relations; `events` records control changes, call relations, delivery outcomes and task transitions. A Trajectory read joins both by session and entry identity, so no message body is copied into the database.
 
-Application events store control changes, call relations, delivery outcomes and references to native entries. They do not duplicate complete message histories. Owner-generated events use operation ID, event kind and domain revision together as `source_key`; native-entry events use session/entry IDs. Unique keys make reconciliation idempotent.
+Application events store control changes, call relations, delivery outcomes and references to native entries. They do not duplicate complete message histories. Host-generated events use operation ID, event kind and domain revision together as `source_key`; native-entry events use session/entry IDs. Unique keys make reconciliation idempotent.
 
-Streaming token deltas are transient; completed messages and tool results resolve through native history. Before publishing a checkpoint's native prefix descriptor, the owner flushes the referenced session file and verifies the complete-entry prefix hash; an incomplete JSONL tail cannot become a checkpoint position. Restart scans native entries not yet indexed, reconciles request/result positions and publishes missing metadata before accepting resume. A crash between an external effect and its native result is preserved as an unresolved action, not inferred success.
+Streaming token deltas are transient; completed messages and tool results resolve through native history. Before publishing a checkpoint's native prefix descriptor, the host flushes the referenced session file and verifies the complete-entry prefix hash; an incomplete JSONL tail cannot become a checkpoint position. Restart scans native entries not yet indexed, reconciles request/result positions and publishes missing metadata before accepting resume. A crash between an external effect and its native result is preserved as an unresolved action, not inferred success.
 
-Database event sequence is a replay position, not a count of authorized events. Client cursors are AES-256-GCM encrypted/authenticated tokens bound to principal, root run, authorization revision and sequence. The owner persists its cursor key in its private runtime directory, uses a fresh cryptographic nonce for every token and rejects failed authentication before parsing. A merely base64-encoded signed sequence is not used because it would expose hidden-event positions. Raw sequence values and inaccessible-event totals are not exposed. A changed authorization revision requires a fresh authorized snapshot.
+Database event sequence is a replay position, not a count of authorized events. Client cursors are AES-256-GCM encrypted/authenticated tokens bound to principal, root run, authorization revision and sequence. The host persists its cursor key in its private runtime directory, uses a fresh cryptographic nonce for every token and rejects failed authentication before parsing. A merely base64-encoded signed sequence is not used because it would expose hidden-event positions. Raw sequence values and inaccessible-event totals are not exposed. A changed authorization revision requires a fresh authorized snapshot.
 
 ## Lexical index
 
@@ -140,12 +136,12 @@ FTS rows, incoming-link acceleration and UI caches are rebuildable. Executions, 
 
 ## History Archive
 
-Only inactive payloads can move into a gzip-compressed tar bundle. Live session files and a Memory repository used for writes are not archived in place. A manifest records every reference, content hash, original locator and policy reference. The owner writes and verifies the complete bundle, publishes locator changes transactionally, then removes redundant active payload copies.
+Only inactive payloads can move into a gzip-compressed tar bundle. Live session files and a Memory repository used for writes are not archived in place. A manifest records every reference, content hash, original locator and policy reference. The host writes and verifies the complete bundle, publishes locator changes transactionally, then removes redundant active payload copies.
 
 Restore checks authorization before materialization, verifies the manifest and member hash, and extracts only declared regular-file members into a private staging directory. Absolute paths, traversal and links are rejected. Locator publication follows successful extraction. Interrupted moves recover from the manifest; at least one verified copy remains until publication completes. Access denial is indistinguishable from an unavailable record to unauthorized callers.
 
 ## Storage Extension and backup
 
-A backup is a read-only export bundle, never another active writer. The owner briefly stops new mutations and waits for Pi to settle at native entry boundaries; if a consistent cut cannot be reached, export fails explicitly rather than publishing a partial backup. It snapshots SQLite using the backup API and copies immutable objects, native sessions and reachable Memory commits, then resumes local work. A manifest binds the database cut, files, hashes and policy metadata.
+A backup is a read-only export bundle, never another active writer. The host briefly stops new mutations and waits for Pi to settle at native entry boundaries; if a consistent cut cannot be reached, export fails explicitly rather than publishing a partial backup. It snapshots SQLite using the backup API and copies immutable objects, native sessions and reachable Memory commits, then resumes local work. A manifest binds the database cut, files, hashes and policy metadata.
 
-Local-directory export uses atomic publication. Remote export invokes rclone against a user-configured crypt remote; credential configuration remains owner-only. Remote failure marks that export failed without blocking execution or deleting the local bundle. Restore verifies all hashes into a new private root, refuses an active destination and requires explicit user activation. It does not merge histories or activate restored work automatically. Runtime locks, browser sessions and provider credentials are not restored as live authority; credentials are reprovisioned and client cursors reset under the new owner.
+Local-directory export uses atomic publication. Remote export invokes rclone against a user-configured crypt remote; credential configuration remains host-only. Remote failure marks that export failed without blocking execution or deleting the local bundle. Restore verifies all hashes into a new private root, refuses an active destination and requires explicit user activation. It does not merge histories or activate restored work automatically. Runtime locks, browser sessions and provider credentials are not restored as live authority; credentials are reprovisioned and client cursors reset under the new host.

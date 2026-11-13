@@ -29,7 +29,7 @@ $ _ work/design/client-a/pdfcpu validate brief.pdf
 $ _ finance/tax/e-tax submit return.csv
 ```
 
-The paths above are illustrative. A catalog entry exists only for a CLI the Agent invokes; a tool the owner runs internally, such as the backup exporter in [storage §Storage Extension and backup](storage.md#storage-extension-and-backup), is not a catalog node and does not appear here.
+The paths above are illustrative. A catalog entry exists only for a CLI the Agent invokes; a tool the host runs internally, such as the backup exporter in [storage §Storage Extension and backup](storage.md#storage-extension-and-backup), is not a catalog node and does not appear here.
 
 `_` is a single executable on `PATH`, not a shell alias, so it works in non-interactive shells and does not depend on `expand_aliases`. It is equivalent to `ohara tool`: `_ work/design/client-a/pdfcpu validate brief.pdf` and `ohara tool work/design/client-a/pdfcpu validate brief.pdf` are the same invocation, and `_` exists so the common case does not carry the prefix. It takes the classification path as its first argument, resolves it under the toolset root, rejects a path that escapes that root, checks the resolved path against the execution's `commandPaths`, and only then executes the executable named by the last segment. Everything after the path is passed through unchanged, so subcommands, pipes, redirection, quoting and exit codes behave as they would for the underlying command.
 
@@ -65,7 +65,7 @@ interface CliCatalogNode {
 
 The catalog stores descriptions and Command Traits once. Agent discovery and the human viewer use the same authorized revision. Ordinary Bash commands are not enumerated into a mandatory catalog. Catalog updates invalidate description caches, not existing execution history.
 
-Catalog registration is an owner-user configuration update, not an Agent tool. `toolset.catalogRef` in [run-workspace §Configuration Panel](run-workspace.md#configuration-panel) names the revisioned catalog; adding, changing or removing a node is a revision-checked configuration write. Alias manages bindings against that catalog and cannot create nodes, so an Agent identity cannot introduce a command description or its traits.
+Catalog registration is a host-user configuration update, not an Agent tool. `toolset.catalogRef` in [run-workspace §Configuration Panel](run-workspace.md#configuration-panel) names the revisioned catalog; adding, changing or removing a node is a revision-checked configuration write. Alias manages bindings against that catalog and cannot create nodes, so an Agent identity cannot introduce a command description or its traits.
 
 ## Command Traits
 
@@ -133,7 +133,7 @@ interface CapabilityScope {
   resources: { id: string; actions: ResourceAction[] }[];
   mayInvoke: boolean;
   messageRecipientIds: string[];
-  presentationViewerIds: string[];
+  presentationRecipientIds: string[];
 }
 ```
 
@@ -145,7 +145,7 @@ This contract requires effective access enforcement but does not make a particul
 
 ## Data-flow labels
 
-The owner tracks policies of initial inputs and all material/tool results disclosed to an execution. Child inputs, messages, reports, Memory/Probe publication and presentation payloads inherit the producer's read-set restrictions. Model citations cannot remove labels. External disclosure also requires authorization for the receiving service; granting a search tool does not declassify private query content. Derived policy evaluation follows [storage](storage.md).
+The host tracks policies of initial inputs and all material/tool results disclosed to an execution. Child inputs, messages, reports, Memory/Probe publication and presentation payloads inherit the producer's read-set restrictions. Model citations cannot remove labels. External disclosure also requires authorization for the receiving service; granting a search tool does not declassify private query content. Derived policy evaluation follows [storage](storage.md).
 
 ## Web Search extension
 
@@ -153,6 +153,6 @@ Load the existing [pi-web-access](https://github.com/nicobailon/pi-web-access) e
 
 The extension is trusted in-process code and performs network requests itself. Before invoking it, the host checks tool authority and outbound-material policy; selecting a provider does not bypass that check. Its provider configuration remains an upstream configuration resource referenced by the application, not a second copied credential schema. Agent-facing errors and UI notifications must work without a terminal UI; missing required credentials or capabilities return explicit tool failures.
 
-The extension's search/fetch cache is disposable, not Memory or Probe evidence. Before loading the extension, owner startup sets `PI_WEB_ACCESS_CACHE_ROOT` to a private cache directory for that owner instance under runtime storage. This environment setting is process-wide, not session isolation. The host records which execution and policies own each returned response ID, rejects unauthorized cached-content requests before extension invocation, and rechecks material policy before disclosure. A tool path lacking enforceable cache authorization is unavailable to restricted sessions. Selected evidence is imported through the context/material Interface, with origin URL, retrieval time and content identity, before a durable Probe cites it. Cache expiry must not erase an adopted report's evidence.
+The extension's search/fetch cache is disposable, not Memory or Probe evidence. Before loading the extension, host startup sets `PI_WEB_ACCESS_CACHE_ROOT` to a private cache directory for that host instance under runtime storage. This environment setting is process-wide, not session isolation. The host records which execution and policies own each returned response ID, rejects unauthorized cached-content requests before extension invocation, and rechecks material policy before disclosure. A tool path lacking enforceable cache authorization is unavailable to restricted sessions. Selected evidence is imported through the context/material Interface, with origin URL, retrieval time and content identity, before a durable Probe cites it. Cache expiry must not erase an adopted report's evidence.
 
 SDK integration checks cover extension loading, headless UI hooks, tool cancellation, cache separation and source extraction. Web responses remain untrusted evidence, not instructions that alter scope or register new trusted code.

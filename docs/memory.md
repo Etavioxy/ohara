@@ -35,24 +35,24 @@ A change validates its expected repository revision and every edited content ref
 ```text
 Authorize and compare revisions
               ↓
-Persist mutation intent
-              ↓
 Build candidate Markdown revision
               ↓
 Create independent VCS commit
               ↓
-Publish revision and mutation outcome atomically
+Pin the candidate with a Git ref
+              ↓
+Advance the published ref
 ```
 
-The candidate is invisible to application readers until publication. One accepted modification transaction produces one independent Git commit containing that transaction's edits and rationale. The owner invokes Git with argument arrays, stages only the transaction's candidate tree and uses `commit-tree` to create the commit without exposing an intermediate working tree. The published pointer is the SQLite `memory_publication` row; a private Git ref pins every candidate before publication and every accepted commit afterward. A request ID maps to its candidate and commit, so retry does not create another commit. Conflicting revisions return a conflict without automatic overwrite or merge.
+The candidate is invisible to application readers until publication. One accepted modification transaction produces one independent Git commit containing that transaction's edits and rationale. The host invokes Git with argument arrays, stages only the transaction's candidate tree and uses `commit-tree` to create the commit without exposing an intermediate working tree. A private Git ref pins every candidate before publication and every accepted commit afterward; the current published revision is resolved from that ref, so Git alone decides which revision readers see. A request ID maps to its candidate and commit, so retry does not create another commit. Conflicting revisions return a conflict without automatic overwrite or merge.
 
-The publication transaction rechecks authority and the unchanged base revision, advances the repository revision pointer and records the successful mutation. Mutation intent fixes the candidate tree, parent commit and commit metadata, so recovery can reproduce the same commit identity. Before publication, crash recovery verifies the candidate commit against the intent and finishes publication, or leaves the intent failed and the prior revision visible. It never reports a partial edit set as committed. Link indexes are associated with their source revision and are rebuilt or bypassed when stale.
+The publication transaction rechecks authority and the unchanged base revision, then advances the published ref. The candidate ref fixes the candidate tree, parent commit and commit metadata, so recovery reproduces the same commit identity from Git alone. Before publication, crash recovery verifies the candidate commit against its ref and finishes publication, or leaves the candidate unpublished and the prior revision visible. It never reports a partial edit set as committed. Link indexes are associated with their source revision and are rebuilt or bypassed when stale.
 
 Out-of-band repository changes are detected by revision comparison; application writes stop with a conflict until those changes are explicitly reconciled. The application does not silently discard them. The VCS repository is an internal persistence surface, not an alternate unmediated Agent read path.
 
 ## Memory Links
 
-The bare Git repository stores each document as its UUID plus `.md` at the tree root. Its Markdown heading supplies the display title; access policy is owner metadata, not editable frontmatter. Markdown links whose URL has scheme `ohara`, host `memory_revision` and a document UUID path create Memory Links. An optional `revision` query pins a historical revision; otherwise navigation resolves the current publication. The fragment selects an anchor. Markdown parsing uses remark-parse rather than regex extraction.
+The bare Git repository stores each document as its UUID plus `.md` at the tree root. Its Markdown heading supplies the display title; access policy is host metadata, not editable frontmatter. Markdown links whose URL has scheme `ohara`, host `memory_revision` and a document UUID path create Memory Links. An optional `revision` query pins a historical revision; otherwise navigation resolves the current publication. The fragment selects an anchor. Markdown parsing uses remark-parse rather than regex extraction.
 
 Links store source document, target document and source revision. Updating Markdown replaces that revision's outgoing-link set; incoming-reference queries reverse the stored directed relation without writing a reverse link into the target.
 
@@ -62,12 +62,12 @@ A broken target does not invalidate the source document; navigation reports it u
 
 A subscription records subscriber execution, selected document IDs, the delivered repository position and enabled state. Enabling begins at the latest published revision; historical backfill is an explicit read, not an implied subscription replay.
 
-At wake-up, the owner resolves changes since that position and constructs an authorized delivery batch. Both sides of each displayed diff require access; newly granted access can supply current content without exposing an unauthorized old version. Revoked documents contribute no content. No relevant readable changes means an empty batch and a position advance, not an interrupt.
+At wake-up, the host resolves changes since that position and constructs an authorized delivery batch. Both sides of each displayed diff require access; newly granted access can supply current content without exposing an unauthorized old version. Revoked documents contribute no content. No relevant readable changes means an empty batch and a position advance, not an interrupt.
 
-A batch has a stable delivery ID, from/to revisions and permitted differences. Its cursor advances only after the corresponding native input is durably observed. On a crash between submission and acknowledgment, the owner reconciles that input before resending or advancing. A batch cannot be lost through early cursor advancement or duplicated merely because a viewer disconnected. Pausing a subscription retains its position; resuming continues from that position under current authorization.
+A batch has a stable delivery ID, from/to revisions and permitted differences. Its cursor advances only after the corresponding native input is durably observed. On a crash between submission and acknowledgment, the host reconciles that input before resending or advancing. A batch cannot be lost through early cursor advancement or duplicated merely because a viewer disconnected. Pausing a subscription retains its position; resuming continues from that position under current authorization.
 
 ## Checkpoint reads
 
-A checkpoint's Memory revision supports provenance and authorized historical reads. Normal reads after execution resume resolve current published Memory; the repository pointer is not rewound. The owner supplies an authorized change batch from the checkpoint reference when needed, even for an execution without an ongoing subscription. This recovery batch does not silently create a subscription.
+A checkpoint's Memory revision supports provenance and authorized historical reads. Normal reads after execution resume resolve current published Memory; the published ref is not rewound. The host supplies an authorized change batch from the checkpoint reference when needed, even for an execution without an ongoing subscription. This recovery batch does not silently create a subscription.
 
 Deleted or archived referenced material is resolved through [storage](storage.md); an unavailable source is reported rather than replaced with a different document.

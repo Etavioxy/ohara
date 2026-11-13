@@ -11,11 +11,11 @@ This specification governs the O'Hara project. Terminology and concept relations
 | @earendil-works/pi-ai | Reuse model access. |
 | pi-web-access | Provide Web Search tools. |
 | TypeScript | Typed contracts. |
-| Node.js | Host the owner process. |
+| Node.js | Run the host process. |
 | pnpm | Manage packages. |
 | SQLite / FTS5 | State and lexical search. |
 | better-sqlite3 | Local transactions. |
-| proper-lockfile | Serialize owner leases. |
+| proper-lockfile | Serialize host leases. |
 | Svelte | Compose the workspace UI. |
 | Vite | Build SPA assets. |
 | Tailwind CSS 4 | Style the workspace. |
@@ -26,7 +26,7 @@ This specification governs the O'Hara project. Terminology and concept relations
 | tar / node:zlib | Archive payloads. |
 | rclone | Export backups. |
 | remark-parse | Parse Memory links. |
-| Vitest | Test owner modules. |
+| Vitest | Test host modules. |
 | Playwright | Test browser flows. |
 
 ## Technical Decisions
@@ -78,7 +78,7 @@ Mechanics in [run-lifecycle](docs/run-lifecycle.md).
 - Expose starting, waking, and controlling execution through CLI entry points so external automation can invoke the same facilities.
 - Delegate scheduled activation to user-managed cron rather than requiring a built-in scheduler.
 - Make workspace access attachment-based so closing an interface does not implicitly terminate execution.
-- Let a long-lived owner retain independent Pi sessions so execution outlives browser connections.
+- Let a long-lived host retain independent Pi sessions so execution outlives browser connections.
 - Share basic observation facilities across main and child executions so recursive progress is inspectable without a separate observation protocol.
 - Organize the main experience around Agent Run rather than a persistent chat session so execution remains inspectable independently of conversation.
 - Represent orchestration as programmable prompt delivery rather than a startup prompt so an execution can receive subsequent direction.
@@ -192,7 +192,7 @@ Mechanics in [presentation-harness](docs/presentation-harness.md).
 - Let agents select reusable presentation capabilities from natural-language requests so users do not need to assemble pages or components.
 - Supply presentation capabilities with descriptions, information requirements, and controls so generation can produce usable interactions rather than static reports alone.
 - Authorize main-agent presentation by default and enable Fork presentation on demand so presentation follows the intended execution role.
-- Generate interactive presentation for an active viewer rather than at every checkpoint so unattended execution does not produce unnecessary interfaces.
+- Generate interactive presentation for an observing recipient rather than at every checkpoint so unattended execution does not produce unnecessary interfaces.
 - Keep presentation controls subject to execution capabilities so rendered interactions do not grant new authority or merge fork results.
 - Base Reuse Heatmap on recorded adoption rather than search appearances alone so frequently matched records are not confused with reused evidence.
 - Make heatmap entries inspectable through their Probe records so users can examine the basis of reuse instead of treating frequency as quality.
@@ -201,8 +201,8 @@ Mechanics in [presentation-harness](docs/presentation-harness.md).
 
 ```text
 .
-├── spec.md                     Owner technical specification
-├── package.json                Owner package manifest
+├── spec.md                     Technical specification
+├── package.json                Package manifest
 ├── pnpm-workspace.yaml         Workspace package list
 ├── concepts.md                 Terminology
 ├── src/
@@ -214,8 +214,8 @@ Mechanics in [presentation-harness](docs/presentation-harness.md).
 │   ├── memory/                 Markdown memory, links, subscriptions
 │   ├── probe/                  Probe publication, retrieval, reuse
 │   ├── presentation/           Presentation capability registry
-│   ├── owner/                  Headless owner composition and HTTP/WebSocket server
-│   └── cli/                    Run Executable entry point
+│   ├── host/                   Host mode: sessions, database, endpoint
+│   └── cli/                    Client mode: Run Executable commands
 ├── tests/
 │   ├── unit/                   Seam tests with controllable substitutes
 │   ├── integration/            Real Pi modules, SQLite, Git, extensions
@@ -226,8 +226,8 @@ Mechanics in [presentation-harness](docs/presentation-harness.md).
 
 ## Exclusions
 
-- Server-side rendering frameworks — the workspace is a static SPA whose assets the owner serves.
-- A separate frontend daemon — one owner process serves assets, control operations and observation.
+- Server-side rendering frameworks — the workspace is a static SPA whose assets the host serves.
+- A separate frontend daemon — one host process serves assets, control operations and observation.
 - Vector search and embedding indexes — retrieval is lexical over published Probe text.
 - Agent-generated executable browser programs — presentation selects trusted renderers and supplies data.
 

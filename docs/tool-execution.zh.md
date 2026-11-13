@@ -29,7 +29,7 @@ $ _ work/design/client-a/pdfcpu validate brief.pdf
 $ _ finance/tax/e-tax submit return.csv
 ```
 
-上面的路径只是示例。目录项只为 Agent 调用的 CLI 而存在；owner 自己内部运行的工具，例如 [storage §Storage Extension and backup](storage.zh.md#storage-extension-与备份) 里的备份导出器，不是目录节点，不出现在这里。
+上面的路径只是示例。目录项只为 Agent 调用的 CLI 而存在；宿主自己内部运行的工具，例如 [storage §Storage Extension and backup](storage.zh.md#storage-extension-与备份) 里的备份导出器，不是目录节点，不出现在这里。
 
 `_` 是 `PATH` 上的单个可执行文件，不是 shell 别名，因此在非交互 shell 里可用，也不依赖 `expand_aliases`。它等价于 `ohara tool`：`_ work/design/client-a/pdfcpu validate brief.pdf` 与 `ohara tool work/design/client-a/pdfcpu validate brief.pdf` 是同一次调用，`_` 的存在是为了让常见情形不必带前缀。它以分类路径为第一个参数，在工具集根下解析，拒绝逃出该根的路径，按解析后的路径比对执行的 `commandPaths`，通过后才执行最后一段所指的可执行文件。路径之后的全部内容原样传递，子命令、管道、重定向、引用与退出码与底层命令一致。
 
@@ -65,7 +65,7 @@ interface CliCatalogNode {
 
 目录只保存一份描述与 Command Traits。Agent 发现与人类查看器使用同一获准修订。普通 Bash 命令不被枚举成强制目录。目录更新使描述缓存失效，不改变已有执行历史。
 
-目录登记是所有者用户的配置更新，不是 Agent 工具。[run-workspace §Configuration Panel](run-workspace.zh.md#configuration-panel) 的 `toolset.catalogRef` 指向带修订的目录；新增、修改或删除节点是比对修订的配置写入。Alias 只在该目录上管理绑定，不能创建节点，因此 Agent 身份无法引入命令描述或其 traits。
+目录登记是宿主用户的配置更新，不是 Agent 工具。[run-workspace §Configuration Panel](run-workspace.zh.md#configuration-panel) 的 `toolset.catalogRef` 指向带修订的目录；新增、修改或删除节点是比对修订的配置写入。Alias 只在该目录上管理绑定，不能创建节点，因此 Agent 身份无法引入命令描述或其 traits。
 
 ## Command Traits
 
@@ -133,7 +133,7 @@ interface CapabilityScope {
   resources: { id: string; actions: ResourceAction[] }[];
   mayInvoke: boolean;
   messageRecipientIds: string[];
-  presentationViewerIds: string[];
+  presentationRecipientIds: string[];
 }
 ```
 
@@ -145,7 +145,7 @@ interface CapabilityScope {
 
 ## 数据流标签
 
-所有者跟踪初始输入与实际交付执行的材料／工具结果策略。子输入、消息、报告、Memory／Probe 发布与呈现载荷继承生产者读取集合限制。模型引用不能移除标签。对外披露还要求接收服务获准；授予搜索工具不等于降低私有查询内容的保密级别。派生策略求值遵循 [storage](storage.zh.md)。
+宿主跟踪初始输入与实际交付执行的材料／工具结果策略。子输入、消息、报告、Memory／Probe 发布与呈现载荷继承生产者读取集合限制。模型引用不能移除标签。对外披露还要求接收服务获准；授予搜索工具不等于降低私有查询内容的保密级别。派生策略求值遵循 [storage](storage.zh.md)。
 
 ## Web Search 扩展
 
@@ -153,6 +153,6 @@ interface CapabilityScope {
 
 扩展是可信进程内代码，自行执行网络请求。调用前，宿主检查工具权限及外发材料策略；选择 provider 不绕过检查。Provider 配置保留为应用引用的上游配置资源，不复制出第二套凭据 schema。Agent 错误与 UI 通知必须在没有终端 UI 时工作；缺少必要凭据或能力时明确返回工具失败。
 
-扩展搜索／抓取缓存可丢弃，不是 Memory 或 Probe 证据。所有者启动时，在加载扩展前，通过 `PI_WEB_ACCESS_CACHE_ROOT` 选择运行存储下该所有者实例的私有缓存目录。该环境设置属于整个进程，不构成会话隔离。宿主记录每个返回 response ID 的执行与策略归属，扩展调用前拒绝未授权缓存内容请求，披露前再次检查材料策略。无法落实缓存授权的工具路径不向受限会话开放。选定证据先通过上下文／材料 Interface 导入，保留来源 URL、获取时间与内容标识，再由持久 Probe 引用。缓存过期不能删除已采用报告的证据。
+扩展搜索／抓取缓存可丢弃，不是 Memory 或 Probe 证据。宿主启动时，在加载扩展前，通过 `PI_WEB_ACCESS_CACHE_ROOT` 选择运行存储下该宿主实例的私有缓存目录。该环境设置属于整个进程，不构成会话隔离。宿主记录每个返回 response ID 的执行与策略归属，扩展调用前拒绝未授权缓存内容请求，披露前再次检查材料策略。无法落实缓存授权的工具路径不向受限会话开放。选定证据先通过上下文／材料 Interface 导入，保留来源 URL、获取时间与内容标识，再由持久 Probe 引用。缓存过期不能删除已采用报告的证据。
 
 SDK 集成检查覆盖扩展加载、headless UI 挂点、工具取消、缓存分离与来源提取。Web 响应仍是不可信证据，不是改变作用域或注册可信代码的指令。

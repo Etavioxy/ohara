@@ -21,7 +21,7 @@ Terminology follows [concepts.md §Agent Run and §RLM Runtime](../concepts.md).
 ```text
 Browser workspace
         ⇅ HTTP / WebSocket
-O'Hara headless owner
+O'Hara host process
         ├─ main AgentSession
         ├─ child AgentSession
         └─ fork AgentSession
@@ -29,7 +29,7 @@ O'Hara headless owner
 
 Each execution generation owns a separate `AgentSession`, `SessionManager`, native session file, resolved model and tool scope. Independent sessions do not require independent operating-system processes. Session independence is not filesystem, network or credential isolation; enforcement follows [tool-execution](tool-execution.md).
 
-The owner keeps session references and event subscriptions alive independently of viewers. Browser detach releases a viewer subscription, not the session. Only one live session writer may own a native session file. Owner shutdown cancels and disposes its sessions; closing a browser never calls session disposal.
+The host keeps session references and event subscriptions alive independently of viewers. Browser detach releases a viewer subscription, not the session. Only one live session writer may own a native session file. Host shutdown cancels and disposes its sessions; closing a browser never calls session disposal.
 
 ## Construction
 
@@ -48,7 +48,7 @@ interface SessionLaunch {
 }
 ```
 
-The host resolves the profile, scoped tools, settings and resource loader, then injects them into `createAgentSession`. A new execution uses `SessionManager.create`; continuation opens the deliberately selected file with `SessionManager.open`, never an implicit most-recent session. Host-private paths are resolved by the owner and cannot be chosen through an unauthenticated browser payload.
+The host resolves the profile, scoped tools, settings and resource loader, then injects them into `createAgentSession`. A new execution uses `SessionManager.create`; continuation opens the deliberately selected file with `SessionManager.open`, never an implicit most-recent session. Host-private paths are resolved by the host and cannot be chosen through an unauthenticated browser payload.
 
 ## Model Profile resolution
 
@@ -74,13 +74,13 @@ Resolution reads the revision pinned by the launch, so a configuration edit does
 
 Use `session.prompt` for initial/idle input and `session.steer` or `session.followUp` for explicitly selected active-delivery behavior. A prompt promise resolving marks that SDK operation's completion, not goal fulfillment. Extension-handled input that starts no Agent work must not leave a waiter expecting a new turn.
 
-`session.subscribe` returns an unsubscribe function. `message_end` identifies a completed native message; `agent_settled` identifies no further automatic Pi continuation. `agent_end` alone is not a final-idle signal. The owner normalizes events with execution/generation identity and preserves native entry references before exposing the projection described in [storage](storage.md).
+`session.subscribe` returns an unsubscribe function. `message_end` identifies a completed native message; `agent_settled` identifies no further automatic Pi continuation. `agent_end` alone is not a final-idle signal. The host normalizes events with execution/generation identity and preserves native entry references before exposing the projection described in [storage](storage.md).
 
-`session.abort` stops work and waits for idle; `session.waitForIdle` waits without requesting cancellation. `session.dispose` is owner lifecycle cleanup, not viewer detach. Promise rejection, provider failure and extension failure become explicit execution outcomes. The event loop continues servicing child sessions and HTTP/WebSocket while an asynchronous tool waits.
+`session.abort` stops work and waits for idle; `session.waitForIdle` waits without requesting cancellation. `session.dispose` is host lifecycle cleanup, not viewer detach. Promise rejection, provider failure and extension failure become explicit execution outcomes. The event loop continues servicing child sessions and HTTP/WebSocket while an asynchronous tool waits.
 
 ## Resource loading
 
-The owner supplies an application-controlled ResourceLoader: instructions, tools, extension paths and settings are explicit. The SDK's default discovery is not an access policy. Project context files, user extensions, prompt templates, skills and MCP integrations are not silently inherited merely because a session has a working directory.
+The host supplies an application-controlled ResourceLoader: instructions, tools, extension paths and settings are explicit. The SDK's default discovery is not an access policy. Project context files, user extensions, prompt templates, skills and MCP integrations are not silently inherited merely because a session has a working directory.
 
 `cwd` controls the session's project/tool context; `agentDir` controls its private Pi resources. They are resolved independently of a browser's directory input. Provider secrets stay in protected host configuration and are not put into prompts, native public outputs or viewer payloads.
 

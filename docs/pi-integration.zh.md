@@ -21,7 +21,7 @@
 ```text
 浏览器工作台
       ⇅ HTTP / WebSocket
-O'Hara headless 所有者
+O'Hara headless 宿主
       ├─ 主 AgentSession
       ├─ 子 AgentSession
       └─ 分叉 AgentSession
@@ -29,7 +29,7 @@ O'Hara headless 所有者
 
 每个执行代际拥有独立 `AgentSession`、`SessionManager`、原生会话文件、解析后的模型与工具作用域。独立会话不要求独立操作系统进程。会话独立不等于文件系统、网络或凭据隔离；约束遵循 [tool-execution](tool-execution.zh.md)。
 
-所有者独立于查看者保留会话引用与事件订阅。浏览器 detach 释放查看者订阅，不释放会话。一个原生会话文件只允许一个活跃会话写入者。所有者退出时取消并释放其会话；关闭浏览器不调用会话释放。
+宿主独立于查看者保留会话引用与事件订阅。浏览器 detach 释放查看者订阅，不释放会话。一个原生会话文件只允许一个活跃会话写入者。宿主退出时取消并释放其会话；关闭浏览器不调用会话释放。
 
 ## 构造
 
@@ -48,7 +48,7 @@ interface SessionLaunch {
 }
 ```
 
-宿主解析模型配置、作用域内工具、设置与资源加载器，再注入 `createAgentSession`。新执行使用 `SessionManager.create`；接续通过 `SessionManager.open` 打开明确选定的文件，不隐式使用最近会话。私有宿主路径由所有者解析，不能通过未认证浏览器载荷指定。
+宿主解析模型配置、作用域内工具、设置与资源加载器，再注入 `createAgentSession`。新执行使用 `SessionManager.create`；接续通过 `SessionManager.open` 打开明确选定的文件，不隐式使用最近会话。私有宿主路径由宿主解析，不能通过未认证浏览器载荷指定。
 
 ## 模型配置解析
 
@@ -74,13 +74,13 @@ interface ResolvedModelProfile {
 
 以 `session.prompt` 投递初始／空闲输入，以 `session.steer` 或 `session.followUp` 表达明确选定的活跃投递行为。Prompt promise 完成表示该 SDK 操作结束，不表示目标达成。被扩展处理且没有启动 Agent 工作的输入，不能留下等待新轮次的挂起调用。
 
-`session.subscribe` 返回取消订阅函数。`message_end` 标识完整原生消息；`agent_settled` 标识 Pi 不会再自动接续。仅 `agent_end` 不代表最终空闲。所有者给事件补充执行／代际身份，保留原生条目引用，再暴露 [storage](storage.zh.md) 定义的投影。
+`session.subscribe` 返回取消订阅函数。`message_end` 标识完整原生消息；`agent_settled` 标识 Pi 不会再自动接续。仅 `agent_end` 不代表最终空闲。宿主给事件补充执行／代际身份，保留原生条目引用，再暴露 [storage](storage.zh.md) 定义的投影。
 
-`session.abort` 停止工作并等待空闲；`session.waitForIdle` 只等待，不请求取消。`session.dispose` 属于所有者生命周期清理，不属于查看者 detach。Promise 拒绝、provider 失败与扩展失败转为明确执行结果。异步工具等待时，事件循环继续服务子会话与 HTTP／WebSocket。
+`session.abort` 停止工作并等待空闲；`session.waitForIdle` 只等待，不请求取消。`session.dispose` 属于宿主生命周期清理，不属于查看者 detach。Promise 拒绝、provider 失败与扩展失败转为明确执行结果。异步工具等待时，事件循环继续服务子会话与 HTTP／WebSocket。
 
 ## 资源加载
 
-所有者提供应用控制的 ResourceLoader，显式指定指令、工具、扩展路径与设置。SDK 默认发现不是访问策略；不能仅因会话有工作目录，就静默继承项目上下文文件、用户扩展、prompt 模板、skill 或 MCP 集成。
+宿主提供应用控制的 ResourceLoader，显式指定指令、工具、扩展路径与设置。SDK 默认发现不是访问策略；不能仅因会话有工作目录，就静默继承项目上下文文件、用户扩展、prompt 模板、skill 或 MCP 集成。
 
 `cwd` 控制会话项目／工具上下文，`agentDir` 控制私有 Pi 资源；两者独立于浏览器目录输入解析。Provider 秘密留在受保护宿主配置，不进入 prompt、原生公开输出或查看者载荷。
 

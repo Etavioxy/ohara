@@ -2,7 +2,7 @@
 
 > - **本文档范围**——定义呈现声明、校验载荷、交互与 Reuse Heatmap；工作台附着归 [run-workspace](run-workspace.zh.md)。
 > - **数据优于生成代码**——Agent 选择可信 renderer 并提供数据，不提供可执行浏览器程序。
-> - **查看者关联工作**——交互呈现为获准活跃查看者发起，不在每个检查点生成。
+> - **接收方关联工作**——交互呈现为获准观察接收方发起，不在每个检查点生成。
 
 术语遵循 [concepts.zh.md §Presentation Harness 与 §Reuse Heatmap](../concepts.zh.md)。实现采用可信 Svelte renderer 注册表。载荷／动作校验与面向 Agent 的 JSON Schema 共享声明。Renderer 使用工作台的构件与样式体系，不另起前端运行时。
 
@@ -19,7 +19,7 @@ interface PresentationCapability {
 interface PresentationRequest {
   requestId: string;
   executionId: string;
-  viewerId: string;
+  recipientId: string;
   capabilityId: string;
   payload: unknown;
   sourceRefs: string[];
@@ -28,7 +28,7 @@ interface PresentationRequest {
 
 初始注册表包含 `report`、`comparison`、`timeline` 与 `reuse_heatmap`。新增能力要求可信 renderer 代码与声明，不运行 Agent 生成的 JavaScript。发现提供标识、描述、必要数据与支持动作声明，不向每次 prompt 装入全部呈现描述。
 
-`present` 工具提供 `describe` 与 `publish`；describe 返回获准能力及宿主分配的活跃查看者标识。发布接受 `PresentationRequest`。载荷 schema 为：
+`present` 工具提供 `describe` 与 `publish`；describe 返回获准能力及宿主分配的观察接收方标识。发布接受 `PresentationRequest`。载荷 schema 为：
 
 ```typescript
 type Evidence = { ref: string; label: string };
@@ -48,21 +48,21 @@ type TimelinePayload = { title: string;
 
 Markdown 作为经过校验的结构化内容由可信 Svelte 构件渲染，禁用原始 HTML。链接允许 HTTP／HTTPS 与经过验证的应用记录引用；可执行 URL scheme 与嵌入脚本被拒绝。文本按文本渲染，不通过 `{@html}` 注入。来源元数据不能绕过这些规则。Renderer 消费 Markdown 语法树；不支持的节点按纯文本保留，不转为可执行标记。
 
-## 查看者与发布生命周期
+## 接收方与发布生命周期
 
 ```text
-获准活跃查看者 → Agent 呈现请求
+获准接收方 → Agent 呈现请求
                           ↓ 校验
                     持久化载荷修订
                           ↓ 发布
-                  查看者渲染可信能力
+                  接收方渲染可信能力
                           ↓ 交互
                     校验并授权动作
 ```
 
-活跃查看者是已认证、已附着工作台且选中该执行并声明呈现意愿的连接。该连接拥有 `viewerId`，模型不能自行构造。主 Agent 默认启用呈现，Fork 要求显式授权；子执行仅继承针对相关查看者委派的授权。
+呈现面向当前正在观察该执行的接收方。接收方标识由宿主分配，模型不能自行构造。主 Agent 默认启用呈现，Fork 要求显式授权；子执行仅继承针对相关接收方委派的授权。
 
-生成前，所有者检查查看者可用性与能力访问权。无查看者时返回 `viewer_unavailable`，不启动生成。发布时再次检查查看者与来源访问权。若生成途中查看者消失，完成且已校验载荷可保留为未发布草稿，但不调度替代生成；后续显式查看者请求可重新校验后发布草稿。
+生成前，宿主检查接收方可用性与能力访问权。无接收方可用时，调用返回 `recipient_unavailable`，不启动生成。发布时再次检查接收方与来源访问权。若生成途中接收方消失，完成且已校验载荷可保留为未发布草稿，但不调度替代生成；后续显式请求可重新校验后发布草稿。
 
 呈现拥有稳定标识、单调递增修订、执行身份、来源修订及 `draft`、`published`、`superseded` 或 `withdrawn` 状态。当前修订原子发布。无效载荷返回字段级校验错误，保留先前已发布修订。来源撤权撤下受影响投影；授权重置时清除客户端缓存内容。
 
@@ -78,7 +78,7 @@ interface PresentationAction {
 }
 ```
 
-服务端认证查看者，解析已注册动作，检查当前呈现修订并校验输入。重复请求标识返回已记录结果。过时修订以冲突失败；客户端提供的效果标签或可执行函数名不采信。
+服务端认证接收方，解析已注册动作，检查当前呈现修订并校验输入。重复请求标识返回已记录结果。过时修订以冲突失败；客户端提供的效果标签或可执行函数名不采信。
 
 `inspect` 解析获准来源材料，不修改执行。`prompt` 通过 [run-lifecycle](run-lifecycle.zh.md) 将显式用户输入提交给选中执行。`control` 在展示影响并得到用户确认后，调用该文档的修订校验控制动作。Renderer 与动作均不携带凭据或授予新作用域。Fork 报告不能隐式针对源执行。
 
@@ -103,4 +103,4 @@ CSS grid／表格通过计数编码，图例由当前显示计数范围推导；
 
 ## 失败与刷新
 
-不支持能力与无效 schema 在发布前失败。Renderer 失败由 Svelte 构件错误边界隔离，执行继续；查看者可以检查来源报告或请求另一呈现。刷新依据来源修订变化与显式用户／Agent 请求，不由检查点无条件触发。旧发布载荷保留依据，但被替代后不当作当前结果展示。
+不支持能力与无效 schema 在发布前失败。Renderer 失败由 Svelte 构件错误边界隔离，执行继续；接收方可以检查来源报告或请求另一呈现。刷新依据来源修订变化与显式用户／Agent 请求，不由检查点无条件触发。旧发布载荷保留依据，但被替代后不当作当前结果展示。

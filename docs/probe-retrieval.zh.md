@@ -72,7 +72,9 @@ interface RetrievalRequest {
 
 排序使用字典序：不同匹配词数量降序、匹配出现总数降序、请求时间距离升序，最后按稳定记录标识。文本与查询词以 `Intl.Segmenter` 按 grapheme 边界分段，各段做 NFKC 规范化与 `toLowerCase` 后拼接，再按字面子串匹配。规范化后相同词只计一次；每词从左到右按不重叠方式计数。每个输出段保留原字节范围，使片段扩展到完整来源 grapheme，不伪造规范化文本中的原始偏移。时间影响用于偏好，不用于排除。日期缺失时不获时间偏好。适用时期内的距离为零；时期之外按最近已知端点计距。缺失端点不凭空产生失效日期。同排名按稳定记录标识排序。分页绑定请求与已发布候选快照；总数不包含不可访问记录。
 
-`rag` 工具提供 `publish`、`search`、`briefs`、`open`、`assess` 与 `adopt`。`publish` 接受上文报告内容；标识、发布时间、生产者与实际策略由宿主持有。`search` 返回查询标识、候选页、不透明游标与显式截断标志。`briefs`／`open` 接受精确 Probe 修订对。`assess` 接受查询标识及下文结构化评估；`adopt` 将评估绑定产出结果。时间影响为 `none` 时省略距离排序键。核验时间距离采用最近已知来源核验；日期缺失排在已知日期之后，不移除记录。
+`rag` 工具提供 `search`、`briefs`、`open`、`assess` 与 `adopt`。`search` 返回查询标识、候选页、不透明游标与显式截断标志。`briefs`／`open` 接受精确 Probe 修订对。`assess` 接受查询标识及下文结构化评估；`adopt` 将评估绑定产出结果。时间影响为 `none` 时省略距离排序键。核验时间距离采用最近已知来源核验；日期缺失排在已知日期之后，不移除记录。
+
+Probe 发布不是检索操作。递归调用通过携带报告、来源与提要的 `finish` 调用发布；宿主校验后创建记录。不带这些字段的 `finish` 只结算调用，不发布记录。[rlm-runtime §调用 Interface](rlm-runtime.zh.md#调用-interface) 定义该调用的形态。
 
 ## Reuse Decision Harness
 

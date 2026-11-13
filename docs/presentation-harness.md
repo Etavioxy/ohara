@@ -2,7 +2,7 @@
 
 > - **Document scope** — Defines presentation declarations, validated payloads, interactions and Reuse Heatmap; workspace attachment belongs to [run-workspace](run-workspace.md).
 > - **Data over generated code** — Agents select trusted renderers and provide data, not executable browser programs.
-> - **Viewer-bound work** — Interactive presentation is requested for an authorized active viewer, not produced at every checkpoint.
+> - **Recipient-bound work** — Interactive presentation is requested for an authorized observing recipient, not produced at every checkpoint.
 
 Terminology follows [concepts.md §Presentation Harness and §Reuse Heatmap](../concepts.md). The implementation is a registry of trusted Svelte renderers. Payload/action validation and Agent-facing JSON Schema use the same declarations. Renderers use the workspace's component and styling system rather than a separate frontend runtime.
 
@@ -19,7 +19,7 @@ interface PresentationCapability {
 interface PresentationRequest {
   requestId: string;
   executionId: string;
-  viewerId: string;
+  recipientId: string;
   capabilityId: string;
   payload: unknown;
   sourceRefs: string[];
@@ -28,7 +28,7 @@ interface PresentationRequest {
 
 The initial registry contains `report`, `comparison`, `timeline` and `reuse_heatmap`. Adding a capability requires trusted renderer code and a declaration; it is not runtime execution of Agent-generated JavaScript. Discovery exposes IDs, descriptions, required data and supported action declarations without loading all presentation descriptions into every prompt.
 
-The `present` tool exposes `describe` and `publish`; describe returns authorized capabilities and host-issued active viewer IDs. Publication takes `PresentationRequest`. Payload schemas are:
+The `present` tool exposes `describe` and `publish`; describe returns authorized capabilities and host-issued observing recipient IDs. Publication takes `PresentationRequest`. Payload schemas are:
 
 ```typescript
 type Evidence = { ref: string; label: string };
@@ -48,21 +48,21 @@ Column/item IDs must be unique, cells must name declared columns, and intervals 
 
 Markdown is rendered as validated structured content by trusted Svelte components, with raw HTML disabled. Links permit HTTP/HTTPS and validated application record references; executable URL schemes and embedded scripts are rejected. Text is rendered as text, not through `{@html}`. Source metadata does not bypass these rules. The renderer consumes a Markdown syntax tree; unsupported node types remain plain text rather than executable markup.
 
-## Viewer and publication lifecycle
+## Recipient and publication lifecycle
 
 ```text
-Authorized live viewer → Agent presentation request
+Authorized recipient → Agent presentation request
                                  ↓ validate
                          Persist payload revision
                                  ↓ publish
-                      Viewer renders trusted capability
+                   Recipient renders trusted capability
                                  ↓ interact
                        Validate and authorize action
 ```
 
-An active viewer is an authenticated, attached workspace connection selecting the execution and advertising presentation interest. That connection owns `viewerId`; a model cannot invent it. Main-agent presentation is enabled by default. Fork presentation requires an explicit grant; child execution inherits only a delegated grant for the relevant viewer.
+A presentation targets a recipient that is currently observing the execution. The host issues the recipient identity; a model cannot invent it. Main-agent presentation is enabled by default. Fork presentation requires an explicit grant; child execution inherits only a delegated grant for the relevant recipient.
 
-Before generation, the owner checks viewer availability and capability access. No viewer returns `viewer_unavailable` without initiating generation. At publication it rechecks viewer and source access. If the viewer disappeared while generation was in flight, a completed validated payload can be retained as an unpublished draft, but no replacement generation is scheduled. A later explicit viewer request can publish that draft after revalidation.
+Before generation, the host checks recipient availability and capability access. When no recipient is available, the call returns `recipient_unavailable` and no generation starts. At publication it rechecks recipient and source access. If the recipient disappeared while generation was in flight, a completed validated payload can be retained as an unpublished draft, but no replacement generation is scheduled. A later explicit request can publish that draft after revalidation.
 
 A presentation has a stable ID, monotonically increasing revision, execution identity, source revisions and status `draft`, `published`, `superseded` or `withdrawn`. The current revision is published atomically. Invalid payloads return field-level validation errors and leave the previous published revision intact. Source revocation withdraws affected projections; cached client content is cleared on authorization reset.
 
@@ -78,7 +78,7 @@ interface PresentationAction {
 }
 ```
 
-The server authenticates the viewer, resolves the registered action, checks current presentation revision and validates input. Duplicate request IDs return the recorded outcome. A stale revision fails with conflict; client-supplied effect labels or executable function names are ignored.
+The server authenticates the recipient, resolves the registered action, checks current presentation revision and validates input. Duplicate request IDs return the recorded outcome. A stale revision fails with conflict; client-supplied effect labels or executable function names are ignored.
 
 `inspect` resolves authorized source material without mutating execution. `prompt` submits explicit user input to the selected execution through [run-lifecycle](run-lifecycle.md). `control` invokes that document's revision-checked control action after displaying its implications and receiving user confirmation. Neither renderer nor action carries credentials or grants new execution scope. A Fork report cannot implicitly target its source run.
 
@@ -103,4 +103,4 @@ Selecting a cell shows its adoption reasons, adopted findings and concrete Probe
 
 ## Failures and refresh
 
-Unsupported capabilities and invalid schemas fail before publication. Renderer failure is contained by a Svelte component error boundary and leaves execution running; the viewer can inspect the source report or request another presentation. Refresh uses source revision changes and explicit user/Agent requests, not unconditional checkpoint events. Old published payloads retain their provenance but are not presented as current when superseded.
+Unsupported capabilities and invalid schemas fail before publication. Renderer failure is contained by a Svelte component error boundary and leaves execution running; the recipient can inspect the source report or request another presentation. Refresh uses source revision changes and explicit user/Agent requests, not unconditional checkpoint events. Old published payloads retain their provenance but are not presented as current when superseded.

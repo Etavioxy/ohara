@@ -4,15 +4,15 @@
 > - **观察者独立**——查看者丢失改变连接状态，不改变执行状态。
 > - **统一观察**——主执行、子调用与 Fork 使用同一观察契约，控制权限分别检查。
 
-术语遵循 [concepts.zh.md §Run Workspace](../concepts.zh.md)。浏览器采用 Svelte／TypeScript 的 Vite SPA，通过 `@tailwindcss/vite` 接入 Tailwind CSS 4，并使用 shadcn-svelte 构件。Node.js 所有者提供构建资源、JSON HTTP 控制操作与 WebSocket 观察，不要求 SvelteKit、SSR 或独立前端 daemon。shadcn-svelte 构件源码由应用维护；交互基础仍为上游依赖，不自行重写。
+术语遵循 [concepts.zh.md §Run Workspace](../concepts.zh.md)。浏览器采用 Svelte／TypeScript 的 Vite SPA，通过 `@tailwindcss/vite` 接入 Tailwind CSS 4，并使用 shadcn-svelte 构件。Node.js 宿主提供构建资源、JSON HTTP 控制操作与 WebSocket 观察，不要求 SvelteKit、SSR 或独立前端 daemon。shadcn-svelte 构件源码由应用维护；交互基础仍为上游依赖，不自行重写。
 
-## 所有者端点与认证
+## 宿主端点与认证
 
-所有者在 `127.0.0.1` 从配置端口开始绑定，默认 `4511`。遇到 `EADDRINUSE` 时按整数递增尝试：`4511`、`4512`、`4513`，直到成功或有效 TCP 端口范围耗尽。其他绑定错误直接使启动失败，不以切换端口掩盖。成功后输出实际地址，在 [storage](storage.zh.md) 的私有运行目录写入 PID、实例身份与实际 origin。认证与 WebSocket 地址使用实际 origin，不假定始终为 `4511`。CLI 读取该端点，并以仅所有者可读的本地凭据认证。端点不可用时先对账锁与存活状态，再启动，不盲目创建第二所有者。
+宿主在 `127.0.0.1` 从配置端口开始绑定，默认 `4511`。遇到 `EADDRINUSE` 时按整数递增尝试：`4511`、`4512`、`4513`，直到成功或有效 TCP 端口范围耗尽。其他绑定错误直接使启动失败，不以切换端口掩盖。成功后输出实际地址，在 [storage](storage.zh.md) 的私有运行目录写入 PID、实例身份与实际 origin。认证与 WebSocket 地址使用实际 origin，不假定始终为 `4511`。CLI 读取该端点，并以仅宿主可读的本地凭据认证。端点不可用时先对账锁与存活状态，再启动，不盲目创建第二宿主。
 
-Run Executable 从所有者取得一次性配对令牌，在实际 origin 提供查看者链接 `/#pair=token`。浏览器立即移除 fragment，通过 `POST /auth/exchange` 换取存于 origin 作用域 `sessionStorage` 的浏览器会话 bearer token。HTTP 请求以 Authorization 发送，不使用自动附带的 loopback cookie，因为 cookie 不隔离不同本地端口。令牌不进入查询参数或访问日志。交换原子消费配对令牌。登出清除浏览器存储并撤销会话；所有者重启后重新认证。本地端点不作为远程暴露的 HTTP 部署。
+Run Executable 从宿主取得一次性配对令牌，在实际 origin 提供工作台链接 `/#pair=token`。浏览器立即移除 fragment，通过 `POST /auth/exchange` 换取存于 origin 作用域 `sessionStorage` 的浏览器会话 bearer token。HTTP 请求以 Authorization 发送，不使用自动附带的 loopback cookie，因为 cookie 不隔离不同本地端口。令牌不进入查询参数或访问日志。交换原子消费配对令牌。登出清除浏览器存储并撤销会话；宿主重启后重新认证。本地端点不作为远程暴露的 HTTP 部署。
 
-修改型 HTTP 操作要求匹配 Origin 与有效 bearer token。WebSocket 升级检查 Origin，会话验证成功前只接受认证帧；附着再检查请求执行的访问权。Host 验证拒绝非 loopback 主机名，防止 DNS rebinding。Agent 工具／描述载荷不包含配对与会话凭据；不可信计算不能读取所有者的凭据资源。
+修改型 HTTP 操作要求匹配 Origin 与有效 bearer token。WebSocket 升级检查 Origin，会话验证成功前只接受认证帧；附着再检查请求执行的访问权。Host 验证拒绝非 loopback 主机名，防止 DNS rebinding。Agent 工具／描述载荷不包含配对与会话凭据；不可信计算不能读取宿主的凭据资源。
 
 ## HTTP Interface
 
@@ -31,7 +31,7 @@ DELETE /api/orchestration/:id     取消待投递
 POST /auth/logout                 撤销浏览器会话
 ```
 
-JSON 失败包含 `code`、安全 `message` 与可选请求标识。HTTP 以 400 表示畸形输入，401 表示未认证，404 表示资源不可用或不可访问，409 表示修订冲突，503 表示执行所有者不可用。接受的异步控制返回 202 及请求标识；最终状态通过观察或请求查询获得。
+JSON 失败包含 `code`、安全 `message` 与可选请求标识。HTTP 以 400 表示畸形输入，401 表示未认证，404 表示资源不可用或不可访问，409 表示修订冲突，503 表示执行宿主不可用。接受的异步控制返回 202 及请求标识；最终状态通过观察或请求查询获得。
 
 历史请求携带会话标识、可选原生条目游标与正整数页大小。读取保留树关系并返回不透明接续游标。页大小上限来自部署配置，不授权绕过来源访问。记录读取要求具体修订，按 [storage](storage.zh.md) 的引用格式解析。
 
@@ -101,7 +101,7 @@ type ServerFrame =
 
 ## 工具集浏览
 
-工具集视图展示受管 CLI 的分类路径与选中节点详情面板。通过 `GET /api/toolset` 读取所有者授权的目录节点、绑定与配置修订。数据契约归 [tool-execution §CLI 描述](tool-execution.zh.md#cli-描述)，浏览器不维护另一份描述副本。
+工具集视图展示受管 CLI 的分类路径与选中节点详情面板。通过 `GET /api/toolset` 读取宿主授权的目录节点、绑定与配置修订。数据契约归 [tool-execution §CLI 描述](tool-execution.zh.md#cli-描述)，浏览器不维护另一份描述副本。
 
 展开与选择节点属于读取。详情面板展示 CLI 的 desc、效果、依赖、可用性与 Alias 提示预览。缺少依赖时显示不可用；获准目录为空时显示空态，不编造一份 Bash 命令清单。修订变化后更新投影；所选项删除时清空详情。键盘选择与搜索须与指针点击到达同一详情状态。描述按文本渲染，浏览不执行命令、不授予权限。
 
@@ -131,7 +131,7 @@ interface ConfigurationPayload {
 
 配置不可变且带修订。面板编辑 Model Profile、Pi 兼容设置、递归限制、目标 round 上限、工具执行／输出限制及连接／分页限制。凭据字段存储受保护凭据引用，不在普通配置响应中返回 provider 秘密。必要限制必须为正值，不接受无限制哨兵。初次配置要求用户提供资源上限，不静默自定。
 
-更新包含预期配置修订，冲突返回 409。调用记录其解析修订。变化作用于后续调用与输入边界；递归限制变化遵循 [rlm-runtime](rlm-runtime.zh.md)。授权变化使用仅所有者用户可访问的策略路由，携带 `requestId`、预期策略修订、principal／动作授权及 [storage](storage.zh.md) 的继承策略引用，使受影响观察失效；Agent 工具不能调用该路由。要求重建会话的设置等待执行稳定，不静默实时重启。端口变更在所有者重启后生效；运行中的所有者保持已发布 origin。配置端口为有效非零 TCP 范围内的整数。Provider 专属 Web Search 配置按上游 schema 编辑，保存为受保护引用资源，不展平为应用模型配置的凭据字段。
+更新包含预期配置修订，冲突返回 409。调用记录其解析修订。变化作用于后续调用与输入边界；递归限制变化遵循 [rlm-runtime](rlm-runtime.zh.md)。授权变化使用仅宿主用户可访问的策略路由，携带 `requestId`、预期策略修订、principal／动作授权及 [storage](storage.zh.md) 的继承策略引用，使受影响观察失效；Agent 工具不能调用该路由。要求重建会话的设置等待执行稳定，不静默实时重启。端口变更在宿主重启后生效；运行中的宿主保持已发布 origin。配置端口为有效非零 TCP 范围内的整数。Provider 专属 Web Search 配置按上游 schema 编辑，保存为受保护引用资源，不展平为应用模型配置的凭据字段。
 
 ## 浏览器验证
 
