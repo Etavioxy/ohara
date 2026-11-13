@@ -1,0 +1,230 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import WebSocket from "ws";
+import { ExecutionStore } from "../../../src/storage/execution-store.js";
+import { CursorCodec } from "../../../src/storage/cursor.js";
+import { HostServer } from "../../../src/host/server.js";
+import { ObservationEndpoint } from "../../../src/host/observation.js";
+import { ControlService } from "../../../src/run/control.js";
+
+const roots: string[] = [];
+
+async function root(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "ohara-observe-"));
+  roots.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+interface Harness {
+  origin: string;
+  store: ExecutionStore;
+  endpoint: ObservationEndpoint;
+  server: HostServer;
+  close(): Promise<void>;
+}
+
+async function harness(): Promise<Harness> {
+  const dir = await root();
+  const store = await ExecutionStore.open(dir);
+  store.recordExecution({
+    id: "execution-1",
+    rootRunId: "execution-1",
+    role: "main",
+    activeGeneration: "1",
+    state: "running",
+    revision: 1,
+  });
+
+  const control = new ControlService();
+  const server = new HostServer({ port: 0, control });
+  const published = await server.listen();
+  const cursors = await CursorCodec.open(join(dir, "runtime"));
+  const endpoint = new ObservationEndpoint({
+    server: server.server!,
+    store,
+    cursors,
+    origin: published.origin,
+    authenticate: (token) => (token === "good-token" ? "user-1" : undefined),
+    authorize: (principalId, runId) => principalId === "user-1" && runId === "execution-1",
+    authorizationRevisionOf: () => "1",
+  });
+
+  return {
+    origin: published.origin,
+    store,
+    endpoint,
+    server,
+    async close() {
+      await endpoint.close();
+      await server.close();
+      await store.close();
+    },
+  };
+}
+
+function connect(origin: string): Promise<WebSocket> {
+  const url = new URL("/api/observe", origin);
+  url.protocol = "ws:";
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(url, { origin });
+    ws.once("open", () => resolve(ws));
+    ws.once("error", reject);
+  });
+}
+
+/**
+ * Collects frames into a queue.
+ *
+ * A `once` listener drops a frame that arrives before the next call, which makes
+ * a two-frame sequence flaky; the queue keeps arrival order instead.
+ */
+function frameQueue(ws: WebSocket): () => Promise<Record<string, unknown>> {
+  const queue: Record<string, unknown>[] = [];
+  const waiting: ((frame: Record<string, unknown>) => void)[] = [];
+  ws.on("message", (raw) => {
+    const frame = JSON.parse(String(raw)) as Record<string, unknown>;
+    const resolve = waiting.shift();
+    if (resolve === undefined) queue.push(frame);
+    else resolve(frame);
+  });
+  return () => {
+    const frame = queue.shift();
+    if (frame !== undefined) return Promise.resolve(frame);
+    return new Promise<Record<string, unknown>>((resolve) => waiting.push(resolve));
+  };
+}
+
+describe("ObservationEndpoint", () => {
+  it("rejects an upgrade whose Origin does not match", async () => {
+    const h = await harness();
+    const url = new URL("/api/observe", h.origin);
+    url.protocol = "ws:";
+
+    const failed = await new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(url, { origin: "http://evil.example" });
+      ws.once("open", () => resolve(false));
+      ws.once("error", () => resolve(true));
+    });
+
+    expect(failed).toBe(true);
+    await h.close();
+  });
+
+  it("closes the connection when authentication fails", async () => {
+    const h = await harness();
+    const ws = await connect(h.origin);
+    const nextFrame = frameQueue(ws);
+
+    ws.send(JSON.stringify({ type: "authenticate", token: "bad-token" }));
+
+    const closed = await new Promise<boolean>((resolve) => {
+      ws.once("close", () => resolve(true));
+      setTimeout(() => resolve(false), 2_000);
+    });
+
+    expect(closed).toBe(true);
+    await h.close();
+  });
+
+  it("accepts no run ID before authentication succeeds", async () => {
+    const h = await harness();
+    const ws = await connect(h.origin);
+    const nextFrame = frameQueue(ws);
+
+    ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+    const frame = await nextFrame();
+
+    expect(frame["code"]).toBe("unauthenticated");
+    ws.close();
+    await h.close();
+  });
+
+  it("sends an authorized snapshot then caught_up", async () => {
+    const h = await harness();
+    const ws = await connect(h.origin);
+    const nextFrame = frameQueue(ws);
+
+    ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+    expect((await nextFrame())["type"]).toBe("authenticated");
+
+    ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+    const snapshot = await nextFrame();
+    const caughtUp = await nextFrame();
+
+    expect(snapshot["type"]).toBe("snapshot");
+    expect((snapshot["state"] as { executions: unknown[] }).executions).toHaveLength(1);
+    expect(caughtUp["type"]).toBe("caught_up");
+    ws.close();
+    await h.close();
+  });
+
+  it("returns reset_required for a tampered cursor", async () => {
+    const h = await harness();
+    const ws = await connect(h.origin);
+    const nextFrame = frameQueue(ws);
+    ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+    await nextFrame();
+
+    ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1", cursor: "tampered" }));
+
+    expect((await nextFrame())["type"]).toBe("reset_required");
+    ws.close();
+    await h.close();
+  });
+
+  it("refuses a run the principal may not observe", async () => {
+    const h = await harness();
+    const ws = await connect(h.origin);
+    const nextFrame = frameQueue(ws);
+    ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+    await nextFrame();
+
+    ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-other" }));
+
+    expect((await nextFrame())["code"]).toBe("forbidden");
+    ws.close();
+    await h.close();
+  });
+
+  it("delivers a published event to an attached observer", async () => {
+    const h = await harness();
+    const ws = await connect(h.origin);
+    const nextFrame = frameQueue(ws);
+    ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+    await nextFrame();
+    ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+    await nextFrame();
+    await nextFrame();
+
+    h.endpoint.publish("execution-1", { kind: "execution", executionId: "execution-1", revision: 2, recordRef: "r" });
+    const event = await nextFrame();
+
+    expect(event["type"]).toBe("event");
+    ws.close();
+    await h.close();
+  });
+
+  it("does not deliver an event to a connection that has not attached", async () => {
+    const h = await harness();
+    const ws = await connect(h.origin);
+    const nextFrame = frameQueue(ws);
+    ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+    await nextFrame();
+
+    h.endpoint.publish("execution-1", { kind: "execution", executionId: "execution-1", revision: 2, recordRef: "r" });
+
+    // The next frame the client sees is its own attach reply, not the event.
+    ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+    const first = await nextFrame();
+
+    expect(first["type"]).toBe("snapshot");
+    ws.close();
+    await h.close();
+  });
+})

@@ -56,6 +56,11 @@ export class HostServer {
     return published;
   }
 
+  /** The underlying HTTP server, used to install the observation upgrade handler. */
+  get server(): Server | undefined {
+    return this.#server;
+  }
+
   async close(): Promise<void> {
     await this.#endpoint.close();
     this.#server = undefined;

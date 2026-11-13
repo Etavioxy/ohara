@@ -1,0 +1,23 @@
+@import "tailwindcss";
+
+/*
+ * Tailwind 4 is configured in CSS: `@theme` declares the design tokens and
+ * `@import "tailwindcss"` pulls in the framework. There is no
+ * `tailwind.config.ts`, because a second configuration file would be a second
+ * home for the same tokens.
+ */
+@theme {
+  --color-surface: oklch(0.16 0.01 260);
+  --color-surface-raised: oklch(0.22 0.01 260);
+  --color-ink: oklch(0.96 0.005 260);
+  --color-ink-muted: oklch(0.68 0.01 260);
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background-color: var(--color-surface);
+  color: var(--color-ink);
+  font-family: ui-sans-serif, system-ui, sans-serif;
+}
