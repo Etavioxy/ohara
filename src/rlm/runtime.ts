@@ -210,9 +210,11 @@ export class RlmRuntime {
       throw error;
     }
 
-    // A child that waits for its own descendants releases its runnable permit and
-    // reacquires one before requesting another model turn.
-    this.#limits.suspendForDescendants();
+    // The child runs under its own permit; the caller keeps its own while it
+    // awaits the child's result. Releasing the caller's permit here would make
+    // the concurrency limit unreachable, because every launch would immediately
+    // refund the permit it just took. The permit is released only when the child
+    // itself waits for its own descendants, which is the child's own decision.
     try {
       const child = await this.#options.launchChild({ ...request, depth: record.depth, scopeRef });
       record.childExecutionId = child.childExecutionId;
@@ -233,7 +235,6 @@ export class RlmRuntime {
         error: { code: "child_launch_failed", message },
       });
     } finally {
-      this.#limits.resumeAfterDescendants();
       this.#limits.complete();
     }
   }

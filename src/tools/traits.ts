@@ -20,19 +20,21 @@ export interface TraitScope {
 }
 
 /**
- * Derives the trait scope from a capability scope.
+ * Derives the trait scope from the resource classes a scope grants.
  *
- * A scope admits state-changing commands only when it grants the resource
- * classes those commands reach; the two are read from the same scope so a
- * caller cannot widen one without the other.
+ * The input is the granted resource classes, not a capability scope's resource
+ * ids: a command's traits name classes such as `filesystem` or `network`, while a
+ * capability scope's resources name concrete resources such as `memory:notes`.
+ * Passing one where the other is expected would compare two namespaces that never
+ * intersect, so the caller names the classes explicitly.
  */
-export function traitScopeOf(scope: {
-  resources: { id: string; actions: readonly string[] }[];
+export function traitScopeOf(granted: {
+  resourceClasses: readonly string[];
+  admitsStateChanging: boolean;
 }): TraitScope {
-  const resourceClasses = scope.resources.map((resource) => resource.id);
   return {
-    admitsStateChanging: scope.resources.some((resource) => resource.actions.includes("write")),
-    resourceClasses,
+    admitsStateChanging: granted.admitsStateChanging,
+    resourceClasses: [...granted.resourceClasses],
   };
 }
 

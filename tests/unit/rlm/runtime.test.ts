@@ -37,6 +37,36 @@ describe("RlmRuntime", () => {
     expect(rlm.invocations()).toHaveLength(1);
   });
 
+  it("keeps the caller's runnable permit while it awaits the child", async () => {
+    // The concurrency limit is only reachable if a launch keeps the permit it
+    // took. Releasing it around the child call would refund every launch and make
+    // the limit unenforceable.
+    let runnableDuringChild: number | undefined;
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 1 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: ["tool_use"] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async (request) => {
+        // While the child runs, the caller's permit is still held, so a second
+        // launch cannot start.
+        runnableDuringChild = rlm.limits.runnable;
+        return {
+          childExecutionId: `child-of-${request.callerExecutionId}`,
+          probeRecordRefs: [],
+          unresolved: [],
+        };
+      },
+    });
+
+    const result = await rlm.invoke(request);
+
+    expect(result.outcome).toBe("completed");
+    expect(runnableDuringChild).toBe(1);
+    expect(rlm.limits.runnable).toBe(0);
+  });
+
   it("records depth from the persisted parent chain rather than the model", async () => {
     const rlm = new RlmRuntime({
       limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },

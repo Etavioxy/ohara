@@ -54,26 +54,21 @@ describe("checkTraits", () => {
 
 describe("traitScopeOf", () => {
   it("admits state-changing commands only when the scope grants write", () => {
-    const readOnly = traitScopeOf({ resources: [{ id: "filesystem", actions: ["read"] }] });
-    const writable = traitScopeOf({ resources: [{ id: "filesystem", actions: ["read", "write"] }] });
+    const readOnly = traitScopeOf({ resourceClasses: ["filesystem"], admitsStateChanging: false });
+    const writable = traitScopeOf({ resourceClasses: ["filesystem"], admitsStateChanging: true });
 
     expect(readOnly.admitsStateChanging).toBe(false);
     expect(writable.admitsStateChanging).toBe(true);
   });
 
   it("carries the resource classes the scope grants", () => {
-    const scope = traitScopeOf({
-      resources: [
-        { id: "filesystem", actions: ["read"] },
-        { id: "network", actions: ["read"] },
-      ],
-    });
+    const scope = traitScopeOf({ resourceClasses: ["filesystem", "network"], admitsStateChanging: false });
 
     expect(scope.resourceClasses).toEqual(["filesystem", "network"]);
   });
 
   it("produces a scope checkTraits accepts", () => {
-    const scope = traitScopeOf({ resources: [{ id: "filesystem", actions: ["read"] }] });
+    const scope = traitScopeOf({ resourceClasses: ["filesystem"], admitsStateChanging: false });
 
     expect(() => checkTraits({ traits: readOnly, scope })).not.toThrow();
     expect(() => checkTraits({ traits: stateChanging, scope })).toThrow(TraitError);
