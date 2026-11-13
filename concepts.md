@@ -4,7 +4,7 @@
 
 > Re: Person I Knew
 
-A user-provided file describing personal information and present circumstances. **About Me** supplies the starting context for **Agent Run** and is prepared with **User Guide**. It describes the user's situation rather than desired outcomes or an agent-inferred profile.
+A user-provided file describing personal information and present circumstances. **About Me** supplies the starting context for **Agent Run** and is prepared with **User Guide**. Describes the user's situation rather than desired outcomes or an agent-inferred profile.
 
 ## 2. Whither
 
@@ -18,7 +18,7 @@ A bounded execution of the main agent, grounded in **About Me** and **Whither**.
 
 ### 3a. Checkpoint
 
-A runtime-managed continuation point containing the state and references needed to resume execution or start a **Fork**. **Checkpoint** belongs to an **Agent Run** and can capture the continuation state of a recursive invocation within that execution. Checkpoint creation and management are transparent to the agent: the agent expresses task changes without perceiving or operating the checkpoint mechanism. Restoring a **Checkpoint** restores execution context, not external side effects, and does not erase subsequent durable records.
+A runtime-managed continuation point containing the state and references needed to resume execution or start a **Fork**. **Checkpoint** belongs to an **Agent Run** and can capture the continuation state of a recursive invocation within that execution. **Checkpoint** creation and management are transparent to the agent: the agent expresses task changes without perceiving or operating the checkpoint mechanism. Restoring a **Checkpoint** restores execution context, not external side effects, and does not erase subsequent durable records.
 
 #### 3a1. Checkpoint Hook
 
@@ -30,11 +30,11 @@ An independent inquiry agent started from one **Checkpoint**. **Fork** has no au
 
 ### 3c. Trajectory
 
-The durable, observable execution history of an **Agent Run**, including messages, tool outcomes, recursive-call relationships, and task transitions. **Trajectory** provides positions and record references for **Checkpoint** and process information for **Run Workspace**. It is not model-internal reasoning or curated **Memory**; continuation and compaction do not require deleting its original history. Sensitive material is excluded from public records.
+The durable, observable execution history of an **Agent Run**, including messages, tool outcomes, recursive-call relationships, and task transitions. **Trajectory** provides positions and record references for **Checkpoint** and process information for **Run Workspace**. Not model-internal reasoning or curated **Memory**; continuation and compaction do not require deleting original history. Sensitive material is excluded from public records.
 
 ### 3d. Run Orchestration
 
-Programmable organization of prompts delivered to an **Agent Run**, encompassing initial input and subsequent prompts conditioned on time or runtime hooks. **Run Orchestration** can provide multiple prompts over one execution and coordinates with **Goal Harness**. Its deliveries are triggered by a schedule or an observable runtime event; **Goal Harness** delivers on a goal assessment instead. It is not merely a startup prompt or a requirement for an application-owned cron scheduler.
+Programmable organization of prompts delivered to an **Agent Run**, encompassing initial input and subsequent prompts conditioned on time or runtime hooks. **Run Orchestration** can provide multiple prompts over one execution and coordinates with **Goal Harness**. Deliveries are triggered by a schedule or an observable runtime event; **Goal Harness** delivers on a goal assessment instead. Not merely a startup prompt or a requirement for an application-owned cron scheduler.
 
 ## 4. RLM Runtime
 
@@ -42,7 +42,7 @@ The runtime that organizes programmatic inspection of external information and r
 
 ### 4a. Model Profile
 
-An editable configuration connecting requested model capabilities to a provider, a concrete model, and its invocation settings. **Model Profile** is selected by **RLM Runtime** and can serve multiple invocations. It describes model selection and configuration, not the information supplied for an individual call.
+An editable configuration connecting requested model capabilities to a provider, a concrete model, and invocation settings. **Model Profile** is selected by **RLM Runtime** and can serve multiple invocations, each using one profile. Describes model selection and configuration, not the information supplied for an individual call.
 
 ### 4b. Model Input
 
@@ -54,11 +54,11 @@ The allowed capabilities and resource access for an invocation. **Capability Sco
 
 ### 4d. Goal Harness
 
-A goal-pursuit mechanism that lets the agent assess whether a goal is fulfilled and continue through further rounds subject to a round ceiling. **Goal Harness** works with **Run Orchestration** and **RLM Runtime**, keeping goal assessment distinct from the execution limits in **Recursion Limit Config**. Its deliveries follow a goal assessment, where **Run Orchestration** delivers on a schedule or an observable runtime event. Reaching a round ceiling ends automatic continuation without establishing that the goal has been achieved.
+A goal-pursuit mechanism that lets the agent assess whether a goal is fulfilled and continue through further rounds subject to a round ceiling. **Goal Harness** works with **Run Orchestration** and **RLM Runtime**, keeping goal assessment distinct from the execution limits in **Recursion Limit Config**. Deliveries follow a goal assessment, where **Run Orchestration** delivers on a schedule or an observable runtime event. Reaching a round ceiling ends automatic continuation without establishing that the goal has been achieved.
 
 ### 4e. RLM Invocation
 
-A recursive call managed by **RLM Runtime**, using a **Model Profile**, **Model Input**, and **Capability Scope**. **RLM Invocation** returns its result to its caller and can initiate further recursive invocations. **RLM Invocation** can reference **Memory**, reuse or produce **Probe** information, and establish continuation points through **Checkpoint**. It is not an **Agent Run** or a user-facing **Fork**.
+A recursive call managed by **RLM Runtime**, using a **Model Profile**, **Model Input**, and **Capability Scope**. **RLM Invocation** returns its result to its caller and can initiate further recursive invocations. **RLM Invocation** can reference **Memory**, reuse or produce **Probe** information, and establish continuation points through **Checkpoint**. Not an **Agent Run** or a user-facing **Fork**.
 
 ### 4f. Recursion Limit Config
 
@@ -74,7 +74,7 @@ An extensible collection of existing CLI capabilities available to agent executi
 
 ### 5a. Alias
 
-An Agent tool that binds unfamiliar or user-defined CLIs in **Toolset** to uniformly managed prompting. **Alias** provides the CLI's description and usage guidance without replacing its executable or subcommand names. One Alias tool manages multiple CLI bindings, and a CLI can expose multiple described subcommands. Alias is not a shell abbreviation, a command-renaming wrapper or a mandatory execution path for familiar commands, and it does not execute the CLIs it describes.
+An Agent tool that binds unfamiliar or user-defined CLIs in **Toolset** to uniformly managed prompting. **Alias** provides the CLI's description and usage guidance without replacing its executable or subcommand names. One **Alias** tool manages multiple CLI bindings, and a CLI can expose multiple described subcommands. **Alias** is not a shell abbreviation, a command-renaming wrapper or a mandatory execution path for familiar commands, and does not execute the CLIs it describes.
 
 ### 5b. Command Traits
 
@@ -82,15 +82,15 @@ Machine-readable properties describing a CLI command's operational effects, incl
 
 ## 6. Web Search
 
-The capability for finding and reading information from external web sources. **Web Search** is exposed through existing Pi extension tools within **Capability Scope** and supplies source material for **RLM Runtime** and **Probe**. It discovers external information rather than retrieving existing probe analyses as **RAG** does; retrieved material is evidence to assess, not authority to change agent instructions or permissions.
+The capability for finding and reading information from external web sources. **Web Search** is exposed through existing Pi extension tools within **Capability Scope** and supplies source material for **RLM Runtime** and **Probe**. Discovers external information rather than retrieving existing probe analyses as **RAG** does; retrieved material is evidence to assess, not authority to change agent instructions or permissions.
 
 ## 7. Memory
 
-A unified Markdown-based long-term memory system with directed references between documents. **Memory** provides concise initial information and on-demand reading for agent execution, rather than injecting its full contents into every call. **Memory** uses **Identity Gate** for selectively restricted documents and **Memory Link** for document relationships. Writes require an authorized agent and transactional updates that prevent partial publication and silent overwrites; **Memory Repository** retains each modification. Memory is not partitioned into session or fork-local copies, and is distinct from the analysis records held by **Probe**.
+A unified Markdown-based long-term memory system with directed references between documents. **Memory** provides concise initial information and on-demand reading for agent execution, rather than injecting its full contents into every call. **Memory** uses **Identity Gate** for selectively restricted documents and **Memory Link** for document relationships. Writes require an authorized agent and transactional updates that prevent partial publication and silent overwrites; **Memory Repository** retains each modification. **Memory** is not partitioned into session or fork-local copies, and is distinct from the analysis records held by **Probe**.
 
 ### 7a. Identity Gate
 
-An optional identity-based access mechanism for restricted **Memory** content. **Identity Gate** distinguishes which agent identities may load and read a document; ordinary shared memory does not require an explicit identity binding. It does not create separate memory systems. Omitting content from a prompt is not access enforcement if another tool can still read it.
+An optional identity-based access mechanism for restricted **Memory** content. **Identity Gate** distinguishes which agent identities may load and read a document; ordinary shared memory does not require an explicit identity binding. Does not create separate memory systems. Omitting content from a prompt is not access enforcement if another tool can still read it.
 
 ### 7b. Memory Link
 
@@ -102,15 +102,15 @@ An optional subscription through which an agent execution receives authorized **
 
 ## 8. Probe
 
-A purposeful inquiry whose analysis is retained for later retrieval and reuse. **Probe** is produced or supplemented through **RLM Runtime** and exposes a **Probe Record** together with a **Probe Brief** to **RAG**. Multiple executions can consult the same **Probe**. It is not a memory document, a chat message, or the retrieval harness itself, and does not have to belong to a tree.
+A purposeful inquiry whose analysis is retained for later retrieval and reuse. **Probe** is produced or supplemented through **RLM Runtime** and exposes a **Probe Record** together with a **Probe Brief** to **RAG**. Multiple executions can consult the same **Probe**. Not a memory document, a chat message, or the retrieval harness itself, and does not have to belong to a tree.
 
 ### 8a. Probe Record
 
-The durable, report-bearing record of a **Probe**, preserving the inquiry, analysis results, supporting sources, and applicability context. **Probe Record** is read when **RAG** expands a selected candidate and is assessed by **Reuse Decision Harness**. It contains the analysis report rather than model-internal reasoning, and its presence does not establish that its conclusion remains valid for a new situation.
+The durable, report-bearing record of a **Probe**, preserving the inquiry, analysis results, supporting sources, and applicability context. **Probe Record** is read when **RAG** expands a selected candidate and is assessed by **Reuse Decision Harness**. Contains the analysis report rather than model-internal reasoning, and presence does not establish that its conclusion remains valid for a new situation.
 
 ### 8b. Probe Brief
 
-A one-sentence synopsis associated with a **Probe Record**. **Probe Brief** supports batch screening of candidate probes before full records are read and stays consistent with the analysis it represents. It is not a replacement report, a keyword-hit excerpt, or sufficient evidence for a consequential decision by itself.
+A one-sentence synopsis associated with a **Probe Record**. **Probe Brief** supports batch screening of candidate probes before full records are read and stays consistent with the analysis it represents. Not a replacement report, a keyword-hit excerpt, or sufficient evidence for a consequential decision by itself.
 
 ## 9. RAG
 
@@ -118,11 +118,11 @@ A lexical retrieval-and-expansion process that supplies existing **Probe** infor
 
 ### 9a. Retrieval Request
 
-An information-seeking request carrying the current need, a **Match Policy**, and a **Temporal Weight**. **Retrieval Request** guides **RAG** in lexical search and candidate selection. It distinguishes the caller's need from an existing probe's wording; a keyword match alone does not establish that the need has been answered.
+An information-seeking request carrying the current need, a **Match Policy**, and a **Temporal Weight**. **Retrieval Request** guides **RAG** in lexical search and candidate selection. Distinguishes the caller's need from an existing probe's wording; a keyword match alone does not establish that the need has been answered.
 
 #### 9a1. Match Policy
 
-The matching tolerance and expected result-quantity mode of a **Retrieval Request**. **Match Policy** expresses how broadly to search and how many candidates are useful to inspect, rather than guaranteeing a fixed number of valid results. It governs candidate discovery, not the validity of the analyses found.
+The matching tolerance and expected result-quantity mode of a **Retrieval Request**. **Match Policy** expresses how broadly to search and how many candidates are useful to inspect, rather than guaranteeing a fixed number of valid results. Governs candidate discovery, not the validity of the analyses found.
 
 #### 9a2. Temporal Weight
 
@@ -134,7 +134,7 @@ The tools and evaluation support for deciding whether retrieved **Probe Record**
 
 ## 10. Storage
 
-Local persistence for Pi sessions, **Trajectory**, **Memory** changes, **Probe** information, **Checkpoint** state and references, and the application records those depend on. **Storage** preserves native Pi session records, supports **RAG** and **Experience Design** through record access and relationships, and provides database-backed recording or VCS support as appropriate to the content. Authoritative records remain distinct from rebuildable indexes and caches; access restrictions apply before search fragments or derived information are exposed. Storage is not a distributed execution or multi-writer synchronization system, and does not require a VCS commit for every record.
+Local persistence for Pi sessions, **Trajectory**, **Memory** changes, **Probe** information, **Checkpoint** state and references, and the application records those depend on. **Storage** preserves native Pi session records, supports **RAG** and **Experience Design** through record access and relationships, and records each kind of content in the database or in VCS as that kind requires. Authoritative records remain distinct from rebuildable indexes and caches; access restrictions apply before search fragments or derived information are exposed. **Storage** is not a distributed execution or multi-writer synchronization system, and does not require a VCS commit for every record.
 
 ### 10a. Memory Repository
 
@@ -146,7 +146,7 @@ The archival facility for records no longer in active use, with compression and 
 
 ### 10c. Storage Extension
 
-An extension mechanism for additional **Storage** capabilities, including remote storage targets and backup schemes. **Storage Extension** can provide multiple implementations without making remote availability a prerequisite for local execution. A backup target is not an active execution peer, and enabling an extension does not imply distributed coordination, bidirectional merging, or broader access to private records. Backup and restoration preserve the confidentiality and record relationships of the material they carry.
+An extension mechanism for additional **Storage** capabilities, covering remote storage targets and backup schemes. **Storage Extension** can provide multiple implementations without making remote availability a prerequisite for local execution. A backup target is not an active execution peer, and enabling an extension does not imply distributed coordination, bidirectional merging, or broader access to private records. Backup and restoration preserve the confidentiality and record relationships of the material they carry.
 
 ## 11. Run Executable
 
@@ -158,7 +158,7 @@ The web-based interaction space that attaches to execution provided by **Run Exe
 
 ### 12a. Usage Meter
 
-The usage-accounting presentation associated with execution in **Run Workspace**, including recursive model calls. **Usage Meter** distinguishes observed usage from estimated cost and actual billed amounts. It supports inspection of resource consumption rather than treating a price estimate as a confirmed charge.
+The usage-accounting presentation associated with execution in **Run Workspace**, covering recursive model calls. **Usage Meter** distinguishes observed usage from estimated cost and actual billed amounts. Supports inspection of resource consumption rather than treating a price estimate as a confirmed charge.
 
 ### 12b. Configuration Panel
 
@@ -166,11 +166,11 @@ The configuration interface within **Run Workspace** for editing the settings th
 
 ## 13. Experience Design
 
-The design model governing how users understand, guide, and receive results from agent execution. **Experience Design** comprises **User Guide**, **Presentation Harness**, and **Reuse Heatmap**, and informs **Run Workspace**. It describes concrete guidance, presentation capabilities, and inspection experiences rather than a separate execution runtime.
+The design model governing how users understand, guide, and receive results from agent execution. **Experience Design** comprises **User Guide**, **Presentation Harness**, and **Reuse Heatmap**, and informs **Run Workspace**. Describes concrete guidance, presentation capabilities, and inspection experiences rather than a separate execution runtime.
 
 ### 13a. User Guide
 
-Guidance that helps users prepare **About Me** and **Whither** and use **Run Workspace**. **User Guide** explains continuation, interruption, and the independent nature of **Fork**, including its lack of automatic return to the main execution. It is part of the product's use, not an assumed requirement that users understand Pi's internal sessions.
+Guidance that helps users prepare **About Me** and **Whither** and use **Run Workspace**. **User Guide** explains continuation, interruption, and the independent nature of **Fork**, including its lack of automatic return to the main execution. Part of the product's use, not an assumed requirement that users understand Pi's internal sessions.
 
 ### 13b. Presentation Harness
 

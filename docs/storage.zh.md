@@ -4,7 +4,7 @@
 > - **原生载荷**——Pi 拥有会话格式，应用元数据指向其中位置。
 > - **可恢复引用**——移动内容改变定位，不改变标识或访问策略。
 
-术语遵循 [concepts.zh.md §Storage](../concepts.zh.md)。Node.js 宿主通过 better-sqlite3 使用 SQLite，通过 node:fs 保存不可变内容，通过 Git 管理 Memory 版本，通过 node:zlib 与 tar 归档。运行数据是私有用户数据，不是源码仓库内容。
+术语遵循 [concepts.zh.md §Storage](../concepts.zh.md)。运行数据是私有用户数据，不是源码仓库内容。
 
 ## 布局与所有权
 
@@ -107,7 +107,7 @@ archives
 
 执行 `role` 为 `main`、`child` 或 `fork`；仅 `main` 表示 Agent Run。非主执行行保留根执行与来源关系。JSON 状态引用包含 [run-lifecycle](run-lifecycle.zh.md) 的接续专属字段。Toolset 目录、Alias 绑定与提示模板作为本存储的带修订配置载荷保存，不建立独立权威注册库。载荷契约遵循 [tool-execution](tool-execution.zh.md)。领域状态值来自归属文档，不在存储层另设状态机。可变领域行是查询投影；每个已发布修订另有供事件引用的不可变 `records` 载荷。即使当前 `policies` 行推进，历史策略修订仍可在其中寻址。
 
-`policies` 表是存储记录，不是领域概念：它保存 [tool-execution §能力约束](tool-execution.zh.md#能力约束) 为执行作用域求值的授权，以及 [concepts.zh.md §Identity Gate](../concepts.zh.md) 施加于受限 Memory 的授权。策略包含 principal 标识与获准资源动作（`read`、`write`、`invoke`、`control`、`present`）。每份受管文档归属其 Memory 或 Probe 集合资源，集合与成员均绑定策略。实际访问权为资源授权与执行作用域的交集。宿主认证的用户访问与 Agent 身份区分。派生策略保留继承策略引用，要求全部授权通过；求值解析其当前修订，使撤权传播到派生内容。循环继承被拒绝。策略变化递增策略修订并使访问缓存失效。
+`policies` 表是存储记录，不是领域概念：它保存 [tool-execution §能力约束](tool-execution.zh.md#能力约束) 为执行作用域求值的授权，以及 [concepts.zh.md §Identity Gate](../concepts.zh.md) 施加于受限 Memory 的授权。策略包含 principal 标识与获准资源动作（`read`、`write`、`invoke`、`control`、`present`）。每份受管文档归属其 Memory 或 Probe 集合资源，集合与成员均绑定策略。实际访问权为资源授权与执行作用域的交集。宿主认证的用户访问与 Agent 身份区分。对未授权调用方，拒绝与不可得不可区分。派生策略保留继承策略引用，要求全部授权通过；求值解析其当前修订，使撤权传播到派生内容。循环继承被拒绝。策略变化递增策略修订并使访问缓存失效。
 
 ## 事件与原生历史
 
@@ -138,7 +138,7 @@ FTS 行、入链加速与 UI 缓存可重建。执行、检查点、发布记录
 
 仅非活跃载荷可转入 gzip 压缩 tar 包。活跃会话文件与用于写入的 Memory 仓库不原地归档。清单记录每个引用、内容哈希、原定位与策略引用。宿主先写入并校验完整归档包，以事务发布定位变化，再删除冗余活跃载荷副本。
 
-恢复在实体化前检查授权，校验清单与成员哈希，只将声明的普通文件成员解压到私有暂存目录。绝对路径、路径穿越与链接被拒绝。成功解压后发布定位。中断移动按清单恢复；发布完成前至少保留一个已验证副本。未授权调用方无法区分访问拒绝与记录不可用。
+恢复在实体化前检查授权，校验清单与成员哈希，只将声明的普通文件成员解压到私有暂存目录。绝对路径、路径穿越与链接被拒绝。成功解压后发布定位。中断移动按清单恢复；发布完成前至少保留一个已验证副本。
 
 ## Storage Extension 与备份
 

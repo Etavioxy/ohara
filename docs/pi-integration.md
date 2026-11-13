@@ -4,7 +4,7 @@
 > - **Embedded execution** — O'Hara owns Agent sessions, not a terminal client wrapped around another product.
 > - **Upstream locality** — Pi-specific API knowledge stays in the integration Module.
 
-Terminology follows [concepts.md §Agent Run and §RLM Runtime](../concepts.md). TypeScript and Node.js host the application; pnpm manages its source-module dependencies. Pi modules are built and imported with the application. Running O'Hara does not require a globally installed `pi` command, a Pi CLI subprocess or Pi RPC.
+Terminology follows [concepts.md §Agent Run and §RLM Runtime](../concepts.md). Pi modules are built and imported with the application. Running O'Hara does not require a globally installed `pi` command, a Pi CLI subprocess or Pi RPC.
 
 ## Reused modules
 
@@ -66,7 +66,7 @@ interface ResolvedModelProfile {
 }
 ```
 
-`capabilities` names what the profile can do, such as `tool_use`, `vision` or `long_context`. A caller that requires a capability absent from the resolved profile fails before the session is created; the host does not substitute another provider or silently drop the requirement. An unresolvable reference, a revoked credential or a model the provider no longer serves is an explicit launch failure.
+`capabilities` names what the profile can do, such as `tool_use`, `vision` or `long_context`; a capability absent from this list is not available. A caller that requires a capability absent from the resolved profile fails before the session is created; the host does not substitute another provider or silently drop the requirement. An unresolvable reference, a revoked credential or a model the provider no longer serves is an explicit launch failure.
 
 Resolution reads the revision pinned by the launch, so a configuration edit does not change a running execution's model identity. Credential values are read at request time from protected host configuration and never enter the resolved profile record, a prompt or a viewer payload.
 

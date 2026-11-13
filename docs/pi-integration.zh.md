@@ -4,7 +4,7 @@
 > - **嵌入执行**——O'Hara 持有 Agent 会话，不是包裹另一产品的终端客户端。
 > - **上游局部性**——Pi 专属接口知识集中在接入 Module。
 
-术语遵循 [concepts.zh.md §Agent Run 与 §RLM Runtime](../concepts.zh.md)。应用由 TypeScript 与 Node.js 承载，以 pnpm 管理源码模块依赖。Pi 模块随应用构建并直接导入。运行 O'Hara 不要求全局安装 `pi` 命令，不启动 Pi CLI 子进程，也不使用 Pi RPC。
+术语遵循 [concepts.zh.md §Agent Run 与 §RLM Runtime](../concepts.zh.md)。Pi 模块随应用构建并直接导入。运行 O'Hara 不要求全局安装 `pi` 命令，不启动 Pi CLI 子进程，也不使用 Pi RPC。
 
 ## 复用模块
 

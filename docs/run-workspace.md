@@ -2,9 +2,9 @@
 
 > - **Document scope** — Defines browser attachment, observation, controls, configuration and usage display; generated reports belong to [presentation-harness](presentation-harness.md).
 > - **Observer independence** — Losing a viewer changes connection state, not execution state.
-> - **Shared observation** — Main, child and Fork executions use the same observation contract, with independently checked control access.
+> - **Observation contract** — Main, child and Fork executions use the same observation contract, with independently checked control access.
 
-Terminology follows [concepts.md §Run Workspace](../concepts.md). The browser is a Svelte/TypeScript Vite SPA, styled with Tailwind CSS 4 through `@tailwindcss/vite` and shadcn-svelte components. The Node.js host serves built assets, JSON HTTP control operations and WebSocket observation. It does not require SvelteKit, SSR or a separate frontend daemon. shadcn-svelte component source is application-owned; its interaction primitives remain upstream dependencies rather than hand-written replacements.
+Terminology follows [concepts.md §Run Workspace](../concepts.md). The host serves built assets, JSON HTTP control operations and WebSocket observation. It does not require SvelteKit, SSR or a separate frontend daemon. shadcn-svelte component source is application-owned; its interaction primitives remain upstream dependencies rather than hand-written replacements.
 
 ## Host endpoint and authentication
 
@@ -17,18 +17,18 @@ Mutating HTTP operations require matching Origin and a valid bearer token. WebSo
 ## HTTP Interface
 
 ```text
-POST /api/requests                 Durable control request
-GET  /api/requests/:id             Request reconciliation
-GET  /api/executions/:id/history   Native history page
-GET  /api/configuration            Configuration revisions
-GET  /api/toolset                  Authorized CLI catalog and bindings
-PUT  /api/configuration            Revision-checked update
-PUT  /api/policies/:id             Explicit resource grant update
-GET  /api/records/:id              Authorized revision read
-POST /api/presentation-actions    Presentation interaction
-POST /api/orchestration           Schedule prompt delivery
-DELETE /api/orchestration/:id     Cancel pending delivery
-POST /auth/logout                 Revoke browser session
+POST   /api/requests                Durable control request
+GET    /api/requests/:id            Request reconciliation
+GET    /api/executions/:id/history  Native history page
+GET    /api/configuration           Configuration revisions
+GET    /api/toolset                 Authorized CLI catalog and bindings
+PUT    /api/configuration           Revision-checked update
+PUT    /api/policies/:id            Explicit resource grant update
+GET    /api/records/:id             Authorized revision read
+POST   /api/presentation-actions    Presentation interaction
+POST   /api/orchestration           Schedule prompt delivery
+DELETE /api/orchestration/:id       Cancel pending delivery
+POST   /auth/logout                 Revoke browser session
 ```
 
 JSON failures contain `code`, safe `message` and optional request ID. HTTP uses 400 for malformed input, 401 for missing authentication, 404 for unavailable or inaccessible resources, 409 for revision conflicts and 503 for an unavailable execution host. Accepted asynchronous controls return 202 with a request ID; final state is obtained by observation or request lookup.

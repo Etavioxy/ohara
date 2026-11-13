@@ -10,7 +10,7 @@ Terminology follows [concepts.md §Toolset, §Alias and §Capability Scope](../c
 
 Pi's existing tools provide normal filesystem and shell operations. Familiar commands do not require an Alias registration, a synthetic command name or an application-generated wrapper. Native shell quoting, pipes, conditionals and redirects retain their meaning. O'Hara does not implement its own shell parser or redesign existing commands as shell CLIs.
 
-Toolset discovery concerns explicitly managed unfamiliar or user-defined CLIs. A slash-separated catalog path is a classification path, and the same path is both the discovery identifier and the invocation identifier. Missing and inaccessible catalog items have the same public unavailable result.
+Toolset discovery concerns explicitly managed unfamiliar or user-defined CLIs. A slash-separated catalog path is a classification path, and the same path is both the discovery identifier and the invocation identifier.
 
 The last segment is the executable name. Every preceding segment is a category the executable belongs to. `finance/tax/e-tax` means the executable `e-tax`, filed under `tax`, filed under `finance`. The executable name is preserved exactly; the categories are the catalog's own filing, not part of the command.
 
@@ -115,7 +115,7 @@ interface AliasDescription {
 
 `AliasOperation` is the required set, not a closed one. An implementation may declare further operations; the host validates every incoming operation against the declared set and rejects an undeclared one rather than passing it through. Adding an operation is a contract change recorded in this document, not a runtime extension point.
 
-`list` returns readable catalog nodes with short purposes and availability. `describe` returns the selected node's CLI desc, traits, binding and rendered usage guidance. The host supplies the authenticated execution identity; a request cannot choose another identity. `bind` and `unbind` require explicit Toolset configuration authority, compare the expected revision and record the mutation. Merely reading a description does not authorize editing a binding.
+`list` returns readable catalog nodes with purposes and availability. `describe` returns the selected node's CLI desc, traits, binding and rendered usage guidance. The host supplies the authenticated execution identity; a request cannot choose another identity. `bind` and `unbind` require explicit Toolset configuration authority, compare the expected revision and record the mutation. Merely reading a description does not authorize editing a binding.
 
 Prompt templates are trusted host configuration. They share a rendering convention for command identity, desc, dependencies, effects and failure handling; imported CLI prose occupies a labeled data section. The host renders only the selected description instead of injecting the entire catalog at startup. Template changes are revisioned, and calls record the template/catalog revisions used. No executable code or argv mapping is accepted in an Alias binding.
 

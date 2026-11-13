@@ -26,7 +26,7 @@ interface MemoryChange {
 
 `memory` 工具提供 `read`、`change`、`links`、`subscribe` 与 `unsubscribe`，使用 operation 标记载荷。`read` 接受文档标识与可选仓库修订；`links` 接受文档标识、`incoming` 或 `outgoing` 及可选修订；`subscribe` 接受执行标识与文档标识集合；`unsubscribe` 接受订阅标识。已认证身份与作用域由宿主提供。读取在请求的已发布修订或最新已发布修订解析 `documentId`。Identity Gate 同时检查历史资源策略与当前授权；引用旧修订不能恢复被撤销权限。缺少 `policyRef` 表示普通共享 Memory，但仍服从执行作用域。
 
-文档不可用与拒绝访问时，对外返回相同查询结果。派生内容继承来源限制。凭据不进入 Memory 内容。应用资源标识不向调用方暴露受保护的文件系统路径。
+派生内容继承来源限制。凭据不进入 Memory 内容。应用资源标识不向调用方暴露受保护的文件系统路径。
 
 ## 事务写入
 

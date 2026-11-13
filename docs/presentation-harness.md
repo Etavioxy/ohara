@@ -1,10 +1,10 @@
 # Presentation Harness
 
 > - **Document scope** — Defines presentation declarations, validated payloads, interactions and Reuse Heatmap; workspace attachment belongs to [run-workspace](run-workspace.md).
-> - **Data over generated code** — Agents select trusted renderers and provide data, not executable browser programs.
-> - **Recipient-bound work** — Interactive presentation is requested for an authorized observing recipient, not produced at every checkpoint.
+> - **Trusted renderers** — Agents select trusted renderers and provide data, not executable browser programs.
+> - **Recipient binding** — Interactive presentation is requested for an authorized observing recipient, not produced at every checkpoint.
 
-Terminology follows [concepts.md §Presentation Harness and §Reuse Heatmap](../concepts.md). The implementation is a registry of trusted Svelte renderers. Payload/action validation and Agent-facing JSON Schema use the same declarations. Renderers use the workspace's component and styling system rather than a separate frontend runtime.
+Terminology follows [concepts.md §Presentation Harness and §Reuse Heatmap](../concepts.md). Payload/action validation and Agent-facing JSON Schema use the same declarations. Renderers use the workspace's component and styling system rather than a separate frontend runtime.
 
 ## Capability declarations
 
@@ -26,7 +26,7 @@ interface PresentationRequest {
 }
 ```
 
-The initial registry contains `report`, `comparison`, `timeline` and `reuse_heatmap`. Adding a capability requires trusted renderer code and a declaration; it is not runtime execution of Agent-generated JavaScript. Discovery exposes IDs, descriptions, required data and supported action declarations without loading all presentation descriptions into every prompt.
+The registry contains `report`, `comparison`, `timeline` and `reuse_heatmap`. Adding a capability requires trusted renderer code and a declaration; it is not runtime execution of Agent-generated JavaScript. Discovery exposes IDs, descriptions, required data and supported action declarations without loading all presentation descriptions into every prompt.
 
 The `present` tool exposes `describe` and `publish`; describe returns authorized capabilities and host-issued observing recipient IDs. Publication takes `PresentationRequest`. Payload schemas are:
 

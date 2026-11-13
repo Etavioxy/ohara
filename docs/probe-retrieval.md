@@ -1,7 +1,7 @@
 # Probe Retrieval
 
 > - **Document scope** — Defines Probe publication, retrieval and reuse assessment; recursive expansion belongs to [rlm-runtime](rlm-runtime.md).
-> - **Evidence before adoption** — Matching discovers candidates; adoption requires a recorded applicability assessment.
+> - **Adoption evidence** — Matching discovers candidates; adoption requires a recorded applicability assessment.
 > - **Revision consistency** — Fragments, briefs and reports identify the same published record revision.
 
 Terminology follows [concepts.md §Probe and §RAG](../concepts.md). RAG is a dedicated model-side tool harness, not a CLI or an instruction for the Agent to assemble search shell commands.
@@ -68,7 +68,7 @@ Request → authorized lexical candidates → fragments + Probe IDs
                                          reuse / supplement / new
 ```
 
-Search filters authorized records before exposing fragments, identifiers, hit counts or rank metadata. A fragment contains record revision, source offset and text. Batch brief reads deduplicate `(probeId, revision)`. Full reads recheck authorization; revoked access returns unavailable without leaking the old candidate payload again.
+Search filters authorized records before exposing fragments, identifiers, hit counts or rank metadata. A fragment contains record revision, source offset and text. Batch brief reads deduplicate `(probeId, revision)`. Full reads recheck authorization.
 
 Ranking is lexicographic: matched distinct term count descending, total matched occurrences descending, then requested temporal distance ascending, then stable record identity. Text and terms are segmented with `Intl.Segmenter` at grapheme boundaries, each segment is NFKC-normalized and lowercased with `toLowerCase`, and the segments are concatenated for literal substring matching. Identical normalized terms count once; occurrences are counted left-to-right without overlap for each term. Every emitted segment retains its original byte range, so fragments expand to whole source graphemes rather than inventing offsets in normalized text. Temporal influence is a preference rather than an exclusion. Missing dates receive no temporal preference. Applicability distance is zero inside the recorded period; outside it, distance is measured to the nearest known endpoint. A missing endpoint does not invent an expiry. Equal ranks use stable record identity ordering. Pagination binds to the request and published candidate snapshot; no total includes inaccessible records.
 

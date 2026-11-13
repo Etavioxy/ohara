@@ -1,10 +1,10 @@
 # 呈现工具链
 
 > - **本文档范围**——定义呈现声明、校验载荷、交互与 Reuse Heatmap；工作台附着归 [run-workspace](run-workspace.zh.md)。
-> - **数据优于生成代码**——Agent 选择可信 renderer 并提供数据，不提供可执行浏览器程序。
-> - **接收方关联工作**——交互呈现为获准观察接收方发起，不在每个检查点生成。
+> - **可信渲染器**——Agent 选择可信 renderer 并提供数据，不提供可执行浏览器程序。
+> - **接收方绑定**——交互呈现为获准观察接收方发起，不在每个检查点生成。
 
-术语遵循 [concepts.zh.md §Presentation Harness 与 §Reuse Heatmap](../concepts.zh.md)。实现采用可信 Svelte renderer 注册表。载荷／动作校验与面向 Agent 的 JSON Schema 共享声明。Renderer 使用工作台的构件与样式体系，不另起前端运行时。
+术语遵循 [concepts.zh.md §Presentation Harness 与 §Reuse Heatmap](../concepts.zh.md)。载荷／动作校验与面向 Agent 的 JSON Schema 共享声明。Renderer 使用工作台的构件与样式体系，不另起前端运行时。
 
 ## 能力声明
 
@@ -26,7 +26,7 @@ interface PresentationRequest {
 }
 ```
 
-初始注册表包含 `report`、`comparison`、`timeline` 与 `reuse_heatmap`。新增能力要求可信 renderer 代码与声明，不运行 Agent 生成的 JavaScript。发现提供标识、描述、必要数据与支持动作声明，不向每次 prompt 装入全部呈现描述。
+注册表包含 `report`、`comparison`、`timeline` 与 `reuse_heatmap`。新增能力要求可信 renderer 代码与声明，不运行 Agent 生成的 JavaScript。发现提供标识、描述、必要数据与支持动作声明，不向每次 prompt 装入全部呈现描述。
 
 `present` 工具提供 `describe` 与 `publish`；describe 返回获准能力及宿主分配的观察接收方标识。发布接受 `PresentationRequest`。载荷 schema 为：
 

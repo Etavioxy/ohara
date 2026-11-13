@@ -26,7 +26,7 @@ interface MemoryChange {
 
 The `memory` tool exposes `read`, `change`, `links`, `subscribe` and `unsubscribe`, with operation-tagged payloads. `read` takes a document ID and optional repository revision. `links` takes a document ID, `incoming` or `outgoing`, and an optional revision. `subscribe` takes an execution ID and document-ID set; `unsubscribe` takes the subscription ID. The authenticated identity and scope are supplied by the host. Reads resolve `documentId` at a requested published revision or at the latest published revision. Identity Gate checks both the historical resource policy and current authorization; referring to an old revision cannot restore revoked access. An absent `policyRef` means ordinary shared Memory, still subject to execution scope.
 
-Unavailable and denied documents have the same public lookup result. Derived content retains its source restrictions. Credentials are excluded from Memory content. Application resource identifiers do not expose protected filesystem paths to the caller.
+Derived content retains its source restrictions. Credentials are excluded from Memory content. Application resource identifiers do not expose protected filesystem paths to the caller.
 
 ## Transactional writes
 

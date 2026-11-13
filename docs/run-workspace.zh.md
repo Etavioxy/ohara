@@ -2,9 +2,9 @@
 
 > - **本文档范围**——定义浏览器附着、观察、控制、配置与用量展示；生成报告归 [presentation-harness](presentation-harness.zh.md)。
 > - **观察者独立**——查看者丢失改变连接状态，不改变执行状态。
-> - **统一观察**——主执行、子调用与 Fork 使用同一观察契约，控制权限分别检查。
+> - **观察契约**——主执行、子调用与 Fork 使用同一观察契约，控制权限分别检查。
 
-术语遵循 [concepts.zh.md §Run Workspace](../concepts.zh.md)。浏览器采用 Svelte／TypeScript 的 Vite SPA，通过 `@tailwindcss/vite` 接入 Tailwind CSS 4，并使用 shadcn-svelte 构件。Node.js 宿主提供构建资源、JSON HTTP 控制操作与 WebSocket 观察，不要求 SvelteKit、SSR 或独立前端 daemon。shadcn-svelte 构件源码由应用维护；交互基础仍为上游依赖，不自行重写。
+术语遵循 [concepts.zh.md §Run Workspace](../concepts.zh.md)。宿主提供构建资源、JSON HTTP 控制操作与 WebSocket 观察，不要求 SvelteKit、SSR 或独立前端 daemon。shadcn-svelte 构件源码由应用维护；交互基础仍为上游依赖，不自行重写。
 
 ## 宿主端点与认证
 
@@ -17,18 +17,18 @@ Run Executable 从宿主取得一次性配对令牌，在实际 origin 提供工
 ## HTTP Interface
 
 ```text
-POST /api/requests                 持久控制请求
-GET  /api/requests/:id             请求对账
-GET  /api/executions/:id/history   原生历史分页
-GET  /api/configuration            配置修订
-GET  /api/toolset                  获准 CLI 目录与绑定
-PUT  /api/configuration            修订校验更新
-PUT  /api/policies/:id             显式资源授权更新
-GET  /api/records/:id              获准修订读取
-POST /api/presentation-actions    呈现交互
-POST /api/orchestration           安排 prompt 投递
-DELETE /api/orchestration/:id     取消待投递
-POST /auth/logout                 撤销浏览器会话
+POST   /api/requests                持久控制请求
+GET    /api/requests/:id            请求对账
+GET    /api/executions/:id/history  原生历史分页
+GET    /api/configuration           配置修订
+GET    /api/toolset                 获准 CLI 目录与绑定
+PUT    /api/configuration           修订校验更新
+PUT    /api/policies/:id            显式资源授权更新
+GET    /api/records/:id             获准修订读取
+POST   /api/presentation-actions    呈现交互
+POST   /api/orchestration           安排 prompt 投递
+DELETE /api/orchestration/:id       取消待投递
+POST   /auth/logout                 撤销浏览器会话
 ```
 
 JSON 失败包含 `code`、安全 `message` 与可选请求标识。HTTP 以 400 表示畸形输入，401 表示未认证，404 表示资源不可用或不可访问，409 表示修订冲突，503 表示执行宿主不可用。接受的异步控制返回 202 及请求标识；最终状态通过观察或请求查询获得。
