@@ -457,6 +457,18 @@ export class ExecutionStore {
     };
   }
 
+  /** Reads domain rows for one run; the caller authorizes before projecting or counting them. */
+  readRunExecutions(rootRunId: string): ExecutionRow[] {
+    const rows = this.#database.prepare(`select * from executions where root_run_id = ? order by id`)
+      .all(rootRunId) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      id: String(row["id"]), rootRunId: String(row["root_run_id"]),
+      role: String(row["role"]) as ExecutionRole,
+      ...(row["parent_id"] === null ? {} : { parentId: String(row["parent_id"]) }),
+      activeGeneration: String(row["active_generation"]), state: String(row["state"]), revision: Number(row["revision"]),
+    }));
+  }
+
   recordGeneration(row: GenerationRow): void {
     this.#database
       .prepare(

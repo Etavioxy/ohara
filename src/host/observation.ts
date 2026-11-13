@@ -17,6 +17,7 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { CursorCodec } from "../storage/cursor.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
+import type { RunSnapshot } from "./run-observation-reader.js";
 
 export interface ObservationEndpointOptions {
   server: Server;
@@ -30,6 +31,8 @@ export interface ObservationEndpointOptions {
   authorize(principalId: string, runId: string): boolean;
   /** The authorization revision a cursor is bound to. */
   authorizationRevisionOf(principalId: string): string;
+  /** Reads authorized domain facts; undefined refuses attachment without a fallback. */
+  readSnapshot?(principalId: string, runId: string): RunSnapshot | undefined;
 }
 
 interface Connection {
@@ -185,12 +188,27 @@ export class ObservationEndpoint {
     }
 
     connection.runId = runId;
+    connection.attached = false;
+    connection.buffer = [];
 
     // The snapshot is sent before the connection counts as attached. While it is
     // not attached, `publish` buffers, so an event published between the
     // high-water read and the snapshot cannot arrive ahead of the snapshot it
     // belongs after.
-    const snapshot = this.#snapshotOf(runId);
+    let snapshot: unknown;
+    try {
+      snapshot = this.#options.readSnapshot === undefined
+        ? this.#snapshotOf(runId)
+        : this.#options.readSnapshot(connection.principalId!, runId);
+    } catch {
+      snapshot = undefined;
+    }
+    if (snapshot === undefined) {
+      connection.runId = undefined;
+      connection.buffer = [];
+      ws.send(JSON.stringify({ type: "error", code: "observation_unavailable", message: "The run observation is unavailable." }));
+      return;
+    }
     ws.send(
       JSON.stringify({
         type: "snapshot",

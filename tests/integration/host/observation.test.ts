@@ -8,6 +8,10 @@ import { CursorCodec } from "../../../src/storage/cursor.js";
 import { HostServer } from "../../../src/host/server.js";
 import { ObservationEndpoint } from "../../../src/host/observation.js";
 import { ControlService } from "../../../src/run/control.js";
+import { RunObservationReader } from "../../../src/host/run-observation-reader.js";
+import { InMemoryProjectionStore } from "../../../web/link/projection-store.js";
+import { deriveViewModel } from "../../../web/link/view-model.js";
+import type { ServerFrame } from "../../../web/link/observation-socket.js";
 
 const roots: string[] = [];
 
@@ -29,7 +33,7 @@ interface Harness {
   close(): Promise<void>;
 }
 
-async function harness(): Promise<Harness> {
+async function harness(options: { snapshotReader?: boolean; snapshotDenied?: boolean } = {}): Promise<Harness> {
   const dir = await root();
   const store = await ExecutionStore.open(dir);
   store.recordExecution({
@@ -45,6 +49,10 @@ async function harness(): Promise<Harness> {
   const server = new HostServer({ port: 0, control });
   const published = await server.listen();
   const cursors = await CursorCodec.open(join(dir, "runtime"));
+  const reader = new RunObservationReader({
+    store, authorizeExecution: (principal) => principal === "user-1" && !options.snapshotDenied,
+    authorizeRecord: () => true, activeEntryIdsOf: () => undefined,
+  });
   const endpoint = new ObservationEndpoint({
     server: server.server!,
     store,
@@ -53,6 +61,7 @@ async function harness(): Promise<Harness> {
     authenticate: (token) => (token === "good-token" ? "user-1" : undefined),
     authorize: (principalId, runId) => principalId === "user-1" && runId === "execution-1",
     authorizationRevisionOf: () => "1",
+    readSnapshot: options.snapshotReader ? (principal, runId) => reader.snapshot(principal, runId) : undefined,
   });
 
   return {
@@ -101,6 +110,53 @@ function frameQueue(ws: WebSocket): () => Promise<Record<string, unknown>> {
 }
 
 describe("ObservationEndpoint", () => {
+  it.each(["denied", "corrupt"])("does not fall back to unfiltered root metadata when its reader is %s", async (failure) => {
+    const h = await harness({ snapshotReader: true, snapshotDenied: failure === "denied" });
+    try {
+      if (failure === "corrupt") h.store.recordExecution({
+        id: "execution-1", rootRunId: "execution-1", role: "main", activeGeneration: "1", state: "invalid", revision: 1,
+      });
+      const ws = await connect(h.origin);
+      const nextFrame = frameQueue(ws);
+      ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await nextFrame();
+      ws.send(JSON.stringify({ type: "attach", runId: "execution-1" }));
+
+      expect(await nextFrame()).toEqual({
+        type: "error", code: "observation_unavailable", message: "The run observation is unavailable.",
+      });
+      ws.close();
+    } finally {
+      await h.close();
+    }
+  }, 5_000);
+
+  it("carries actual authorized child facts through WebSocket and the normal client projection", async () => {
+    const h = await harness({ snapshotReader: true });
+    try {
+      h.store.recordExecution({
+        id: "child-1", rootRunId: "execution-1", parentId: "execution-1", role: "child",
+        activeGeneration: "1", state: "waiting", revision: 3,
+      });
+      const ws = await connect(h.origin);
+      const nextFrame = frameQueue(ws);
+      ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await nextFrame();
+      ws.send(JSON.stringify({ type: "attach", runId: "execution-1" }));
+      const snapshot = await nextFrame();
+      const projection = new InMemoryProjectionStore();
+      projection.apply(snapshot as ServerFrame);
+
+      expect(deriveViewModel(projection.state()).executions).toEqual([
+        { id: "child-1", role: "child", state: "waiting", selected: false },
+        { id: "execution-1", role: "main", state: "running", selected: true },
+      ]);
+      ws.close();
+    } finally {
+      await h.close();
+    }
+  }, 5_000);
+
   it("rejects an upgrade whose Origin does not match", async () => {
     const h = await harness();
     const url = new URL("/api/observe", h.origin);
