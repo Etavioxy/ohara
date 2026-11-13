@@ -8,6 +8,29 @@ function service(options: Partial<ControlServiceOptions> = {}): ControlService {
 }
 
 describe("ControlService", () => {
+  it("does not overwrite a live identity through host registration", () => {
+    const control = service();
+    control.registerHostedExecution({ executionId: "child-1", generation: "original", state: "waiting", revision: 3 });
+    expect(() => control.registerHostedExecution({ executionId: "child-1", generation: "replacement", state: "running", revision: 1 }))
+      .toThrow("already registered");
+    expect(control.stateOf("child-1")).toBe("waiting");
+    expect(control.generationOf("child-1")).toBe("original");
+    expect(control.revisionOf("child-1")).toBe(3);
+  });
+
+  it("tracks an internally registered child without starting or resuming work", () => {
+    const control = service();
+    control.registerHostedExecution({ executionId: "child-1", generation: "opaque-generation", state: "running", revision: 7 });
+
+    expect(control.stateOf("child-1")).toBe("running");
+    expect(control.generationOf("child-1")).toBe("opaque-generation");
+    expect(control.revisionOf("child-1")).toBe(7);
+    expect(control.startPending("child-1")).toBe(false);
+    control.settleExecution("child-1", "completed");
+    expect(control.stateOf("child-1")).toBe("completed");
+    expect(control.revisionOf("child-1")).toBe(8);
+  });
+
   it("accepts a start action and allocates a new main execution identity", () => {
     const control = service();
 

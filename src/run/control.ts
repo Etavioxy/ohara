@@ -139,6 +139,16 @@ export class ControlService {
     this.#options = options;
   }
 
+  /** Registers host-owned state without creating pending work or replacing a live identity. */
+  registerHostedExecution(record: { executionId: string; generation: string; state: ExecutionState; revision: number }): void {
+    if (this.#executions.has(record.executionId)) {
+      throw new ControlError("rejected_action", "The execution identity is already registered.");
+    }
+    this.#executions.set(record.executionId, {
+      id: record.executionId, generation: record.generation, state: record.state, revision: record.revision,
+    });
+  }
+
   stateOf(executionId: string): ExecutionState | undefined {
     return this.#executions.get(executionId)?.state;
   }
