@@ -114,20 +114,6 @@ export interface CheckpointStore {
     eventSeq: number;
   }): void;
   readCheckpoint(checkpointId: string): { stateRef: string } | undefined;
-  putRecord(row: {
-    id: string;
-    revision: string;
-    kind: string;
-    contentLocator: string;
-    sha256: string;
-    policyRef: string;
-    recordedAt: string;
-  }): void;
-  readRecord(
-    id: string,
-    revision: string,
-    authorize: (policyRef: string) => boolean,
-  ): { sha256: string } | undefined;
 }
 
 /** Reads a published checkpoint payload back by its digest. */
@@ -310,9 +296,38 @@ export class CheckpointService {
       // this path to learn that a checkpoint it may not read exists.
       throw new CheckpointError(`unknown checkpoint: ${checkpointId}`);
     }
-    const rebuilt = JSON.parse(payload.toString("utf8")) as CheckpointState;
+    const rebuilt = this.#parseState(payload, checkpointId);
     this.#checkpoints.set(checkpointId, rebuilt);
     return rebuilt;
+  }
+
+  /**
+   * Rebuilds a checkpoint from its published payload.
+   *
+   * A truncated or malformed payload is a checkpoint error, not a `TypeError`
+   * from reading a field off the wrong shape.
+   */
+  #parseState(payload: Buffer, checkpointId: string): CheckpointState {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(payload.toString("utf8"));
+    } catch {
+      throw new CheckpointError(`the checkpoint payload is not readable: ${checkpointId}`);
+    }
+    if (typeof parsed !== "object" || parsed === null) {
+      throw new CheckpointError(`the checkpoint payload is not an object: ${checkpointId}`);
+    }
+    const candidate = parsed as Partial<CheckpointState>;
+    if (
+      typeof candidate.checkpointId !== "string" ||
+      typeof candidate.runId !== "string" ||
+      typeof candidate.generation !== "string" ||
+      typeof candidate.resumable !== "boolean" ||
+      !Array.isArray(candidate.sessionPositions)
+    ) {
+      throw new CheckpointError(`the checkpoint payload is missing required fields: ${checkpointId}`);
+    }
+    return candidate as CheckpointState;
   }
 
   /**

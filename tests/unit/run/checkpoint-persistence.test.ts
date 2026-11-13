@@ -100,7 +100,7 @@ describe("CheckpointService persistence", () => {
   });
 
   it("records a non-resumable checkpoint as non-resumable", async () => {
-    const { service, store } = await harness({
+    const { service, store, records } = await harness({
       resolveReference: (reference: string) => (reference.includes("continuation") ? undefined : reference),
     });
 
@@ -108,7 +108,11 @@ describe("CheckpointService persistence", () => {
     await service.publish(captured, () => true);
 
     expect(captured.resumable).toBe(false);
-    expect((await service.resolveStored(captured.checkpointId, () => true)).resumable).toBe(false);
+
+    // A fresh service has no in-memory copy, so this read goes through the store
+    // and proves the flag was persisted rather than only held in the map.
+    const reopened = new CheckpointService({ store, records });
+    expect((await reopened.resolveStored(captured.checkpointId, () => true)).resumable).toBe(false);
 
     await store.close();
   });

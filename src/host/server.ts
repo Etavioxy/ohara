@@ -224,9 +224,10 @@ export class HostServer {
       this.#json(response, 404, { code: "not_found", message: "no such execution" });
       return;
     }
-    // The durable row is the record of what this execution is; the control
-    // service holds the live state. A host that restarted reads the row back
-    // rather than reporting an execution it no longer remembers.
+    // The control service holds the live state; the durable row adds what the
+    // live state does not carry, namely the execution's role and root run. A
+    // restarted host has no live state, so this reports 404 rather than reading
+    // the row back: an execution it no longer remembers is not one it can serve.
     const stored = this.#options.store?.readExecution(executionId);
     this.#json(response, 200, {
       id: executionId,

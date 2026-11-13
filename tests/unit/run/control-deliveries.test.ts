@@ -60,7 +60,7 @@ describe("ControlService delivery invalidation", () => {
     expect(control.generationOf(executionId)).toBe("2");
   });
 
-  it("invalidates the current generation's pending deliveries on stop, leaving earlier ones as they were", () => {
+  it("invalidates the running generation's pending deliveries on stop", () => {
     const orchestration = new OrchestrationService();
     const control = serviceWith(orchestration);
     const started = control.submit({
