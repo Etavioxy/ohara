@@ -19,6 +19,14 @@ import {
   type ExecutionAction,
 } from "../run/control.js";
 
+export interface AuthorizedRecordBody {
+  id: string;
+  revision: string;
+  kind: string;
+  encoding: "utf8" | "base64";
+  body: string;
+}
+
 export interface HostServerOptions {
   port: number;
   control: ControlService;
@@ -34,6 +42,8 @@ export interface HostServerOptions {
    * so a leaked URL cannot be replayed.
    */
   pairing?: PairingTokens;
+  /** Resolves metadata and content only after authorizing this principal at a concrete revision. */
+  readRecord?(principalId: string, id: string, revision: string): Promise<AuthorizedRecordBody | undefined>;
 }
 
 /** One-time pairing tokens, consumed atomically on exchange. */
@@ -126,6 +136,10 @@ export class HostServer {
         await this.#handleControl(request, response);
         return;
       }
+      if (url.pathname.startsWith("/api/records/") && request.method === "GET") {
+        await this.#handleRecord(url, response);
+        return;
+      }
       if (url.pathname.startsWith("/api/executions/") && request.method === "GET") {
         this.#handleExecution(url.pathname.split("/")[3] ?? "", response);
         return;
@@ -138,6 +152,37 @@ export class HostServer {
     } catch (error) {
       this.#json(response, 500, { code: "internal_error", message: (error as Error).message });
     }
+  }
+
+  async #handleRecord(url: URL, response: ServerResponse): Promise<void> {
+    let id: string;
+    try {
+      id = decodeURIComponent(url.pathname.slice("/api/records/".length));
+    } catch {
+      this.#json(response, 400, { code: "malformed_input", message: "The record identity is malformed." });
+      return;
+    }
+    const revision = url.searchParams.get("revision");
+    if (!id.trim() || !revision?.trim() || revision === "latest") {
+      this.#json(response, 400, { code: "malformed_input", message: "A record identity and concrete revision are required." });
+      return;
+    }
+    if (this.#options.readRecord === undefined) {
+      this.#json(response, 503, { code: "record_reads_unavailable", message: "The host cannot read records." });
+      return;
+    }
+    let record: AuthorizedRecordBody | undefined;
+    try {
+      record = await this.#options.readRecord("host-user", id, revision);
+    } catch {
+      this.#json(response, 503, { code: "record_read_failed", message: "The record could not be read." });
+      return;
+    }
+    if (record === undefined) {
+      this.#json(response, 404, { code: "resource_unavailable", message: "The record is unavailable." });
+      return;
+    }
+    this.#json(response, 200, record);
   }
 
   #isAuthorized(request: IncomingMessage): boolean {
