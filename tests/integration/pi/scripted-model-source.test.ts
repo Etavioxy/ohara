@@ -5,6 +5,10 @@ import { describe, expect, it } from "vitest";
 import { Type } from "typebox";
 import { ApplicationToolRegistry } from "../../../src/pi/application-tools.js";
 import { normalizeSessionEvent } from "../../../src/pi/session-events.js";
+import { NativeHistoryRecorder } from "../../../src/host/native-history-recorder.js";
+import { ExecutionStore } from "../../../src/storage/execution-store.js";
+import { ContentObjectStore } from "../../../src/storage/content-objects.js";
+import { RecordService } from "../../../src/storage/records.js";
 import {
   createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager,
 } from "@earendil-works/pi-coding-agent";
@@ -52,6 +56,43 @@ async function nativeSession(root: string, source: ScriptedModelSource, tools?: 
 }
 
 describe("scripted decisions beneath real Pi", () => {
+  it("records actual Pi public notifications only after their native entries exist", async () => {
+    const root = await mkdtemp(join(tmpdir(), "ohara-native-scenario-"));
+    const source = new ScriptedModelSource(scenario, { maxQueuedSteps: 16, identityOf: () => ({ executionId: "native-root", generation: "1" }) });
+    const player = new ScenarioPlayer(scenario, { effects: source, maxSteps: 100 });
+    const store = await ExecutionStore.open(root);
+    let cleanupSession: Awaited<ReturnType<typeof nativeSession>>["session"] | undefined;
+    try {
+      store.recordExecution({ id: "native-root", rootRunId: "native-root", role: "main", activeGeneration: "1", state: "running", revision: 1 });
+      const { session } = await nativeSession(root, source);
+      cleanupSession = session;
+      const recorder = new NativeHistoryRecorder({
+        identity: { executionId: "native-root", rootRunId: "native-root", generation: "1", policyRef: "fixture-policy" },
+        store, records: new RecordService(store, new ContentObjectStore(join(root, "objects"))),
+        manager: session.sessionManager, authorizePublish: () => true, now: () => scenario.epoch,
+      });
+      session.subscribe((event) => recorder.observe(normalizeSessionEvent({ executionId: "native-root", generation: "1" }, event)));
+      const turn = session.prompt("Persist the real native turn.");
+      await player.step();
+      await player.step();
+      await turn;
+      await recorder.flush();
+
+      const nativeEntries = session.sessionManager.getEntries();
+      expect(store.readNativeEntries(session.sessionManager.getSessionId()).map((entry) => entry.entryId))
+        .toEqual(nativeEntries.map((entry) => entry.id));
+      expect(store.readEvents("native-root", () => true).map((event) => event.nativeEntryId))
+        .toEqual(nativeEntries.map((entry) => entry.id));
+    } finally {
+      await cleanupSession?.abort();
+      cleanupSession?.dispose();
+      await source.reset();
+      await store.close();
+      if (!root.startsWith(join(tmpdir(), "ohara-native-scenario-"))) throw new Error("invalid fixture cleanup path");
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 5_000);
+
   it("lets real Pi execute a scripted tool and joins its observed result before continuing", async () => {
     const program: AgentScenario = { ...scenario, steps: [
       { kind: "say", actor: "main", text: "I will check the stored findings." },
