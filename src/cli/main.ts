@@ -70,14 +70,21 @@ const dependencies: CliDependencies = {
 
     const { HostServer } = await import("../host/server.js");
     const { ControlService } = await import("../run/control.js");
+    const { OrchestrationService } = await import("../run/orchestration.js");
     const { ExecutionStore } = await import("../storage/execution-store.js");
     const { readInputFor } = await import("../host/inputs.js");
 
     const store = await ExecutionStore.open(dataRoot());
+    // Stop and resume invalidate the superseded generation's pending deliveries;
+    // without this the scheduler would keep delivering to a generation that no
+    // longer owns the execution.
+    const orchestration = new OrchestrationService();
     const server = new HostServer({
       port: options.port ?? 4511,
       control: new ControlService({
         readInput: readInputFor(dataRoot()),
+        invalidateDeliveries: (executionId, generation) =>
+          orchestration.invalidateGeneration(executionId, generation),
         requests: {
           read: (requestId) => store.readRequest(requestId),
           record: (entry) =>
