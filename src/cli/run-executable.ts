@@ -25,6 +25,8 @@ export interface CliDependencies {
   probe(terms: string[]): Promise<Record<string, unknown>>;
   /** Reads or changes Memory, or lists a document's links. */
   memory(action: string, rest: string[]): Promise<Record<string, unknown>>;
+  /** Moves an inactive payload into an archive bundle. */
+  archive(reference: string): Promise<Record<string, unknown>>;
   tool(path: string, argv: string[]): Promise<{ exitCode: number; stdout: string }>;
 }
 
@@ -176,6 +178,14 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         }
         const result = await dependencies.memory(action, rest.slice(1));
         return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(result) };
+      }
+      case "archive": {
+        const reference = rest[0];
+        if (reference === undefined) {
+          return fail(EXIT_CODES.malformed, "malformed_arguments", "archive needs a reference");
+        }
+        const archived = await dependencies.archive(reference);
+        return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(archived) };
       }
       case "tool": {        const path = rest[0];
         if (path === undefined) {

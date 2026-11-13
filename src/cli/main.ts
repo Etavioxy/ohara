@@ -122,6 +122,16 @@ const dependencies: CliDependencies = {
         policies.authorizes("memory-policy", "host-user", documentId, revision === undefined ? "write" : "read"),
     });
     const checkpoints = new CheckpointService({ store, records });
+    // The archive service moves inactive payloads into bundles and records where
+    // they went; its authorization and policy both come from the store.
+    const { buildArchiveService } = await import("../storage/archive-services.js");
+    const archive = buildArchiveService({
+      root: dataRoot(),
+      store,
+      objects: new ContentObjectStore(join(dataRoot(), "objects")),
+      records,
+      policies,
+    });
 
     // The session port resolves a Model Profile from the configuration store and
     // reads the credential at request time. Provider configuration comes from the
@@ -540,6 +550,41 @@ const dependencies: CliDependencies = {
       throw new Error(`unknown memory action: ${action}`);
     } finally {
       await store?.close();
+    }
+  },
+
+  async archive(reference: string) {
+    const { ExecutionStore } = await import("../storage/execution-store.js");
+    const { ContentObjectStore } = await import("../storage/content-objects.js");
+    const { RecordService } = await import("../storage/records.js");
+    const { PolicyStore } = await import("../storage/policies.js");
+    const { buildArchiveService } = await import("../storage/archive-services.js");
+    const { parseReference } = await import("../storage/reference.js");
+
+    // Archiving writes: it moves a payload and records where it went, so it needs
+    // a writable handle. It does not need the host lease, because it does not
+    // change the host's own state.
+    const store = ExecutionStore.openForReader(dataRoot());
+    try {
+      const objects = new ContentObjectStore(join(dataRoot(), "objects"));
+      const records = new RecordService(store, objects);
+      const policies = new PolicyStore(store);
+      const archive = buildArchiveService({ root: dataRoot(), store, objects, records, policies });
+
+      const parsed = parseReference(reference);
+      const row = records.describe(parsed.id, parsed.revision, () => true);
+      if (row === undefined) {
+        throw new Error(`the record is not published: ${reference}`);
+      }
+      const entry = await archive.archive({
+        reference,
+        sha256: row.sha256,
+        active: false,
+        originalLocator: row.sha256,
+      });
+      return { reference: entry.reference, bundleLocator: entry.bundleLocator, state: entry.state };
+    } finally {
+      await store.close();
     }
   },
 

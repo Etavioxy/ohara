@@ -21,6 +21,9 @@ function dependencies(overrides: Partial<CliDependencies> = {}): CliDependencies
     async memory() {
       return { available: true, documentId: "doc-1", markdown: "# One" };
     },
+    async archive() {
+      return { reference: "ohara://report/r?revision=1", state: "archived" };
+    },
     async tool() {
       return { exitCode: 0, stdout: "ok" };
     },
