@@ -65,6 +65,7 @@ class ScriptedSession implements ControllableSession {
   }
 
   dispose(): void {
+    this.#cancellation.abort();
     this.#disposed = true;
     this.#listeners.clear();
     this.#finishIdle();
@@ -92,6 +93,7 @@ class ScriptedSession implements ControllableSession {
       const result = await this.#tools.invoke(
         this.#launch, step.tool, step.callKey, step.parameters, this.#cancellation.signal,
       );
+      if (this.#disposed || this.#cancellation.signal.aborted) throw new Error("scenario_call_cancelled");
       this.emit({ type: "tool_execution_end", toolCallId: step.callKey, toolName: step.tool, result, isError: result.isError === true });
       this.publish({
         role: "toolResult", toolCallId: step.callKey, toolName: step.tool,
@@ -148,6 +150,7 @@ class ScriptedSession implements ControllableSession {
 export class ScriptedSessionPort implements SessionPort, ScenarioEffects {
   readonly #options: ScriptedSessionPortOptions;
   readonly #sessions = new Map<string, ScriptedSession>();
+  readonly #bindings = new Map<string, { executionId: string; generation: string }>();
 
   constructor(options: ScriptedSessionPortOptions) {
     this.#options = options;
@@ -158,7 +161,12 @@ export class ScriptedSessionPort implements SessionPort, ScenarioEffects {
     if (actor === undefined || !this.#options.program.actors.some((candidate) => candidate.key === actor)) {
       throw new Error("scenario_unknown_actor");
     }
+    const binding = this.#bindings.get(actor);
+    if (binding !== undefined && (binding.executionId !== launch.executionId || binding.generation === launch.generation)) {
+      throw new Error("scenario_actor_identity_conflict");
+    }
     const session = new ScriptedSession(this.#options, launch);
+    this.#bindings.set(actor, { executionId: launch.executionId, generation: launch.generation });
     this.#sessions.set(actor, session);
     return session;
   }
@@ -176,5 +184,6 @@ export class ScriptedSessionPort implements SessionPort, ScenarioEffects {
       session.dispose();
     }
     this.#sessions.clear();
+    this.#bindings.clear();
   }
 }

@@ -30,6 +30,62 @@ function setup(program = scenario, tools = new ApplicationToolRegistry({ authori
 }
 
 describe("ScriptedSessionPort through SessionHost", () => {
+  it("propagates generation replacement to the old tool cancellation signal", async () => {
+    let finishTool!: () => void;
+    let receivedSignal: AbortSignal | undefined;
+    const heldTool = new Promise<void>((resolve) => { finishTool = resolve; });
+    const tools = new ApplicationToolRegistry({ authority: () => ({ permits: () => true }) });
+    tools.register({
+      name: "held", label: "Held", description: "A manually released fixture tool", parameters: Type.Object({}),
+      async execute(context) { receivedSignal = context.signal; await heldTool; return { content: "old result" }; },
+    });
+    const { port, host } = setup(scenario, tools);
+    await host.launch(launch);
+    const oldCall = port.apply({ kind: "call", actor: "main", tool: "held", callKey: "old-1", parameters: {} }, {
+      logicalTime: scenario.epoch, seed: scenario.seed,
+    });
+    await host.launch({ ...launch, generation: "2" });
+    const wasCancelled = receivedSignal?.aborted;
+    finishTool();
+    await expect(oldCall).rejects.toThrow("scenario_call_cancelled");
+
+    expect(wasCancelled).toBe(true);
+    await host.shutdown();
+  });
+
+  it("does not publish a late tool success into a cancelled generation", async () => {
+    let finishTool!: () => void;
+    const heldTool = new Promise<void>((resolve) => { finishTool = resolve; });
+    const tools = new ApplicationToolRegistry({ authority: () => ({ permits: () => true }) });
+    tools.register({
+      name: "held", label: "Held", description: "A manually released fixture tool", parameters: Type.Object({}),
+      async execute() { await heldTool; return { content: "late answer" }; },
+    });
+    const { port, host } = setup(scenario, tools);
+    const session = await host.launch(launch);
+    const pending = port.apply({ kind: "call", actor: "main", tool: "held", callKey: "held-1", parameters: {} }, {
+      logicalTime: scenario.epoch, seed: scenario.seed,
+    });
+    await session.abort();
+    finishTool();
+
+    await expect(pending).rejects.toThrow("scenario_call_cancelled");
+    expect(session.sessionManager.buildSessionContext().messages.some((message) => message.role === "toolResult")).toBe(false);
+    await host.shutdown();
+  });
+
+  it("does not let two execution identities silently take over one fixture actor", async () => {
+    const { host } = setup();
+    const original = await host.launch(launch);
+    await expect(host.launch({ ...launch, executionId: "different-execution" }))
+      .rejects.toThrow("scenario_actor_identity_conflict");
+    await original.prompt("The original session remains usable.");
+    expect(original.sessionManager.buildSessionContext().messages).toContainEqual(expect.objectContaining({
+      role: "user", content: "The original session remains usable.",
+    }));
+    await host.shutdown();
+  });
+
   it.each([false, true])("records a retryable=%s failure without claiming success", async (retryable) => {
     const { port, host } = setup();
     const session = await host.launch(launch);
