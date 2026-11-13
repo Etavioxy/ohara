@@ -26,6 +26,22 @@ export interface HostServerOptions {
   assetsDirectory?: string;
   /** The durable store, when the host has one; used to persist control state. */
   store?: ExecutionStore;
+  /**
+   * Issues a one-time pairing token for a browser to exchange.
+   *
+   * The host writes the token into the workspace URL; the browser posts it back
+   * once and receives the session bearer token. A token is consumed on first use,
+   * so a leaked URL cannot be replayed.
+   */
+  pairing?: PairingTokens;
+}
+
+/** One-time pairing tokens, consumed atomically on exchange. */
+export interface PairingTokens {
+  /** Issues a token and records it as unused. */
+  issue(): string;
+  /** Consumes a token; returns false when it is unknown or already used. */
+  consume(token: string): boolean;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -90,6 +106,14 @@ export class HostServer {
       }
     }
 
+    // The pairing exchange is how a browser obtains a token, so it cannot itself
+    // require one. It consumes a one-time pairing token and returns the session
+    // bearer token; the token is never accepted as a query parameter.
+    if (url.pathname === "/auth/exchange" && request.method === "POST") {
+      await this.#handlePairingExchange(request, response);
+      return;
+    }
+
     // Every API call carries the host-only local credential. A loopback socket is
     // not authentication: any local process can reach it.
     if (url.pathname.startsWith("/api/") && !this.#isAuthorized(request)) {
@@ -122,6 +146,36 @@ export class HostServer {
     const [scheme, token] = header.split(" ");
     if (scheme !== "Bearer" || token === undefined) return false;
     return token === this.#endpoint.credential;
+  }
+
+  /**
+   * Exchanges a one-time pairing token for the session bearer token.
+   *
+   * The token is consumed before the response is written, so two concurrent
+   * exchanges of the same token cannot both succeed. A token that is unknown or
+   * already used is refused without saying which, so a caller cannot probe for
+   * issued tokens.
+   */
+  async #handlePairingExchange(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const pairing = this.#options.pairing;
+    if (pairing === undefined) {
+      this.#json(response, 404, { code: "not_found", message: "pairing is not configured on this host" });
+      return;
+    }
+    const body = await readBody(request);
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(body) as Record<string, unknown>;
+    } catch {
+      this.#json(response, 400, { code: "malformed_input", message: "the request body is not JSON" });
+      return;
+    }
+    const token = payload["token"];
+    if (typeof token !== "string" || !pairing.consume(token)) {
+      this.#json(response, 401, { code: "unauthenticated", message: "the pairing token is not valid" });
+      return;
+    }
+    this.#json(response, 200, { token: this.#endpoint.credential });
   }
 
   #isLoopbackHost(host: string | undefined): boolean {

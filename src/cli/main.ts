@@ -79,6 +79,7 @@ const dependencies: CliDependencies = {
     const { PolicyStore } = await import("../storage/policies.js");
     const { CursorCodec } = await import("../storage/cursor.js");
     const { readInputFor } = await import("../host/inputs.js");
+    const { InMemoryPairingTokens } = await import("../host/pairing.js");
 
     const store = await ExecutionStore.open(dataRoot());
     // Stop and resume invalidate the superseded generation's pending deliveries;
@@ -131,6 +132,9 @@ const dependencies: CliDependencies = {
       }),
       runtimeDirectory: runtimeDirectory(),
       store,
+      // The browser obtains its session token by exchanging a one-time pairing
+      // token, so the host must be able to issue and consume them.
+      pairing: new InMemoryPairingTokens(),
     });
     const published = await server.listen();
     // The observation socket is served by the same HTTP server: the endpoint
