@@ -47,6 +47,19 @@ export const INPUT_FIXTURE = {
   whither: "# Whither\n\nA three-week trip that does not require a visa I cannot obtain.\n",
 } as const;
 
+/**
+ * A port no other scenario in this process is using.
+ *
+ * The host increments from the port it is given when that one is taken, so two
+ * scenarios that both start at the default would race for the same range. Each
+ * host gets its own base instead.
+ */
+let portCursor = 4600;
+function nextPort(): number {
+  portCursor += 1;
+  return portCursor;
+}
+
 async function writeInputs(
   dataRoot: string,
   inputs: { aboutMe: string; whither: string } | undefined,
@@ -70,9 +83,13 @@ export async function startHost(options: StartHostOptions = {}): Promise<HostPro
   // not supply its own gets the fixture the plan pins to the concrete-insight
   // document, so the content a run reads is the content the scenario expects.
   await writeInputs(dataRoot, options.inputs);
+  // Each host asks for its own port. The host increments from the port it is
+  // given when that one is taken, so two scenarios starting at the same default
+  // would race for the same range.
+  const port = options.port ?? nextPort();
   const child = spawn(
     process.execPath,
-    [join(process.cwd(), "dist", "cli", "main.js"), "serve", ...(options.port === undefined ? [] : ["--port", String(options.port)])],
+    [join(process.cwd(), "dist", "cli", "main.js"), "serve", "--port", String(port)],
     {
       env: { ...process.env, OHARA_DATA_ROOT: dataRoot, ...options.env },
       stdio: ["ignore", "pipe", "pipe"],
