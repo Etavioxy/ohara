@@ -203,7 +203,7 @@
 .
 ├── spec.md                     宿主技术规格
 ├── package.json                宿主包清单
-├── pnpm-workspace.yaml         工作区包列表
+├── pnpm-workspace.yaml         工作区包列表（根与 web）
 ├── concepts.md                 术语
 ├── src/
 │   ├── pi/                     Pi 会话集成
@@ -219,8 +219,12 @@
 ├── tests/
 │   ├── unit/                   以可控替身验证接缝
 │   ├── integration/            真实 Pi 模块、SQLite、Git、扩展
-│   └── e2e/                    Playwright 浏览器流程
-├── web/                        浏览器工作台 SPA
+│   └── e2e/                    无头剧本驱动与浏览器流程
+├── web/                        SPA 工作区包
+│   ├── package.json            SPA 依赖与构建脚本
+│   ├── vite.config.ts          Vite 根与构建输出
+│   ├── link/                   观测 socket、投影、视图模型
+│   └── render/                 视图模型之上的薄 Svelte 组件
 └── docs/                       实现契约
 ```
 

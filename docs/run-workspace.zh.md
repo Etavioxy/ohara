@@ -79,6 +79,109 @@ type ServerFrame =
 
 游标缺失记录、过期或授权不匹配时返回 `reset_required`；浏览器丢弃持久投影，不带游标重新附着。重连后按当前原生历史／状态替换未完成 token 流，不拼接旧增量。连接队列超过配置容量时断开查看者，通过持久补齐恢复，不暂停 Agent。心跳失败关闭连接；重连延迟与心跳周期来自连接配置。
 
+## 客户端数据链路与渲染
+
+浏览器客户端把数据链路与渲染层分开。数据链路拥有传输、投影与游标状态；渲染层是派生视图模型的纯函数。开 socket、取记录或推进游标的组件是缺陷，因为同一投影必须能从一段已录制的帧序列复现。
+
+```text
+ServerFrame ──→ ObservationSocket ──→ ProjectionStore ──→ deriveViewModel ──→ Component
+                      │                     │                    │
+                   reconnect            cursor and gap      pure derivation
+```
+
+```typescript
+interface ExecutionRow {
+  id: string;
+  role: "main" | "child" | "fork";
+  parentId?: string;
+  generation: string;
+  state: ExecutionState;
+  revision: number;
+  stopReason?: string;
+}
+interface CheckpointRow {
+  id: string;
+  executionId: string;
+  resumable: boolean;
+  positionRef: string;
+}
+interface NativeEntryRow {
+  entryRef: string;
+  sessionId: string;
+  parentEntryRef?: string;
+  position: number;
+  kind: "message" | "tool_call" | "tool_result" | "control";
+}
+interface ObservationSocket {
+  connect(origin: string, token: string): void;
+  attach(runId: string, cursor?: string): void;
+  detach(runId: string): void;
+  select(runId: string, executionId: string, presentationInterest: boolean): void;
+  close(): void;
+  frames(): AsyncIterable<ServerFrame>;
+}
+
+interface ProjectionState {
+  connection: "connecting" | "live" | "reconnecting" | "offline";
+  runId?: string;
+  cursor?: string;
+  executions: ReadonlyMap<string, ExecutionRow>;
+  checkpoints: ReadonlyMap<string, CheckpointRow>;
+  entries: ReadonlyMap<string, NativeEntryRow>;
+  deltas: ReadonlyMap<string, string>;
+  confirmedRevision: number;
+}
+
+type ProjectionOutcome =
+  | { kind: "applied"; advanced: boolean }
+  | { kind: "reset_required" }
+  | { kind: "ignored"; reason: "stale_revision" | "unknown_run" };
+
+interface ProjectionStore {
+  apply(frame: ServerFrame): ProjectionOutcome;
+  state(): ProjectionState;
+  subscribe(listener: (state: ProjectionState) => void): () => void;
+}
+```
+
+`apply` 对 `ServerFrame` 全域，对格式良好的帧不抛异常；无法应用的帧返回带原因的 `ignored`。`reset_required` 清空持久投影并重新附着且不带游标，不把连接状态改为 `offline`。`delta` 帧只更新 `deltas`，不推进 `cursor` 或 `confirmedRevision`。
+
+视图模型在读取时派生，从不存储：
+
+```typescript
+interface TrajectoryRow {
+  entryRef: string;
+  kind: "message" | "tool_call" | "tool_result" | "control";
+  depth: number;
+  label: string;
+  body: string;
+  streaming: boolean;
+}
+interface WorkspaceViewModel {
+  connection: { state: ProjectionState["connection"]; lastConfirmedRevision: number };
+  executions: { id: string; role: "main" | "child" | "fork"; state: ExecutionState;
+    selected: boolean; stopReason?: string }[];
+  trajectory: TrajectoryRow[];
+  checkpoints: { id: string; resumable: boolean }[];
+  controls: { stop: boolean; resume: boolean; fork: boolean };
+}
+function deriveViewModel(state: ProjectionState): WorkspaceViewModel;
+```
+
+`deriveViewModel` 是纯函数且同步：同一 `ProjectionState` 产出同一视图模型，无 I/O、不读时钟。行按原生条目位置排序，位置相同按稳定条目身份。子执行的行按父关系嵌套，不另成第二个列表。
+
+`controls` 只报告可用性。提交控制发送 [run-lifecycle](run-lifecycle.zh.md) 的动作并按请求 ID 对账；渲染层从不构造动作载荷。
+
+渲染层接收 `WorkspaceViewModel` 并返回元素。它不读投影存储、不开 socket、不调 HTTP 接口。组件需要视图模型之外的数据时，改的是视图模型，不是让组件自己取。
+
+两层是单向依赖的独立模块。`web/link/` 拥有传输、投影与派生；`web/render/` 拥有布局、样式与事件转发。`web/render/` 只可 import 视图模型类型与 `deriveViewModel`；`web/link/` 不 import `web/render/`。两层不共享可变状态，不互相调用内部函数。
+
+渲染组件是薄的：不含投影、重连、游标、排序或派生逻辑。组件文件里应用帧、附着 socket、推进游标或取记录，即已越界。
+
+两层之间的接口无冗余：同一事实只有一个入口。`ObservationSocket` 不重复暴露 `ProjectionStore` 已能回答的状态；`QueryCache` 不重复投影已持有的条目；同一记录只有一条读取路径。为渲染层便利新增的方法就是第二条路径，被拒绝。投影只在客户端实现一处；宿主观测端点只发帧，不携带投影逻辑的第二份副本。
+
+历史页与记录正文经查询缓存读取，键为 `(recordRef, revision)`。事件取代某条目的修订时丢弃该条目。缓存不是第二个投影：它只持有视图模型请求过的内容。
+
 ## 工作台布局与控制
 
 ```text

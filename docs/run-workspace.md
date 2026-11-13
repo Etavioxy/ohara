@@ -79,6 +79,109 @@ Attach atomically captures a database high-water position and installs a live ob
 
 Missing, expired or authorization-mismatched cursors yield `reset_required`; the browser discards its durable projection and reattaches without a cursor. Unfinished token streams are replaced from current native history/state after reconnect rather than concatenated with old deltas. An overflowing configured connection queue disconnects the viewer for durable catch-up; it does not pause the Agent. Heartbeat failure closes the link, with reconnect delay and heartbeat intervals taken from connection configuration.
 
+## Client data link and rendering
+
+The browser client separates a data link from a render layer. The data link owns transport, projection and cursor state; the render layer is a pure function of a derived view model. A component that opens a socket, fetches a record or advances a cursor is a defect, because the same projection must be reproducible from a recorded frame sequence.
+
+```text
+ServerFrame ──→ ObservationSocket ──→ ProjectionStore ──→ deriveViewModel ──→ Component
+                      │                     │                    │
+                   reconnect            cursor and gap      pure derivation
+```
+
+```typescript
+interface ExecutionRow {
+  id: string;
+  role: "main" | "child" | "fork";
+  parentId?: string;
+  generation: string;
+  state: ExecutionState;
+  revision: number;
+  stopReason?: string;
+}
+interface CheckpointRow {
+  id: string;
+  executionId: string;
+  resumable: boolean;
+  positionRef: string;
+}
+interface NativeEntryRow {
+  entryRef: string;
+  sessionId: string;
+  parentEntryRef?: string;
+  position: number;
+  kind: "message" | "tool_call" | "tool_result" | "control";
+}
+interface ObservationSocket {
+  connect(origin: string, token: string): void;
+  attach(runId: string, cursor?: string): void;
+  detach(runId: string): void;
+  select(runId: string, executionId: string, presentationInterest: boolean): void;
+  close(): void;
+  frames(): AsyncIterable<ServerFrame>;
+}
+
+interface ProjectionState {
+  connection: "connecting" | "live" | "reconnecting" | "offline";
+  runId?: string;
+  cursor?: string;
+  executions: ReadonlyMap<string, ExecutionRow>;
+  checkpoints: ReadonlyMap<string, CheckpointRow>;
+  entries: ReadonlyMap<string, NativeEntryRow>;
+  deltas: ReadonlyMap<string, string>;
+  confirmedRevision: number;
+}
+
+type ProjectionOutcome =
+  | { kind: "applied"; advanced: boolean }
+  | { kind: "reset_required" }
+  | { kind: "ignored"; reason: "stale_revision" | "unknown_run" };
+
+interface ProjectionStore {
+  apply(frame: ServerFrame): ProjectionOutcome;
+  state(): ProjectionState;
+  subscribe(listener: (state: ProjectionState) => void): () => void;
+}
+```
+
+`apply` is total over `ServerFrame` and does not throw on a well-formed frame; a frame that cannot be applied returns `ignored` with a reason. `reset_required` clears the durable projection and reattaches without a cursor; it does not change the connection state to `offline`. A `delta` frame updates `deltas` without advancing `cursor` or `confirmedRevision`.
+
+The view model is derived on read, never stored:
+
+```typescript
+interface TrajectoryRow {
+  entryRef: string;
+  kind: "message" | "tool_call" | "tool_result" | "control";
+  depth: number;
+  label: string;
+  body: string;
+  streaming: boolean;
+}
+interface WorkspaceViewModel {
+  connection: { state: ProjectionState["connection"]; lastConfirmedRevision: number };
+  executions: { id: string; role: "main" | "child" | "fork"; state: ExecutionState;
+    selected: boolean; stopReason?: string }[];
+  trajectory: TrajectoryRow[];
+  checkpoints: { id: string; resumable: boolean }[];
+  controls: { stop: boolean; resume: boolean; fork: boolean };
+}
+function deriveViewModel(state: ProjectionState): WorkspaceViewModel;
+```
+
+`deriveViewModel` is pure and synchronous: the same `ProjectionState` yields the same view model, with no I/O and no clock read. Rows are ordered by native entry position, then stable entry identity. A child execution's rows nest under its parent relation rather than forming a second list.
+
+`controls` reports availability only. Submitting a control sends the action from [run-lifecycle](run-lifecycle.md) and reconciles by request ID; the render layer never constructs an action payload.
+
+The render layer receives a `WorkspaceViewModel` and returns elements. It does not read the projection store, open a socket or call the HTTP interface. A component needing more data than the view model carries is a view-model change, not a component fetch.
+
+The two layers are separate modules with a one-way dependency. `web/link/` owns transport, projection and derivation; `web/render/` owns layout, styling and event forwarding. `web/render/` may import only the view-model types and `deriveViewModel`; `web/link/` does not import `web/render/`. They share no mutable state and call no internal function of the other.
+
+A render component is thin: it contains no projection, reconnection, cursor, ordering or derivation logic. A component file that applies frames, attaches a socket, advances a cursor or fetches a record has crossed the boundary.
+
+The interface between the layers has no redundancy: one fact has one entry point. `ObservationSocket` does not re-expose state that `ProjectionStore` already answers; `QueryCache` does not duplicate entries the projection already holds; one record has one read path. A method added for render-layer convenience is a second path and is rejected. Projection is implemented once, on the client; the host observation endpoint emits frames and does not carry a second copy of the projection logic.
+
+History pages and record bodies are read through a query cache keyed by `(recordRef, revision)`. An entry is discarded when an event supersedes its revision. The cache is not a second projection: it holds only what the view model requested.
+
 ## Workspace layout and controls
 
 ```text

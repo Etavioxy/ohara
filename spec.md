@@ -203,7 +203,7 @@ Mechanics in [presentation-harness](docs/presentation-harness.md).
 .
 ├── spec.md                     Technical specification
 ├── package.json                Package manifest
-├── pnpm-workspace.yaml         Workspace package list
+├── pnpm-workspace.yaml         Workspace package list (root and web)
 ├── concepts.md                 Terminology
 ├── src/
 │   ├── pi/                     Pi session integration
@@ -219,8 +219,12 @@ Mechanics in [presentation-harness](docs/presentation-harness.md).
 ├── tests/
 │   ├── unit/                   Seam tests with controllable substitutes
 │   ├── integration/            Real Pi modules, SQLite, Git, extensions
-│   └── e2e/                    Playwright browser flows
-├── web/                        Browser workspace SPA
+│   └── e2e/                    Headless scenario drivers and browser flows
+├── web/                        SPA workspace package
+│   ├── package.json            SPA dependencies and build scripts
+│   ├── vite.config.ts          Vite root and build output
+│   ├── link/                   Observation socket, projection, view model
+│   └── render/                 Thin Svelte components over the view model
 └── docs/                       Implementation contracts
 ```
 
