@@ -1,0 +1,206 @@
+import { describe, expect, it } from "vitest";
+import { CheckpointService, CheckpointError } from "../../../src/run/checkpoints.js";
+
+const base = {
+  runId: "execution-1",
+  generation: "1",
+  sessionPositions: [
+    {
+      executionId: "execution-1",
+      sessionId: "session-1",
+      observedEntryId: "entry-9",
+      resumeEntryId: "entry-8",
+      snapshotRef: "ohara://session_entry/session-1/entry-9?revision=session-1:entry-9",
+    },
+  ],
+  continuationRef: "ohara://context/continuation-1?revision=1",
+  memoryVersionRef: "ohara://memory_revision/memory-1?revision=abc123",
+  configurationRef: "ohara://configuration/runtime?revision=2",
+  pendingActionRefs: [],
+};
+
+describe("CheckpointService", () => {
+  it("captures a checkpoint with every position and reference", () => {
+    const checkpoints = new CheckpointService();
+
+    const checkpoint = checkpoints.capture(base);
+
+    expect(checkpoint.checkpointId).toBeDefined();
+    expect(checkpoint.sessionPositions[0]?.observedEntryId).toBe("entry-9");
+    expect(checkpoint.memoryVersionRef).toBe("ohara://memory_revision/memory-1?revision=abc123");
+  });
+
+  it("records the observed hook position separately from the resume position", () => {
+    const checkpoints = new CheckpointService();
+
+    const checkpoint = checkpoints.capture(base);
+
+    expect(checkpoint.sessionPositions[0]?.observedEntryId).not.toBe(checkpoint.sessionPositions[0]?.resumeEntryId);
+  });
+
+  it("refuses to publish a checkpoint whose native prefix hash does not verify", () => {
+    const checkpoints = new CheckpointService({
+      verifyPrefix: () => false,
+    });
+
+    expect(() => checkpoints.capture(base)).toThrow(CheckpointError);
+  });
+
+  it("refuses a resume position that is a tool call still awaiting its result", () => {
+    const checkpoints = new CheckpointService({
+      isResumableLeaf: () => false,
+    });
+
+    expect(() => checkpoints.capture(base)).toThrow(/resumable/);
+  });
+
+  it("does not make a checkpoint resumable while a reference is unresolved", () => {
+    const checkpoints = new CheckpointService({
+      resolveReference: (ref) => (ref.includes("continuation") ? undefined : ref),
+    });
+
+    const checkpoint = checkpoints.capture(base);
+
+    expect(checkpoint.resumable).toBe(false);
+  });
+
+  it("makes a checkpoint resumable once references resolve and effects are reconciled", () => {
+    const checkpoints = new CheckpointService({
+      resolveReference: (ref) => ref,
+      isResumableLeaf: () => true,
+      verifyPrefix: () => true,
+    });
+
+    const checkpoint = checkpoints.capture(base);
+
+    expect(checkpoint.resumable).toBe(true);
+  });
+
+  it("does not make a checkpoint resumable while an external effect is unreconciled", () => {
+    const checkpoints = new CheckpointService({
+      resolveReference: (ref) => ref,
+      isResumableLeaf: () => true,
+      verifyPrefix: () => true,
+      pendingEffectsReconciled: () => false,
+    });
+
+    const checkpoint = checkpoints.capture({ ...base, pendingActionRefs: ["ohara://command_result/cmd-1?revision=1"] });
+
+    expect(checkpoint.resumable).toBe(false);
+  });
+
+  it("resolves a checkpoint by identity and rejects an unknown one", () => {
+    const checkpoints = new CheckpointService();
+    const checkpoint = checkpoints.capture(base);
+
+    expect(checkpoints.resolve(checkpoint.checkpointId).checkpointId).toBe(checkpoint.checkpointId);
+    expect(() => checkpoints.resolve("absent")).toThrow(CheckpointError);
+  });
+
+  it("preflights authority and revision before disturbing the active generation", () => {
+    const checkpoints = new CheckpointService();
+    const checkpoint = checkpoints.capture(base);
+    const order: string[] = [];
+
+    checkpoints.resume({
+      checkpointId: checkpoint.checkpointId,
+      expectedRevision: 1,
+      currentRevision: 1,
+      authorize: () => {
+        order.push("authorize");
+        return true;
+      },
+      stopGeneration: () => order.push("stop"),
+      startGeneration: () => order.push("start"),
+    });
+
+    expect(order).toEqual(["authorize", "stop", "start"]);
+  });
+
+  it("does not disturb the active generation when the preflight fails", () => {
+    const checkpoints = new CheckpointService();
+    const checkpoint = checkpoints.capture(base);
+    let stopped = false;
+
+    expect(() =>
+      checkpoints.resume({
+        checkpointId: checkpoint.checkpointId,
+        expectedRevision: 99,
+        currentRevision: 1,
+        authorize: () => true,
+        stopGeneration: () => {
+          stopped = true;
+        },
+        startGeneration: () => {},
+      }),
+    ).toThrow(CheckpointError);
+    expect(stopped).toBe(false);
+  });
+
+  it("revalidates scope against present authority rather than historical configuration", () => {
+    const checkpoints = new CheckpointService();
+    const checkpoint = checkpoints.capture(base);
+
+    expect(() =>
+      checkpoints.resume({
+        checkpointId: checkpoint.checkpointId,
+        expectedRevision: 1,
+        currentRevision: 1,
+        authorize: () => false,
+        stopGeneration: () => {},
+        startGeneration: () => {},
+      }),
+    ).toThrow(/authority/);
+  });
+
+  it("constructs a fork without stopping or changing the source execution", () => {
+    const checkpoints = new CheckpointService();
+    const checkpoint = checkpoints.capture(base);
+    let stopped = false;
+
+    const fork = checkpoints.fork({
+      checkpointId: checkpoint.checkpointId,
+      question: "how would relocation affect my responsibilities?",
+      stopSource: () => {
+        stopped = true;
+      },
+    });
+
+    expect(stopped).toBe(false);
+    expect(fork.role).toBe("fork");
+    expect(fork.sourceExecutionId).toBe("execution-1");
+    expect(fork.parentResultSlot).toBeUndefined();
+  });
+
+  it("gives each fork an independent identity and control revision", () => {
+    const checkpoints = new CheckpointService();
+    const checkpoint = checkpoints.capture(base);
+
+    const first = checkpoints.fork({ checkpointId: checkpoint.checkpointId, question: "a" });
+    const second = checkpoints.fork({ checkpointId: checkpoint.checkpointId, question: "b" });
+
+    expect(first.executionId).not.toBe(second.executionId);
+    expect(first.revision).toBe(1);
+    expect(second.revision).toBe(1);
+  });
+
+  it("does not publish an active generation when branch construction fails", () => {
+    const checkpoints = new CheckpointService({ constructBranch: () => undefined });
+    const checkpoint = checkpoints.capture(base);
+    let started = false;
+
+    expect(() =>
+      checkpoints.resume({
+        checkpointId: checkpoint.checkpointId,
+        expectedRevision: 1,
+        currentRevision: 1,
+        authorize: () => true,
+        stopGeneration: () => {},
+        startGeneration: () => {
+          started = true;
+        },
+      }),
+    ).toThrow(CheckpointError);
+    expect(started).toBe(false);
+  });
+});
