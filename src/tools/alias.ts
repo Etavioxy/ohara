@@ -1,0 +1,177 @@
+/**
+ * The model-side `alias` tool.
+ *
+ * Alias binds managed CLIs to a centrally maintained prompting template. It
+ * does not rename commands, proxy Bash invocations or execute the CLIs it
+ * describes, and it cannot create catalog nodes: catalog registration is a
+ * host-user configuration write.
+ *
+ * `AliasOperation` is the required set, not a closed one. The host validates
+ * every incoming operation against the declared set and rejects an undeclared
+ * one rather than passing it through.
+ */
+
+export interface CliDescription {
+  purpose: string;
+  usage: string;
+  inputs: string;
+  outputs: string;
+  dependencies: string[];
+  sideEffects: string[];
+  failureBehavior: string;
+}
+
+export interface CliCatalogNode {
+  id: string;
+  cliId: string;
+  parentId?: string;
+  classificationPath: string[];
+  desc: CliDescription;
+  traits: { effects: ("read" | "write" | "network" | "process")[]; resourceClasses: string[] };
+  revision: string;
+}
+
+export interface AliasBinding {
+  cliId: string;
+  promptTemplateRef: string;
+  revision: string;
+}
+
+export interface AliasDescription {
+  nodeId: string;
+  desc: CliDescription;
+  traits: CliCatalogNode["traits"];
+  binding?: AliasBinding;
+  renderedGuidance: string;
+  catalogRevision: string;
+}
+
+export type AliasOperation =
+  | { operation: "list"; parentId?: string }
+  | { operation: "describe"; nodeId: string }
+  | { operation: "bind"; cliId: string; promptTemplateRef: string; expectedRevision: string }
+  | { operation: "unbind"; cliId: string; expectedRevision: string };
+
+export interface AliasCatalog {
+  nodes: CliCatalogNode[];
+  bindings: AliasBinding[];
+  revision: string;
+}
+
+export class AliasError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AliasError";
+  }
+}
+
+const DECLARED_OPERATIONS: ReadonlySet<string> = new Set(["list", "describe", "bind", "unbind"]);
+
+export interface AliasAuthority {
+  /** Toolset configuration authority; reading a description does not grant it. */
+  mayConfigureToolset: boolean;
+}
+
+export class AliasTool {
+  readonly #catalog: AliasCatalog;
+  readonly #authority: AliasAuthority;
+
+  constructor(catalog: AliasCatalog, authority: AliasAuthority = { mayConfigureToolset: false }) {
+    this.#catalog = catalog;
+    this.#authority = authority;
+  }
+
+  execute(operation: AliasOperation): unknown {
+    const name = (operation as { operation?: string }).operation;
+    if (name === undefined || !DECLARED_OPERATIONS.has(name)) {
+      throw new AliasError(`the alias tool does not declare the operation ${String(name)}`);
+    }
+    switch (operation.operation) {
+      case "list":
+        return this.list(operation.parentId);
+      case "describe":
+        return this.describe(operation.nodeId);
+      case "bind":
+        return this.bind(operation);
+      case "unbind":
+        return this.unbind(operation);
+    }
+  }
+
+  list(parentId?: string): CliCatalogNode[] {
+    return this.#catalog.nodes.filter((node) => (parentId === undefined ? true : node.parentId === parentId));
+  }
+
+  describe(nodeId: string): AliasDescription {
+    const node = this.#catalog.nodes.find((candidate) => candidate.id === nodeId);
+    if (node === undefined) {
+      throw new AliasError(`unknown catalog node: ${nodeId}`);
+    }
+    const binding = this.#catalog.bindings.find((candidate) => candidate.cliId === node.cliId);
+    return {
+      nodeId: node.id,
+      desc: node.desc,
+      traits: node.traits,
+      ...(binding === undefined ? {} : { binding }),
+      renderedGuidance: renderGuidance(node, binding),
+      catalogRevision: this.#catalog.revision,
+    };
+  }
+
+  bind(request: { cliId: string; promptTemplateRef: string; expectedRevision: string } & Record<string, unknown>): AliasBinding {
+    if ("argv" in request || "code" in request) {
+      throw new AliasError("an Alias binding accepts no executable code or argv mapping");
+    }
+    this.#requireConfigurationAuthority();
+    this.#requireRevision(request.expectedRevision);
+
+    const binding: AliasBinding = {
+      cliId: request.cliId,
+      promptTemplateRef: request.promptTemplateRef,
+      revision: this.#catalog.revision,
+    };
+    const existing = this.#catalog.bindings.findIndex((candidate) => candidate.cliId === request.cliId);
+    if (existing === -1) {
+      this.#catalog.bindings.push(binding);
+    } else {
+      this.#catalog.bindings[existing] = binding;
+    }
+    return binding;
+  }
+
+  unbind(request: { cliId: string; expectedRevision: string }): void {
+    this.#requireConfigurationAuthority();
+    this.#requireRevision(request.expectedRevision);
+    const index = this.#catalog.bindings.findIndex((candidate) => candidate.cliId === request.cliId);
+    if (index !== -1) this.#catalog.bindings.splice(index, 1);
+  }
+
+  #requireConfigurationAuthority(): void {
+    if (!this.#authority.mayConfigureToolset) {
+      throw new AliasError("binding changes need Toolset configuration authority; reading a description does not grant it");
+    }
+  }
+
+  #requireRevision(expected: string): void {
+    if (expected !== this.#catalog.revision) {
+      throw new AliasError(`expected revision ${expected} but the catalog is at ${this.#catalog.revision}`);
+    }
+  }
+}
+
+function renderGuidance(node: CliCatalogNode, binding: AliasBinding | undefined): string {
+  const lines = [
+    `Command: ${node.classificationPath.join("/")}`,
+    `Purpose: ${node.desc.purpose}`,
+    `Usage: ${node.desc.usage}`,
+    `Inputs: ${node.desc.inputs}`,
+    `Outputs: ${node.desc.outputs}`,
+    `Dependencies: ${node.desc.dependencies.join(", ") || "none"}`,
+    `Side effects: ${node.desc.sideEffects.join(", ") || "none"}`,
+    `Failure: ${node.desc.failureBehavior}`,
+  ];
+  if (binding !== undefined) {
+    lines.push(`Prompt template: ${binding.promptTemplateRef}`);
+  }
+  return lines.join("\n");
+}
