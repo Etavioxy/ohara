@@ -15,6 +15,35 @@ import { randomUUID } from "node:crypto";
 
 export type ReuseOutcome = "reuse" | "supplement" | "investigate_new";
 
+/**
+ * What the assessment concluded about one dimension of reuse.
+ *
+ * `unknown` is a gap, not agreement: a dimension the assessor could not check
+ * does not count as satisfied.
+ */
+export type DimensionVerdict = "satisfied" | "unsatisfied" | "unknown";
+
+/** The seven dimensions an assessment addresses. */
+export interface ReuseDimensions {
+  intent: DimensionVerdict;
+  premises: DimensionVerdict;
+  coverage: DimensionVerdict;
+  sourceChanges: DimensionVerdict;
+  evidence: DimensionVerdict;
+  requiredAssurance: DimensionVerdict;
+  access: DimensionVerdict;
+}
+
+const DIMENSIONS: readonly (keyof ReuseDimensions)[] = [
+  "intent",
+  "premises",
+  "coverage",
+  "sourceChanges",
+  "evidence",
+  "requiredAssurance",
+  "access",
+];
+
 export interface ReuseAssessmentInput {
   queryId: string;
   candidates: { probeId: string; revision: string }[];
@@ -22,7 +51,8 @@ export interface ReuseAssessmentInput {
   reasons: string;
   supportedFindings: string[];
   unresolvedGaps: string[];
-  evidence?: "known" | "unknown";
+  /** The seven dimensions; a missing dimension is treated as `unknown`. */
+  dimensions?: Partial<ReuseDimensions>;
 }
 
 export interface ReuseAssessment extends ReuseAssessmentInput {
@@ -84,9 +114,13 @@ export class ReuseHarness {
       throw new ReuseError("investigate_new explains why the candidates do not support the request");
     }
 
+    // A dimension the assessor could not check is a gap, not agreement. The
+    // seven dimensions are named so a missing one cannot pass as satisfied.
     const gaps = [...input.unresolvedGaps];
-    if (input.evidence === "unknown" && !gaps.includes("evidence")) {
-      gaps.push("evidence");
+    for (const dimension of DIMENSIONS) {
+      if (input.dimensions?.[dimension] === "unknown" && !gaps.includes(dimension)) {
+        gaps.push(dimension);
+      }
     }
 
     const assessment: ReuseAssessment = {

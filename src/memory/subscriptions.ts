@@ -12,7 +12,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import type { MemoryStore } from "./store.js";
+import { MemoryError, type MemoryStore } from "./store.js";
 
 export interface Subscription {
   subscriptionId: string;
@@ -79,7 +79,12 @@ export class MemorySubscriptions {
    * Builds the authorized batch for a wake-up.
    *
    * A paused subscription produces no batch. No readable change produces an
-   * empty batch with the position advanced, not an interrupt.
+   * empty batch; the position advances when that batch is acknowledged, not when
+   * it is built, so a batch that is never delivered does not move the cursor.
+   *
+   * The delivery ID is derived from the subscription and the revision range it
+   * covers, so building the same range twice yields the same ID and a retry
+   * cannot deliver the same difference under a second identity.
    */
   deliver(subscriptionId: string): DeliveryBatch | undefined {
     const subscription = this.#subscriptions.get(subscriptionId);
@@ -87,10 +92,13 @@ export class MemorySubscriptions {
 
     const fromRevision = subscription.deliveredRevision;
     const toRevision = this.#memory.currentRevision();
-    const changes = this.#changesBetween(subscription, fromRevision, toRevision);
+    const deliveryId = `${subscriptionId}:${fromRevision}..${toRevision}`;
+    const existing = this.#batches.get(deliveryId);
+    if (existing !== undefined) return existing;
 
+    const changes = this.#changesBetween(subscription, fromRevision, toRevision);
     const batch: DeliveryBatch = {
-      deliveryId: randomUUID(),
+      deliveryId,
       subscriptionId,
       fromRevision,
       toRevision,
@@ -104,15 +112,34 @@ export class MemorySubscriptions {
    * Advances the cursor only after the native input is durably observed.
    *
    * A batch cannot be lost through early advancement or duplicated merely
-   * because a viewer disconnected.
+   * because a viewer disconnected. An unknown delivery ID is an error rather
+   * than a silent no-op: a caller that acknowledges a batch it never received
+   * would otherwise believe the cursor moved.
    */
   acknowledge(deliveryId: string, options: { nativeInputObserved: boolean }): void {
     if (!options.nativeInputObserved) return;
     const batch = this.#batches.get(deliveryId);
-    if (batch === undefined) return;
+    if (batch === undefined) {
+      throw new MemoryError("unknown_delivery", `unknown delivery: ${deliveryId}`);
+    }
     const subscription = this.#subscriptions.get(batch.subscriptionId);
-    if (subscription === undefined) return;
-    subscription.deliveredRevision = batch.toRevision;
+    if (subscription === undefined) {
+      throw new MemoryError("unknown_subscription", `unknown subscription: ${batch.subscriptionId}`);
+    }
+    // A late acknowledgement of an older batch must not move the cursor back:
+    // the position only advances.
+    if (this.#isAfter(batch.toRevision, subscription.deliveredRevision)) {
+      subscription.deliveredRevision = batch.toRevision;
+    }
+  }
+
+  /** Reports whether `candidate` is a later revision than `current`. */
+  #isAfter(candidate: string, current: string): boolean {
+    const order = this.#memory.revisionOrder();
+    const candidateIndex = order.indexOf(candidate);
+    const currentIndex = order.indexOf(current);
+    if (candidateIndex === -1 || currentIndex === -1) return false;
+    return candidateIndex > currentIndex;
   }
 
   /**

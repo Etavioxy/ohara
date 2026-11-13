@@ -11,6 +11,7 @@
  * fragment retains its original byte range.
  */
 
+import { randomUUID } from "node:crypto";
 import type { LexicalIndex } from "../storage/lexical-index.js";
 import type { ProbeRecord, ProbeStore } from "./store.js";
 
@@ -191,7 +192,10 @@ export class RetrievalService {
 
     const page = candidates.slice(0, request.matchPolicy.desiredCandidates);
     return {
-      queryId: `query-${Date.now()}`,
+      // The query identity binds an assessment to the request that produced it,
+      // so it is unique per search. A timestamp is not: two searches in the same
+      // millisecond would share an identity and their assessments would collide.
+      queryId: `query-${randomUUID()}`,
       candidates: page,
       truncated: candidates.length > page.length,
       total: candidates.length,
@@ -293,13 +297,6 @@ function compareCandidates(left: Candidate, right: Candidate): number {
 }
 
 /**
- * Temporal influence is a preference rather than an exclusion.
- *
- * Applicability distance is zero inside the recorded period; outside it,
- * distance is measured to the nearest known endpoint. A missing endpoint does
- * not invent an expiry.
- */
-/**
  * Parses an instant, rejecting an unparsable one.
  *
  * A `NaN` distance would make the comparator return `NaN`, which the sort treats
@@ -313,6 +310,13 @@ function parseInstant(value: string, label: string): number {
   return parsed;
 }
 
+/**
+ * Temporal influence is a preference rather than an exclusion.
+ *
+ * Applicability distance is zero inside the recorded period; outside it,
+ * distance is measured to the nearest known endpoint. A missing endpoint does
+ * not invent an expiry.
+ */
 function temporalDistanceOf(
   record: ProbeRecord,
   weight: RetrievalRequest["temporalWeight"],

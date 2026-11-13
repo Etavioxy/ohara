@@ -163,6 +163,10 @@ describe("MemoryLinks", () => {
       rationale: "rename",
     });
 
+    // The identifier is the one the caller used, not the title: a link written
+    // before the rename still resolves to the same document.
+    const links = new MemoryLinks(memory);
+    expect(links.navigate("doc-a", "doc-b")).toMatchObject({ available: true, targetId: "doc-b" });
     expect((await memory.read({ documentId: "doc-b" })).markdown).toContain("B renamed");
   });
 });

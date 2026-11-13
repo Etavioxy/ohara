@@ -2,14 +2,20 @@
  * Owns Markdown Memory and its change history.
  *
  * Reads resolve a document at a requested published revision or at the latest
- * published revision. Identity Gate checks both the historical resource policy
- * and current authorization, so referring to an old revision cannot restore
- * revoked access.
+ * published revision. The Identity Gate is the injected `authorize` callback: it
+ * receives the document identity and the revision being read, so it can check
+ * both the policy that applied when the content was published and the current
+ * authorization. Referring to an old revision therefore cannot restore revoked
+ * access, provided the callback resolves the historical policy itself.
  *
  * One accepted modification transaction produces one independent commit
  * containing that transaction's edits and rationale. The candidate is invisible
- * to readers until publication, and the current published revision is resolved
- * from the published ref rather than a database pointer.
+ * to readers until publication.
+ *
+ * This store keeps its history in memory. It is not a Git repository: a commit
+ * here is an identity for a revision, not a Git object, and there is no ref to
+ * resolve. The `repositoryDirectory` option names where a Git-backed
+ * implementation would live; this one does not read it.
  */
 
 import { createHash, randomUUID } from "node:crypto";
@@ -60,7 +66,13 @@ export interface MemoryStoreOptions {
 export type MemoryEvent = { kind: "published"; commit: string; repositoryRevision: string };
 
 export class MemoryError extends Error {
-  readonly code: "conflict" | "invalid_change" | "unavailable" | "unknown_revision";
+  readonly code:
+    | "conflict"
+    | "invalid_change"
+    | "unavailable"
+    | "unknown_revision"
+    | "unknown_delivery"
+    | "unknown_subscription";
 
   constructor(code: MemoryError["code"], message: string) {
     super(message);
@@ -104,9 +116,26 @@ export class MemoryStore {
     });
   }
 
-  /** The current published revision, resolved from the published ref. */
+  /**
+   * The current published revision.
+   *
+   * The revision is the identity of the latest accepted commit; it is a field
+   * here because this store keeps its history in memory rather than in a Git
+   * repository.
+   */
   currentRevision(): string {
     return this.#published;
+  }
+
+  /**
+   * Every published revision, oldest first.
+   *
+   * A caller that needs to compare two revisions — a subscription deciding
+   * whether an acknowledgement moves the cursor forward — needs the order, not
+   * just the identities.
+   */
+  revisionOrder(): string[] {
+    return this.#revisions.map((revision) => revision.commit);
   }
 
   /**
@@ -168,8 +197,10 @@ export class MemoryStore {
   /**
    * Applies one modification transaction.
    *
-   * Order: authorize and compare revisions, build the candidate, create an
-   * independent commit, pin the candidate, then advance the published ref.
+   * Order: compare the expected repository revision, authorize each edited
+   * document, build the candidate, then publish it as one commit. Authorization
+   * runs before the conflict is reported, so an unauthorized caller cannot learn
+   * from a conflict whether the published revision has moved.
    */
   async change(change: MemoryChange): Promise<MemoryRevision> {
     const recordedCommit = this.#commitByRequest.get(change.requestId);

@@ -1,10 +1,14 @@
 /**
  * Publishes and reads Probe records.
  *
- * Publication validates required fields, a one-sentence brief, resolvable
- * source references and producer authority. Report and brief are published as
- * one revision; a later correction creates a new revision rather than silently
- * changing already adopted evidence.
+ * Publication validates required fields, a one-sentence brief and, when the host
+ * supplies a source resolver, resolvable source references. Report and brief are
+ * published as one revision; a later correction creates a new revision rather
+ * than silently changing already adopted evidence.
+ *
+ * Reads authorize before returning a record: a record carries its report, so a
+ * caller that may not read it sees the same nothing as one asking for a record
+ * that does not exist.
  *
  * A brief's boundary is defined mechanically, because "one sentence" is
  * otherwise unjudgeable.

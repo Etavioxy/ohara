@@ -54,19 +54,21 @@ describe("MemoryStore reads", () => {
       rationale: "x",
     });
 
+    // Three different reasons to return nothing: the caller may not read the
+    // document, the document does not exist, and the revision does not exist.
     allowed = false;
-
     const denied = await memory.read({ documentId: "doc-1" });
-    const absent = await memory.read({ documentId: "doc-absent" });
+    allowed = true;
+    const absentDocument = await memory.read({ documentId: "doc-absent" });
+    const absentRevision = await memory.read({ documentId: "doc-1", repositoryRevision: "no-such-revision" });
 
     // The echoed document ID is the caller's own input; nothing else distinguishes
-    // a denied read from an absent one.
-    expect(denied.available).toBe(false);
-    expect(absent.available).toBe(false);
-    expect(denied.markdown).toBeUndefined();
-    expect(absent.markdown).toBeUndefined();
-    expect(denied.repositoryRevision).toBeUndefined();
-    expect(absent.repositoryRevision).toBeUndefined();
+    // them.
+    for (const result of [denied, absentDocument, absentRevision]) {
+      expect(result.available).toBe(false);
+      expect(result.markdown).toBeUndefined();
+      expect(result.repositoryRevision).toBeUndefined();
+    }
   });
 
   it("cannot restore revoked access by referring to an old revision", async () => {
@@ -195,11 +197,23 @@ describe("MemoryStore writes", () => {
       rationale: "x",
     });
 
+    // The accepting half: a document that does not exist yet may be created
+    // without naming expected content.
+    const created = await memory.change({
+      requestId: "request-2",
+      expectedRepositoryRevision: memory.currentRevision(),
+      edits: [{ documentId: "doc-2", markdown: "# Two" }],
+      rationale: "create",
+    });
+    expect(created.repositoryRevision).toBe(memory.currentRevision());
+
+    // The rejecting half: replacing an existing document without naming its
+    // expected content is refused.
     await expect(
       memory.change({
-        requestId: "request-2",
+        requestId: "request-3",
         expectedRepositoryRevision: memory.currentRevision(),
-        edits: [{ documentId: "doc-1", markdown: "# Two" }],
+        edits: [{ documentId: "doc-1", markdown: "# One again" }],
         rationale: "y",
       }),
     ).rejects.toThrow(/expected content/);

@@ -54,9 +54,21 @@ describe("ReuseHarness", () => {
   it("treats unknown evidence as a gap rather than assumed agreement", () => {
     const reuse = harness();
 
-    const recorded = reuse.assess({ ...assessment, evidence: "unknown" });
+    const recorded = reuse.assess({ ...assessment, dimensions: { evidence: "unknown" } });
 
     expect(recorded.unresolvedGaps).toContain("evidence");
+  });
+
+  it("treats every unknown dimension as a gap, not just evidence", () => {
+    const reuse = harness();
+
+    const recorded = reuse.assess({
+      ...assessment,
+      dimensions: { intent: "unknown", access: "unknown", evidence: "satisfied" },
+    });
+
+    expect(recorded.unresolvedGaps).toEqual(expect.arrayContaining(["intent", "access"]));
+    expect(recorded.unresolvedGaps).not.toContain("evidence");
   });
 
   it("does not globally invalidate a record for one request", () => {
@@ -73,7 +85,12 @@ describe("ReuseHarness", () => {
 
     const recorded = reuse.assess(assessment);
 
-    expect(recorded).not.toHaveProperty("authorizesExternalOperation");
+    // The assessment carries no field that could be read as permission to repeat
+    // the external operation the record came from.
+    const fields = Object.keys(recorded);
+    expect(fields).not.toContain("authorizesExternalOperation");
+    expect(fields).not.toContain("permitsExternalOperation");
+    expect(fields).not.toContain("reusePermitted");
   });
 
   it("records an adoption with execution identity, decision ID, revision pair and output reference", () => {

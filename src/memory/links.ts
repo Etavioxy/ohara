@@ -6,8 +6,10 @@
  * a historical revision; otherwise navigation resolves the current
  * publication. Parsing uses a Markdown parser rather than regex extraction.
  *
- * Updating Markdown replaces that revision's outgoing-link set; incoming
- * queries reverse the stored directed relation without writing a reverse edge.
+ * Updating Markdown replaces that revision's outgoing-link set. Incoming queries
+ * are computed by reversing the relation at read time rather than by writing a
+ * reverse edge: the Markdown is the only stored form, so there is no index to
+ * keep in step with it.
  */
 
 import { unified } from "unified";
@@ -35,17 +37,26 @@ export function extractLinkTargets(markdown: string): { targetId: string; revisi
 
   const visit = (node: Root | RootContent): void => {
     if (node.type === "link") {
+      let url: URL;
       try {
-        const url = new URL(node.url);
-        if (url.protocol === "ohara:" && url.hostname === "memory_revision") {
-          const targetId = decodeURIComponent(url.pathname.replace(/^\//, ""));
-          if (targetId.length > 0) {
-            const revision = url.searchParams.get("revision");
-            targets.push(revision === null ? { targetId } : { targetId, revision });
-          }
-        }
+        url = new URL(node.url);
       } catch {
         // Not a URL; not a Memory Link.
+        return;
+      }
+      if (url.protocol === "ohara:" && url.hostname === "memory_revision") {
+        // A malformed percent-escape is a broken link, not a non-link: the URL
+        // parsed, so the target was meant to be a Memory document.
+        let targetId: string;
+        try {
+          targetId = decodeURIComponent(url.pathname.replace(/^\//, ""));
+        } catch {
+          return;
+        }
+        if (targetId.length > 0) {
+          const revision = url.searchParams.get("revision");
+          targets.push(revision === null ? { targetId } : { targetId, revision });
+        }
       }
     }
     if ("children" in node) {

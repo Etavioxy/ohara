@@ -47,15 +47,37 @@ describe("MemorySubscriptions", () => {
     expect(batch?.changes[0]?.documentId).toBe("doc-1");
   });
 
-  it("returns an empty batch and advances the position when nothing readable changed", async () => {
-    const memory = await seeded();
+  it("returns an empty batch when a change is not readable, and advances only on acknowledgement", async () => {
+    let allowed = true;
+    const memory = new MemoryStore({ repositoryDirectory: "/tmp/memory", authorize: () => allowed });
+    await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# Travel" }],
+      rationale: "seed",
+    });
     const subscriptions = new MemorySubscriptions(memory);
     const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
 
-    const batch = subscriptions.deliver(subscription.subscriptionId);
+    // A change happens, but the document becomes unreadable: the batch is empty
+    // even though the revision moved.
+    const current = await memory.read({ documentId: "doc-1" });
+    await memory.change({
+      requestId: "request-2",
+      expectedRepositoryRevision: memory.currentRevision(),
+      edits: [{ documentId: "doc-1", expectedContentRef: current.contentRef!, markdown: "# Travel\n\nsecret" }],
+      rationale: "change",
+    });
+    allowed = false;
 
-    expect(batch?.changes).toEqual([]);
-    expect(batch?.fromRevision).toBe(batch?.toRevision);
+    const batch = subscriptions.deliver(subscription.subscriptionId)!;
+    expect(batch.changes).toEqual([]);
+    expect(batch.fromRevision).not.toBe(batch.toRevision);
+
+    // Building the batch does not move the position; acknowledging it does.
+    expect(subscriptions.positionOf(subscription.subscriptionId)).toBe(subscription.deliveredRevision);
+    subscriptions.acknowledge(batch.deliveryId, { nativeInputObserved: true });
+    expect(subscriptions.positionOf(subscription.subscriptionId)).toBe(batch.toRevision);
   });
 
   it("advances the cursor only after the corresponding native input is durably observed", async () => {
@@ -90,11 +112,14 @@ describe("MemorySubscriptions", () => {
       rationale: "change",
     });
     const batch = subscriptions.deliver(subscription.subscriptionId)!;
-    subscriptions.acknowledge(batch.deliveryId, { nativeInputObserved: true });
 
-    const again = subscriptions.deliver(subscription.subscriptionId);
+    // A disconnected viewer never acknowledges, so the same range is delivered
+    // again — and it must be the same batch, not a second identity for the same
+    // difference.
+    const again = subscriptions.deliver(subscription.subscriptionId)!;
 
-    expect(again?.changes).toEqual([]);
+    expect(again.deliveryId).toBe(batch.deliveryId);
+    expect(again.changes).toEqual(batch.changes);
   });
 
   it("contributes no content from a revoked document", async () => {
