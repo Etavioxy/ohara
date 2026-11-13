@@ -179,6 +179,12 @@ export class ArchiveService {
     this.#options.publishLocator?.(request.reference, bundleLocator);
     entry.state = "archived";
     await this.#persistManifest();
+
+    // The move completes here: the bundle is verified and the locator is
+    // published, so the active copy is now redundant. Removing it is what makes
+    // this a move rather than a second copy; a failure to publish above leaves
+    // the active copy in place.
+    await this.removeActiveCopy(request.reference);
     return entry;
   }
 

@@ -98,6 +98,17 @@ export interface ResourceRow extends ResourceInput {
   parentId?: string;
 }
 
+/** A published archive: the bundle a reference now resolves to. */
+export interface ArchiveInput {
+  id: string;
+  manifestRef: string;
+  bundleLocator: string;
+  sha256: string;
+  state: string;
+}
+
+export interface ArchiveRow extends ArchiveInput {}
+
 const SCHEMA = `
 create table if not exists executions (
   id text primary key,
@@ -565,6 +576,36 @@ export class ExecutionStore {
       ...(row["parent_id"] === null ? {} : { parentId: String(row["parent_id"]) }),
       policyRef: String(row["policy_ref"]),
     }));
+  }
+
+  /**
+   * Records a published archive.
+   *
+   * The row is written only after the bundle exists and has been verified, so a
+   * reference never resolves to a bundle that is not there.
+   */
+  recordArchive(row: ArchiveInput): void {
+    this.#database
+      .prepare(
+        `insert into archives (id, manifest_ref, bundle_locator, sha256, state) values (?, ?, ?, ?, ?)
+         on conflict(id) do update set manifest_ref = excluded.manifest_ref,
+           bundle_locator = excluded.bundle_locator, sha256 = excluded.sha256, state = excluded.state`,
+      )
+      .run(row.id, row.manifestRef, row.bundleLocator, row.sha256, row.state);
+  }
+
+  readArchive(id: string): ArchiveRow | undefined {
+    const row = this.#database.prepare(`select * from archives where id = ?`).get(id) as
+      | Record<string, unknown>
+      | undefined;
+    if (row === undefined) return undefined;
+    return {
+      id: String(row["id"]),
+      manifestRef: String(row["manifest_ref"]),
+      bundleLocator: String(row["bundle_locator"]),
+      sha256: String(row["sha256"]),
+      state: String(row["state"]),
+    };
   }
 
   putRecord(row: RecordInput): void {
