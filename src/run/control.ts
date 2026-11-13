@@ -187,31 +187,34 @@ export class ControlService {
 
   /** Records a progress event without advancing the control revision. */
   recordProgress(executionId: string, _kind: string): void {
-    const execution = this.#executions.get(executionId);
-    if (execution === undefined) return;
+    this.#require(executionId);
     // Progress is observable but is not a control transition.
   }
 
-  /** Settles a stop request once the execution has terminated or acknowledged settlement. */
+  /**
+   * Settles a stop request once the execution has terminated or acknowledged
+   * settlement.
+   *
+   * An unknown execution is an error: a lost settlement would leave the
+   * execution reported as `stopping` forever.
+   */
   settleStop(executionId: string): void {
-    const execution = this.#executions.get(executionId);
-    if (execution === undefined || execution.state !== "stopping") return;
+    const execution = this.#require(executionId);
+    if (execution.state !== "stopping") return;
     execution.state = "stopped";
     execution.revision += 1;
   }
 
   /** Records a terminal state reached by the execution itself. */
   settleExecution(executionId: string, state: ExecutionState): void {
-    const execution = this.#executions.get(executionId);
-    if (execution === undefined) return;
+    const execution = this.#require(executionId);
     execution.state = state;
     execution.revision += 1;
   }
 
   /** A host loss without a reconciled completion record is `interrupted`. */
   recordHostLoss(executionId: string): void {
-    const execution = this.#executions.get(executionId);
-    if (execution === undefined) return;
+    const execution = this.#require(executionId);
     if (TERMINAL.has(execution.state)) return;
     execution.state = "interrupted";
     execution.revision += 1;
@@ -220,5 +223,13 @@ export class ControlService {
   /** Records a failure that has no reconciled completion record. */
   recordFailure(executionId: string): void {
     this.settleExecution(executionId, "failed");
+  }
+
+  #require(executionId: string): ExecutionRecord {
+    const execution = this.#executions.get(executionId);
+    if (execution === undefined) {
+      throw new ControlError("unknown_execution", `unknown execution: ${executionId}`);
+    }
+    return execution;
   }
 }

@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+import { InMemoryProjectionStore, emptyProjectionState } from "../../../web/link/projection-store.js";
+import type { ServerFrame } from "../../../web/link/observation-socket.js";
+
+function snapshotFrame(): ServerFrame {
+  return {
+    type: "snapshot",
+    runId: "execution-1",
+    cursor: "cursor-1",
+    state: {
+      executions: [
+        { id: "execution-1", role: "main", generation: "1", state: "running", revision: 3 },
+        { id: "execution-2", role: "child", parentId: "execution-1", generation: "1", state: "running", revision: 1 },
+      ],
+      checkpoints: [{ id: "checkpoint-1", executionId: "execution-1", resumable: true, positionRef: "p" }],
+      activeEntryRefs: [],
+    },
+  };
+}
+
+describe("ProjectionStore", () => {
+  it("applies a snapshot and records the cursor", () => {
+    const store = new InMemoryProjectionStore();
+
+    const outcome = store.apply(snapshotFrame());
+
+    expect(outcome).toEqual({ kind: "applied", advanced: true });
+    expect(store.state().cursor).toBe("cursor-1");
+    expect(store.state().executions.size).toBe(2);
+  });
+
+  it("does not throw on any well-formed frame", () => {
+    const store = new InMemoryProjectionStore();
+    const frames: ServerFrame[] = [
+      { type: "authenticated", principalId: "user-1" },
+      snapshotFrame(),
+      { type: "event", runId: "execution-1", cursor: "c2", event: { kind: "execution", executionId: "execution-1", revision: 4, recordRef: "r" } },
+      { type: "delta", executionId: "execution-1", streamId: "s1", text: "hel" },
+      { type: "caught_up", runId: "execution-1", cursor: "c3" },
+      { type: "reset_required", runId: "execution-1" },
+      { type: "error", code: "x", message: "y" },
+    ];
+
+    for (const frame of frames) {
+      expect(() => store.apply(frame)).not.toThrow();
+    }
+  });
+
+  it("returns ignored with a reason for a frame it cannot apply", () => {
+    const store = new InMemoryProjectionStore();
+
+    const outcome = store.apply({ type: "event", runId: "other-run", event: { kind: "execution", executionId: "e", revision: 1, recordRef: "r" } });
+
+    expect(outcome).toEqual({ kind: "ignored", reason: "unknown_run" });
+  });
+
+  it("separates stale_revision from unknown_run", () => {
+    const store = new InMemoryProjectionStore();
+    store.apply(snapshotFrame());
+
+    const stale = store.apply({
+      type: "event",
+      runId: "execution-1",
+      event: { kind: "execution", executionId: "execution-1", revision: 1, recordRef: "r" },
+    });
+    const unknown = store.apply({
+      type: "event",
+      runId: "absent-run",
+      event: { kind: "execution", executionId: "execution-1", revision: 9, recordRef: "r" },
+    });
+
+    expect(stale).toEqual({ kind: "ignored", reason: "stale_revision" });
+    expect(unknown).toEqual({ kind: "ignored", reason: "unknown_run" });
+  });
+
+  it("does not advance the cursor or confirmed revision on a delta", () => {
+    const store = new InMemoryProjectionStore();
+    store.apply(snapshotFrame());
+    const before = store.state();
+
+    const outcome = store.apply({ type: "delta", executionId: "execution-1", streamId: "s1", text: "hel" });
+
+    expect(outcome).toEqual({ kind: "applied", advanced: false });
+    expect(store.state().cursor).toBe(before.cursor);
+    expect(store.state().confirmedRevision).toBe(before.confirmedRevision);
+    expect(store.state().deltas.get("execution-1:s1")).toBe("hel");
+  });
+
+  it("accumulates deltas for the same stream", () => {
+    const store = new InMemoryProjectionStore();
+    store.apply(snapshotFrame());
+
+    store.apply({ type: "delta", executionId: "execution-1", streamId: "s1", text: "hel" });
+    store.apply({ type: "delta", executionId: "execution-1", streamId: "s1", text: "lo" });
+
+    expect(store.state().deltas.get("execution-1:s1")).toBe("hello");
+  });
+
+  it("clears the durable projection on reset_required without going offline", () => {
+    const store = new InMemoryProjectionStore();
+    store.apply(snapshotFrame());
+    store.setConnection("live");
+
+    const outcome = store.apply({ type: "reset_required", runId: "execution-1" });
+
+    expect(outcome).toEqual({ kind: "reset_required" });
+    expect(store.state().executions.size).toBe(0);
+    expect(store.state().cursor).toBeUndefined();
+    expect(store.state().connection).toBe("live");
+  });
+
+  it("notifies subscribers on every applied frame", () => {
+    const store = new InMemoryProjectionStore();
+    const seen: number[] = [];
+    store.subscribe((state) => seen.push(state.executions.size));
+
+    store.apply(snapshotFrame());
+
+    expect(seen).toEqual([2]);
+  });
+
+  it("starts from an empty projection", () => {
+    const state = emptyProjectionState();
+
+    expect(state.executions.size).toBe(0);
+    expect(state.confirmedRevision).toBe(0);
+  });
+});

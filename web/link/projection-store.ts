@@ -1,0 +1,241 @@
+/**
+ * The projection store.
+ *
+ * `apply` is the only entry point through which a frame changes what the
+ * workspace shows. It is total over `ServerFrame`: a well-formed frame never
+ * throws, and a frame that cannot be applied returns `ignored` with a reason.
+ *
+ * A `delta` frame updates `deltas` without advancing `cursor` or
+ * `confirmedRevision`, because a text stream is transient. `reset_required`
+ * clears the durable projection and reattaches without a cursor; it does not
+ * change the connection state to `offline`.
+ */
+
+import type { ServerFrame } from "./observation-socket.js";
+
+export type ExecutionState =
+  | "ready"
+  | "running"
+  | "waiting"
+  | "stopping"
+  | "stopped"
+  | "completed"
+  | "failed"
+  | "interrupted";
+
+export type ExecutionRole = "main" | "child" | "fork";
+
+export interface ExecutionRow {
+  id: string;
+  role: ExecutionRole;
+  parentId?: string;
+  generation: string;
+  state: ExecutionState;
+  revision: number;
+  stopReason?: string;
+}
+
+export interface CheckpointRow {
+  id: string;
+  executionId: string;
+  resumable: boolean;
+  positionRef: string;
+}
+
+export interface NativeEntryRow {
+  entryRef: string;
+  sessionId: string;
+  parentEntryRef?: string;
+  position: number;
+  kind: "message" | "tool_call" | "tool_result" | "control";
+}
+
+export interface ProjectionState {
+  connection: "connecting" | "live" | "reconnecting" | "offline";
+  runId?: string;
+  cursor?: string;
+  executions: ReadonlyMap<string, ExecutionRow>;
+  checkpoints: ReadonlyMap<string, CheckpointRow>;
+  entries: ReadonlyMap<string, NativeEntryRow>;
+  deltas: ReadonlyMap<string, string>;
+  confirmedRevision: number;
+}
+
+export type ProjectionOutcome =
+  | { kind: "applied"; advanced: boolean }
+  | { kind: "reset_required" }
+  | { kind: "ignored"; reason: "stale_revision" | "unknown_run" };
+
+export interface ProjectionStore {
+  apply(frame: ServerFrame): ProjectionOutcome;
+  state(): ProjectionState;
+  subscribe(listener: (state: ProjectionState) => void): () => void;
+}
+
+export function emptyProjectionState(): ProjectionState {
+  return {
+    connection: "connecting",
+    executions: new Map(),
+    checkpoints: new Map(),
+    entries: new Map(),
+    deltas: new Map(),
+    confirmedRevision: 0,
+  };
+}
+
+export class InMemoryProjectionStore implements ProjectionStore {
+  #state: ProjectionState = emptyProjectionState();
+  readonly #listeners = new Set<(state: ProjectionState) => void>();
+
+  state(): ProjectionState {
+    return this.#state;
+  }
+
+  subscribe(listener: (state: ProjectionState) => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  /** Sets the connection state; the transport owns it, the projection mirrors it. */
+  setConnection(connection: ProjectionState["connection"]): void {
+    this.#commit({ ...this.#state, connection });
+  }
+
+  apply(frame: ServerFrame): ProjectionOutcome {
+    switch (frame.type) {
+      case "snapshot":
+        return this.#applySnapshot(frame);
+      case "event":
+        return this.#applyEvent(frame);
+      case "delta":
+        return this.#applyDelta(frame);
+      case "caught_up":
+        return this.#applyCaughtUp(frame);
+      case "reset_required":
+        return this.#applyReset(frame);
+      case "authenticated":
+        return { kind: "applied", advanced: false };
+      case "error":
+        return { kind: "ignored", reason: "unknown_run" };
+      default:
+        return { kind: "ignored", reason: "unknown_run" };
+    }
+  }
+
+  #applySnapshot(frame: ServerFrame): ProjectionOutcome {
+    const runId = frame["runId"];
+    if (typeof runId !== "string") return { kind: "ignored", reason: "unknown_run" };
+
+    const state = frame["state"] as
+      | {
+          executions?: ExecutionRow[];
+          checkpoints?: CheckpointRow[];
+          activeEntryRefs?: string[];
+        }
+      | undefined;
+    if (state === undefined) return { kind: "ignored", reason: "unknown_run" };
+
+    const executions = new Map<string, ExecutionRow>();
+    for (const row of state.executions ?? []) executions.set(row.id, row);
+    const checkpoints = new Map<string, CheckpointRow>();
+    for (const row of state.checkpoints ?? []) checkpoints.set(row.id, row);
+
+    this.#commit({
+      ...this.#state,
+      runId,
+      ...(typeof frame["cursor"] === "string" ? { cursor: frame["cursor"] } : {}),
+      executions,
+      checkpoints,
+      entries: new Map(),
+      deltas: new Map(),
+      confirmedRevision: 0,
+    });
+    return { kind: "applied", advanced: true };
+  }
+
+  #applyEvent(frame: ServerFrame): ProjectionOutcome {
+    const runId = frame["runId"];
+    // An event for a run this projection never attached to cannot be placed.
+    if (typeof runId !== "string" || this.#state.runId === undefined || this.#state.runId !== runId) {
+      return { kind: "ignored", reason: "unknown_run" };
+    }
+
+    const event = frame["event"] as
+      | { kind: string; executionId: string; revision: number; recordRef: string }
+      | undefined;
+    if (event === undefined) return { kind: "ignored", reason: "unknown_run" };
+
+    const existing = this.#state.executions.get(event.executionId);
+    if (existing !== undefined && event.revision < existing.revision) {
+      return { kind: "ignored", reason: "stale_revision" };
+    }
+
+    const executions = new Map(this.#state.executions);
+    if (existing !== undefined) {
+      executions.set(event.executionId, { ...existing, revision: event.revision });
+    }
+
+    // A native-entry event adds the row the trajectory renders; other event
+    // kinds only move the execution's revision.
+    const entries = new Map(this.#state.entries);
+    if (event.kind === "native_entry" && !entries.has(event.recordRef)) {
+      entries.set(event.recordRef, {
+        entryRef: event.recordRef,
+        sessionId: event.executionId,
+        position: entries.size,
+        kind: "message",
+      });
+    }
+
+    this.#commit({
+      ...this.#state,
+      ...(typeof frame["cursor"] === "string" ? { cursor: frame["cursor"] } : {}),
+      executions,
+      entries,
+      confirmedRevision: Math.max(this.#state.confirmedRevision, event.revision),
+    });
+    return { kind: "applied", advanced: true };
+  }
+
+  #applyDelta(frame: ServerFrame): ProjectionOutcome {
+    const executionId = frame["executionId"];
+    const streamId = frame["streamId"];
+    const text = frame["text"];
+    if (typeof executionId !== "string" || typeof streamId !== "string" || typeof text !== "string") {
+      return { kind: "ignored", reason: "unknown_run" };
+    }
+
+    const deltas = new Map(this.#state.deltas);
+    deltas.set(`${executionId}:${streamId}`, `${deltas.get(`${executionId}:${streamId}`) ?? ""}${text}`);
+
+    // A transient stream never advances the durable position.
+    this.#commit({ ...this.#state, deltas });
+    return { kind: "applied", advanced: false };
+  }
+
+  #applyCaughtUp(frame: ServerFrame): ProjectionOutcome {
+    this.#commit({
+      ...this.#state,
+      ...(typeof frame["cursor"] === "string" ? { cursor: frame["cursor"] } : {}),
+    });
+    return { kind: "applied", advanced: false };
+  }
+
+  #applyReset(frame: ServerFrame): ProjectionOutcome {
+    // The durable projection is discarded and the caller reattaches without a
+    // cursor. The connection is still live, so its state is not `offline`.
+    this.#commit({
+      ...emptyProjectionState(),
+      connection: this.#state.connection,
+      ...(typeof frame["runId"] === "string" ? { runId: frame["runId"] } : {}),
+    });
+    return { kind: "reset_required" };
+  }
+
+  #commit(state: ProjectionState): void {
+    this.#state = state;
+    for (const listener of this.#listeners) listener(state);
+  }
+}

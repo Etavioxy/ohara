@@ -1,0 +1,180 @@
+/**
+ * The observation transport.
+ *
+ * Owns the WebSocket connection, reconnection and the frame stream. It does not
+ * hold projection state: a caller feeds frames into `ProjectionStore`, which is
+ * the only place a frame changes what the workspace shows.
+ *
+ * Reconnection re-authenticates before replay, because a token-bearing frame is
+ * never reused across a new connection.
+ */
+
+export type ConnectionState = "connecting" | "live" | "reconnecting" | "offline";
+
+export interface ServerFrame {
+  type: "authenticated" | "snapshot" | "event" | "delta" | "caught_up" | "reset_required" | "error";
+  [key: string]: unknown;
+}
+
+export interface ObservationSocketOptions {
+  /** Opens a WebSocket for `origin`; injected so tests drive frames without a network. */
+  open(origin: string, token: string): ObservationTransport;
+  /** Reconnect delay in milliseconds, taken from connection configuration. */
+  reconnectDelayMs: number;
+  /** Heartbeat interval in milliseconds, taken from connection configuration. */
+  heartbeatMs: number;
+}
+
+/** The minimal transport surface the socket needs. */
+export interface ObservationTransport {
+  send(frame: Record<string, unknown>): void;
+  close(): void;
+  onMessage(listener: (frame: ServerFrame) => void): void;
+  onClose(listener: () => void): void;
+  onError(listener: (error: Error) => void): void;
+}
+
+export class ObservationSocket {
+  readonly #options: ObservationSocketOptions;
+  #transport: ObservationTransport | undefined;
+  #origin: string | undefined;
+  #token: string | undefined;
+  #runId: string | undefined;
+  #cursor: string | undefined;
+  #state: ConnectionState = "offline";
+  #listeners = new Set<(frame: ServerFrame) => void>();
+  #stateListeners = new Set<(state: ConnectionState) => void>();
+  #closed = false;
+
+  constructor(options: ObservationSocketOptions) {
+    this.#options = options;
+  }
+
+  get state(): ConnectionState {
+    return this.#state;
+  }
+
+  /** Connects and authenticates. The token is never placed in a URL. */
+  connect(origin: string, token: string): void {
+    this.#origin = origin;
+    this.#token = token;
+    this.#closed = false;
+    this.#setState("connecting");
+    this.#openTransport();
+  }
+
+  /** Attaches to a run, optionally resuming from a cursor. */
+  attach(runId: string, cursor?: string): void {
+    this.#runId = runId;
+    this.#cursor = cursor;
+    this.#transport?.send({ type: "attach", requestId: `attach-${runId}`, runId, ...(cursor === undefined ? {} : { cursor }) });
+  }
+
+  detach(runId: string): void {
+    this.#transport?.send({ type: "detach", runId });
+    if (this.#runId === runId) {
+      this.#runId = undefined;
+      this.#cursor = undefined;
+    }
+  }
+
+  select(runId: string, executionId: string, presentationInterest: boolean): void {
+    this.#transport?.send({ type: "select", runId, executionId, presentationInterest });
+  }
+
+  close(): void {
+    this.#closed = true;
+    this.#transport?.close();
+    this.#transport = undefined;
+    this.#setState("offline");
+  }
+
+  /** The frame stream. Frames are delivered in arrival order. */
+  frames(): AsyncIterable<ServerFrame> {
+    const listeners = this.#listeners;
+    const queue: ServerFrame[] = [];
+    let resolveNext: ((frame: IteratorResult<ServerFrame>) => void) | undefined;
+    let done = false;
+
+    const listener = (frame: ServerFrame): void => {
+      if (resolveNext !== undefined) {
+        const resolve = resolveNext;
+        resolveNext = undefined;
+        resolve({ value: frame, done: false });
+        return;
+      }
+      queue.push(frame);
+    };
+    listeners.add(listener);
+
+    return {
+      [Symbol.asyncIterator]: () => ({
+        next: () => {
+          if (queue.length > 0) {
+            return Promise.resolve({ value: queue.shift()!, done: false });
+          }
+          if (done) return Promise.resolve({ value: undefined, done: true });
+          return new Promise<IteratorResult<ServerFrame>>((resolve) => {
+            resolveNext = resolve;
+          });
+        },
+        return: () => {
+          done = true;
+          listeners.delete(listener);
+          return Promise.resolve({ value: undefined, done: true });
+        },
+      }),
+    };
+  }
+
+  onStateChange(listener: (state: ConnectionState) => void): () => void {
+    this.#stateListeners.add(listener);
+    return () => {
+      this.#stateListeners.delete(listener);
+    };
+  }
+
+  #openTransport(): void {
+    const origin = this.#origin;
+    const token = this.#token;
+    if (origin === undefined || token === undefined) return;
+
+    const transport = this.#options.open(origin, token);
+    this.#transport = transport;
+
+    transport.onMessage((frame) => {
+      if (frame.type === "authenticated") {
+        this.#setState("live");
+        if (this.#runId !== undefined) {
+          transport.send({
+            type: "attach",
+            requestId: `attach-${this.#runId}`,
+            runId: this.#runId,
+            ...(this.#cursor === undefined ? {} : { cursor: this.#cursor }),
+          });
+        }
+      }
+      for (const listener of this.#listeners) listener(frame);
+    });
+
+    transport.onClose(() => {
+      if (this.#closed) return;
+      this.#setState("reconnecting");
+      setTimeout(() => {
+        if (!this.#closed) this.#openTransport();
+      }, this.#options.reconnectDelayMs);
+    });
+
+    transport.onError(() => {
+      this.#setState("offline");
+    });
+
+    transport.send({ type: "authenticate", token });
+  }
+
+  #setState(state: ConnectionState): void {
+    if (this.#state === state) return;
+    this.#state = state;
+    for (const listener of this.#stateListeners) listener(state);
+  }
+}

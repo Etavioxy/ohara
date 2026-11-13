@@ -155,3 +155,51 @@ describe("HostServer", () => {
     await server.close();
   });
 });
+
+describe("HostServer action validation", () => {
+  it("rejects an unknown action kind as malformed input rather than an unknown execution", async () => {
+    const { server, origin } = await startServer();
+
+    const response = await fetch(`${origin}/api/requests`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({ requestId: "r1", action: { kind: "bogus" } }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(((await response.json()) as { code: string }).code).toBe("malformed_input");
+    await server.close();
+  });
+
+  it("rejects an action missing a required field", async () => {
+    const { server, origin } = await startServer();
+
+    const response = await fetch(`${origin}/api/requests`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({ requestId: "r1", action: { kind: "start", aboutMeRef: "a" } }),
+    });
+
+    expect(response.status).toBe(400);
+    await server.close();
+  });
+
+  it("returns 404 when the action names an unreadable input", async () => {
+    const control = new ControlService({ readInput: () => undefined });
+    const server = new HostServer({ port: 0, control });
+    const published = await server.listen();
+
+    const response = await fetch(`${published.origin}/api/requests`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: published.origin },
+      body: JSON.stringify({
+        requestId: "r1",
+        action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+      }),
+    });
+
+    expect(response.status).toBe(404);
+    expect(((await response.json()) as { code: string }).code).toBe("unreadable_input");
+    await server.close();
+  });
+});

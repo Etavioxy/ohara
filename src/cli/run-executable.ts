@@ -159,17 +159,26 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         return fail(EXIT_CODES.malformed, "malformed_arguments", `unknown subcommand: ${subcommand}`);
     }
   } catch (error) {
+    // Every failure still prints one JSON object: a caller distinguishes
+    // rejection from transport failure by exit code, never by parsing prose.
     const code = (error as { code?: string }).code;
-    if (code === "host_unavailable") {
-      return fail(EXIT_CODES.hostUnavailable, "host_unavailable", (error as Error).message);
+    const message = error instanceof Error ? error.message : String(error);
+    switch (code) {
+      case "host_unavailable":
+        return fail(EXIT_CODES.hostUnavailable, "host_unavailable", message);
+      case "revision_conflict":
+        return fail(EXIT_CODES.revisionConflict, "revision_conflict", message);
+      case "rejected_action":
+        return fail(EXIT_CODES.rejected, "rejected_action", message);
+      case "request_payload_mismatch":
+        return fail(EXIT_CODES.rejected, "request_payload_mismatch", message);
+      case "unreadable_input":
+        return fail(EXIT_CODES.rejected, "unreadable_input", message);
+      case "unknown_execution":
+        return fail(EXIT_CODES.rejected, "unknown_execution", message);
+      default:
+        return fail(EXIT_CODES.hostUnavailable, "unexpected_failure", message);
     }
-    if (code === "revision_conflict") {
-      return fail(EXIT_CODES.revisionConflict, "revision_conflict", (error as Error).message);
-    }
-    if (code === "rejected_action") {
-      return fail(EXIT_CODES.rejected, "rejected_action", (error as Error).message);
-    }
-    throw error;
   }
 }
 

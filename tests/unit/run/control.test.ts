@@ -181,3 +181,32 @@ describe("ControlService", () => {
     expect(control.stateOf(started.executionId!)).toBe("failed");
   });
 });
+
+describe("ControlService settlement", () => {
+  it("reports an unknown execution instead of silently dropping a settlement", () => {
+    const control = service();
+
+    expect(() => control.settleExecution("absent", "failed")).toThrow(ControlError);
+    expect(() => control.settleStop("absent")).toThrow(ControlError);
+    expect(() => control.recordHostLoss("absent")).toThrow(ControlError);
+    expect(() => control.recordProgress("absent", "message_end")).toThrow(ControlError);
+  });
+
+  it("does not leave a stopped execution reported as stopping when settlement is lost", () => {
+    const control = service();
+    const started = control.submit({
+      requestId: "request-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+    control.submit({
+      requestId: "request-2",
+      actor,
+      action: { kind: "stop", executionId: started.executionId! },
+    });
+
+    control.settleStop(started.executionId!);
+
+    expect(control.stateOf(started.executionId!)).toBe("stopped");
+  });
+});

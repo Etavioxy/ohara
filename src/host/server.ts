@@ -10,7 +10,12 @@ import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 import { HostEndpoint, type PublishedEndpoint } from "./endpoint.js";
-import { ControlError, type ControlService } from "../run/control.js";
+import {
+  ControlError,
+  type ControlFailureCode,
+  type ControlService,
+  type ExecutionAction,
+} from "../run/control.js";
 
 export interface HostServerOptions {
   port: number;
@@ -113,11 +118,19 @@ export class HostServer {
       return;
     }
 
+    // The HTTP body is the untrusted boundary: the action is validated into the
+    // discriminated union here rather than asserted into it.
+    const parsed = parseExecutionAction(action as Record<string, unknown>);
+    if (parsed === undefined) {
+      this.#json(response, 400, { code: "malformed_input", message: "the action is not a known control action" });
+      return;
+    }
+
     try {
       const outcome = this.#options.control.submit({
         requestId,
         actor: { principalId: "host-user" },
-        action: action as never,
+        action: parsed,
         ...(typeof payload["expectedRevision"] === "number"
           ? { expectedRevision: payload["expectedRevision"] as number }
           : {}),
@@ -125,8 +138,11 @@ export class HostServer {
       this.#json(response, 202, outcome);
     } catch (error) {
       if (error instanceof ControlError) {
-        const status = error.code === "revision_conflict" ? 409 : error.code === "unknown_execution" ? 404 : 400;
-        this.#json(response, status, { code: error.code, message: error.message, requestId });
+        this.#json(response, statusOfControlFailure(error.code), {
+          code: error.code,
+          message: error.message,
+          requestId,
+        });
         return;
       }
       throw error;
@@ -189,4 +205,72 @@ async function readBody(request: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(chunk as Buffer);
   return Buffer.concat(chunks).toString("utf8");
+}
+
+/**
+ * Validates an untrusted action payload into the control union.
+ *
+ * The HTTP body is the only place a caller can invent an action, so the shape is
+ * checked field by field here instead of being asserted into the union.
+ */
+function parseExecutionAction(payload: Record<string, unknown>): ExecutionAction | undefined {
+  const kind = payload["kind"];
+  switch (kind) {
+    case "start": {
+      const aboutMeRef = payload["aboutMeRef"];
+      const whitherRef = payload["whitherRef"];
+      if (typeof aboutMeRef !== "string" || typeof whitherRef !== "string") return undefined;
+      const prompt = payload["prompt"];
+      return {
+        kind: "start",
+        aboutMeRef,
+        whitherRef,
+        ...(typeof prompt === "string" ? { prompt } : {}),
+      };
+    }
+    case "wake": {
+      const executionId = payload["executionId"];
+      const prompt = payload["prompt"];
+      if (typeof executionId !== "string" || typeof prompt !== "string") return undefined;
+      return { kind: "wake", executionId, prompt };
+    }
+    case "stop": {
+      const executionId = payload["executionId"];
+      if (typeof executionId !== "string") return undefined;
+      return { kind: "stop", executionId };
+    }
+    case "resume": {
+      const executionId = payload["executionId"];
+      const checkpointId = payload["checkpointId"];
+      if (typeof executionId !== "string" || typeof checkpointId !== "string") return undefined;
+      return { kind: "resume", executionId, checkpointId };
+    }
+    case "fork": {
+      const executionId = payload["executionId"];
+      const checkpointId = payload["checkpointId"];
+      const question = payload["question"];
+      if (typeof executionId !== "string" || typeof checkpointId !== "string" || typeof question !== "string") {
+        return undefined;
+      }
+      return { kind: "fork", executionId, checkpointId, question };
+    }
+    default:
+      return undefined;
+  }
+}
+
+/** Maps a control failure to its HTTP status. */
+function statusOfControlFailure(code: ControlFailureCode): number {
+  switch (code) {
+    case "revision_conflict":
+      return 409;
+    case "unknown_execution":
+      return 404;
+    case "unreadable_input":
+      return 404;
+    case "request_payload_mismatch":
+      return 409;
+    case "rejected_action":
+      return 400;
+  }
 }
