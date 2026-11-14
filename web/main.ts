@@ -2,19 +2,29 @@
  * The composition root.
  *
  * This is the only file that wires the data link to the render layer: it owns
- * the socket and the projection store, derives a view model on every change and
- * hands that view model to the shell. The components below it never see a
- * socket, a store or a cursor.
+ * the socket, the projection store, the workspace arrangement and the record
+ * cache, derives a view model on every change and hands that view model to the
+ * shell. The components below it never see a socket, a store or a cursor.
  */
 
 import { mount } from "svelte";
 import App from "./render/App.svelte";
 import { ObservationSocket, type ServerFrame } from "./link/observation-socket.ts";
 import { InMemoryProjectionStore } from "./link/projection-store.ts";
-import { deriveViewModel, type WorkspaceViewModel } from "./link/view-model.ts";
+import { deriveViewModel } from "./link/view-model.ts";
+import { QueryCache } from "./link/query-cache.ts";
+import {
+  applyIntent, emptyWorkspace, openPage,
+  type OpenPlacement, type WorkspaceIntent, type WorkspaceSnapshot,
+} from "./link/workspace.ts";
 import "./render/app.css";
 
 const store = new InMemoryProjectionStore();
+const bodies = new Map<string, string>();
+let workspace: WorkspaceSnapshot = emptyWorkspace("local-profile");
+let selectedExecutionId: string | undefined;
+let sessionToken: string | undefined;
+let operationCount = 0;
 
 const socket = new ObservationSocket({
   open(origin, token) {
@@ -62,6 +72,26 @@ const socket = new ObservationSocket({
 const runId = new URLSearchParams(window.location.search).get("run") ?? undefined;
 
 /**
+ * Reads a confirmed record body at a concrete revision.
+ *
+ * The cache is keyed by reference and revision, so a superseded revision is
+ * never served from memory.
+ */
+const records = new QueryCache({
+  async fetch(recordRef, revision) {
+    const reference = new URL(recordRef);
+    const id = decodeURIComponent(reference.pathname.slice(1));
+    const response = await fetch(`/api/records/${encodeURIComponent(id)}?revision=${encodeURIComponent(revision)}`, {
+      headers: sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` },
+    });
+    if (!response.ok) throw new Error("record_unavailable");
+    const body = (await response.json()) as { body?: string };
+    if (typeof body.body !== "string") throw new Error("record_unavailable");
+    return body.body;
+  },
+});
+
+/**
  * Exchanges the pairing token in the fragment for a browser session token.
  *
  * The token is removed from the address bar before the exchange, so it never
@@ -87,6 +117,48 @@ async function exchangePairingToken(): Promise<string | undefined> {
   return body.token;
 }
 
+/** Applies one workspace intent and re-renders through the projection change. */
+function dispatch(intent: WorkspaceIntent): void {
+  operationCount += 1;
+  const result = applyIntent(workspace, intent, {
+    at: new Date().toISOString(),
+    operationId: `op-${operationCount}`,
+  });
+  workspace = result.snapshot;
+  if (result.unsupported !== undefined) {
+    console.warn(`unsupported workspace capability: ${result.unsupported}`);
+  }
+  store.apply({ type: "connection", state: store.state().connection });
+}
+
+function openRunPage(placement: OpenPlacement = "tab"): void {
+  if (runId === undefined) return;
+  dispatch({
+    kind: "open",
+    pageId: `page-run-${runId}`,
+    page: { hostId: window.location.origin, kind: "run", target: { recordRef: `ohara://execution/${runId}?revision=1` }, viewState: {} },
+    placement,
+  });
+}
+
+/**
+ * Reads the bodies of the entries the projection knows about.
+ *
+ * A body is read only for a confirmed entry reference, and a failed read leaves
+ * the row without text rather than substituting a placeholder.
+ */
+async function loadBodies(): Promise<void> {
+  for (const entry of store.state().entries.values()) {
+    if (bodies.has(entry.entryRef)) continue;
+    try {
+      bodies.set(entry.entryRef, await records.read(entry.entryRef, "1"));
+    } catch {
+      // The row stays visible without a body; the failure is not hidden as text.
+    }
+  }
+  store.apply({ type: "connection", state: store.state().connection });
+}
+
 // The socket emits its own state as a frame, so the projection has one entry
 // point and a recorded sequence replays the same connection state.
 void (async () => {
@@ -96,6 +168,7 @@ void (async () => {
       // The durable projection is gone; reattach without a cursor.
       socket.attach(runId);
     }
+    if (frame.type === "snapshot" || frame.type === "event") void loadBodies();
   }
 })();
 
@@ -104,15 +177,50 @@ const app = mount(App, {
   props: {
     // The shell reads the view model through this getter, so a projection change
     // is what re-renders it. There is no second path that pushes a value in.
-    view: () => deriveViewModel(store.state()),
+    view: () => deriveViewModel(store.state(), {
+      bodies,
+      workspace,
+      ...(selectedExecutionId === undefined ? {} : { selectedExecutionId }),
+    }),
+    onSelectExecution: (executionId: string) => {
+      selectedExecutionId = executionId;
+      store.apply({ type: "connection", state: store.state().connection });
+    },
+    onSelectPage: (pageId: string) => {
+      const window = workspace.windows[0];
+      if (window === undefined) return;
+      dispatch({ kind: "move", pageId, destinationId: window.focusedGroupId, index: 0 });
+    },
+    onClosePage: (pageId: string) => dispatch({ kind: "close", pageId }),
+    onSplit: (pageId: string, placement: "split-right" | "split-down") => {
+      const page = workspace.pages.find((candidate) => candidate.pageId === pageId);
+      if (page === undefined) return;
+      dispatch({
+        kind: "open",
+        pageId: `${page.pageId}-split`,
+        page: { hostId: page.hostId, kind: page.kind, target: page.target, viewState: page.viewState },
+        placement,
+        duplicateView: true,
+      });
+    },
+    onFocusGroup: (groupId: string) => {
+      const window = workspace.windows[0];
+      if (window === undefined || window.focusedGroupId === groupId) return;
+      workspace = { ...workspace, windows: [{ ...window, focusedGroupId: groupId }] };
+      store.apply({ type: "connection", state: store.state().connection });
+    },
   },
 });
 
 void (async () => {
   const token = await exchangePairingToken();
   if (token === undefined) return;
+  sessionToken = token;
   socket.connect(window.location.origin, token);
-  if (runId !== undefined) socket.attach(runId);
+  if (runId !== undefined) {
+    openRunPage("tab");
+    socket.attach(runId);
+  }
 })();
 
 export default app;

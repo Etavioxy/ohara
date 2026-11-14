@@ -4,35 +4,61 @@
   interface Props {
     executions: WorkspaceViewModel["executions"];
     checkpoints: WorkspaceViewModel["checkpoints"];
+    onSelectExecution?: (executionId: string) => void;
   }
 
-  let { executions, checkpoints }: Props = $props();
+  let { executions, checkpoints, onSelectExecution }: Props = $props();
+
+  /** A state is never carried by colour alone: the label is always present. */
+  const stateLabels: Record<WorkspaceViewModel["executions"][number]["state"], string> = {
+    ready: "ready",
+    running: "running",
+    waiting: "waiting",
+    stopping: "stopping",
+    stopped: "stopped",
+    completed: "completed",
+    failed: "failed",
+    interrupted: "interrupted",
+  };
 </script>
 
-<nav class="space-y-4 text-sm">
+<nav class="space-y-4 text-[length:var(--text-sm)]">
   <section>
-    <h2 class="mb-1 text-xs uppercase tracking-wide text-neutral-500">Executions</h2>
+    <h2 class="mb-1 text-[length:var(--text-sm)] uppercase tracking-wide" style="color: var(--color-text-muted)">
+      Executions
+    </h2>
     <ul class="space-y-1">
       {#each executions as execution (execution.id)}
-        <li
-          class="flex items-center justify-between rounded px-2 py-1"
-          class:bg-neutral-800={execution.selected}
-        >
-          <span class="truncate">{execution.role}</span>
-          <span class="text-xs text-neutral-400">{execution.state}</span>
+        <li>
+          <button
+            type="button"
+            class="flex w-full items-center justify-between rounded px-2 py-1 text-left"
+            style={execution.selected
+              ? "background: var(--color-surface-raised); color: var(--color-text)"
+              : "color: var(--color-text)"}
+            aria-current={execution.selected ? "true" : undefined}
+            onclick={() => onSelectExecution?.(execution.id)}
+          >
+            <span class="truncate">{execution.role}</span>
+            <span class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+              {stateLabels[execution.state]}
+            </span>
+          </button>
         </li>
       {/each}
     </ul>
   </section>
 
   <section>
-    <h2 class="mb-1 text-xs uppercase tracking-wide text-neutral-500">Checkpoints</h2>
+    <h2 class="mb-1 text-[length:var(--text-sm)] uppercase tracking-wide" style="color: var(--color-text-muted)">
+      Checkpoints
+    </h2>
     {#if checkpoints.length === 0}
-      <p class="px-2 text-xs text-neutral-500">none yet</p>
+      <p class="px-2 text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">none yet</p>
     {:else}
       <ul class="space-y-1">
         {#each checkpoints as checkpoint (checkpoint.id)}
-          <li class="rounded px-2 py-1 text-xs text-neutral-300">
+          <li class="rounded px-2 py-1 text-[length:var(--text-sm)]">
             {checkpoint.resumable ? "resumable" : "unavailable"}
           </li>
         {/each}

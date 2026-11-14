@@ -1,23 +1,143 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn-svelte/tailwind.css";
 
-/*
- * Tailwind 4 is configured in CSS: `@theme` declares the design tokens and
- * `@import "tailwindcss"` pulls in the framework. There is no
- * `tailwind.config.ts`, because a second configuration file would be a second
- * home for the same tokens.
- */
+@custom-variant dark (&:is(.dark *));
+
+/* CSS-first tokens own the palette. Component-library names below are aliases. */
 @theme {
-  --color-surface: oklch(0.16 0.01 260);
-  --color-surface-raised: oklch(0.22 0.01 260);
-  --color-ink: oklch(0.96 0.005 260);
-  --color-ink-muted: oklch(0.68 0.01 260);
+  --color-canvas: light-dark(#faf7f2, #16181a);
+  --color-surface: light-dark(#ffffff, #1e2124);
+  --color-surface-raised: light-dark(#f3efe8, #262a2e);
+  --color-border: light-dark(#e2dbd0, #33383d);
+  --color-border-strong: light-dark(#c9bfae, #4a5158);
+  --color-text: light-dark(#1f1d1a, #eceae6);
+  --color-text-muted: light-dark(#6b6459, #a3a09a);
+  --color-accent: light-dark(#2f6b4f, #6fbf95);
+  --color-accent-contrast: light-dark(#ffffff, #101312);
+  --color-focus: light-dark(#2f6b4f, #8fd6b0);
+  --color-danger: light-dark(#a33a2c, #e08a7c);
+  --color-warning: light-dark(#8a5a12, #e0b062);
+  --color-success: light-dark(#2f6b4f, #6fbf95);
+  --font-ui: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-reading: ui-serif, Georgia, "Times New Roman", serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.45;
+  --text-base: 0.9375rem;
+  --text-base--line-height: 1.6;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.5;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.35;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+  --default-transition-duration: var(--motion-base);
+  --default-transition-timing-function: var(--motion-ease);
 }
 
-html,
-body {
-  height: 100%;
+@theme inline {
+  --font-sans: var(--font-ui);
+  --text-xs: var(--text-sm);
+  --color-ink: var(--color-text);
+  --color-ink-muted: var(--color-text-muted);
+  --color-background: var(--color-canvas);
+  --color-foreground: var(--color-text);
+  --color-card: var(--color-surface);
+  --color-card-foreground: var(--color-text);
+  --color-popover: var(--color-surface);
+  --color-popover-foreground: var(--color-text);
+  --color-primary: var(--color-accent);
+  --color-primary-foreground: var(--color-accent-contrast);
+  --color-secondary: var(--color-surface-raised);
+  --color-secondary-foreground: var(--color-text);
+  --color-muted: var(--color-surface-raised);
+  --color-muted-foreground: var(--color-text-muted);
+  --color-accent-foreground: var(--color-accent-contrast);
+  --color-destructive: var(--color-danger);
+  --color-input: var(--color-text-muted);
+  --color-ring: var(--color-focus);
+  --radius-xl: var(--radius-lg);
+  --radius-2xl: var(--radius-lg);
+  --radius-3xl: var(--radius-lg);
+  --radius-4xl: var(--radius-lg);
+}
+
+:root {
+  color-scheme: light dark;
+  --density: 1;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4rem;
+  --spacing: calc(var(--space-1) * var(--density));
+  --control-target: 2.75rem;
+  --measure-reading: 68ch;
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+  --focus-width: 2px;
+  --focus-offset: 2px;
+  --elevation-raised: 0 1px 3px color-mix(in srgb, var(--color-text) 8%, transparent);
+  --elevation-overlay: 0 8px 32px color-mix(in srgb, var(--color-text) 16%, transparent);
+  --layer-base: 0;
+  --layer-navigation: 10;
+  --layer-overlay: 30;
+  --layer-dialog: 40;
+  --layer-tooltip: 50;
+  --color-connection-live: var(--color-success);
+  --color-connection-degraded: var(--color-warning);
+  --color-connection-offline: var(--color-text-muted);
+  --color-exec-running: var(--color-text);
+  --color-exec-waiting: var(--color-warning);
+  --color-exec-stopped: var(--color-text-muted);
+  --color-exec-failed: var(--color-danger);
+  --color-exec-completed: var(--color-success);
+}
+
+:root[data-theme="warm-paper"] { color-scheme: light; }
+:root[data-theme="deep-charcoal"], :root.dark { color-scheme: dark; }
+:root[data-density="compact"] { --density: 0.85; --control-target: 1.5rem; }
+
+html, body {
+  min-height: 100%;
   margin: 0;
-  background-color: var(--color-surface);
-  color: var(--color-ink);
-  font-family: ui-sans-serif, system-ui, sans-serif;
+  background-color: var(--color-canvas);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+  line-height: var(--text-base--line-height);
+}
+
+*, *::before, *::after { box-sizing: border-box; border-color: var(--color-border); }
+:focus-visible { outline: var(--focus-width) solid var(--color-focus); outline-offset: var(--focus-offset); }
+button, [role="button"], input, select, textarea {
+  min-block-size: var(--control-target);
+  min-inline-size: var(--control-target);
+}
+input, select, textarea {
+  border: 1px solid var(--color-text-muted);
+  border-radius: var(--radius-md);
+  padding: calc(var(--space-2) * var(--density)) calc(var(--space-3) * var(--density));
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+button:disabled, input:disabled, select:disabled { opacity: 0.55; }
+pre, code, kbd { font-family: var(--font-mono); }
+pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+::selection { background: color-mix(in srgb, var(--color-accent) 22%, transparent); }
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-fast: 0ms; --motion-base: 0ms; }
+  *, *::before, *::after {
+    animation-duration: 0ms !important;
+    transition-duration: 0ms !important;
+    scroll-behavior: auto !important;
+  }
 }

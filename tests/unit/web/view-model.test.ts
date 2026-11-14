@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { InMemoryProjectionStore } from "../../../web/link/projection-store.js";
 import { deriveViewModel } from "../../../web/link/view-model.js";
 import type { ServerFrame } from "../../../web/link/observation-socket.js";
+import { emptyWorkspace, openPage } from "../../../web/link/workspace.js";
 
 function seeded(): InMemoryProjectionStore {
   const store = new InMemoryProjectionStore();
@@ -149,5 +150,70 @@ describe("deriveViewModel", () => {
     const view = deriveViewModel(store.state());
 
     expect(view.executions.find((execution) => execution.selected)?.role).toBe("main");
+  });
+
+  it("renders a confirmed record body instead of an empty placeholder", () => {
+    const store = seeded();
+    store.apply({
+      type: "event",
+      runId: "execution-1",
+      cursor: "c2",
+      event: { kind: "native_entry", executionId: "execution-1", revision: 4, recordRef: "entry-1" },
+    });
+
+    const view = deriveViewModel(store.state(), { bodies: new Map([["entry-1", "The confirmed finding."]]) });
+
+    expect(view.trajectory[0]?.body).toBe("The confirmed finding.");
+  });
+
+  it("leaves a body empty when its record has not been read, rather than inventing text", () => {
+    const store = seeded();
+    store.apply({
+      type: "event",
+      runId: "execution-1",
+      cursor: "c2",
+      event: { kind: "native_entry", executionId: "execution-1", revision: 4, recordRef: "entry-1" },
+    });
+
+    const view = deriveViewModel(store.state());
+
+    expect(view.trajectory[0]?.body).toBe("");
+  });
+
+  it("selects the execution the page asked for and falls back to main for an unknown one", () => {
+    const store = seeded();
+
+    expect(deriveViewModel(store.state(), { selectedExecutionId: "execution-2" })
+      .executions.find((execution) => execution.selected)?.id).toBe("execution-2");
+    expect(deriveViewModel(store.state(), { selectedExecutionId: "absent" })
+      .executions.find((execution) => execution.selected)?.role).toBe("main");
+  });
+
+  it("renders the saved split arrangement with its focused page", () => {
+    const store = seeded();
+    const workspace = openPage(emptyWorkspace("profile-1"), {
+      kind: "open", pageId: "page-report",
+      page: { hostId: "host-1", kind: "presentation", target: { recordRef: "ohara://report/r1?revision=1" }, viewState: {} },
+      placement: "split-right",
+    }, { at: "2026-01-02T09:00:00.000Z", operationId: "op-1" }).snapshot;
+
+    const view = deriveViewModel(store.state(), { workspace });
+
+    expect(view.layout.kind).toBe("split");
+    expect(view.activePage?.kind).toBe("presentation");
+    expect(view.activePage?.title).toBe("Report");
+  });
+
+  it("keeps an unresolvable saved page visible as unavailable", () => {
+    const store = seeded();
+    const workspace = emptyWorkspace("profile-1");
+    const broken = {
+      ...workspace,
+      windows: [{ ...workspace.windows[0]!, root: { kind: "tabs" as const, id: "group-1", pageIds: ["page-gone"], activePageId: "page-gone" } }],
+    };
+
+    const view = deriveViewModel(store.state(), { workspace: broken });
+
+    expect(view.activePage).toMatchObject({ pageId: "page-gone", unavailable: "unknown_page" });
   });
 });

@@ -10,12 +10,18 @@
 
   let { controls, onStop, onResume, onFork }: Props = $props();
 
-  const buttonClass =
-    "rounded border border-neutral-700 px-3 py-1 text-xs text-neutral-200 disabled:opacity-40";
+  const buttonClass = "rounded border px-3 py-1 text-[length:var(--text-sm)] disabled:opacity-40";
+  const buttonStyle = "border-color: var(--color-border); color: var(--color-text)";
 </script>
 
 <div class="flex gap-2">
-  <button class={buttonClass} disabled={!controls.stop} onclick={() => onStop?.()}>Stop</button>
-  <button class={buttonClass} disabled={!controls.resume} onclick={() => onResume?.()}>Resume</button>
-  <button class={buttonClass} disabled={!controls.fork} onclick={() => onFork?.()}>Fork</button>
+  <button type="button" class={buttonClass} style={buttonStyle} disabled={!controls.stop} onclick={() => onStop?.()}>
+    Stop
+  </button>
+  <button type="button" class={buttonClass} style={buttonStyle} disabled={!controls.resume} onclick={() => onResume?.()}>
+    Resume
+  </button>
+  <button type="button" class={buttonClass} style={buttonStyle} disabled={!controls.fork} onclick={() => onFork?.()}>
+    Fork
+  </button>
 </div>

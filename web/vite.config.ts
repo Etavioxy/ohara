@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 export default defineConfig({
   root: fileURLToPath(new URL(".", import.meta.url)),
   plugins: [svelte(), tailwindcss()],
+  resolve: { alias: { $lib: fileURLToPath(new URL("./render", import.meta.url)) } },
   build: {
     outDir: "dist",
     emptyOutDir: true,
