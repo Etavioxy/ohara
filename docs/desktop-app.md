@@ -1,0 +1,127 @@
+# Desktop App
+
+> - **Document scope** — Defines the Electron shell, its process boundaries, native capabilities and lifecycle; the shared application layer belongs to [app-workspace](app-workspace.md) and host authentication to [host-connection-protocol](host-connection-protocol.md).
+> - **Shell, not a second application** — The desktop build loads the same Svelte workspace as the web build; only native capabilities differ.
+> - **Remote is data** — A remote host is a data connection, never a page loaded into the shell.
+> - **Narrow bridge** — The preload exposes named capabilities, not filesystem, shell or arbitrary network access.
+
+Terminology follows [concepts.md §App Workspace](../concepts.md). The renderer runs with `sandbox: true`, `contextIsolation: true` and `nodeIntegration: false`. No renderer loads remote HTML as its main document.
+
+## Process boundaries
+
+```text
+main process ── owns windows, host discovery, lifecycle
+     │
+     ├─ preload (isolated) ── narrow typed bridge
+     │
+     └─ renderer ── Svelte workspace, no Node access
+```
+
+The renderer receives data through the same HTTP and WebSocket contracts as the web build. It does not read files, spawn processes or fetch arbitrary URLs.
+
+## Preload capabilities
+
+The bridge exposes exactly these named operations and nothing else:
+
+```typescript
+interface DesktopBridge {
+  viewState: {
+    read(scope: string): Promise<unknown>;
+    write(scope: string, value: unknown): Promise<void>;
+  };
+  window: {
+    openView(intent: ViewIntent): Promise<string>;
+    focus(windowId: string): Promise<void>;
+    close(windowId: string): Promise<void>;
+  };
+  external: { open(url: string): Promise<void> };
+  host: {
+    discover(): Promise<{ origin: string; instanceId: string } | null>;
+    start(): Promise<{ origin: string; instanceId: string }>;
+    ownedLifecycle(): Promise<"owned" | "attached">;
+  };
+  files: { pickOpen(options: { extensions: string[] }): Promise<string[]> };
+  notifications: { publish(input: { title: string; body: string }): Promise<void> };
+}
+```
+
+`ViewIntent` and `OpenPlacement` are the types owned by [app-workspace](app-workspace.md); the bridge does not define a second view model, and `openView` accepts the same intent the web build dispatches. `external.open` accepts `http` and `https` only and rejects other schemes. No operation accepts a filesystem path for reading or writing, a shell command, or an arbitrary URL fetch.
+
+## Host discovery and ownership
+
+Discovery reads the private runtime directory and returns the published origin; it never assumes `4511` and never starts a second host while a live lease exists. A host started by this application is `owned`; a host discovered already running is `attached`.
+
+| State | Closing the window | Quitting the application |
+| --- | --- | --- |
+| `owned` | Execution continues | Execution continues; the host is stopped only by an explicit action |
+| `attached` | Execution continues | Execution continues; the host is untouched |
+
+Quitting the application and stopping the host are separate actions. The quit path never stops a host implicitly, and the stop-host action names the executions it will interrupt before it runs.
+
+## Remote hosts
+
+A remote host is configured by the user with TLS or a tunnel and is reached through the connection contract in [host-connection-protocol](host-connection-protocol.md). The shell does not load the remote host's HTML as its main document, does not grant a remote origin desktop capabilities, and does not treat a page's self-declared host as authoritative. A remote path is never resolved as a local path: file picking and external opening apply to the local machine only, and a remote record reference is opened through the host that owns it.
+
+## Windows and layout
+
+Multiple native windows are supported. Each window restores its own layout from [app-workspace](app-workspace.md) state.
+
+- Restored bounds are clamped to a currently attached display; a window whose saved display is gone opens on the primary display at its default size.
+- A page moved between windows is handed off atomically: the destination receives the page state before the source removes it, and the move does not re-send a control action.
+- A window opened by the application in response to a user gesture is permitted; the shell never opens windows automatically on restore, and the web build cannot promise automatic popups at all.
+
+## System tray
+
+The tray is a shortcut surface for the actions a user reaches for without opening the window, plus a small amount of monitoring. It is not a second application and not a dashboard.
+
+```text
+Tray
+├─ Open O'Hara
+├─ Recent sessions      the same entries the window lists, most recent first
+├─ New run
+├─ ─────
+├─ Connection           host origin and connection state, read-only
+├─ Attention            shown only when something needs the user
+└─ Quit
+```
+
+The shortcut entries mirror actions the window already offers; the tray adds no action the window lacks. Recent sessions are the same list, not a separate history.
+
+Monitoring is deliberately small: connection state and one attention indicator. The attention indicator appears only when a session is waiting for input or a control failed, and it names the session rather than counting. The tray does not report execution counts, usage totals or progress percentages — those belong to the window, where there is room to read them.
+
+Tray state and main-window state read the same data and the same design tokens; the tray does not maintain a second copy and does not define its own metrics. Closing the main window neither stops execution nor quits the application. Quitting is an explicit action and does not implicitly stop the host.
+
+When the tray is unavailable, the same entries remain reachable in the main window, so a missing tray removes no capability.
+
+## Notifications
+
+A session that reaches a terminal state, fails, or starts waiting for input raises an operating-system notification through `notifications.publish`. The notification is how a user who is not looking at the window learns that something needs them.
+
+```typescript
+interface NotificationRequest {
+  kind: "completed" | "failed" | "waiting";
+  sessionId: string;
+  title: string;
+  body: string;
+}
+```
+
+A notification is raised only when the window is not focused. A user already reading the session does not need the operating system to repeat what is on screen.
+
+The body carries the session name and the outcome, never the content of a message, a report or a draft. A notification is visible on a lock screen and in a notification centre, so it is treated as public.
+
+Activating a notification focuses the window and opens the session it names. A notification whose session has since been archived still opens it; the notification is a pointer to a session, not a copy of its state.
+
+Notifications are a client preference and can be disabled per kind. Disabling them changes nothing about execution; it only stops the operating system from being asked to display them.
+
+## Credentials
+
+Credential values are stored through the operating system keychain or Electron `safeStorage`. When neither is available, the application reports that secure storage is unavailable and refuses to persist the credential in plaintext; it does not silently downgrade. Credential values never enter renderer state, layout state, drafts or logs.
+
+## Updates
+
+An update replaces application code. It does not restart the host in the background, does not stop running executions, and does not roll back user data. A host restart required by an update is presented as an explicit action with the executions it will interrupt.
+
+## Verification
+
+Playwright drives the packaged shell for window restore clamping, atomic page handoff, gesture-gated window opening, and quit-versus-stop behaviour. A renderer test asserts that the bridge surface matches the interface above and that no other channel is exposed. When no real provider is available, one model substitute replaces only the model response; Pi, the host and storage remain real.

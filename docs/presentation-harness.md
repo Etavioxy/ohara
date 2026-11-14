@@ -1,6 +1,6 @@
 # Presentation Harness
 
-> - **Document scope** — Defines presentation declarations, validated payloads, interactions and Reuse Heatmap; workspace attachment belongs to [run-workspace](run-workspace.md).
+> - **Document scope** — Defines presentation declarations, validated payloads and interactions; heatmap views belong to [probe-workspace](views/probe-workspace.md), page hosting to [app-workspace](app-workspace.md).
 > - **Trusted renderers** — Agents select trusted renderers and provide data, not executable browser programs.
 > - **Recipient binding** — Interactive presentation is requested for an authorized observing recipient, not produced at every checkpoint.
 
@@ -66,6 +66,8 @@ Before generation, the host checks recipient availability and capability access.
 
 A presentation has a stable ID, monotonically increasing revision, execution identity, source revisions and status `draft`, `published`, `superseded` or `withdrawn`. The current revision is published atomically. Invalid payloads return field-level validation errors and leave the previous published revision intact. Source revocation withdraws affected projections; cached client content is cleared on authorization reset.
 
+Published presentations normally open as independent `presentation` pages through [app-workspace](app-workspace.md). Moving, restoring or opening such a page never regenerates its payload or repeats an action. The same report identity reuses a matching view by default; explicit duplicate view permits side-by-side revisions. Inspectable previews support Open in Tab using the same content module.
+
 ## Interaction Interface
 
 ```typescript
@@ -86,20 +88,9 @@ Client-only sorting, filtering and selection operate on already authorized paylo
 
 ## Reuse Heatmap
 
-The heatmap groups authorized adoption records by consuming execution and source Probe revision. Each cell counts distinct adoption IDs and carries references to their decisions and resulting outputs. Its payload is:
+The `reuse_heatmap` capability reuses the calendar/list/matrix module and serialized view-state selection defined by [probe-workspace](views/probe-workspace.md), including its metric, timezone and tag filters. It does not declare another heatmap data model or accept agent-authored counts. The host validates the selection, resolves authorized source activity and records the query snapshot and concrete source revisions with the presentation. [probe-retrieval](probe-retrieval.md) remains the owner of adoption evidence.
 
-```typescript
-interface ReuseHeatmapPayload {
-  executions: { id: string; label: string }[];
-  probes: { id: string; revision: string; brief: string }[];
-  cells: { executionId: string; probeId: string; revision: string;
-    adoptionIds: string[]; decisionRefs: string[]; outputRefs: string[] }[];
-}
-```
-
-A CSS grid/table encodes count with a legend derived from the displayed count range; no threshold implies evidence quality. A zero count is distinct from an omitted unauthorized cell. Search appearances and record reads are not included. [probe-retrieval §Adoption records](probe-retrieval.md#adoption-records) owns the adoption event contract.
-
-Selecting a cell shows its adoption reasons, adopted findings and concrete Probe Record revision, then permits opening the report and its sources. Aggregation checks access before constructing rows, columns, counts and labels. A restricted Probe is omitted rather than represented by a placeholder that reveals its existence.
+Rendering a published report uses its recorded source snapshot after current-access checks. An unavailable snapshot is explicitly unavailable, not silently replaced by live totals. Calendar selection, relation inspection, distinct-Probe versus adoption-event counts and zero/unknown/omitted states follow the shared module. Opening report evidence emits the normal App Workspace page intent and preserves report provenance.
 
 ## Failures and refresh
 

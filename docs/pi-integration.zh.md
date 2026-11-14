@@ -88,6 +88,25 @@ interface ResolvedModelProfile {
 
 启用的扩展若要求 `session_start`，宿主在开始工作前通过 `await session.bindExtensions({})` 完成生命周期绑定。仅工具注册不证明生命周期初始化已运行。替换 AgentSession 后重新订阅，并完成所需生命周期绑定，不复用旧会话监听。宿主不假定 SDK 会话拥有终端 UI 处理器。
 
+## 扩展边界
+
+扩展注册与加载是稳定边界：后续接入经同一加载器与同一资源策略注册，因此新增一个扩展不改变执行契约。边界承载注册、按资源策略解析、生命周期绑定与拆除。
+
+```typescript
+interface ExtensionRegistration {
+  extensionId: string;
+  source: "builtin" | "path" | "factory";
+  requiresSessionStart: boolean;
+  declaredTools: string[];
+}
+```
+
+注册声明它可能添加的工具；声明不是授权。每个已声明工具在可被调用前仍须通过 [tool-execution §能力强制](tool-execution.zh.md#能力约束) 的作用域检查，且注册不能拓宽子执行的代表权。
+
+边界不包含插件市场、第三方分发与插件间依赖解析。这些是缺席而非占位：没有接口提供入口，也没有占位控件暗示即将可用。保留边界不等于拥有插件生态。
+
+分发、安装与 `ohara pi` 命令族归 [pi-extensions](pi-extensions.zh.md)。
+
 ## 应用工具
 
 RLM、Memory、RAG、Goal Harness、通信、Alias 与呈现工具通过异步工具回调直接调用归属 TypeScript Module。取消与结果遵循该回调的生命周期及归属 Module 的持久请求身份。
@@ -96,13 +115,23 @@ Pi 扩展工具使用 `registerTool` 及其 TypeBox 兼容参数 schema。应用
 
 按 [tool-execution](tool-execution.zh.md) 复用 Pi 已有 Bash／工具执行。熟悉命令不重新注册为应用 CLI 包装。Web 工具按该文档的扩展契约从 pi-web-access 加载。
 
+## Skill 与 MCP
+
+Skill 与 MCP 服务器使用 Pi 已有的扩展能力。两者都不改变执行契约。
+
+Skill 是可被发现、可列出、按需加载的指令集合。执行可以看到可用的 Skill 及其描述，需要时读取完整内容，而不是把所有 Skill 正文注入每次调用。Skill 的可用范围受能力作用域约束；发现一个 Skill 不等于获得它声明的能力。
+
+MCP 服务器是通过 MCP 协议连接的外部工具服务器。连接、工具发现与调用遵循 MCP 自身语义；宿主负责连接生命周期与授权，执行只看到被授予的工具。MCP 提供的工具与本地 Toolset 条目按同一方式授权：可发现不等于可执行，声明的能力不等于实际权限。
+
+两者都属于扩展，都不放宽核心契约：接入 MCP 不拓宽能力作用域，加载 Skill 不获得新的资源访问。连接失败、服务器不可用与工具调用失败都是显式状态，绝不静默降级为「没有这个工具」。
+
 ## 原生接续
 
 原生历史以 `SessionManager` 为准；给 Agent 消息数组赋值不是持久化机制。安全叶节点选择、分支构造与应用接续状态遵循 [run-lifecycle §检查点](run-lifecycle.zh.md#检查点)。在结果原生文件上创建会话时，使用上文构造／资源规则。
 
 ## 验证挂点
 
-Vitest 通过可控会话实现检查会话所有权、取消、事件规范化与请求对账。独立集成检查使用相同配置路径运行真实 Pi 源码模块及 pi-web-access。Playwright 按 [run-workspace](run-workspace.zh.md) 覆盖浏览器附着与控制。测试夹具不证明 provider 或扩展兼容性。
+Vitest 通过可控会话实现检查会话所有权、取消、事件规范化与请求对账。独立集成检查使用相同配置路径运行真实 Pi 源码模块及 pi-web-access。Playwright 按 [run-workspace](views/run-workspace.zh.md) 覆盖浏览器附着与控制。测试夹具不证明 provider 或扩展兼容性。[agent-scenario-generator](testing/agent-scenario-generator.zh.md) 为 UI 探索提供脚本会话适配，另在真实 Pi 之下提供脚本模型响应适配以检查原生会话。两条路径共用场景定义；会话替身不能满足原生接续路径。
 
 ## 上游参考
 

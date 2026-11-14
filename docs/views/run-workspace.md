@@ -1,0 +1,165 @@
+# Run Workspace
+
+> - **Document scope** — Defines the run/fork workspace: its session surface, main display, controls and usage; the trajectory opens from here as a modal and is owned by [execution-inspector](execution-inspector.md). Transport and application layout belong to their own documents.
+> - **Workspace, not a transcript** — The view composes a session surface and a main display; it is not a scrolling log with controls attached.
+> - **Trajectory is a modal** — Recursive structure is inspected on demand through the inspector, not rendered inline as the page body.
+> - **Observer independence** — Losing a viewer changes connection state, not execution state.
+> - **Observation contract** — Main, child and Fork executions share observation facts, with independently checked control access.
+
+Terminology follows [concepts](../../concepts.md). Run Workspace is a Workspace View inside App Workspace. It attaches to one execution source supplied by Run Executable rather than owning a host or representing the entire application. Its view can present task-bearing progress or user-led Fork conversation without creating a Chat execution concept. Web and desktop use the same view logic.
+
+## Composition
+
+```text
+Run Workspace
+├─ session surface   conversation turns, input, queued follow-up
+├─ main display      the current artifact: report, document, result
+├─ controls          stop, resume, fork, checkpoint selection
+├─ usage meter       observed usage, estimated cost, billed amount
+└─ trajectory modal  opened on demand; owned by execution-inspector
+```
+
+The session surface and the main display are peers, not a header and a body. A run that produced a report shows the report in the main display while the session keeps the turns that led to it; a run still working shows its current progress in the main display while the session keeps the conversation. Neither is the page's only content.
+
+The trajectory is not part of this composition. Recursive structure, lanes and marks belong to [execution-inspector](execution-inspector.md); this view opens it as a modal over the workspace, so inspecting structure does not replace what the user was reading.
+
+## Attachment and data link
+
+Discovery, authentication, HTTP routes, `RunSnapshot`, `ClientFrame`, `ServerFrame`, connection states and cursor replay have one owner: [host-connection-protocol](../host-connection-protocol.md). The host serves built Web assets; desktop uses packaged assets. Neither needs SvelteKit, SSR or a production frontend daemon. shadcn-svelte interaction primitives remain upstream dependencies rather than hand-written replacements.
+
+```text
+ServerFrame → ObservationSocket → ProjectionStore → deriveViewModel → Component
+```
+
+The data link owns transport, projection and cursors. Rendering is a function of its derived view model. A renderer opening a socket, reading a host record or advancing a cursor crosses the interface. App composition keys data links by enrolled host and run; per-view selection is separate so two views of one run do not share mutable reading position. Interest reference counting prevents closing one view from detaching another.
+
+```typescript
+interface ExecutionRow {
+  id: string;
+  role: "main" | "child" | "fork";
+  parentId?: string;
+  generation: string;
+  state: ExecutionState;
+  revision: number;
+  stopReason?: string;
+}
+interface CheckpointRow {
+  id: string;
+  executionId: string;
+  resumable: boolean;
+  positionRef: string;
+}
+interface NativeEntryRow {
+  entryRef: string;
+  sessionId: string;
+  parentEntryRef?: string;
+  position: number;
+  kind: "message" | "tool_call" | "tool_result" | "control";
+}
+interface ObservationSocket {
+  connect(origin: string, token: string): void;
+  attach(runId: string, cursor?: string): void;
+  detach(runId: string): void;
+  select(runId: string, executionId: string, presentationInterest: boolean): void;
+  close(): void;
+  frames(): AsyncIterable<ServerFrame>;
+}
+interface ProjectionState {
+  connection: "connecting" | "live" | "reconnecting" | "offline";
+  runId?: string;
+  cursor?: string;
+  executions: ReadonlyMap<string, ExecutionRow>;
+  checkpoints: ReadonlyMap<string, CheckpointRow>;
+  entries: ReadonlyMap<string, NativeEntryRow>;
+  deltas: ReadonlyMap<string, string>;
+  confirmedRevision: number;
+}
+type ProjectionOutcome =
+  | { kind: "applied"; advanced: boolean }
+  | { kind: "reset_required" }
+  | { kind: "ignored"; reason: "stale_revision" | "unknown_run" };
+interface ProjectionStore {
+  apply(frame: ServerFrame): ProjectionOutcome;
+  state(): ProjectionState;
+  subscribe(listener: (state: ProjectionState) => void): () => void;
+}
+```
+
+`apply` covers well-formed ServerFrame values without throwing; unapplied frames return a reason. `reset_required` clears the affected durable projection and reattaches without a cursor, not by setting the connection offline. Deltas update only ephemeral text and never cursor/confirmed revision. The client transport's `connection` frame enters through this same interface, preserving the existing single-entry state model and replayability.
+
+## View derivation and rendering
+
+```typescript
+interface SessionTurn {
+  entryRef: string;
+  role: "user" | "assistant" | "tool";
+  label: string;
+  body: string;
+  streaming: boolean;
+}
+interface MainDisplay {
+  kind: "progress" | "report" | "document" | "result" | "empty";
+  recordRef?: string;
+  revision?: string;
+  title?: string;
+}
+interface WorkspaceViewModel {
+  connection: { state: ProjectionState["connection"]; lastConfirmedRevision: number };
+  executions: { id: string; role: "main" | "child" | "fork"; state: ExecutionState;
+    selected: boolean; stopReason?: string }[];
+  session: SessionTurn[];
+  mainDisplay: MainDisplay;
+  checkpoints: { id: string; resumable: boolean }[];
+  controls: { stop: boolean; resume: boolean; fork: boolean };
+  trajectoryAvailable: boolean;
+}
+function deriveViewModel(state: ProjectionState): WorkspaceViewModel;
+```
+
+Derivation is pure and synchronous: equal state yields equal output, without I/O or reading a clock. Session turns order by recorded position and stable entry identity. Child executions do not appear as turns; they are reachable through the trajectory modal, which consumes the same authorized facts rather than a second execution projection.
+
+`mainDisplay` names what the workspace is showing, not how it is rendered. A report is a `report` display with its record reference and revision; a run still working is a `progress` display. The view does not inline the trajectory as a fallback when the main display is empty — an empty display is `empty`, and structure stays in the modal.
+
+`trajectoryAvailable` reports whether the inspector can be opened for the selected execution. It is false when the selected execution has no recorded structure yet, so the control is disabled rather than opening an empty modal.
+
+`app/link/` owns network, projection and view derivation; `app/render/` owns styling and event forwarding and imports only the view-model interface/derivation from the data link. The link does not import rendering. App/local-layout reducers remain in `app/workspace/`; composition in `app/` translates intents. Shared mutable state or internal cross-imports are forbidden. A need for additional content changes the declared view model or query seam, not a component-side fetch.
+
+Projection has one entry point and one client implementation. ObservationSocket does not duplicate state queries already answered by ProjectionStore. History/record bodies use QueryCache keyed by `(hostId, recordRef, revision, authorizationRevision)` so equal references on different hosts or under revoked authority cannot collide. Superseding revisions invalidate their cache entries; authorization reset clears affected content. The cache stores requested bodies, not another execution projection. The host publishes facts rather than copying client projection logic.
+
+## Trajectory modal
+
+The modal hosts [execution-inspector](execution-inspector.md) unchanged: the inspector owns lanes, marks, geometry, virtualization, hit testing and selection, and the modal owns only its placement and dismissal.
+
+Opening the modal does not change the selected execution, does not detach the data link and does not pause streaming in the session surface. Closing it returns focus to the control that opened it. A selection made inside the modal is retained when it is reopened for the same execution, because the selection belongs to the inspector's view state rather than to the modal's lifetime.
+
+The modal is a reading surface. It offers no control action; stop, resume and fork remain in the workspace controls, so a user cannot stop an execution from inside an inspection overlay by mistake.
+
+## Controls and view forms
+
+The view shows execution state separately from connecting/live/reconnecting/offline. Offline views display last-confirmed position and disable mutations without claiming the execution stopped. A control is visibly pending until durable acceptance; after network loss it reconciles by request ID. `controls` only reports availability and never constructs action payloads.
+
+Stop, resume and Fork use [run-lifecycle](../run-lifecycle.md) with the selected execution revision. Resume requires checkpoint selection and an explanation of external-effect/current-Memory implications. Child views show messages, tool progress, usage and errors; control availability reflects caller-owned authority. Detach, close tab, move view and close application send no stop action.
+
+A starting-point inquiry Fork opens as a `fork` page with conversational presentation. It keeps source provenance and normal tools/recursive observation, but does not display the source task as its active assignment. Subsequent user messages follow explicit input submission; automatic source-goal continuation is absent. A task-bearing Fork retains task presentation. Switching the reading form does not alter a running task; task release is part of the explicit fork action.
+
+Input distinguishes queued follow-up from an immediately accepted turn. Scrolling upward preserves reading position during streaming; returning to live output is an explicit action. Draft input is local recoverable state, never a queued host message until submission. Report results open through the shared page intent; their rendering/controls follow [presentation-harness](../presentation-harness.md).
+
+## Usage Meter
+
+Every provider response is accounted by execution/session/attempt identity. Root totals include descendants without counting the same calls again as parent usage. Missing usage is unknown, not zero. Failed/cancelled attempts retain usage when reported. Estimated cost records its price configuration and groups by currency without implicit conversion. Provider cached-token semantics become disjoint cost categories before multiplication, retaining raw usage. Actual billing requires independent provider evidence; absent evidence means unavailable billing, not an estimate copied into that field.
+
+## Other application views
+
+These views are reachable from here but are not stored inside this execution projection.
+
+| View | Owner |
+| --- | --- |
+| Configuration | [app-configuration](app-configuration.md) |
+| CLI browsing | [toolset-browser](toolset-browser.md) |
+| First-run and contextual guidance | [user-guide](../user-guide.md) |
+
+Global tabs and tiling follow App Workspace rather than a mandatory fixed run layout.
+
+## Observable behavior
+
+Recorded frames reproduce the same view model, including client-originated connection frames. Browser and Electron checks cover independent duplicate views, separate connection/execution states, pending-control reconciliation, source-independent Forks, checkpoint warnings and close-without-stop. Real SDK/extension construction follows [pi-integration](../pi-integration.md); model-response replacement does not replace real sessions, records or observation transport.

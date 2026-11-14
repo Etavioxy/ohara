@@ -59,7 +59,7 @@ interface InvocationResult {
 
 终结结果保留可用的部分报告。调用完成不证明调用方目标完成。取消沿所属后代传播；迟到结果保留，但不能结算已被替代的调用方代际。独立 Fork 执行没有递归结果槽。
 
-`rlm` 工具提供 `invoke`、`status`、`cancel` 与 `finish`。`status`／`cancel` 仅针对调用方持有的递归调用。子调用以报告引用、Probe 引用、未解决问题与终结结果调用 `finish`；宿主校验并暂存，原生轮次结束后结算。携带报告、来源与提要的 `finish` 同时按 [probe-retrieval §Probe 发布](probe-retrieval.zh.md#probe-发布) 发布 Probe 记录；标识、发布时间、生产者与实际策略由宿主持有。轮次结束仍无有效结果时，记录 `failed` 与 `missing_result`，保留可用部分输出。程序调用方使用同一 `InvocationRequest`，另携带显式稳定调用键用于重启对账。
+`rlm` 工具提供 `invoke`、`status`、`cancel` 与 `finish`。`status`／`cancel` 仅针对调用方持有的递归调用。子调用以报告引用、Probe 引用、未解决问题与终结结果调用 `finish`；宿主校验并暂存，原生轮次结束后结算。携带报告、来源、提要与标签的 `finish` 同时按 [probe-retrieval §Probe 发布](probe-retrieval.zh.md#probe-发布) 发布 Probe 记录；标识、发布时间、生产者与实际策略由宿主持有。标签经规范化后与报告、提要存于同一修订，因此已发布标签集绝不指向其他修订。轮次结束仍无有效结果时，记录 `failed` 与 `missing_result`，保留可用部分输出。程序调用方使用同一 `InvocationRequest`，另携带显式稳定调用键用于重启对账。
 
 ## Model Input
 
@@ -89,4 +89,4 @@ interface InvocationResult {
 
 Pi 执行工作上下文压缩；应用接续状态独立保留持久材料与调用引用。Fork 启动从可读 Memory、已记录任务／结果摘要与选定来源引用重建精简上下文，不要求全量历史输入。可用的 provider 缓存前缀仅作为优化，不要求构建输入前预测命中；缓存过期或缺失因此使用同一精简路径。缓存可用性是效率信号，不决定权限或记录保留。
 
-主执行与子执行通过 [run-workspace](run-workspace.zh.md) 暴露相同的基本状态／历史／工具进度观察能力。可观察不等于获准绕过调用方独立引导子调用。
+主执行与子执行通过 [run-workspace](views/run-workspace.zh.md) 暴露相同的基本状态／历史／工具进度观察能力。可观察不等于获准绕过调用方独立引导子调用。

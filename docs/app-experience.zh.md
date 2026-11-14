@@ -1,0 +1,126 @@
+# 应用体验
+
+> - **本文档范围**——定义应用的用户旅程、导航入口与预期效果；视图、Tab 与恢复契约归 [app-workspace](app-workspace.zh.md)，视觉令牌归 [app-design-system](app-design-system.zh.md)，桌面外壳归 [desktop-app](desktop-app.zh.md)。
+> - **任务优先**——应用围绕带任务的执行组织；对话界面只是 Fork 的一种呈现，不是产品中心。
+> - **附着**——每个视图都附着于宿主拥有的执行；关闭视图从不停止工作。
+> - **一事一主**——领域规则留在其归属文档；本文只陈述用户看到什么、能做什么。
+
+术语遵循 [concepts.zh.md §App Workspace](../concepts.zh.md)。应用是一套 Svelte 工作台，由宿主提供，桌面构建中由 Electron 外壳承载。两种构建呈现相同视图与相同导航模型。
+
+## 两种会话界面
+
+```text
+Agent Run（带任务）              Fork（卸下任务）
+  目标、轮次、投递                 无目标续跑
+  RLM 调用                        RLM 调用
+  Memory、Probe、Trajectory       Memory、Probe、Trajectory
+        │                                  │
+        └────────── Chat 界面 ─────────────┘
+```
+
+**Chat** 是应用对一种 Fork 的呈现：从 Run 的根检查点出发、卸下任务。它不是新概念，也不是新的执行类型。Chat 与来源共享 RLM 与 Memory，不获得来源没有的能力，也没有自动返回或合并。它不继承来源 Run 的目标续跑、轮次上限或待投递编排。带任务的 Fork 呈现为带任务界面，不呈现为 Chat。
+
+## 每日激活
+
+每日自动激活是一次带任务的 Run。同一天可以存在多次带任务 Run；日期在界面中用于分组，不是身份。
+
+```text
+调度 ──→ 宿主提交 start ──→ Run 被接纳
+              │
+              ├─ 上一次自动 Run 未到终态 → 延后（previous_run_active）
+              └─ 到期时刻宿主休眠 → 漏发（不补跑）
+```
+
+应用不是调度器。激活由宿主或用户管理的系统调度提交；窗口关闭不会计时，界面也不声称关闭后计时仍在运行。漏发显示其到期时刻，不在唤醒时集中补跑。延后显示原因，并可由用户手动开始。两种状态都不停止也不重启已有 Run。
+
+## 导航模型
+
+工作台是一组视图，按 Tab、分屏区域与窗口组织。[app-workspace](app-workspace.zh.md) 拥有视图身份、视图种类标识、打开目标、布局与恢复。本文陈述存在哪些视图、各自用途。
+
+| 视图种类 | 用途 |
+| --- | --- |
+| `home` | 今日激活、近期 Run、Chat 与未完成工作 |
+| `run` | 一次带任务执行：状态、控制、轨迹、成果 |
+| `fork` | 一个 Fork：Chat 界面或带任务界面 |
+| `probe` | Probe 记录、brief、标签与复用 |
+| `memory` | Memory 文档、链接与历史 |
+| `search` | 跨获准对象的统一搜索 |
+| `toolset` | 受管 CLI 目录与绑定 |
+| `storage` | 归档、备份、恢复与索引重建 |
+| `configuration` | 模型 profile、限额、价格与连接 |
+| `presentation` | 已发布的呈现载荷 |
+| `editor` | 编辑文档或草稿 |
+
+每个视图至少有两个入口：导航面与另一对象的引用。无法打开目标的引用是缺陷，不是死路。
+
+## 默认构成
+
+默认工作台由三个区域组成：左侧是会话与导航，中间是当前执行的目标、状态与时间线，右侧是按需展开的文档与成果。右侧在窗口变窄时收起，工作台转为单栏，当前视图占满可用宽度。
+
+默认展示进展与成果；调试信息、原始记录引用与内部标识默认折叠，需要时展开。
+
+默认组合是初始状态，不是强制布局：任何区域都可以移动、拆分或关闭，恢复默认是显式动作。
+
+## 旅程
+
+### 首次运行
+
+首次启动提供明确的模拟样本或附着已有宿主。真实宿主使用已配置的模型 profile，并准备 About Me／Whither，不收集 provider 秘密；模拟路径不需要任何 provider 凭据即可到达设计好的递归工作与报告。[user-guide](user-guide.zh.md) 拥有引导与失败分支。
+
+### 每日运行
+
+用户打开 `home`，看到今日激活及其状态，打开 Run 视图阅读进展。进展以随时间推进的执行及嵌套递归工作呈现，而非平铺对话；[execution-inspector](views/execution-inspector.zh.md) 拥有该呈现。
+
+### 介入
+
+停止、恢复与 fork 从 Run 视图以所选执行修订提交。界面把接纳与完成分开显示，并在断网后按请求标识对账。[run-lifecycle](run-lifecycle.zh.md) 拥有动作与状态。
+
+### 调查
+
+Probe 可从 Run、搜索或 Probe 视图打开。Probe 视图把记录确立了什么与它如何被使用分开：brief 与标签描述记录；检索出现、阅读与采纳描述使用。[probe-workspace](views/probe-workspace.zh.md) 拥有该区分。
+
+### 知识
+
+Memory 视图呈现文档、出链与入链、历史，以及引用过它们的执行。[memory-workspace](views/memory-workspace.zh.md) 拥有它。
+
+### 搜索
+
+统一搜索查找 Run、Chat、Probe、Memory 文档、呈现与目录条目，并打开它找到的确切位置。[global-search](views/global-search.zh.md) 拥有排序、筛选与短词处理。
+
+### 呈现
+
+已发布的呈现默认作为独立视图打开，并保留来源引用。[presentation-harness](presentation-harness.zh.md) 拥有载荷与动作；[app-workspace](app-workspace.zh.md) 拥有视图如何打开与恢复。
+
+## 模块对照
+
+| 关注点 | 文档 |
+| --- | --- |
+| 视图、Tab、布局、恢复 | [app-workspace](app-workspace.zh.md) |
+| 令牌、主题、键盘、无障碍 | [app-design-system](app-design-system.zh.md) |
+| 首次引导与恢复文案 | [user-guide](user-guide.zh.md) |
+| 执行时间线与递归检查 | [execution-inspector](views/execution-inspector.zh.md) |
+| Probe 记录、标签与复用 | [probe-workspace](views/probe-workspace.zh.md) |
+| Memory 浏览 | [memory-workspace](views/memory-workspace.zh.md) |
+| 编辑与草稿 | [workspace-editor](views/workspace-editor.zh.md) |
+| CLI 目录浏览 | [toolset-browser](views/toolset-browser.zh.md) |
+| 归档、备份与恢复 | [storage-management](views/storage-management.zh.md) |
+| 统一搜索 | [global-search](views/global-search.zh.md) |
+| 配置编辑 | [app-configuration](views/app-configuration.zh.md) |
+| 桌面外壳 | [desktop-app](desktop-app.zh.md) |
+| 宿主连接 | [host-connection-protocol](host-connection-protocol.zh.md) |
+
+## 失败与恢复
+
+| 情况 | 用户看到 |
+| --- | --- |
+| 宿主不可达 | 连接状态 `offline`、最后确认位置、变更类控件禁用 |
+| 执行失败 | 保留的轨迹、停止原因、可用恢复动作 |
+| 修订冲突 | 冲突的修订与重新加载动作；不静默覆盖 |
+| 未授权目标 | 引用显示为不可用，而非空内容 |
+| 视图目标无法恢复 | 视图空开并指出缺失目标 |
+
+连接状态与执行状态分开显示。离线视图从不暗示执行已停止。
+
+## 验证
+
+Playwright 验证首次运行完成、每日激活状态、介入接纳、刷新后视图恢复，以及视图间引用导航。录制的帧序列重放出与实时会话相同的视图模型，见 [run-workspace §客户端数据链路与渲染](views/run-workspace.zh.md#视图派生与渲染)。无凭据交互检查使用 [agent-scenario-generator](testing/agent-scenario-generator.zh.md) 的脚本来源和正常宿主、数据链路与渲染；原生兼容由其真实 Pi 路径单独证明，不从模拟会话推断。

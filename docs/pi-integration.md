@@ -88,6 +88,25 @@ For trusted extensions, `DefaultResourceLoader` supports `additionalExtensionPat
 
 An enabled extension requiring `session_start` receives lifecycle binding through `await session.bindExtensions({})` before work begins. Tool registration alone is not evidence that lifecycle initialization ran. A replacement AgentSession gets fresh subscriptions and the required lifecycle binding; old-session listeners are not reused. The host does not assume that terminal UI handlers exist in an SDK session.
 
+## Extension boundary
+
+Extension registration and loading are a stable boundary: a later integration registers through the same loader and the same resource policy, so adding one does not change the execution contract. The boundary carries registration, resolution against the resource policy, lifecycle binding and teardown.
+
+```typescript
+interface ExtensionRegistration {
+  extensionId: string;
+  source: "builtin" | "path" | "factory";
+  requiresSessionStart: boolean;
+  declaredTools: string[];
+}
+```
+
+A registration declares the tools it may add; the declaration is not an authorization. Every declared tool still passes the scope check in [tool-execution §Capability enforcement](tool-execution.md#capability-enforcement) before it can be invoked, and a registration cannot widen a child's delegation.
+
+The boundary does not include a marketplace, third-party distribution or inter-plugin dependency resolution. Those are absent rather than stubbed: no interface offers an entry for them and no placeholder implies they are coming. Keeping the boundary is not availability of a plugin ecosystem.
+
+Distribution, installation and the `ohara pi` command family belong to [pi-extensions](pi-extensions.md).
+
 ## Application tools
 
 RLM, Memory, RAG, Goal Harness, messaging, Alias and presentation tools invoke their owning TypeScript Modules directly from asynchronous tool callbacks. Cancellation and results follow that callback's lifetime and the owning Module's durable request identity.
@@ -96,13 +115,23 @@ Pi extension tools use `registerTool` and its TypeBox-compatible parameter schem
 
 Existing Pi Bash/tool execution is reused subject to [tool-execution](tool-execution.md). Familiar commands are not re-registered as application CLI wrappers. Web tools are loaded from pi-web-access under that document's extension contract.
 
+## Skills and MCP
+
+Skills and MCP servers use Pi's existing extension capability. Neither changes the execution contract.
+
+A skill is a discoverable, listable set of instructions loaded on demand. An execution sees the available skills and their descriptions and reads full content when needed, rather than having every skill body injected into each call. A skill's availability is bounded by Capability Scope; discovering a skill does not grant the capabilities it describes.
+
+An MCP server is an external tool server reached over the MCP protocol. Connection, tool discovery and invocation follow MCP's own semantics; the host owns the connection lifecycle and authorization, and an execution sees only the tools granted to it. An MCP-provided tool is authorized the same way as a local Toolset entry: discoverable is not executable, and a declared capability is not an actual permission.
+
+Both are extensions and neither relaxes the core contract: connecting an MCP server does not widen Capability Scope, and loading a skill does not grant new resource access. A connection failure, an unavailable server and a failed tool invocation are explicit states, never silently degraded into "this tool does not exist".
+
 ## Native continuation
 
 `SessionManager` remains authoritative for native history; assigning Agent message arrays is not a persistence mechanism. Safe leaf selection, branch construction and application continuation state follow [run-lifecycle §Checkpoints](run-lifecycle.md#checkpoints). Session creation over the resulting native file uses the construction/resource rules above.
 
 ## Verification seam
 
-Vitest exercises session ownership, cancellation, event normalization and request reconciliation through a controllable session implementation. Separate integration checks exercise real Pi source modules and pi-web-access with the same configuration path. Playwright covers browser attachment and controls according to [run-workspace](run-workspace.md). Test fixtures are not evidence of provider or extension compatibility.
+Vitest exercises session ownership, cancellation, event normalization and request reconciliation through a controllable session implementation. Separate integration checks exercise real Pi source modules and pi-web-access with the same configuration path. Playwright covers browser attachment and controls according to [run-workspace](views/run-workspace.md). Test fixtures are not evidence of provider or extension compatibility. [agent-scenario-generator](testing/agent-scenario-generator.md) supplies a scripted session adapter for UI exploration and a separate scripted model-response adapter beneath real Pi for native/session checks. Both share the scenario definition; a session substitute cannot satisfy the native-continuation lane.
 
 ## Upstream references
 

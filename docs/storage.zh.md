@@ -18,10 +18,13 @@ data/
 ├─ memory/            私有 Git 仓库
 ├─ archives/          可恢复非活跃载荷
 ├─ backups/           一致性导出包
+├─ secrets/           供应商凭据，每个引用一个文件
 └─ runtime/           锁与进程记录
 ```
 
 一个宿主进程以写方式打开数据库，并持有活跃 Pi 会话。数据库／会话访问前取得 proper-lockfile lease，阻止第二宿主；CLI 连接已有宿主。宿主串行处理应用修改。SQLite 使用 WAL、外键与 `synchronous=FULL`；事务不含网络调用或 await。该持久性设置保护已接受的本地提交，不保护外部服务效果。
+
+`secrets/` 保存由[引导安装](onboarding.zh.md)写入的供应商凭据，每个凭据引用一个文件，权限 `0600`。凭据绝不存入数据库、会话文件、对象载荷或配置文件；那些只持有引用。该目录默认排除在备份包之外，因为备份包意在可迁移，而凭据不是。派生名对应的环境变量作为自动化覆盖被读取，两者都存在时已存储的文件优先。
 
 ## 标识与内容
 
@@ -89,9 +92,24 @@ inbox
 probe_revisions
   probe_id, revision, record_id, brief, inquiry, applicability_json,
   sources_json, PRIMARY KEY(probe_id, revision)
+probe_tags
+  probe_id, revision, tag_normalized,
+  PRIMARY KEY(probe_id, revision, tag_normalized),
+  FOREIGN KEY(probe_id, revision) REFERENCES probe_revisions
+audit_entries
+  entry_id PK, subject_kind, subject_id, revision, actor_id, recorded_at,
+  change_json, INDEX(subject_kind, subject_id, revision)
+diagnostic_entries
+  entry_id PK, recorded_at, source, level, code, message, context_json, trace_id,
+  INDEX(recorded_at), INDEX(trace_id)
+diagnostic_traces
+  trace_id PK, started_at, ended_at, operation, outcome, entry_ids_json
+probe_reads
+  id PK, actor_id, probe_id, probe_revision, request_id, recorded_at,
+  UNIQUE(actor_id, request_id, probe_id, probe_revision)
 adoptions
   id PK, execution_id FK, decision_ref, probe_id, probe_revision,
-  findings_json, output_ref
+  findings_json, output_ref, recorded_at
 presentations
   id PK, execution_id FK, revision, capability_id, payload_ref,
   source_refs_json, state
@@ -108,6 +126,74 @@ archives
 执行 `role` 为 `main`、`child` 或 `fork`；仅 `main` 表示 Agent Run。非主执行行保留根执行与来源关系。JSON 状态引用包含 [run-lifecycle](run-lifecycle.zh.md) 的接续专属字段。Toolset 目录、Alias 绑定与提示模板作为本存储的带修订配置载荷保存，不建立独立权威注册库。载荷契约遵循 [tool-execution](tool-execution.zh.md)。领域状态值来自归属文档，不在存储层另设状态机。可变领域行是查询投影；每个已发布修订另有供事件引用的不可变 `records` 载荷。即使当前 `policies` 行推进，历史策略修订仍可在其中寻址。
 
 `policies` 表是存储记录，不是领域概念：它保存 [tool-execution §能力约束](tool-execution.zh.md#能力约束) 为执行作用域求值的授权，以及 [concepts.zh.md §Identity Gate](../concepts.zh.md) 施加于受限 Memory 的授权。策略包含 principal 标识与获准资源动作（`read`、`write`、`invoke`、`control`、`present`）。每份受管文档归属其 Memory 或 Probe 集合资源，集合与成员均绑定策略。实际访问权为资源授权与执行作用域的交集。宿主认证的用户访问与 Agent 身份区分。对未授权调用方，拒绝与不可得不可区分。派生策略保留继承策略引用，要求全部授权通过；求值解析其当前修订，使撤权传播到派生内容。循环继承被拒绝。策略变化递增策略修订并使访问缓存失效。
+
+Probe 标签与记录修订原子发布，规范键遵循 [probe-retrieval](probe-retrieval.zh.md)。标签关系是结构化投影，不将字段插入 `probe_fts` MATCH。获准读取记录去重的读取身份，发布时间来自源记录，采用时间来自采用记录。[probe-workspace](views/probe-workspace.zh.md) 拥有日期分桶与指标选择。本地视图／布局日志归 [app-workspace](app-workspace.zh.md)，不写入远程宿主轨迹。
+
+## 审计日志
+
+审计日志是「谁在何时改动了什么」的只追加记录。它是存储模块，不是它所描述之物的属性：标签集回答哪些标记适用，日志回答谁编辑了那个修订。检查历史的读者读日志；筛选的读者读标签集，从不查日志。
+
+```typescript
+interface AuditEntry {
+  entryId: string;
+  subjectKind: "probe_tag" | "memory_document" | "policy" | "configuration";
+  subjectId: string;
+  revision: string;
+  actorId: string;
+  at: string;
+  change: Record<string, unknown>;
+}
+```
+
+条目只追加。纠正是一条新条目，绝不编辑更早的条目，因此日志不能被改写以掩盖改动。`change` 是领域自己的差异形状，不透明保存，由拥有它的 subject kind 校验。
+
+日志与它所记录的改动在同一事务中写入。改动提交而条目缺失，或条目存在而改动缺失，都是缺陷而非可恢复状态。
+
+读取日志要求对它所描述的主体具备授权，在读取时求值。主体对读者不可读的条目从结果中缺席而非被遮蔽，因为被遮蔽的条目仍然泄露「发生过改动」。
+
+日志不是轨迹。轨迹记录执行做了什么；审计日志记录用户或宿主改动了什么。两者互不替代，也互不写入对方的存储。
+
+## 诊断记录
+
+诊断记录捕获应用与宿主做过什么，以便事后观测缺陷。它有两个来源、两种形态与一个关联身份。
+
+```typescript
+interface DiagnosticEntry {
+  entryId: string;
+  at: string;
+  source: "app" | "host";
+  level: "debug" | "info" | "warn" | "error";
+  code: string;
+  message: string;
+  context: Record<string, string | number | boolean>;
+  traceId?: string;
+}
+
+interface DiagnosticTrace {
+  traceId: string;
+  startedAt: string;
+  endedAt?: string;
+  operation: string;
+  outcome: "completed" | "failed" | "abandoned";
+  entryIds: string[];
+}
+```
+
+`source: "app"` 覆盖面向用户的行为：导航、视图操作、控制提交及其结果。`source: "host"` 覆盖 O'Hara 自身的运行时：错误、读取失败、写入被拒与意外状态。`code` 是读者可搜索的稳定标识；`message` 面向人，可以变化。
+
+条目是一次发生。追踪是一次操作在两个来源中产生的条目的关联，因此一次失败的控制提交与它引起的宿主错误被一起阅读，而不是两条无关的行。追踪不是第二个存储：它是其条目共享的身份，加上该操作的开始、结束与结果。
+
+永不结束的追踪记为 `abandoned` 而非 `completed`。进程在操作中途死亡会留下没有结束的条目，把它报告为成功会掩盖这些记录本应暴露的失败。
+
+记录为观测而写，不为重放。读取条目绝不重新执行它所描述的动作，也没有任何代码路径把存储当作队列。
+
+条目不携带消息正文、记录内容或凭据。`context` 保存标识与计数，不保存载荷；会携带内容的字段是调用点的缺陷，而不是由存储来遮蔽。
+
+存储有界。超过配置保留期的记录被丢弃，上限属部署配置，此处不写固定数值。存储满时丢弃最旧记录而不是拒绝新记录，因为在高负载下停止记录的诊断设施，恰好在最需要它的时候失效。
+
+诊断记录不是轨迹，也不是审计日志。轨迹记录执行做了什么；审计日志记录谁改动了持久记录；诊断记录捕获软件在服务请求时做了什么。调试失败的读者读诊断记录；询问谁编辑了标签的读者读审计日志。
+
+读取诊断记录要求宿主用户授权。它们不暴露给执行、Agent 工具或远程查看者，因为它们描述宿主的内部行为，而不是读者自己的内容。
 
 ## 事件与原生历史
 
@@ -133,6 +219,8 @@ CREATE VIRTUAL TABLE probe_fts USING fts5(
 `probe_fts` 保存派生规范化文本；原偏移映射是按 Probe 修订寻址的派生对象。区分大小写索引避免应用规范化后 tokenizer 再次改变大小写。授权连接在候选投影前使用 Probe 标识／修订；短词回退查询同一规范化列，不使用 MATCH。
 
 FTS 行、入链加速与 UI 缓存可重建。执行、检查点、发布记录、接收箱交付位置与采用记录是权威元数据，必须备份。索引重建读取已发布来源修订，保留记录标识。
+
+聚合搜索按 [global-search](views/global-search.zh.md) 使用独立跨对象 trigram 与 bigram 投影。来源引用、规范文本与原始偏移映射均可重建，不成为第二发布存储。短词加速不改变既有 RAG 匹配／排序契约。
 
 ## History Archive
 

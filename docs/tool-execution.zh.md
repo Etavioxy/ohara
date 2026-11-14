@@ -37,6 +37,12 @@ $ _ finance/tax/e-tax submit return.csv
 
 shell 从不解析目录路径，因此放在同名相对路径上的文件永远不会被执行。`_` 也不是 shell 解析器——bash 仍然解析整条命令行，`_` 只解析它自己的第一个参数。
 
+## 终端边界
+
+受授权约束的命令入口是稳定边界：`_` 与 `ohara tool` 是执行到达目录可执行文件的唯一途径，两者都在工具集根下解析路径并在执行前按 `commandPaths` 检查。后续终端面经此入口调用，而不是另开一条执行路径。
+
+边界不包含多路复用、会话保持与终端仿真。这些是缺席而非占位：没有接口提供入口，也没有占位控件暗示即将可用。保留入口不等于拥有终端。
+
 ## CLI 描述
 
 ```typescript
@@ -65,7 +71,7 @@ interface CliCatalogNode {
 
 目录只保存一份描述与 Command Traits。Agent 发现与人类查看器使用同一获准修订。普通 Bash 命令不被枚举成强制目录。目录更新使描述缓存失效，不改变已有执行历史。
 
-目录登记是宿主用户的配置更新，不是 Agent 工具。[run-workspace §Configuration Panel](run-workspace.zh.md#configuration-panel) 的 `toolset.catalogRef` 指向带修订的目录；新增、修改或删除节点是比对修订的配置写入。Alias 只在该目录上管理绑定，不能创建节点，因此 Agent 身份无法引入命令描述或其 traits。
+目录登记是宿主用户的配置更新，不是 Agent 工具。[app-configuration §宿主载荷](views/app-configuration.zh.md#宿主载荷) 的 `toolset.catalogRef` 指向带修订的目录；新增、修改或删除节点是比对修订的配置写入。Alias 只在该目录上管理绑定，不能创建节点，因此 Agent 身份无法引入命令描述或其 traits。
 
 ## Command Traits
 
@@ -156,3 +162,11 @@ interface CapabilityScope {
 扩展搜索／抓取缓存可丢弃，不是 Memory 或 Probe 证据。宿主启动时，在加载扩展前，通过 `PI_WEB_ACCESS_CACHE_ROOT` 选择运行存储下该宿主实例的私有缓存目录。该环境设置属于整个进程，不构成会话隔离。宿主记录每个返回 response ID 的执行与策略归属，扩展调用前拒绝未授权缓存内容请求，披露前再次检查材料策略。无法落实缓存授权的工具路径不向受限会话开放。选定证据先通过上下文／材料 Interface 导入，保留来源 URL、获取时间与内容标识，再由持久 Probe 引用。缓存过期不能删除已采用报告的证据。
 
 SDK 集成检查覆盖扩展加载、headless UI 挂点、工具取消、缓存分离与来源提取。Web 响应仍是不可信证据，不是改变作用域或注册可信代码的指令。
+
+## Skill 与 MCP 工具
+
+Skill 与 MCP 服务器经同一资源加载器接入，其工具进入与本地 Toolset 条目相同的授权路径。发现、连接生命周期与共同授权规则归 [pi-integration §Skill 与 MCP](pi-integration.zh.md#skill-与-mcp)。
+
+MCP 提供的工具仅在其名称出现在有效 `toolNames` 中，且调用满足与本地工具相同的作用域检查时才被准入。Skill 声明的能力不加入 `CapabilityScope`；描述某个资源而作用域不携带该资源的 Skill 无法到达它。两者都不能把子执行的代表权拓宽到父执行之外。
+
+连接失败、服务器不可用与调用失败是三种不同的显式状态。它们都不报告为「工具不存在」，因为无法区分「未授予」与「暂时不可达」的调用方会重试错误的对象。

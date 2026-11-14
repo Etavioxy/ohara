@@ -16,7 +16,8 @@ type ExecutionAction =
   | { kind: "wake"; executionId: string; prompt: string }
   | { kind: "stop"; executionId: string }
   | { kind: "resume"; executionId: string; checkpointId: string }
-  | { kind: "fork"; executionId: string; checkpointId: string; question: string };
+  | { kind: "fork"; executionId: string; checkpointId: string; question: string;
+      direction?: "retain_task" | "release_task" };
 ```
 
 每个动作还携带 `requestId` 与已认证操作者。针对已有执行的动作要求预期执行修订；`start` 分配新的主执行身份。相同状态／控制契约也作用于子执行与 Fork，但不将它们称为 Agent Run。子执行 `stop` 取消对应递归调用；子执行 resume／fork 仅通过调用方持有的接续动作接受，避免脱离或重复待返回结果。同一请求标识与相同载荷重试时返回已记录结果；换用不同载荷则失败。控制修订随已接受控制与生命周期转换推进，不随 token 增量或普通进度事件推进。过时修订失败，不改变执行。接受与最终完成是不同结果。
@@ -28,6 +29,7 @@ Run Executable 与工作台向 Run Executable 的宿主模式提交同一控制�
 可执行文件名为 `ohara`。每个控制子命令对应一个控制动作，并在标准输出打印单个 JSON 对象。
 
 ```text
+ohara onboard [--non-interactive --accept-risk] [--mode <mode>] [--verify-only]
 ohara start   --about-me <ref> --whither <ref> [--prompt <text>]
 ohara wake    <executionId> --prompt <text> [--expected-revision <n>]
 ohara stop    <executionId> [--expected-revision <n>]
@@ -39,6 +41,8 @@ ohara tool    <catalog-path> [args...]
 ```
 
 `start`、`wake`、`stop`、`resume` 与 `fork` 提交对应动作并打印 `{ "requestId": string, "accepted": boolean, "state": ExecutionState }`。`status` 打印当前执行行，不提交动作。`serve` 在前台启动宿主，就绪后打印实际来源。`tool` 解析分类路径并执行受管 CLI；解析与权限规则归 [tool-execution §调用入口](tool-execution.zh.md#调用入口)，`_` 是同一子命令去掉前缀的形式。
+
+`onboard` 不提交控制动作：它写入配置并验证它。其提问、模式、可续跑性与验证步骤归[引导安装](onboarding.zh.md)。
 
 退出码：`0` 表示请求已接受或读取成功，`2` 表示参数格式错误，`3` 表示宿主不可用，`4` 表示修订冲突，`5` 表示动作被拒。被拒动作仍打印 JSON 体，调用方以退出码而非解析文字区分拒绝与传输失败。
 
@@ -59,7 +63,28 @@ stopped / completed / failed / interrupted ──resume──→ running
 
 `start` 解析可读的 About Me 与 Whither，在提交工作前保存配置引用。输入缺失或未授权时不激活。对运行中执行的 `wake` 排队为下个投递边界的 follow-up，对等待中的执行则激活工作。已停止执行要求显式 resume，不隐式 wake。终态执行拒绝 wake。
 
-`waiting` 表示收到输入或已记录条件后可以继续，不表示目标完成。目标分类遵循 [rlm-runtime §Goal Harness](rlm-runtime.zh.md#goal-harness)。宿主／会话失败但未对账出完成记录时，进入 `interrupted` 或 `failed`，不进入 `completed`。
+### 输入解析
+
+输入从数据根按固定文件名读取，返回时已移除其 HTML 注释。
+
+```typescript
+interface InputFiles {
+  aboutMe: string;
+  whither: string;
+}
+```
+
+引用段与文件名刻意不同：调用方输入 `ohara://input/about-me`，它到达的文件是 `AboutMe.md`。段是标识符；文件名是人打开的文档。
+
+HTML 注释是给编辑这份文件的人看的引导，因此在正文进入 prompt 前被剥离。从未编辑过的占位因此解析为空正文，而不是解析为用户并未写下的一组指令。剥离不是 Markdown 解析：输入是散文，注释由 `<!--` 与 `-->` 界定，出现在哪里都一样。
+
+缺失输入与不可读输入是同一结果：调用方拒绝激活，而不是在没有上下文的情况下启动执行。不指向这两份输入的引用同样不可读，因此这条路径无法读取任意文件。
+
+没有输入的数据根会为每份写一个占位，只写一次，绝不覆盖。占位内容归 [user-guide §输入占位](user-guide.zh.md#输入占位)。
+
+宿主在首次运行时写入占位，与创建数据根、写入默认配置是同一个动作。因此跳过引导安装的用户仍有文件可打开。[app-configuration §配置文件](views/app-configuration.zh.md#配置文件) 拥有该首次运行动作。
+
+`waiting` 表示收到输入或已记录条件后可以继续，不表示目标完成。目标分类遵循 [rlm-runtime §Goal Harness](rlm-runtime.zh.md#goal-harness)。宿主／会话失败但未对账出完成记录时，进入 `interrupted` 或 `failed`，不进入 `completed`。驱动宿主创建的子执行或已完成对账的保留执行之前，宿主向控制服务内部登记其权威身份、不透明代次、状态与修订。登记不发提示、不恢复也不创建任务；已有身份不能通过登记覆盖。这不是 HTTP 控制动作，也不是 Agent 工具。
 
 ## 停止
 
@@ -75,12 +100,24 @@ stopped / completed / failed / interrupted ──resume──→ running
 
 宿主串行处理已接受投递，重新检查授权，并关联原生已提交输入。提交结果不明时，先从原生历史对账，再决定重试。Pi 已确认的投递不因调用方断开而重发。停止与接续使被替代代际的待投递失效，但保留可检查记录，不删除。
 
+到期时刻落在宿主休眠期间的投递记为漏发，并保留其原到期时刻。漏发不在唤醒后集中补跑；用户可显式再次发起该次激活。记录区分漏发、从未排期与已投递三种情况。
+
+## 会话命名与归档
+
+执行或分叉可以携带显示名。名字是用户赋予的标签而非执行身份：改名不改变执行 ID、不产生新执行、不使任何记录引用失效。未命名会话按起始时间与首个任务摘要显示。
+
+归档把会话移出默认列表，同时保留其全部记录、保持可被搜索命中并可被显式恢复。归档不是删除，不是记录压缩，也不是停止请求；归档一个仍在运行的会话不改变其状态。归档与取消归档是可撤销的本地操作，不写宿主记录。
+
 ## 检查点
+
+投递任务初始输入前，宿主记录 `initial` 检查点，使用不可变 `initialContextRef` 保存已解析的用户／背景／资源引用。该位置没有进行中调用，也可以没有原生会话位置；宿主不为空会话伪造原生叶节点。它用于根部分叉，不是可恢复工具帧，普通 resume 以 `initial_not_resumable` 拒绝。任务切换按下文规则产生 `continuation` 检查点。两者均由应用管理，对模型无感知。
 
 Checkpoint Hook 监听显式任务转换信号及递归进入／返回事件，不从自由文本猜测任务切换，也不向模型暴露检查点工具。信号启动捕获；发布等待一致的原生条目边界与应用状态。
 
 ```typescript
 interface CheckpointState {
+  kind: "initial" | "continuation";
+  initialContextRef?: string;
   checkpointId: string;
   runId: string;
   generation: string;
@@ -107,6 +144,10 @@ interface CheckpointState {
 
 ## 分叉
 
-分叉使用会话分支构造，不停止或改变源执行。从检查点位置与问题创建独立标识的执行，拥有自己的会话、控制修订与状态；记录来源链接，但不设置父结果槽。源执行后续接续不重定向分叉。分叉启动遵循 [rlm-runtime §上下文生命周期](rlm-runtime.zh.md#上下文生命周期) 的精简上下文行为。
+分叉在不停止或改变源执行的前提下创建独立身份。接续检查点使用上文会话分支构造，初始检查点则从已验证上下文清单建立全新 Pi 会话，不向 `createBranchedSession` 传入伪造的空叶节点。每个分叉有自己的会话、控制修订与状态，记录来源链接，不设置父结果槽；源执行接续不能重定向分叉。精简启动遵循 [rlm-runtime](rlm-runtime.zh.md)。
+
+`direction` 默认 `retain_task`；显式 `release_task` 只允许用于初始检查点。卸载任务保留获准背景、来源与共享 Memory，不将源任务作为活跃指令，不继承源目标自动推进或待投递编排。权限取当前与来源授权交集，仍受正常递归／资源限制，不复制待返回结果槽或外部效果。App 可将该分叉呈现为对话，不创建 Chat 执行身份、持久类型或平行运行时。
+
+卸载任务的分叉在回答用户一轮后进入 `waiting`，等待下次显式 wake，不完成或继续源目标。停止／接续仍遵循普通显式生命周期。从对话开始任务是带获准背景引用的独立 start，不静默转换或合并。CLI 可以传入 `--direction retain_task|release_task`；`--checkpoint initial` 在提交动作前解析来源执行已记录的初始检查点。
 
 检查点缺失、引用不可解析、控制修订冲突与必要能力不可用时，返回明确错误，不部分激活新代际。

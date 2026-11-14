@@ -1,0 +1,121 @@
+# 宿主连接协议
+
+> - **本文档范围**——定义本地与远程客户端的端点发现、认证、HTTP 操作及观察帧；执行载荷归 [run-lifecycle](run-lifecycle.zh.md)，本地界面状态归 [app-workspace](app-workspace.zh.md)。
+> - **宿主权威**——远程访问只改变传输，不改变执行与策略的权威宿主。
+> - **投递对账**——连接中断不能证明已提交动作失败。
+
+Web 与 Electron 使用同一套 HTTP／WebSocket 应用协议，不采用 Pi CLI／RPC。连接档案将端点绑定到已登记宿主身份与信任策略。备份目标不是执行宿主。带凭据消息与认证头不进入日志。
+
+## 发现与信任
+
+本地宿主从配置端口开始绑定 `127.0.0.1`，默认 `4511`。只有 `EADDRINUSE` 才递增尝试下一个整数端口，其他错误直接失败，耗尽有效端口范围时明确失败。就绪后打印实际 origin，在 [storage](storage.zh.md) 的私有运行目录写入 PID、稳定 `hostId`、每次重启变化的 `instanceId` 和实际 origin。CLI 与桌面发现该地址，不假定端口。端点不可用时先核对租约与存活状态，再决定启动另一宿主。
+
+Loopback 模式拒绝非 loopback 的 Host 值以防 DNS rebinding，不公开监听。远程模式是显式部署，位于经过认证的 TLS 终止层或用户配置的安全隧道之后，连接同一个私有宿主；其公开 authority 与客户端 origin 白名单明确配置，不意味着通配 CORS 或无认证公网绑定。HTTPS 文档不能连接不安全的远程 HTTP。证书失败、origin 不匹配和宿主身份变化均阻止连接，不静默降级。远程部署管理员通过带外途径配置可信关系和登记。
+
+Web 静态应用可以由其宿主提供，Electron 从固定应用 origin 提供打包资源，只为数据连接宿主。跨源客户端要求显式登记 origin。CORS 只允许已配置 origin、方法和头；禁止反射任意 origin、凭据化通配访问和环境 cookie。`Origin: null` 不作为可信桌面身份。没有 Origin 的原生 CLI 使用宿主专属本地凭据，不借用浏览器会话权限。
+
+## 配对与会话生命周期
+
+执行程序从宿主取得一次性配对令牌。本地工作台链接可通过 `/#pair=token` 携带令牌，客户端立即移除 fragment，在 `POST /auth/exchange` 交换，不将该 fragment 保存进导航历史。远程登记通过可信渠道交付同类短期令牌，不使用不安全查询参数。交换原子消费令牌，并将会话绑定到已认证主体、宿主、获准 origin 和当前实例。
+
+浏览器 bearer token 保存于 origin 作用域的 `sessionStorage`，桌面由原生会话代理持有，不进视图快照。HTTP 使用 Authorization。令牌不成为 loopback cookie、URL 查询参数、普通工作台历史或 Agent 可读资源。登出撤销会话并清除受保护缓存。宿主重启后重新认证，稳定宿主身份不等于活跃会话。配置只暴露受保护凭据引用。Provider 秘密配置属于外部宿主管理，不是 App 表单、普通配置响应或通用资源编辑；管理协议不新增 provider key 端点。
+
+## 协商
+
+交换后，`GET /api/host` 返回：
+
+```typescript
+interface HostHello {
+  hostId: string;
+  instanceId: string;
+  protocol: { major: number; minor: number };
+  capabilities: string[];
+  configurationRevision: string;
+}
+```
+
+初始协议为 major 1、minor 0。主版本不匹配时禁止修改并报告 `protocol_incompatible`。更高次版本只使用已理解字段和已声明能力，缺少能力时禁用对应功能，不回退到无限制访问。能力名包括 `run_control`、`observe`、`resource_edit`、`unified_search`、`probe_tags`、`workspace_queries`；连接可以只提供其中一部分，未知能力忽略。每个请求固定所属宿主，视图移动不静默更换目标。
+
+## HTTP 接口
+
+```text
+POST   /auth/exchange                消费配对令牌
+POST   /auth/logout                  撤销会话
+GET    /api/host                     已认证身份与能力
+POST   /api/requests                 持久执行控制
+GET    /api/requests/:id             持久修改对账
+GET    /api/executions/:id/history   原生历史分页
+GET    /api/configuration            宿主配置修订
+PUT    /api/configuration            修订校验配置更新
+PUT    /api/policies/:id             宿主用户授权更新
+GET    /api/toolset                  获准目录与绑定
+GET    /api/records/:id              具体获准修订
+POST   /api/query                    获准工作台读模型
+POST   /api/search                   聚合搜索
+POST   /api/resources/:id/revisions 修订校验内容或标签编辑
+POST   /api/presentation-actions     已注册报告交互
+POST   /api/orchestration            安排 prompt 投递
+DELETE /api/orchestration/:id        取消待投递
+```
+
+路由 schema 引用各自真源：控制与编排归 [run-lifecycle](run-lifecycle.zh.md)，配置与授权编辑归 [app-configuration](views/app-configuration.zh.md)，目录归 [tool-execution](tool-execution.zh.md)，搜索归 [global-search](views/global-search.zh.md)，报告动作归 [presentation-harness](presentation-harness.zh.md)。历史请求携带会话身份、可选原生游标和有界正整数页大小，保留树关系。记录读取要求具体的 `revision` 查询参数，按 [storage](storage.zh.md) 解析引用。响应为 `{id, revision, kind, encoding, body}`，encoding 为 `utf8` 或 `base64`；元数据与内容均在授权后返回。未装配记录读取器时显式返回能力不可用，不可访问与不存在的记录返回相同的资源不可用响应。原生定位符与凭据值不属于响应字段。
+
+`/api/query` 接受 `{queryId, kind, selection, cursor?, pageSize}`。种类为 `runs`、`invocations`、`probes`、`probe_activity`、`memory`、`memory_links`、`memory_history`、`memory_subscriptions`、`storage`；各类校验领域模块拥有的闭合 schema，拒绝任意 SQL、路径与可执行谓词。响应包含 `{queryId, snapshotRevision, items, nextCursor?, completeness}`，完整性为 `complete` 或 `partial`。游标绑定主体、策略修订、宿主、种类和规范化选择。未知种类返回 `unsupported_query`，持久数据不可用时明确报错，不返回空集合伪装成功。
+
+资源编辑针对获准逻辑资源 ID，接受 `{requestId, expectedRevision, operation, payload}`。操作为编辑文本的 `replace_text` 和 Probe 元数据的 `set_probe_tags`；载荷验证与事务提交遵循 [workspace-editor](views/workspace-editor.zh.md)、[memory](memory.zh.md) 和 [probe-retrieval](probe-retrieval.zh.md)。一个逻辑资源只有一个内容所有者。Provider 凭据、宿主私有路径、策略授权和任意文件系统操作不属于内容编辑。成功修改记录操作者与结果修订。
+
+修改请求 ID 的范围是已认证主体和宿主。同 ID、同规范载荷重试返回原结果，换载荷返回冲突。控制先持久记录才算接受。异步工作返回 202 和请求 ID，同步已提交编辑返回新修订。请求查询返回等待、完成或失败及安全错误和结果引用。网络超时不授权调用方换新请求身份重试。
+
+JSON 失败包含 `code`、安全 `message` 和可选 `requestId`。400 表示无效输入，401 未认证，404 资源不可用或不可访问，409 修订／请求冲突，413 超出配置载荷限制，429 有界容量耗尽，503 宿主能力不可用。错误不泄露受保护资源存在性。修改先校验会话、配置 Origin 和当前资源权限。查询计数、分面与片段在分页和投影前过滤权限。
+
+## 观察帧
+
+`/api/observe` 升级时检查 Origin，会话有效前只接受认证。认证必须在配置心跳周期内完成，每次重连重新认证。撤权关闭相关 socket；畸形和超大帧在访问未检查 JSON 属性前拒绝。
+
+```typescript
+interface RunSnapshot {
+  executions: { id: string; role: "main" | "child" | "fork";
+    parentId?: string; generation: string; state: ExecutionState;
+    revision: number; stopReason?: string; activeEntryRefs: string[] }[];
+  checkpoints: { id: string; executionId: string;
+    resumable: boolean; positionRef: string }[];
+  presentationRefs: string[];
+}
+interface WorkspaceEvent {
+  kind: "execution" | "checkpoint" | "native_entry" | "invocation"
+    | "presentation" | "usage";
+  executionId: string;
+  revision: number;
+  recordRef: string;
+}
+type ClientFrame =
+  | { type: "authenticate"; token: string }
+  | { type: "attach"; requestId: string; runId: string; cursor?: string }
+  | { type: "detach"; runId: string }
+  | { type: "select"; runId: string; executionId: string;
+      presentationInterest: boolean };
+type ConnectionState = "connecting" | "live" | "reconnecting" | "offline";
+type ServerFrame =
+  | { type: "authenticated"; principalId: string }
+  | { type: "snapshot"; runId: string; cursor: string; state: RunSnapshot }
+  | { type: "event"; runId: string; cursor: string; event: WorkspaceEvent }
+  | { type: "delta"; executionId: string; streamId: string; text: string }
+  | { type: "caught_up"; runId: string; cursor: string }
+  | { type: "reset_required"; runId: string }
+  | { type: "connection"; state: ConnectionState }
+  | { type: "error"; requestId?: string; code: string; message: string };
+```
+
+`connection` 由客户端传输层贡献，不由宿主发送，录制它才能同时重放持久投影和连接呈现。`RunSnapshot` 是执行数据，不等于 [app-workspace](app-workspace.zh.md) 的本地布局快照。
+
+附着检查执行访问权，原子取得数据库高水位并安装实时缓冲。无游标发送获准快照，有有效游标回放其后至高水位的获准事件，再顺序排空更新缓冲并发送 `caught_up`。游标绑定与保留遵循 [storage](storage.zh.md)。游标历史缺失、过期或授权不匹配时发送 `reset_required`，客户端丢弃该持久投影并不带游标重新附着，不将连接误判为离线。授权变化使相关读模型和受保护缓存失效。
+
+原生历史观察在公开事件分派之后核对所属 SessionManager，不把 `message_end` 通知假定为叶节点已经追加。记录器将每个确认的原生条目发布为不可变 `session_entry` 记录，并以事务同时登记原生身份和去重的 `native_entry` 事件。保留条目身份与原生位置，不把最新叶节点分配给每个排队消息。每个所属会话合并记录任务，错误保持显式，flush 只确认调用前已接受的工作。
+
+增量为临时数据，不推进游标／确认修订；重连时按原生历史替换，不拼接旧的部分输出。队列溢出断开查看者以便持久补齐，不暂停 Agent。心跳失败关闭 socket，时序与队列／帧上限来自配置。每个选中视图持有关注引用，关闭一个视图不能分离同执行的其他查看者。
+
+客户端休眠会失去连接。唤醒后重新认证、重新附着并按游标补齐；补齐不重复已经呈现的内容，断线期间发生的状态变化不被报告为刚刚发生。界面显示最后一次确认位置与当前实际状态的差异，而不是把旧快照当作当前状态。
+
+## 失败与恢复检查
+
+检查覆盖端口冲突与实际 origin 发现、令牌重放、错误 Origin、宿主替换、主版本不匹配、能力缺失、撤权和命令待完成时重连。延迟 provider 响应由显式测试闩控制，不使用 sleep，真实 Pi、HTTP、观察与存储仍在链路中。传输中断后必须只有一份持久动作，补齐不重复增量，也不声称执行已停止。

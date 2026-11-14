@@ -16,7 +16,8 @@ type ExecutionAction =
   | { kind: "wake"; executionId: string; prompt: string }
   | { kind: "stop"; executionId: string }
   | { kind: "resume"; executionId: string; checkpointId: string }
-  | { kind: "fork"; executionId: string; checkpointId: string; question: string };
+  | { kind: "fork"; executionId: string; checkpointId: string; question: string;
+      direction?: "retain_task" | "release_task" };
 ```
 
 Every action also has `requestId` and authenticated actor. Targeted actions require an expected execution revision; `start` allocates a new main execution identity. The same state/control contract applies to child and Fork executions without calling them Agent Runs. Child `stop` cancels its invocation; child resume/fork is accepted only through a caller-owned continuation action so it cannot detach or duplicate a pending return. A repeated request ID with the same payload returns the recorded outcome; reuse with a different payload fails. Control revisions advance on accepted controls and lifecycle transitions, not on token deltas or ordinary progress events. Stale revisions fail without changing execution. Acceptance and eventual completion are separate outcomes.
@@ -28,6 +29,7 @@ Run Executable and the workspace submit the same control actions to the host mod
 The executable is `ohara`. Each control subcommand maps to one control action and prints a single JSON object on stdout.
 
 ```text
+ohara onboard [--non-interactive --accept-risk] [--mode <mode>] [--verify-only]
 ohara start   --about-me <ref> --whither <ref> [--prompt <text>]
 ohara wake    <executionId> --prompt <text> [--expected-revision <n>]
 ohara stop    <executionId> [--expected-revision <n>]
@@ -39,6 +41,8 @@ ohara tool    <catalog-path> [args...]
 ```
 
 `start`, `wake`, `stop`, `resume` and `fork` submit the corresponding action and print `{ "requestId": string, "accepted": boolean, "state": ExecutionState }`. `status` prints the current execution row without submitting an action. `serve` starts the host in the foreground and prints its actual origin once ready. `tool` resolves a catalog path and executes the managed CLI; [tool-execution §Invocation entry](tool-execution.md#invocation-entry) owns its resolution and authority rules, and `_` is the same subcommand without the prefix.
+
+`onboard` does not submit a control action: it writes configuration and verifies it. Its prompts, modes, resumability and verification step belong to [onboarding](onboarding.md).
 
 Exit codes are `0` for an accepted request or a successful read, `2` for malformed arguments, `3` for an unavailable host, `4` for a revision conflict and `5` for a rejected action. A rejected action still prints its JSON body, so a caller distinguishes rejection from transport failure by exit code rather than by parsing prose.
 
@@ -59,7 +63,28 @@ stopped / completed / failed / interrupted ──resume──→ running
 
 `start` resolves readable About Me and Whither and captures configuration references before submitting work. Missing or unauthorized input prevents activation. `wake` on a running execution queues a follow-up at the next delivery boundary; on a waiting execution it activates work. A stopped execution requires explicit resume, not an implicit wake. Terminal executions reject wake.
 
-`waiting` means work can continue on input or a recorded condition, not that the goal is complete. Goal classification follows [rlm-runtime §Goal Harness](rlm-runtime.md#goal-harness). A host/session failure without a reconciled completion record becomes `interrupted` or `failed`, not `completed`.
+### Input resolution
+
+An input is read from the data root under a fixed filename and returned with its HTML comments removed.
+
+```typescript
+interface InputFiles {
+  aboutMe: string;
+  whither: string;
+}
+```
+
+The reference segment and the filename differ on purpose: a caller types `ohara://input/about-me`, and the file it reaches is `AboutMe.md`. The segment is an identifier; the filename is a document a person opens.
+
+HTML comments are guidance for the person editing the file, so they are stripped before the body reaches a prompt. A placeholder that was never edited therefore resolves to an empty body rather than to a set of instructions the user did not write. The removal is not a Markdown parse: an input is prose, and a comment is delimited by `<!--` and `-->` wherever it appears.
+
+A missing input and an unreadable input are the same result: the caller refuses activation rather than starting a run with no context. A reference that does not name one of the two inputs is not readable either, so this path cannot read an arbitrary file.
+
+A data root with no inputs gets a placeholder for each, written once and never overwritten. The placeholder's content belongs to [user-guide §Input placeholders](user-guide.md#input-placeholders).
+
+The host writes the placeholders on first run, in the same act that creates the data root and writes the default configuration. A user who skips onboarding therefore still has a file to open. [app-configuration §Configuration file](views/app-configuration.md#configuration-file) owns that first-run act.
+
+`waiting` means work can continue on input or a recorded condition, not that the goal is complete. Goal classification follows [rlm-runtime §Goal Harness](rlm-runtime.md#goal-harness). A host/session failure without a reconciled completion record becomes `interrupted` or `failed`, not `completed`. Before driving a host-created child or a reconciled retained execution, the host internally registers its authoritative identity, opaque generation, state and revision with the control service. Registration does not prompt, resume or create a task; an existing identity cannot be overwritten through registration. This is not an HTTP control action or an agent tool.
 
 ## Stopping
 
@@ -75,12 +100,24 @@ Scheduling accepts `executionId`, expected revision, prompt, and either `{kind:"
 
 The host serializes accepted deliveries, rechecks authorization, and associates each with the native submitted input. An unresolved submission is reconciled from native history before retry. A delivery acknowledged by Pi is not reissued merely because its caller disconnected. Stop and resume invalidate pending deliveries from the superseded generation; they remain inspectable rather than being deleted.
 
+A delivery whose due instant passed while the host was suspended is recorded as missed, retaining its original due instant. Missed deliveries are not replayed in a batch on wake; a user may explicitly issue the activation again. The record distinguishes a missed delivery from one that was never scheduled and from one that was delivered.
+
+## Session naming and archive
+
+A Run or Fork can carry a display name. The name is a user-assigned label, not an execution identity: renaming changes no execution ID, creates no execution and invalidates no record reference. An unnamed session is displayed by its start time and first task summary.
+
+Archiving moves a session out of the default list while retaining every record, keeping it searchable and explicitly restorable. Archiving is not deletion, not record compaction and not a stop request; archiving a running session does not change its state. Archive and unarchive are reversible local operations that write no host record.
+
 ## Checkpoints
+
+Before delivering the task's initial input, the host records an `initial` checkpoint with an immutable `initialContextRef` for resolved user/background/resource references. It has no in-flight calls and may have no native session positions; the host never invents a native leaf for an empty session. It is a root Fork source, not a resumable tool frame, and ordinary resume rejects it as `initial_not_resumable`. Task transitions produce `continuation` checkpoints under the rules below. Both remain application-managed and invisible to the model.
 
 Checkpoint Hook listens to explicit task-transition signals and recursive entry/return events. It does not infer task transitions from free text or expose a checkpoint tool to the model. A signal starts capture; publication waits for a coherent native entry boundary and application state.
 
 ```typescript
 interface CheckpointState {
+  kind: "initial" | "continuation";
+  initialContextRef?: string;
   checkpointId: string;
   runId: string;
   generation: string;
@@ -107,6 +144,10 @@ If the safe leaf precedes the observed hook, the host supplies task context up t
 
 ## Fork
 
-Fork uses session-branch construction without stopping or changing the source execution. It creates an independently identified execution from the checkpoint positions plus the question. It has its own session, control revision and state; it records a source link but no parent-result slot. Subsequent resume of the source does not redirect the fork. Fork startup follows the compact-context behavior in [rlm-runtime §Context lifecycle](rlm-runtime.md#context-lifecycle).
+Fork creates an independently identified execution without stopping or changing its source. A continuation checkpoint uses the session-branch construction above; an initial checkpoint constructs a fresh Pi session from its validated context manifest, not `createBranchedSession` with a fabricated empty leaf. Each Fork has its own session, control revision and state, a source link and no parent-result slot. Source resume cannot redirect it. Compact startup follows [rlm-runtime](rlm-runtime.md).
+
+`direction` defaults to `retain_task`; explicit `release_task` is allowed only at an initial checkpoint. Release retains authorized background, source provenance and shared Memory, but omits the source assignment as an active instruction, source Goal Harness continuation and pending orchestration deliveries. It intersects current authority with source authority, keeps normal recursive/resource limits and copies no pending result slots or external effects. The App may present this Fork as conversation; no Chat execution role, persistence type or parallel runtime is created.
+
+A released Fork settles an answered user turn to `waiting`, ready for the next explicit wake; it does not complete or continue a source goal. Stop/resume still follow ordinary explicit lifecycle rules. Starting a task from the conversation is a separate explicit start action using approved background references, not a silent conversion or merge. The CLI can pass `--direction retain_task|release_task`; `--checkpoint initial` resolves the source Run's recorded initial checkpoint before action submission.
 
 Missing checkpoints, unresolved references, conflicting control revisions and unavailable required capabilities return explicit errors without partially activating a new generation.

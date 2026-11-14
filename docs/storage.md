@@ -18,10 +18,13 @@ data/
 ├─ memory/            Private Git repository
 ├─ archives/          Recoverable inactive payloads
 ├─ backups/           Consistent export bundles
+├─ secrets/           Provider credentials, one file per reference
 └─ runtime/           Locks and process bookkeeping
 ```
 
 One host process opens the database for writing and owns live Pi sessions. A proper-lockfile lease acquired before database/session access prevents a second host; CLI invocations connect to that host. The host serializes application mutations. SQLite uses WAL, foreign keys and `synchronous=FULL`; transactions contain no network calls or awaits. The chosen durability setting protects accepted local commits, not external service effects.
+
+`secrets/` holds provider credentials written by [onboarding](onboarding.md), one file per credential reference with mode `0600`. A credential is never stored in the database, in a session file, in an object payload or in the configuration file; those hold the reference. The directory is excluded from backup bundles by default, because a bundle is meant to be movable and a credential is not. An environment variable of the derived name is read as an override for automation, and the stored file wins when both exist.
 
 ## Identities and content
 
@@ -89,9 +92,24 @@ inbox
 probe_revisions
   probe_id, revision, record_id, brief, inquiry, applicability_json,
   sources_json, PRIMARY KEY(probe_id, revision)
+probe_tags
+  probe_id, revision, tag_normalized,
+  PRIMARY KEY(probe_id, revision, tag_normalized),
+  FOREIGN KEY(probe_id, revision) REFERENCES probe_revisions
+audit_entries
+  entry_id PK, subject_kind, subject_id, revision, actor_id, recorded_at,
+  change_json, INDEX(subject_kind, subject_id, revision)
+diagnostic_entries
+  entry_id PK, recorded_at, source, level, code, message, context_json, trace_id,
+  INDEX(recorded_at), INDEX(trace_id)
+diagnostic_traces
+  trace_id PK, started_at, ended_at, operation, outcome, entry_ids_json
+probe_reads
+  id PK, actor_id, probe_id, probe_revision, request_id, recorded_at,
+  UNIQUE(actor_id, request_id, probe_id, probe_revision)
 adoptions
   id PK, execution_id FK, decision_ref, probe_id, probe_revision,
-  findings_json, output_ref
+  findings_json, output_ref, recorded_at
 presentations
   id PK, execution_id FK, revision, capability_id, payload_ref,
   source_refs_json, state
@@ -108,6 +126,74 @@ archives
 Execution `role` is `main`, `child` or `fork`; only `main` denotes Agent Run. Non-main rows retain their root run and source relation. JSON state references include the continuation-specific fields in [run-lifecycle](run-lifecycle.md). Toolset catalog, Alias bindings and prompting templates are revisioned configuration payloads under this store, not independent authoritative registries. Their payload contracts follow [tool-execution](tool-execution.md). Domain status values come from their owning documents, not a second storage state machine. Mutable domain rows are lookup projections; each published revision also has an immutable `records` payload used by event references. Historical policy revisions remain addressable there even when the current `policies` row advances.
 
 The `policies` table is a storage record, not a domain concept: it holds the grants that [tool-execution §Capability enforcement](tool-execution.md#capability-enforcement) evaluates for execution scope and that [concepts.md §Identity Gate](../concepts.md) applies to restricted Memory. Policies contain principal IDs and allowed resource actions (`read`, `write`, `invoke`, `control`, `present`). Each managed document belongs to its Memory or Probe collection resource, and policies attach to both collection and member. Effective access intersects the resource grant with execution scope. User access authenticated by the host and Agent identities are distinct. Denial and unavailability are indistinguishable to unauthorized callers. Derived policies retain inherited policy references and require all of them to authorize access; evaluation resolves their current revisions, so revocation propagates to derived content. Cyclic inheritance is rejected. Policy changes increment the policy revision and invalidate cached access decisions.
+
+Probe tags publish atomically with their record revision; normalized keys follow [probe-retrieval](probe-retrieval.md). Tag relations are structured projections, not fields inserted into `probe_fts` MATCH expressions. Authorized reads record deduplicated read identities; publication time comes from the source record and adoption time from its adoption record. [probe-workspace](views/probe-workspace.md) owns date bucketing and metric selection. Local view/layout journals belong to [app-workspace](app-workspace.md) and are not written into the remote host's Trajectory.
+
+## Audit log
+
+An audit log is an append-only record of who changed what and when. It is a storage module, not a property of the thing it describes: a tag set answers which labels apply, while the log answers who edited that revision. A reader inspecting history reads the log; a reader filtering reads the tag set and never consults the log.
+
+```typescript
+interface AuditEntry {
+  entryId: string;
+  subjectKind: "probe_tag" | "memory_document" | "policy" | "configuration";
+  subjectId: string;
+  revision: string;
+  actorId: string;
+  at: string;
+  change: Record<string, unknown>;
+}
+```
+
+Entries are append-only. A correction is a new entry, never an edit of an earlier one, so the log cannot be rewritten to hide a change. `change` is the domain's own diff shape, stored opaquely and validated by the subject kind that owns it.
+
+The log is written in the same transaction as the change it records. A change that commits without its entry, or an entry without its change, is a defect rather than a recoverable state.
+
+Reading the log requires authorization for the subject it describes, evaluated at read time. An entry whose subject the reader may not read is absent from the result rather than redacted, because a redacted entry still discloses that a change happened.
+
+The log is not Trajectory. Trajectory records what an execution did; the audit log records what a user or host changed. Neither substitutes for the other, and neither is written into the other's store.
+
+## Diagnostic records
+
+Diagnostic records capture what the application and the host did, so a defect can be observed after the fact. They have two sources, two forms and one correlation identity.
+
+```typescript
+interface DiagnosticEntry {
+  entryId: string;
+  at: string;
+  source: "app" | "host";
+  level: "debug" | "info" | "warn" | "error";
+  code: string;
+  message: string;
+  context: Record<string, string | number | boolean>;
+  traceId?: string;
+}
+
+interface DiagnosticTrace {
+  traceId: string;
+  startedAt: string;
+  endedAt?: string;
+  operation: string;
+  outcome: "completed" | "failed" | "abandoned";
+  entryIds: string[];
+}
+```
+
+`source: "app"` covers user-facing behavior: navigation, view operations, control submissions and their outcomes. `source: "host"` covers O'Hara's own runtime: errors, failed reads, rejected writes and unexpected states. `code` is a stable identifier a reader can search for; `message` is for a human and may change.
+
+An entry is one occurrence. A trace is the correlation of the entries one operation produced across both sources, so a failed control submission and the host error it caused are read together rather than as two unrelated lines. A trace is not a second store: it is the identity its entries share, plus the operation's start, end and outcome.
+
+A trace that never ends is `abandoned` rather than `completed`. A process that dies mid-operation leaves entries without an end, and reporting that as success would hide the failure the records exist to expose.
+
+Records are written for observation, not replay. Reading an entry never re-executes the action it describes, and no code path treats the store as a queue.
+
+Entries carry no message bodies, no record content and no credentials. `context` holds identifiers and counts, not payloads; a field that would carry content is a defect in the call site, not something the store redacts.
+
+The store is bounded. Records older than the configured retention are discarded, and the bound is deployment configuration rather than a fixed number here. A full store drops its oldest records instead of refusing new ones, because a diagnostic facility that stops recording under load fails exactly when it is needed.
+
+Diagnostic records are not Trajectory and not the audit log. Trajectory records what an execution did; the audit log records who changed a durable record; diagnostic records capture what the software did while serving a request. A reader debugging a failure reads diagnostic records; a reader asking who edited a tag reads the audit log.
+
+Reading diagnostic records requires host-user authorization. They are not exposed to an execution, an Agent tool or a remote viewer, because they describe the host's internal behavior rather than the reader's own content.
 
 ## Events and native history
 
@@ -133,6 +219,8 @@ CREATE VIRTUAL TABLE probe_fts USING fts5(
 `probe_fts` stores derived normalized text; original-offset maps are derived objects keyed by Probe revision. Case-sensitive indexing avoids a second tokenizer case transformation after application normalization. Authorization joins use Probe identity/revision before candidate projection, and short-term fallback queries the same normalized column without MATCH.
 
 FTS rows, incoming-link acceleration and UI caches are rebuildable. Executions, checkpoints, publications, inbox delivery positions and adoption records are authoritative metadata and must be backed up. An index rebuild reads published source revisions and preserves record identities.
+
+Unified Search uses separate cross-object trigram and bigram projections under [global-search](views/global-search.md). Their source references, normalized text and original-offset maps are rebuildable, not a second publication store. Short-query acceleration does not change the existing RAG matching/ranking contract.
 
 ## History Archive
 

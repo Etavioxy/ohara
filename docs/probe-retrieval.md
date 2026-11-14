@@ -1,8 +1,9 @@
 # Probe Retrieval
 
-> - **Document scope** — Defines Probe publication, retrieval and reuse assessment; recursive expansion belongs to [rlm-runtime](rlm-runtime.md).
+> - **Document scope** — Defines Probe publication, tags, retrieval and reuse assessment; recursive expansion belongs to [rlm-runtime](rlm-runtime.md), and the browsing surface belongs to [probe-workspace](views/probe-workspace.md).
 > - **Adoption evidence** — Matching discovers candidates; adoption requires a recorded applicability assessment.
-> - **Revision consistency** — Fragments, briefs and reports identify the same published record revision.
+> - **Revision consistency** — Fragments, briefs, tags and reports identify the same published record revision.
+> - **Tags describe, never authorize** — A tag is metadata for filtering; it grants no access and widens no scope.
 
 Terminology follows [concepts.md §Probe and §RAG](../concepts.md). RAG is a dedicated model-side tool harness, not a CLI or an instruction for the Agent to assemble search shell commands.
 
@@ -14,6 +15,7 @@ interface ProbeRecord {
   revision: string;
   inquiry: string;
   brief: string;
+  tags: string[];
   report: string;
   sources: { sourceRef: string; retrievedAt: string;
     verifiedAt?: string }[];
@@ -25,7 +27,7 @@ interface ProbeRecord {
 }
 ```
 
-Publication validates required fields, a one-sentence brief, resolvable source references and producer authority. Report and brief are published as one revision; a later correction creates a new revision rather than silently changing already adopted evidence. Incomplete drafts are not retrieval candidates. The record stores explicit findings and citations, not hidden model reasoning.
+Publication validates required fields, a one-sentence brief, normalized tags, resolvable source references and producer authority. Report, brief and tags are published as one revision; a later correction creates a new revision rather than silently changing already adopted evidence. Incomplete drafts are not retrieval candidates. The record stores explicit findings and citations, not hidden model reasoning.
 
 ### Brief form
 
@@ -44,19 +46,44 @@ Mechanical validity does not establish usefulness. A brief that only restates th
 
 `recordedAt` is publication time, `period` describes applicability, and `verifiedAt` belongs to source verification. Missing verification time remains absent, not inferred from publication time. Cross-execution references point to the same record instead of copying a recursive subtree.
 
+## Probe Tags
+
+A tag is a short descriptive label attached to a Probe revision. The Agent supplies tags when it publishes the report and brief; the host validates and stores them under the same revision identity, so a tag set never refers to a revision other than the one it was published with.
+
+```typescript
+interface ProbeTagSet {
+  probeId: string;
+  revision: string;
+  tags: string[];
+}
+```
+
+A tag carries no author and no source. It is a normalized string attached to a revision; two tags that normalize to the same string are the same tag regardless of who wrote them. A reader filtering by a tag is filtering by that string, not by who introduced it.
+
+Normalization runs before comparison and storage: NFKC, trim, collapse internal whitespace runs to one space, then lowercase. Empty tags and tags exceeding the configured length bound are rejected rather than truncated; the bound is deployment configuration, not a fixed number here.
+
+A user may add, remove or correct tags. The edit carries the expected Probe revision and produces a new Probe revision; it does not mutate the published revision in place. A stale expected revision returns a conflict and leaves the published revision intact. Manual editing is the only way a user introduces a tag; publication is the only way an Agent does.
+
+Tags are descriptive metadata. A tag grants no access, does not widen a scope and does not make a restricted Probe readable. Tag counts, suggestions and filters are computed over readable Probes only, so an aggregate cannot disclose a restricted record's tags.
+
+Tag filtering is a structured query over stored tag associations, not a text match against the report body. It narrows the candidate set before ranking and never replaces the literal matching contract below: a tag filter selects records, and the retrieval terms still decide which of them match.
+
+A tag selection is a filter, not a fact about the Probe. It can be saved as a named view and reopened later, and it is re-evaluated against current authority each time it is opened, so a saved selection never carries a stale result set or a record the reader may no longer read. Saving a selection does not tag anything and does not record an adoption. The selection control itself belongs to [probe-workspace §Tag selection](views/probe-workspace.md#tag-selection).
+
 ## Retrieval Interface
 
 ```typescript
 interface RetrievalRequest {
   need: string;
   queryTerms: string[];
+  tagFilter?: { tags: string[]; mode: "all" | "any" };
   matchPolicy: { tolerance: "strict" | "broad"; desiredCandidates: number };
   temporalWeight: { basis: "recorded" | "applicability" | "verified";
     referenceTime: string; influence: "none" | "prefer_near" };
 }
 ```
 
-`desiredCandidates` must be a positive integer and expresses a target, not a guarantee. Strict matching requires all supplied query terms; broad matching admits any supplied term. Empty terms are rejected rather than interpreted as unrestricted enumeration. Text normalization and lexical indexing are internal to the retrieval Module; no grep or vector backend is required by this Interface.
+`desiredCandidates` must be a positive integer and expresses a target, not a guarantee. Strict matching requires all supplied query terms; broad matching admits any supplied term. Empty terms are rejected rather than interpreted as unrestricted enumeration. `tagFilter` narrows candidates by stored tag association before lexical matching; `all` requires every listed tag, `any` requires at least one, and an empty tag list is rejected rather than treated as no filter. Text normalization and lexical indexing are internal to the retrieval Module; no grep or vector backend is required by this Interface.
 
 ```text
 Request → authorized lexical candidates → fragments + Probe IDs
@@ -74,7 +101,7 @@ Ranking is lexicographic: matched distinct term count descending, total matched 
 
 The `rag` tool exposes `search`, `briefs`, `open`, `assess` and `adopt`. `search` returns a query ID, candidate page, opaque cursor and explicit truncation flag. `briefs`/`open` take exact Probe revision pairs. `assess` takes the query ID and the structured assessment below; `adopt` binds that assessment to a produced output. `none` temporal influence omits the distance key. Verified-time distance uses the most recent known source verification; missing dates sort after known dates without removing the record.
 
-Probe publication is not a retrieval operation. A recursive invocation publishes through a `finish` call that carries the report, sources and brief; the host validates them and creates the record. A `finish` without those fields settles the invocation without publishing. [rlm-runtime §Invocation Interface](rlm-runtime.md#invocation-interface) owns that call's shape.
+Probe publication is not a retrieval operation. A recursive invocation publishes through a `finish` call that carries the report, sources, brief and tags; the host validates them and creates the record. A `finish` without those fields settles the invocation without publishing. [rlm-runtime §Invocation Interface](rlm-runtime.md#invocation-interface) owns that call's shape.
 
 ## Reuse Decision Harness
 
@@ -88,7 +115,7 @@ The Agent makes the assessment; the harness requires its structure and supportin
 
 A search appearance, a full-record read and adoption are distinct events. Adoption stores `executionId`, decision ID, `(probeId, revision)`, finding references, and the resulting report/output reference. Recording the same adoption ID twice does not inflate reuse counts. Supplementation can create another Probe Record linked to the adopted source revision.
 
-[Presentation Harness §Reuse Heatmap](presentation-harness.md#reuse-heatmap) consumes adoption records. It does not infer adoption from search rank or full-record reads.
+[probe-workspace §Reuse matrix](views/probe-workspace.md#reuse-matrix) consumes adoption records. It does not infer adoption from search rank or full-record reads.
 
 ## Unavailable material
 

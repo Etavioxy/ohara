@@ -1,6 +1,6 @@
 # 呈现工具链
 
-> - **本文档范围**——定义呈现声明、校验载荷、交互与 Reuse Heatmap；工作台附着归 [run-workspace](run-workspace.zh.md)。
+> - **本文档范围**——定义呈现声明、校验载荷与交互；热图视图归 [probe-workspace](views/probe-workspace.zh.md)，视图承载归 [app-workspace](app-workspace.zh.md)。
 > - **可信渲染器**——Agent 选择可信 renderer 并提供数据，不提供可执行浏览器程序。
 > - **接收方绑定**——交互呈现为获准观察接收方发起，不在每个检查点生成。
 
@@ -66,6 +66,8 @@ Markdown 作为经过校验的结构化内容由可信 Svelte 构件渲染，禁
 
 呈现拥有稳定标识、单调递增修订、执行身份、来源修订及 `draft`、`published`、`superseded` 或 `withdrawn` 状态。当前修订原子发布。无效载荷返回字段级校验错误，保留先前已发布修订。来源撤权撤下受影响投影；授权重置时清除客户端缓存内容。
 
+已发布呈现通常通过 [app-workspace](app-workspace.zh.md) 打开为独立 `presentation` 视图。移动、恢复或打开视图不重新生成载荷，不重复操作。同报告身份默认复用匹配视图，显式复制视图允许修订并排比较。可检查预览通过同一内容模块支持 Open in Tab。
+
 ## 交互 Interface
 
 ```typescript
@@ -86,20 +88,9 @@ interface PresentationAction {
 
 ## 复用热图
 
-热图按使用执行与来源 Probe 修订分组获准采用记录。每个单元格统计不同采用标识，携带评估及结果输出引用。载荷为：
+`reuse_heatmap` 能力复用 [probe-workspace](views/probe-workspace.zh.md) 定义的日历／列表／矩阵模块及序列化视图选择，包括指标、时区与标签筛选。不再声明第二套热图数据模型，也不接受 Agent 自行填写计数。宿主验证选择，解析获准活动来源，将查询快照与具体来源修订随呈现记录。[probe-retrieval](probe-retrieval.zh.md) 仍是采用依据的唯一归属。
 
-```typescript
-interface ReuseHeatmapPayload {
-  executions: { id: string; label: string }[];
-  probes: { id: string; revision: string; brief: string }[];
-  cells: { executionId: string; probeId: string; revision: string;
-    adoptionIds: string[]; decisionRefs: string[]; outputRefs: string[] }[];
-}
-```
-
-CSS grid／表格通过计数编码，图例由当前显示计数范围推导；阈值不代表证据质量。零计数与被省略的未授权单元格不同。搜索出现与记录读取不计入。[probe-retrieval §采用记录](probe-retrieval.zh.md#采用记录) 拥有采用事件契约。
-
-选择单元格展示采用理由、所采用发现与具体 Probe Record 修订，再允许打开报告及来源。聚合在构建行、列、计数与标签前检查访问权。受限 Probe 直接省略，不以占位暴露存在性。
+渲染已发布报告时，先校验当前访问权，再使用其记录的来源快照。快照不可用时明确显示，不静默替换成实时总量。日历选择、关系检查、不同 Probe 与采用事件计数以及零／未知／省略状态均遵循共享模块。打开报告证据发送普通应用工作台视图意图，保留报告来源。
 
 ## 失败与刷新
 

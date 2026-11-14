@@ -37,6 +37,12 @@ A path whose last segment is a category rather than an executable is a discovery
 
 The shell never parses the catalog path, so a file placed at a matching relative path is never executed. `_` is not a shell parser either — bash still parses the whole command line; `_` parses only its own first argument.
 
+## Terminal boundary
+
+The authorized command entry point is a stable boundary: `_` and `ohara tool` are the only ways an execution reaches a catalog executable, and both resolve the path under the toolset root and check it against `commandPaths` before executing. A later terminal surface invokes through this entry rather than opening a second execution path.
+
+The boundary does not include multiplexing, session persistence or terminal emulation. Those are absent rather than stubbed: no interface offers an entry for them and no placeholder implies they are coming. Keeping the entry point is not availability of a terminal.
+
 ## CLI descriptions
 
 ```typescript
@@ -65,7 +71,7 @@ interface CliCatalogNode {
 
 The catalog stores descriptions and Command Traits once. Agent discovery and the human viewer use the same authorized revision. Ordinary Bash commands are not enumerated into a mandatory catalog. Catalog updates invalidate description caches, not existing execution history.
 
-Catalog registration is a host-user configuration update, not an Agent tool. `toolset.catalogRef` in [run-workspace §Configuration Panel](run-workspace.md#configuration-panel) names the revisioned catalog; adding, changing or removing a node is a revision-checked configuration write. Alias manages bindings against that catalog and cannot create nodes, so an Agent identity cannot introduce a command description or its traits.
+Catalog registration is a host-user configuration update, not an Agent tool. `toolset.catalogRef` in [app-configuration §Host payload](views/app-configuration.md#host-payload) names the revisioned catalog; adding, changing or removing a node is a revision-checked configuration write. Alias manages bindings against that catalog and cannot create nodes, so an Agent identity cannot introduce a command description or its traits.
 
 ## Command Traits
 
@@ -150,6 +156,14 @@ The host tracks policies of initial inputs and all material/tool results disclos
 ## Web Search extension
 
 Load the existing [pi-web-access](https://github.com/nicobailon/pi-web-access) extension through the SDK resource loader. Its native tools are `web_search`, `fetch_content`, `get_search_content` and `source_check`; their parameter and response schemas remain owned by the extension. O'Hara does not create `web/search` or `web/read` shell commands, a provider-specific search client or an HTML extraction pipeline.
+
+## Skills and MCP tools
+
+Skills and MCP servers are extensions loaded through the same resource loader, and their tools enter the same authorization path as local Toolset entries. Mechanics of discovery, connection lifecycle and the shared authorization rule belong to [pi-integration §Skills and MCP](pi-integration.md#skills-and-mcp).
+
+An MCP-provided tool is admitted only when its name appears in the effective `toolNames` and the invocation satisfies the same scope check as a local tool. A skill's declared capabilities are not added to `CapabilityScope`; a skill that describes a resource the scope does not carry cannot reach it. Neither source can widen a child's delegation beyond its parent's.
+
+A connection failure, an unavailable server and a failed invocation are distinct explicit states. None of them is reported as an absent tool, because a caller that cannot distinguish "not granted" from "temporarily unreachable" would retry the wrong thing.
 
 The extension is trusted in-process code and performs network requests itself. Before invoking it, the host checks tool authority and outbound-material policy; selecting a provider does not bypass that check. Its provider configuration remains an upstream configuration resource referenced by the application, not a second copied credential schema. Agent-facing errors and UI notifications must work without a terminal UI; missing required credentials or capabilities return explicit tool failures.
 

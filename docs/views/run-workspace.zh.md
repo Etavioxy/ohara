@@ -1,0 +1,165 @@
+# 执行工作台
+
+> - **本文档范围**——定义执行／分叉工作台：会话面、主显示、控制与用量；轨迹由本视图以模态打开，归 [execution-inspector](execution-inspector.zh.md)。传输与应用布局归各自文档。
+> - **工作台而非转录**——视图组合会话面与主显示，不是一段带控件的滚动日志。
+> - **轨迹是模态**——递归结构按需经检查器查看，不作为页面主体内联渲染。
+> - **观察者独立**——查看者丢失只改变连接状态，不改变执行状态。
+> - **观察契约**——主执行、子调用与分叉共享观察事实，分别检查控制权限。
+
+术语遵循[概念文档](../../concepts.zh.md)。执行工作台是应用工作台内的一种视图，附着于执行程序提供的执行来源，不拥有宿主，也不代表整个应用。它可以呈现带任务进度或用户主导的分叉对话，不创建 Chat 执行概念。Web 与桌面复用同一视图逻辑。
+
+## 构成
+
+```text
+执行工作台
+├─ 会话面      对话轮次、输入、排队 follow-up
+├─ 主显示      当前成果：报告、文档、结果
+├─ 控制        停止、接续、分叉、检查点选择
+├─ 用量计量    观测用量、估算费用、账单金额
+└─ 轨迹模态    按需打开；归 execution-inspector
+```
+
+会话面与主显示是并列的两块，不是页头与页体。已产出报告的执行在主显示展示报告，同时会话保留导向它的轮次；仍在工作的执行在主显示展示当前进展，同时会话保留对话。两者都不是页面唯一内容。
+
+轨迹不属于这个构成。递归结构、泳道与标记归 [execution-inspector](execution-inspector.zh.md)；本视图把它作为覆盖工作台的模态打开，因此查看结构不替换用户正在阅读的内容。
+
+## 附着与数据链路
+
+端点发现、认证、HTTP 路由、`RunSnapshot`、`ClientFrame`、`ServerFrame`、连接状态与游标回放只有一个真源：[host-connection-protocol](../host-connection-protocol.zh.md)。宿主提供 Web 构建资源，桌面使用打包资源，均不要求 SvelteKit、SSR 或生产前端守护进程。shadcn-svelte 交互基础仍使用上游依赖，不自行重写。
+
+```text
+ServerFrame → ObservationSocket → ProjectionStore → deriveViewModel → Component
+```
+
+数据链路拥有传输、投影与游标，渲染是派生视图模型的函数。渲染器开启 socket、读宿主记录或推进游标即越过接口。应用组合按已登记宿主和执行区分数据链路；各视图选择独立，两个视图不共享可变阅读位置。关注引用计数防止关闭一个视图分离另一视图。
+
+```typescript
+interface ExecutionRow {
+  id: string;
+  role: "main" | "child" | "fork";
+  parentId?: string;
+  generation: string;
+  state: ExecutionState;
+  revision: number;
+  stopReason?: string;
+}
+interface CheckpointRow {
+  id: string;
+  executionId: string;
+  resumable: boolean;
+  positionRef: string;
+}
+interface NativeEntryRow {
+  entryRef: string;
+  sessionId: string;
+  parentEntryRef?: string;
+  position: number;
+  kind: "message" | "tool_call" | "tool_result" | "control";
+}
+interface ObservationSocket {
+  connect(origin: string, token: string): void;
+  attach(runId: string, cursor?: string): void;
+  detach(runId: string): void;
+  select(runId: string, executionId: string, presentationInterest: boolean): void;
+  close(): void;
+  frames(): AsyncIterable<ServerFrame>;
+}
+interface ProjectionState {
+  connection: "connecting" | "live" | "reconnecting" | "offline";
+  runId?: string;
+  cursor?: string;
+  executions: ReadonlyMap<string, ExecutionRow>;
+  checkpoints: ReadonlyMap<string, CheckpointRow>;
+  entries: ReadonlyMap<string, NativeEntryRow>;
+  deltas: ReadonlyMap<string, string>;
+  confirmedRevision: number;
+}
+type ProjectionOutcome =
+  | { kind: "applied"; advanced: boolean }
+  | { kind: "reset_required" }
+  | { kind: "ignored"; reason: "stale_revision" | "unknown_run" };
+interface ProjectionStore {
+  apply(frame: ServerFrame): ProjectionOutcome;
+  state(): ProjectionState;
+  subscribe(listener: (state: ProjectionState) => void): () => void;
+}
+```
+
+`apply` 对格式良好的 ServerFrame 全域不抛异常，无法应用时返回原因。`reset_required` 清除受影响持久投影并不带游标重新附着，不将连接改为离线。增量只改临时文本，不推进游标／确认修订。客户端传输贡献的 `connection` 帧同样经过此入口，保留既有状态单入口与可回放性。
+
+## 视图派生与渲染
+
+```typescript
+interface SessionTurn {
+  entryRef: string;
+  role: "user" | "assistant" | "tool";
+  label: string;
+  body: string;
+  streaming: boolean;
+}
+interface MainDisplay {
+  kind: "progress" | "report" | "document" | "result" | "empty";
+  recordRef?: string;
+  revision?: string;
+  title?: string;
+}
+interface WorkspaceViewModel {
+  connection: { state: ProjectionState["connection"]; lastConfirmedRevision: number };
+  executions: { id: string; role: "main" | "child" | "fork"; state: ExecutionState;
+    selected: boolean; stopReason?: string }[];
+  session: SessionTurn[];
+  mainDisplay: MainDisplay;
+  checkpoints: { id: string; resumable: boolean }[];
+  controls: { stop: boolean; resume: boolean; fork: boolean };
+  trajectoryAvailable: boolean;
+}
+function deriveViewModel(state: ProjectionState): WorkspaceViewModel;
+```
+
+派生同步且纯：同状态产生同输出，无 I/O、不读时钟。会话轮次按记录位置和稳定条目身份排序。子执行不作为轮次出现；它们经轨迹模态到达，该模态消费相同获准事实，而不是第二份执行投影。
+
+`mainDisplay` 说明工作台正在展示什么，而不是如何渲染。报告是带记录引用与修订的 `report` 显示；仍在工作的执行是 `progress` 显示。主显示为空时视图不把轨迹内联为回退——空显示就是 `empty`，结构留在模态里。
+
+`trajectoryAvailable` 报告所选执行能否打开检查器。所选执行尚无已记录结构时为 false，因此控件被禁用，而不是打开一个空模态。
+
+`app/link/` 拥有网络、投影与视图派生，`app/render/` 拥有样式和事件转发，只从数据链路导入视图模型接口／派生。链路不导入渲染。本地布局 reducer 位于 `app/workspace/`，组合位于 `app/`。禁止共享可变状态或互相导入内部实现。需要新内容时调整声明视图模型或查询接缝，不让组件自行请求。
+
+投影只有一个入口和一份客户端实现。ObservationSocket 不重复暴露 ProjectionStore 已回答的查询。历史与正文使用 QueryCache，键为 `(hostId, recordRef, revision, authorizationRevision)`，避免不同宿主同引用或撤权缓存碰撞。新修订使旧项失效，授权重置清除有关内容。缓存只保存请求过的正文，不是第二个执行投影；宿主发布事实，不复制客户端投影逻辑。
+
+## 轨迹模态
+
+模态原样承载 [execution-inspector](execution-inspector.zh.md)：检查器拥有泳道、标记、几何、虚拟化、命中检测与选择，模态只拥有放置与关闭。
+
+打开模态不改变所选执行、不分离数据链路，也不暂停会话面的流式输出。关闭后焦点回到打开它的控件。同一执行再次打开时保留模态内的选择，因为选择属于检查器的视图状态，而不属于模态的生命周期。
+
+模态是阅读面，不提供控制动作；停止、接续与分叉仍在工作台控制中，因此用户不会在检查覆盖层里误停执行。
+
+## 控制与视图形态
+
+视图将执行状态与 connecting／live／reconnecting／offline 分别显示。离线视图标明最近确认位置并禁用修改，不暗示执行停止。控制在持久接受前保持待确认，断网后按请求 ID 核对。`controls` 只报告可用性，不构造动作载荷。
+
+停止、接续与分叉使用 [run-lifecycle](../run-lifecycle.zh.md) 的动作和选中执行修订。接续要求选择检查点并解释外部效果／当前 Memory 的影响。子调用视图显示消息、工具进度、用量和错误，控制反映调用方拥有的权限。分离、关标签页、移动视图、关应用均不发送停止。
+
+起点询问分叉打开为对话呈现的 `fork` 视图，保留来源和正常工具／递归观察，不把源任务显示为其当前任务。后续消息只有显式提交才成为输入，不自动沿源目标续跑。带任务分叉保留任务呈现。切换阅读形态不改变正在执行的任务；卸载任务属于显式分叉动作。
+
+输入区区分排队 follow-up 与已接受的新轮次。流式输出时用户向上阅读不被强行拉回底部，回到实时输出是明确动作。输入草稿是本地可恢复状态，提交前不是宿主待投递消息。报告结果经公共视图意图打开，渲染／控制归 [presentation-harness](../presentation-harness.zh.md)。
+
+## 用量计量
+
+每次 provider 响应按执行／会话／尝试身份计量。根总量包括后代，不再将同一调用当作父用量叠加。缺失用量显示未知，不当作零。失败／取消尝试只要报告用量就保留。估算费用记录所用价格配置，按币种分组，不隐式换汇。Provider 缓存 token 在乘价前规范为互斥费用类别，并保留原始用量。实际账单要求独立 provider 依据，缺失时不可用，不复制估算值。
+
+## 其他应用视图
+
+这些视图可从本视图到达，但不保存在执行投影中。
+
+| 视图 | 归属 |
+| --- | --- |
+| 配置 | [app-configuration](app-configuration.zh.md) |
+| CLI 浏览 | [toolset-browser](toolset-browser.zh.md) |
+| 首次与上下文引导 | [user-guide](../user-guide.zh.md) |
+
+全局标签页与平铺遵循应用工作台，不强制固定执行布局。
+
+## 可观测行为
+
+录制帧应重放出相同视图模型，包括客户端贡献的连接帧。浏览器与 Electron 检查独立复制视图、连接／执行状态区分、待控制核对、来源独立的分叉、检查点警示与关闭不停止。真实 SDK／扩展构造遵循 [pi-integration](../pi-integration.zh.md)，模型响应替身不替换真实会话、记录或观察传输。

@@ -16,10 +16,6 @@ This specification governs the O'Hara project. Terminology and concept relations
 | SQLite / FTS5 | State and lexical search. |
 | better-sqlite3 | Local transactions. |
 | proper-lockfile | Serialize host leases. |
-| Svelte | Compose the workspace UI. |
-| Vite | Build SPA assets. |
-| Tailwind CSS 4 | Style the workspace. |
-| shadcn-svelte | Reuse interaction primitives. |
 | ws | Serve WebSocket observation. |
 | TypeBox | Register Pi tools. |
 | Git | Version Memory. |
@@ -27,7 +23,8 @@ This specification governs the O'Hara project. Terminology and concept relations
 | rclone | Export backups. |
 | remark-parse | Parse Memory links. |
 | Vitest | Test host modules. |
-| Playwright | Test browser flows. |
+| Playwright | Test browser and Electron flows. |
+| Electron | Package the shared application as an isolated desktop client. |
 
 ## Technical Decisions
 
@@ -35,6 +32,20 @@ This specification governs the O'Hara project. Terminology and concept relations
 
 - Keep model intelligence central to analysis and decisions, avoiding a product organized around rigid, prewritten decision workflows.
 - Treat O'Hara as a user-facing personal agent rather than a coding agent, keeping temporary computation subordinate to its work.
+- Treat App Workspace as a management panel over host-owned execution so interface development does not require a live model or provider credential.
+- Keep provider-secret provisioning outside the management application so onboarding selects an existing host/profile or an explicitly simulated scenario rather than collecting API keys.
+
+Application-side decisions are in [app/spec.md](app/spec.md).
+
+### Scripted application scenarios
+
+Mechanics in [agent-scenario-generator](docs/testing/agent-scenario-generator.md).
+
+- Inject scripted agent decisions at the session/event seam so production clients and simulated exploration use the same data-link contracts.
+- Share scenario definitions between scripted-session UI runs and scripted-model real-Pi checks so fixture success is not mistaken for native compatibility.
+- Make scenario progression and time explicitly pushable so waiting, cancellation and long work do not require sleeps or billable calls.
+- Validate feature coverage against reachable scenario actions so a missing product feature returns to its design instead of disappearing from the demonstration.
+- Label simulated sources throughout the application so generated activity is never presented as actual user or provider history.
 
 ### Pi integration
 
@@ -171,25 +182,11 @@ Mechanics in [probe-retrieval](docs/probe-retrieval.md).
 - Keep request-specific unsuitability separate from global invalidation so a record can remain useful to other inquiries.
 - Attempt reuse before expanding unresolved inquiries so existing supported analysis can reduce repeated recursive work.
 
-### Run workspace
-
-Mechanics in [run-workspace](docs/run-workspace.md).
-
-- Redesign Pi's terminal-oriented interaction as an attachable Web UI so the product is not constrained to terminal presentation.
-- Use HTTP control requests and WebSocket observation so browser attachment is separate from in-process SDK execution.
-- Expose ongoing execution and checkpoint controls together so users can inspect progress before stopping, resuming, or forking.
-- Provide Configuration Panel access to Model Profile, Pi settings, and recursive limits so configuration does not require editing execution transcripts.
-- Keep persisted configuration usable by headless execution so an open configuration interface is not a runtime dependency.
-- Separate configuration editing from authority changes to active calls so an interface edit does not silently grant capabilities.
-- Distinguish observed usage, estimated costs, and billed amounts so Usage Meter does not present estimates as settled charges.
-- Guide users in preparing About Me and Whither so execution begins with user-provided circumstances and direction rather than an inferred profile alone.
-- Explain Fork independence and checkpoint recovery limits in User Guide so users do not expect automatic result merge or external rollback.
-
 ### Presentation harness
 
 Mechanics in [presentation-harness](docs/presentation-harness.md).
 
-- Let agents select reusable presentation capabilities from natural-language requests so users do not need to assemble pages or components.
+- Let agents select reusable presentation capabilities from natural-language requests so users do not need to assemble views or components.
 - Supply presentation capabilities with descriptions, information requirements, and controls so generation can produce usable interactions rather than static reports alone.
 - Authorize main-agent presentation by default and enable Fork presentation on demand so presentation follows the intended execution role.
 - Generate interactive presentation for an observing recipient rather than at every checkpoint so unattended execution does not produce unnecessary interfaces.
@@ -203,7 +200,7 @@ Mechanics in [presentation-harness](docs/presentation-harness.md).
 .
 ├── spec.md                     Technical specification
 ├── package.json                Package manifest
-├── pnpm-workspace.yaml         Workspace package list (root and web)
+├── pnpm-workspace.yaml         Workspace package list
 ├── concepts.md                 Terminology
 ├── src/
 │   ├── pi/                     Pi session integration
@@ -213,26 +210,25 @@ Mechanics in [presentation-harness](docs/presentation-harness.md).
 │   ├── rlm/                    Recursive invocation, goal pursuit, messaging
 │   ├── memory/                 Markdown memory, links, subscriptions
 │   ├── probe/                  Probe publication, retrieval, reuse
+│   ├── scenarios/              Scripted decision sources and feature packs
 │   ├── presentation/           Presentation capability registry
 │   ├── host/                   Host mode: sessions, database, endpoint
-│   └── cli/                    Client mode: Run Executable commands
+│   └── cli/                    Executable entry: subcommands, discovery, `_`
 ├── tests/
 │   ├── unit/                   Seam tests with controllable substitutes
 │   ├── integration/            Real Pi modules, SQLite, Git, extensions
 │   └── e2e/                    Headless scenario drivers and browser flows
-├── web/                        SPA workspace package
-│   ├── package.json            SPA dependencies and build scripts
-│   ├── vite.config.ts          Vite root and build output
-│   ├── link/                   Observation socket, projection, view model
-│   └── render/                 Thin Svelte components over the view model
+├── app/                        Shared application package; see app/spec.md
 └── docs/                       Implementation contracts
+    ├── views/                  View contracts
+    └── testing/                Test construction
 ```
 
 ## Exclusions
 
-- Server-side rendering frameworks — the workspace is a static SPA whose assets the host serves.
-- A separate frontend daemon — one host process serves assets, control operations and observation.
-- Vector search and embedding indexes — retrieval is lexical over published Probe text.
+- Server-side rendering frameworks — the shared application is a static SPA served by its host or packaged desktop origin.
+- A separate frontend daemon — production Web assets are host-served and desktop assets are packaged, without a mandatory Vite server.
+- Vector search and embedding indexes — retrieval remains lexical over authorized source text.
 - Agent-generated executable browser programs — presentation selects trusted renderers and supplies data.
 
 ## Risks

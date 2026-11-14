@@ -1,0 +1,127 @@
+# 桌面应用
+
+> - **本文档范围**——定义 Electron 外壳、其进程边界、原生能力与生命周期；共享应用层归 [app-workspace](app-workspace.zh.md)，宿主认证归 [host-connection-protocol](host-connection-protocol.zh.md)。
+> - **外壳而非第二应用**——桌面构建加载与 Web 构建相同的 Svelte 工作台；只有原生能力不同。
+> - **远程是数据**——远程宿主是数据连接，从不作为文档载入外壳。
+> - **窄桥**——preload 暴露具名能力，不暴露文件系统、shell 或任意网络访问。
+
+术语遵循 [concepts.zh.md §App Workspace](../concepts.zh.md)。渲染进程以 `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false` 运行。没有渲染进程把远程 HTML 作为主文档载入。
+
+## 进程边界
+
+```text
+主进程 ── 拥有窗口、宿主发现、生命周期
+     │
+     ├─ preload（隔离）── 窄类型桥
+     │
+     └─ 渲染进程 ── Svelte 工作台，无 Node 访问
+```
+
+渲染进程通过与 Web 构建相同的 HTTP 与 WebSocket 契约接收数据。它不读文件、不派生进程、不抓取任意 URL。
+
+## preload 能力
+
+桥只暴露以下具名操作，别无其他：
+
+```typescript
+interface DesktopBridge {
+  viewState: {
+    read(scope: string): Promise<unknown>;
+    write(scope: string, value: unknown): Promise<void>;
+  };
+  window: {
+    openView(intent: ViewIntent): Promise<string>;
+    focus(windowId: string): Promise<void>;
+    close(windowId: string): Promise<void>;
+  };
+  external: { open(url: string): Promise<void> };
+  host: {
+    discover(): Promise<{ origin: string; instanceId: string } | null>;
+    start(): Promise<{ origin: string; instanceId: string }>;
+    ownedLifecycle(): Promise<"owned" | "attached">;
+  };
+  files: { pickOpen(options: { extensions: string[] }): Promise<string[]> };
+  notifications: { publish(input: { title: string; body: string }): Promise<void> };
+}
+```
+
+`ViewIntent` 与 `OpenPlacement` 是 [app-workspace](app-workspace.zh.md) 拥有的类型；桥不定义第二套视图模型，`openView` 接受与 Web 构建相同的意图。`external.open` 只接受 `http` 与 `https`，拒绝其他协议。没有任何操作接受用于读写的文件系统路径、shell 命令或任意 URL 抓取。
+
+## 宿主发现与归属
+
+发现读取私有运行目录并返回已发布的 origin；它从不假定 `4511`，在租约存活时从不启动第二宿主。由本应用启动的宿主为 `owned`；发现已在运行的宿主为 `attached`。
+
+| 状态 | 关闭窗口 | 退出应用 |
+| --- | --- | --- |
+| `owned` | 执行继续 | 执行继续；只有显式动作才停止宿主 |
+| `attached` | 执行继续 | 执行继续；宿主不受影响 |
+
+退出应用与停止宿主是两个动作。退出路径从不隐式停止宿主，停止宿主动作在运行前指出它将要中断的执行。
+
+## 远程宿主
+
+远程宿主由用户以 TLS 或隧道配置，并通过 [host-connection-protocol](host-connection-protocol.zh.md) 的连接契约到达。外壳不把远程宿主的 HTML 作为主文档载入，不向远程 origin 授予桌面能力，也不把文档自报的宿主当作权威。远程路径从不解析为本地路径：文件选择与外部打开只作用于本机，远程记录引用通过拥有它的宿主打开。
+
+## 窗口与布局
+
+支持多个原生窗口。每个窗口从 [app-workspace](app-workspace.zh.md) 状态恢复自己的布局。
+
+- 恢复的边界被夹取到当前已连接的显示器；保存的显示器已不存在时，窗口在主显示器以默认尺寸打开。
+- 视图在窗口间移动是原子交接：目标先收到视图状态，源再移除它，且该移动不重发控制动作。
+- 应用响应用户手势打开窗口是允许的；外壳在恢复时从不自动打开窗口，Web 构建也无法承诺自动弹窗。
+
+## 系统托盘
+
+托盘是快捷面：承载用户不打开窗口就想触达的动作，外加少量监控。它不是第二个应用，也不是仪表盘。
+
+```text
+托盘
+├─ 打开 O'Hara
+├─ 最近会话      与窗口同一份列表，最近的在前
+├─ 新建执行
+├─ ─────
+├─ 连接          宿主 origin 与连接状态，只读
+├─ 需要处理      仅在确有事项需要用户时出现
+└─ 退出
+```
+
+快捷项镜像窗口已有的动作；托盘不新增窗口没有的动作。最近会话是同一份列表，不是另一份历史。
+
+监控刻意保持很小：连接状态与一个需要处理指示。该指示仅在某个会话等待输入或某次控制失败时出现，并指出是哪个会话，而不是计数。托盘不报告执行数量、用量总量或进度百分比——那些属于窗口，那里有空间读它们。
+
+托盘状态与主窗口状态读取同一份数据与同一套设计令牌；托盘不维护第二份副本，也不定义自己的指标。关闭主窗口既不停止执行，也不退出应用。退出是明确动作，且不隐含停止宿主。
+
+托盘不可用时，同样的入口在主窗口内仍然可达，因此缺少托盘不减少任何能力。
+
+## 通知
+
+会话进入终态、失败或开始等待输入时，通过 `notifications.publish` 发出操作系统通知。通知是让没在看窗口的用户知道有事需要他的方式。
+
+```typescript
+interface NotificationRequest {
+  kind: "completed" | "failed" | "waiting";
+  sessionId: string;
+  title: string;
+  body: string;
+}
+```
+
+仅在窗口未聚焦时发出通知。已经在看该会话的用户不需要操作系统重复屏幕上的内容。
+
+正文只携带会话名与结果，绝不携带消息、报告或草稿的内容。通知会出现在锁屏与通知中心，因此按公开信息对待。
+
+激活通知会聚焦窗口并打开它所指的会话。所指会话此后已被归档时，通知仍然打开它；通知是指向会话的指针，不是其状态的副本。
+
+通知属于客户端偏好，可按种类关闭。关闭通知不改变执行，只是不再请求操作系统显示它们。
+
+## 凭据
+
+凭据值通过操作系统钥匙串或 Electron `safeStorage` 存储。两者都不可用时，应用报告安全存储不可用并拒绝以明文持久化凭据；它不会静默降级。凭据值从不进入渲染进程状态、布局状态、草稿或日志。
+
+## 更新
+
+更新替换应用代码。它不在后台重启宿主，不停止运行中的执行，不回滚用户数据。更新所需的宿主重启作为显式动作呈现，并指出它将要中断的执行。
+
+## 验证
+
+Playwright 驱动打包后的外壳，验证窗口恢复夹取、视图原子交接、手势门控的窗口打开，以及退出与停止的区别。渲染进程测试断言桥面与上述接口一致，且没有暴露其他通道。无真实 provider 时，仅以唯一模型替身替换模型响应；Pi、宿主与存储保持真实。

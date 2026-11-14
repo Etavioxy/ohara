@@ -1,0 +1,160 @@
+# App Workspace
+
+> - **Document scope** — Defines view identity, tab placement, split layouts, navigation, interface history and recovery; execution behavior belongs to [run-lifecycle](run-lifecycle.md), native integration to [desktop-app](desktop-app.md).
+> - **Content independence** — Moving or restoring a view never repeats the business operation that produced its content.
+> - **Local continuity** — Layout and reading state belong to a device profile, not to the remote execution host.
+
+Terminology follows [concepts](../concepts.md). App Workspace contains content views; Run Workspace is one view form, not the whole application. Web and desktop use the same view registry and layout engine. A Workspace Window is a layout container that holds zero or more tabs; it is not an execution concept and does not own any run's lifetime.
+
+## View identity and navigation
+
+A view is content; a layout is placement. The two are separate types with separate owners, so moving a view never rewrites what it shows and changing what a view shows never rewrites the layout.
+
+```typescript
+type ViewKind = "home" | "run" | "fork" | "probe" | "memory" | "search"
+  | "toolset" | "storage" | "configuration" | "presentation" | "editor";
+interface ViewTarget {
+  recordRef?: string;
+  revision?: string;
+  anchor?: string;
+}
+interface ViewDescriptor {
+  viewId: string;
+  hostId: string | null;
+  kind: ViewKind;
+  target: ViewTarget;
+  viewState: Record<string, unknown>;
+  draftRef?: string;
+}
+type OpenPlacement = "current" | "tab" | "split-left" | "split-right"
+  | "split-up" | "split-down" | "window";
+type ViewIntent =
+  | { kind: "open"; view: Omit<ViewDescriptor, "viewId">;
+      placement: OpenPlacement; duplicateView?: boolean }
+  | { kind: "move"; viewId: string; destinationId: string; index: number }
+  | { kind: "close"; viewId: string }
+  | { kind: "restore_closed" }
+  | { kind: "navigate"; viewId: string; direction: "back" | "forward" };
+```
+
+The registry owns identity, labels, capabilities and validation for each view kind. `hostId` pins an enrolled host identity, not an arbitrary URL; only host-independent setup/home views use null. Targets use logical authorized references, never host-private filesystem paths. A domain view declares its own serializable `viewState` and supported intents. Unknown view kinds remain recoverable as unavailable views; they do not execute restored data.
+
+Opening an already matching target/view in the current window activates it by default. `duplicateView` creates a new view identity with independent reading state; `current` navigates the current unpinned tab and adds to its history. A pinned tab opens unrelated navigation in a new tab. Reference links, search results and inspectable dialogs share the same open-placement menu and keyboard actions. Back/forward restores a tab's own target and reading position, not every tab in the application.
+
+## Layout model
+
+```typescript
+type LayoutNode =
+  | { kind: "tabs"; id: string; viewIds: string[]; activeViewId?: string }
+  | { kind: "split"; id: string; axis: "horizontal" | "vertical";
+      ratio: number; first: LayoutNode; second: LayoutNode };
+interface WorkspaceWindow {
+  windowId: string;
+  root: LayoutNode;
+  focusedGroupId: string;
+  presentation: "native" | "browser";
+  bounds?: { x: number; y: number; width: number; height: number };
+}
+```
+
+A **Workspace Window** is the top-level surface; each window owns one tiling tree, and a `tabs` leaf may hold zero, one or many views. A window with no view is a valid state, not an error: it is what remains after its last tab closes while the window itself stays open. The window list, not a single implicit window, is what **Workspace State** retains.
+
+Ratios are finite and strictly between zero and one; rendering clamps them against accessible minimum content sizes. A view identity occurs once across the saved window set. A duplicate view has a different view identity even when its target matches. Split operations retain the existing group and add the selected view on the requested side. Closing the last tab collapses its empty split branch; closing the last view of a window leaves that window empty rather than destroying it, and closing the last window leaves the home view. Maximize-group is reversible presentation state, not destruction of neighboring views.
+
+Tabs support reorder, pin/unpin, duplicate view, close, close others, close unpinned and reopen closed. Drag previews identify the destination and side before committing. Keyboard actions provide equivalent placement without dragging. Changing the active tab preserves all other view states. A narrow viewport can focus one region while preserving the saved tiled layout rather than rewriting it to a single column.
+
+A view can be dragged out of a window into a new one, moved between existing windows, or moved between displays. A cross-window move uses one transfer identity. The source retains its view until the destination acknowledges ownership; a failed creation leaves it at the source. Retried acknowledgments cannot create duplicate tabs. Native and browser window capabilities follow [desktop-app](desktop-app.md); a blocked browser popup is a visible failed placement, not a silently lost view, and the view stays where it was.
+
+## State and meaningful operations
+
+```typescript
+interface WorkspaceSnapshot {
+  schemaVersion: number;
+  revision: number;
+  profileId: string;
+  views: ViewDescriptor[];
+  windows: WorkspaceWindow[];
+  closedWindows: WorkspaceWindow[];
+  pendingRequestRefs: { hostId: string; requestId: string }[];
+}
+interface WorkspaceOperation {
+  operationId: string;
+  at: string;
+  kind: "view_open" | "view_close" | "view_move" | "navigate"
+    | "layout_change" | "filter_change" | "selection_change"
+    | "draft_saved" | "request_submitted"
+    | "window_open" | "window_close" | "window_move";
+  viewId?: string;
+  windowId?: string;
+  subjectRef?: string;
+  requestId?: string;
+}
+```
+
+Closed views are retained as descriptors rather than bare identities, because an identity alone cannot restore what the view was showing. A closed window retains its own tree so reopening it restores the arrangement it had, not a flattened list of its views.
+
+Each device profile stores snapshots and an ordered interface-operation journal. Navigation, opening/closing, placement, meaningful filters, committed selections and draft saves are recorded; pointer movement and token-by-token display are not separate journal entries. Continuous scrolling, resizing and typing coalesce into their latest recoverable view state. A durable request reference is stored before presenting its submission as safely retained. The journal is not Trajectory and cannot replay external effects.
+
+Web persistence uses transactional IndexedDB; desktop provides equivalent private local persistence through its narrow bridge. A committed transaction, not a shutdown callback, establishes a successful save. Lifecycle background/close events request an additional flush but are not the only saving mechanism. Draft bodies live in a private revisioned draft store addressed by `draftRef`; shared snapshots and ordinary activity entries do not contain those bodies. Credentials and secret-field input are never placed in either store. Storage failure leaves the current view usable with an explicit unsaved indicator and a safe draft-export action.
+
+View modules retain, as applicable, query text, object/tag/date filters, sorting, expanded nodes, semantic scroll anchors, time range, zoom, selected event and draft reference. They do not persist DOM nodes, sockets, functions or cached authorization decisions. Workspace preferences and history can be cleared separately from host records. Undo of a layout/navigation operation is local; reversing a remote edit or execution action requires that domain's explicit operation.
+
+## Restore and concurrent windows
+
+Restore loads the last committed snapshot, migrates recognized schema versions transactionally, validates view/layout references, and then reauthenticates hosts. An unsupported version is retained for recovery rather than overwritten. Unresolved references render unavailable views with retry, remove and open-source actions. Cached sensitive content is not displayed before current authorization is established; a permission reset clears affected cached content and snippets while preserving a content-free navigation target when safe.
+
+Hosts are reconciled by enrolled identity. A changed host identity at the same address is not automatically trusted. A disconnected host leaves last-confirmed positions visibly stale. Pending requests are looked up by request ID; missing outcomes remain unknown until reconciliation or explicit user action. Restoration never sends a saved draft, resubmits an edit, restarts a Run or replays a report control.
+
+One local coordinator serializes workspace revisions across windows. Web windows use a shared-origin coordination channel and transactional storage; desktop windows use the main-process coordinator. Unrelated view-state updates merge by view identity; competing layout updates require a new revision and retain the losing proposal for undo instead of silently overwriting it. A closed window's saved views are retained until explicit removal.
+
+Restoring after the application closes restores the window set: each window's position, size, internal tiling tree and tab order. What is restored is the arrangement, not the execution — no Run is restarted, no draft is resent and no report control is replayed.
+
+Window history records recently closed windows in close order. Reopening the most recent one is an explicit user action that restores that window's complete tiling tree rather than flattening its views into a list. Window history has a configured bound; beyond it the oldest entry is discarded.
+
+A browser cannot guarantee that a window is created. When restoring a multi-window arrangement and the browser blocks creation, the interface offers an explicit restore-window entry that restores the blocked windows one at a time. A blocked window stays closed and remains in window history; it is neither silently lost nor reported as restored.
+
+## Clearing local state
+
+Three entries are independent and each names its own scope:
+
+| Entry | Removes | Does not remove |
+| --- | --- | --- |
+| Clear history | interface-operation journal, closed views, window history, navigation records | drafts, host records |
+| Clear drafts | every unsaved editing draft on this device | saved revisions, interface history |
+| Restore default layout | resets windows and tiling to the default composition, keeping views and their reading state unless the user also chooses to close them | views the user keeps, host records |
+
+Each entry lists the categories and counts it will delete before it runs, and reports the actual scope afterwards. A clear operation never touches host records, never reverses a committed edit and never affects a running execution.
+
+## Saved views
+
+A saved view is a named filter selection stored as a view target. It records a name, the object kinds it covers, its filter conditions and an optional display preference; it records no result set, so opening it re-evaluates against current authority.
+
+```typescript
+interface SavedView {
+  viewId: string;
+  name: string;
+  kinds: ViewKind[];
+  filters: Record<string, unknown>;
+  display?: Record<string, unknown>;
+}
+```
+
+A saved view has its own identity and can be renamed, duplicated and deleted; deleting one deletes no object it selected. Opening it produces an ordinary view with its own reading position, so the same view can be open in several tabs with independent scroll and selection, and it participates in layout and restore like any other view.
+
+A view's live filters and a saved view are the same shape at different lifetimes. A domain view declares its filter state; saving captures that state under a name, and opening a saved view seeds a new view's filter state from it. Editing filters after opening a saved view changes that view only — it does not rewrite the saved view, and the saved view is updated only by an explicit save. This is what keeps one saved view openable several times with different live filters.
+
+`filters` is the owning view kind's own filter payload, not a second schema: a `probe` saved view carries the probe view's tag selection and mode, a `search` saved view carries its query and object filters. The saved view stores the payload opaquely and validates it against the kind's declared shape when it is opened, so a saved view whose payload no longer matches its kind opens as unavailable rather than silently dropping the filters it cannot apply.
+
+Three things stay separate and cannot substitute for each other: an object's tags describe the object and are published with its revision; a view's filters are what this reader wants to see now and belong to device-local view state; a usage record is the behavioural fact of what a reader opened, saved or adopted. A frequent click does not change an object's tags, and recording a click as an adoption would misreport browsing as a reuse decision.
+
+## Content hosts and data flow
+
+Inspectable content can be hosted in a dialog, side preview or tab using the same content module. Open in Tab transfers its target, revision, selection and reading position; it does not copy a second implementation. Destructive confirmations, credential forms and transient transaction prompts remain dialogs.
+
+Presentation Harness outputs normally open as presentation tabs, retaining report identity, revision and provenance. A later report revision offers refresh or parallel comparison without moving the user's reading position unexpectedly. Report generation and control authorization remain in [presentation-harness](presentation-harness.md).
+
+The composition root translates ViewIntent into layout operations or authorized domain actions. Render modules consume view models and emit intents; they never open sockets, construct host requests or mutate execution projections. A host data link is shared by interested views. Closing one duplicate view removes only its interest; it does not detach another view or cancel the host execution. Inactive views can suspend painting and ephemeral streams without losing durable history.
+
+## Observable behavior
+
+A restore check compares view identities, layout, filters, semantic anchors and draft references before and after exit. A command counter must remain unchanged by restore. Cross-window failure retains exactly one owner. A permission-revocation check clears protected content from every interested view and search preview. Keyboard placement must produce the same layout state as drag placement. These checks use actual persistence and window adapters rather than substituting the workspace itself.
