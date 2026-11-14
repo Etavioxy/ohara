@@ -173,8 +173,14 @@ describe("deriveViewModel", () => {
       cursor: "c2",
       event: { kind: "native_entry", executionId: "execution-1", revision: 4, recordRef: "entry-1" },
     });
+    // The published record holds the whole native entry; the turn's text is
+    // inside it, not the body itself.
+    const body = JSON.stringify({
+      type: "message", id: "entry-1", parentId: null, timestamp: "2026-01-02T09:00:00.000Z",
+      message: { role: "assistant", content: [{ type: "text", text: "The confirmed finding." }] },
+    });
 
-    const view = deriveViewModel(store.state(), { bodies: new Map([["entry-1", "The confirmed finding."]]) });
+    const view = deriveViewModel(store.state(), { bodies: new Map([["entry-1", body]]) });
 
     expect(view.session[0]?.body).toBe("The confirmed finding.");
   });

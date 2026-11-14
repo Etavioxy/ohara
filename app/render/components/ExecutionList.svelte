@@ -33,13 +33,13 @@
           <button
             type="button"
             class="flex w-full items-center justify-between rounded px-2 py-1 text-left"
-            style={execution.selected
+            style={`${execution.selected
               ? "background: var(--color-surface-raised); color: var(--color-text)"
-              : "color: var(--color-text)"}
+              : "color: var(--color-text)"}; padding-left: calc(var(--space-2) + ${execution.depth} * var(--space-3))`}
             aria-current={execution.selected ? "true" : undefined}
             onclick={() => onSelectExecution?.(execution.id)}
           >
-            <span class="truncate">{execution.role}</span>
+            <span class="truncate">{execution.label}</span>
             <span class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
               {stateLabels[execution.state]}
             </span>

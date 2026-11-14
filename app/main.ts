@@ -14,6 +14,8 @@ import { InMemoryProjectionStore } from "./link/projection-store.ts";
 import { deriveViewModel } from "./link/view-model.ts";
 import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
+import { DevelopmentClient, type DevelopmentState } from "./link/development.ts";
+import type { ScenarioDevelopmentCommand } from "../src/scenarios/development-protocol.ts";
 import {
   applyIntent, emptyWorkspace, openView,
   type OpenPlacement, type WorkspaceIntent, type WorkspaceSnapshot,
@@ -27,6 +29,8 @@ let selectedExecutionId: string | undefined;
 let trajectoryOpen = false;
 let sessionToken: string | undefined;
 let operationCount = 0;
+let simulated: DevelopmentState | undefined;
+let scenarioError: string | undefined;
 
 const socket = new ObservationSocket({
   open(origin, token) {
@@ -125,6 +129,7 @@ function refresh(): void {
     bodies,
     workspace,
     ...(selectedExecutionId === undefined ? {} : { selectedExecutionId }),
+    ...(simulated === undefined ? {} : { simulated }),
   }));
 }
 
@@ -186,6 +191,40 @@ void (async () => {
   }
 })();
 
+/**
+ * The development surface, when this host exposes one.
+ *
+ * The client is created unconditionally; `describe` reports an absent surface as
+ * undefined, so an ordinary host simply never shows the indicator. The token is
+ * read at call time because it arrives after the first render.
+ */
+const development = new DevelopmentClient({
+  async request(path, init) {
+    const response = await fetch(path, {
+      method: init.method,
+      headers: {
+        ...(sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` }),
+        ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      ...(init.body === undefined ? {} : { body: init.body }),
+    });
+    return { status: response.status, body: await response.json().catch(() => undefined) };
+  },
+});
+
+/** Runs one development command and republishes what it produced. */
+async function runScenario(command: ScenarioDevelopmentCommand): Promise<void> {
+  try {
+    simulated = await development.execute(command);
+    scenarioError = undefined;
+  } catch (error) {
+    // A rejected command is shown, not swallowed: a control that silently does
+    // nothing is indistinguishable from a broken one.
+    scenarioError = error instanceof Error ? error.message : "scenario_control_failed";
+  }
+  refresh();
+}
+
 const app = mount(App, {
   target: document.getElementById("app")!,
   props: {
@@ -233,6 +272,12 @@ const app = mount(App, {
       workspace = { ...workspace, windows: [{ ...window, focusedGroupId: groupId }] };
       refresh();
     },
+    onScenarioStep: () => void runScenario({ kind: "step" }),
+    onScenarioRunUntil: (gate: string) => void runScenario({ kind: "run_until", gate }),
+    onScenarioRelease: (gate: string) => void runScenario({ kind: "release", gate }),
+    onScenarioReset: () => void runScenario({ kind: "reset" }),
+    onScenarioLoad: (packId: string) => void runScenario({ kind: "load", packId, seed: simulated?.seed ?? "fixed" }),
+    get scenarioError() { return scenarioError; },
   },
 });
 
@@ -245,6 +290,11 @@ void (async () => {
     openRunView("tab");
     socket.attach(runId);
   }
+  // The development surface is read after authentication: it uses the same
+  // bearer token as every other host call, so an unauthenticated read would
+  // report an absent surface for a host that has one.
+  simulated = await development.describe();
+  refresh();
 })();
 
 export default app;

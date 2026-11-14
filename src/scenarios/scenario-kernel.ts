@@ -20,7 +20,7 @@ import { RunObservationReader } from "../host/run-observation-reader.js";
 import type { AuthorizedRecordBody } from "../host/server.js";
 import { ScenarioPlayer, type ScenarioEffectResult, type ScriptedStep } from "./scenario-controller.js";
 import { ScriptedSessionPort } from "./scripted-session-port.js";
-import { loadScenarioPack, type ScenarioPack } from "./feature-packs.js";
+import { listScenarioPacks, loadScenarioPack, type ScenarioPack } from "./feature-packs.js";
 
 const profileRef = "fixture://profile/scripted";
 const readOnlyScope = "fixture://scope/read-only";
@@ -151,6 +151,10 @@ export class ScenarioKernel {
       ...this.#player.inspect(),
       title: this.#pack.title, description: this.#pack.description,
       runId: this.runId,
+      // The barriers this program can be run to, and the packs a client may
+      // load. A client needs both to offer the controls without guessing.
+      gates: this.#pack.program.steps.flatMap((step) => (step.kind === "await_input" ? [step.gate] : [])),
+      packs: listScenarioPacks(),
       executionIds: Object.fromEntries(this.#executionIds),
       actors: structuredClone(this.#pack.program.actors),
       steps: structuredClone(this.#pack.program.steps),

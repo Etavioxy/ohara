@@ -147,9 +147,14 @@ describe("ObservationEndpoint", () => {
       const projection = new InMemoryProjectionStore();
       projection.apply(snapshot as ServerFrame);
 
+      // The parent is listed before its child, and each row carries the label
+      // and depth a reader needs to tell them apart.
       expect(deriveViewModel(projection.state()).executions).toEqual([
-        { id: "child-1", role: "child", state: "waiting", selected: false },
-        { id: "execution-1", role: "main", state: "running", selected: true },
+        { id: "execution-1", role: "main", state: "running", selected: true, label: "main", depth: 0 },
+        {
+          id: "child-1", role: "child", state: "waiting", selected: false,
+          label: "child", depth: 1, parentId: "execution-1",
+        },
       ]);
       ws.close();
     } finally {

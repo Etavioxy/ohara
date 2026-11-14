@@ -12,6 +12,7 @@
   import ConnectionBadge from "./components/ConnectionBadge.svelte";
   import ControlBar from "./components/ControlBar.svelte";
   import WorkspaceLayout from "./components/WorkspaceLayout.svelte";
+  import SimulatedSourceBar from "./components/SimulatedSourceBar.svelte";
 
   interface Props {
     /**
@@ -33,12 +34,20 @@
     onOpenTrajectory?: () => void;
     onCloseTrajectory?: () => void;
     trajectoryOpen?: boolean;
+    onScenarioStep?: () => void;
+    onScenarioRunUntil?: (gate: string) => void;
+    onScenarioRelease?: (gate: string) => void;
+    onScenarioReset?: () => void;
+    onScenarioLoad?: (packId: string) => void;
+    scenarioError?: string;
   }
 
   let {
     view, onStop, onResume, onFork,
     onSelectView, onCloseView, onSplit, onFocusGroup, onSelectExecution,
     onOpenTrajectory, onCloseTrajectory, trajectoryOpen,
+    onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
+    scenarioError,
   }: Props = $props();
   const current = $derived(view());
 </script>
@@ -51,6 +60,18 @@
     <h1 class="text-[length:var(--text-lg)] font-medium tracking-wide">O'Hara</h1>
     <ConnectionBadge connection={current.connection} />
   </header>
+
+  {#if current.simulated}
+    <SimulatedSourceBar
+      simulated={current.simulated}
+      onStep={onScenarioStep}
+      onRunUntil={onScenarioRunUntil}
+      onRelease={onScenarioRelease}
+      onReset={onScenarioReset}
+      onLoad={onScenarioLoad}
+      error={scenarioError}
+    />
+  {/if}
 
   <div class="flex min-h-0 flex-1 gap-2 p-2">
     <aside

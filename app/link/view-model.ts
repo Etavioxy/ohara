@@ -9,7 +9,7 @@
  * This module is the only thing the render layer may import from `app/link/`.
  */
 
-import type { ExecutionRole, ExecutionState, ProjectionState } from "./projection-store.js";
+import type { ExecutionRole, ExecutionRow, ExecutionState, ProjectionState } from "./projection-store.js";
 import type { LayoutNode, ViewDescriptor, WorkspaceSnapshot } from "./workspace.js";
 
 export interface TrajectoryRow {
@@ -46,6 +46,18 @@ export interface WorkspaceViewModel {
     state: ExecutionState;
     selected: boolean;
     stopReason?: string;
+    /**
+     * What a reader calls this execution.
+     *
+     * A role word alone is not a label: three children of one parent would all
+     * read "child" and a reader could not say which one is waiting or which one
+     * a selection would open. The main execution keeps its role; a child is
+     * named by its position among its siblings.
+     */
+    label: string;
+    /** Nesting depth under the recorded parent relation; 0 when it has none. */
+    depth: number;
+    parentId?: string;
   }[];
   /** The session surface: conversation turns and tool activity. */
   session: SessionTurn[];
@@ -59,6 +71,22 @@ export interface WorkspaceViewModel {
   layout: LayoutViewModel;
   /** The view the focused region is showing, when it has one. */
   activeView?: ViewViewModel;
+  /**
+   * The simulated source, when the host exposes a development surface.
+   *
+   * Absent for an ordinary host. It describes where the data came from, so it is
+   * never folded into an execution fact: a reader must be able to tell that the
+   * work is designed without mistaking the indicator for a second state.
+   */
+  simulated?: SimulatedSource;
+}
+
+export interface SimulatedSource {
+  scenarioId: string;
+  seed: string;
+  position: number;
+  gates: string[];
+  packs: { id: string; title: string; description: string }[];
 }
 
 export interface ViewViewModel {
@@ -96,6 +124,8 @@ export interface ViewInputs {
   selectedExecutionId?: string;
   /** The saved arrangement; without it the shell renders a single home region. */
   workspace?: WorkspaceSnapshot;
+  /** The development surface's state, when the host exposes one. */
+  simulated?: SimulatedSource;
 }
 
 /**
@@ -115,12 +145,30 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
   const depthOf = (executionId: string): number => {
     let depth = 0;
     let current = state.executions.get(executionId);
+    const seen = new Set<string>();
     while (current?.parentId !== undefined) {
+      // A parent the projection does not hold is not a recorded nesting: the
+      // row is shown at the top rather than indented under an absent parent.
+      const parent = state.executions.get(current.parentId);
+      if (parent === undefined) break;
+      // A cycle would otherwise loop forever; the recorded relation is data, and
+      // a malformed one must not hang the derivation.
+      if (seen.has(current.id)) break;
+      seen.add(current.id);
       depth += 1;
-      current = state.executions.get(current.parentId);
+      current = parent;
     }
     return depth;
   };
+
+  // A parent is listed before its children so the nesting reads top to bottom.
+  // Siblings keep their identity order, which is stable across reads.
+  const ordered = [...executions].sort((left, right) => {
+    const leftDepth = depthOf(left.id);
+    const rightDepth = depthOf(right.id);
+    if (leftDepth !== rightDepth) return leftDepth - rightDepth;
+    return left.id.localeCompare(right.id);
+  });
 
   const requested = inputs.selectedExecutionId === undefined
     ? undefined
@@ -130,15 +178,21 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
   // The session surface carries the selected execution's own turns. A child
   // execution's entries are structure, not conversation, so they stay out of the
   // session and are reached through the trajectory modal instead.
+  //
+  // A body is the published `session_entry` record, which holds the whole native
+  // entry rather than its text. Reading the text out of it here keeps the
+  // renderer from knowing the record's shape, and keeps a body that has not been
+  // read distinguishable from one that is empty.
   const session: SessionTurn[] = entries
     .filter((entry) => entry.sessionId === selected?.id)
     .map((entry) => {
       const streaming = [...state.deltas.keys()].some((key) => key.startsWith(`${entry.sessionId}:`));
+      const turn = turnOf(inputs.bodies?.get(entry.entryRef));
       return {
         entryRef: entry.entryRef,
-        role: entry.kind === "message" ? "assistant" : entry.kind === "tool_call" || entry.kind === "tool_result" ? "tool" : "user",
-        label: entry.kind,
-        body: inputs.bodies?.get(entry.entryRef) ?? "",
+        role: turn.role,
+        label: turn.label,
+        body: turn.body,
         streaming,
       };
     });
@@ -165,11 +219,14 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
 
   return {
     connection: { state: state.connection, lastConfirmedRevision: state.confirmedRevision },
-    executions: executions.map((execution) => ({
+    executions: ordered.map((execution) => ({
       id: execution.id,
       role: execution.role,
       state: execution.state,
       selected: execution.id === selected?.id,
+      label: labelOf(execution, ordered),
+      depth: depthOf(execution.id),
+      ...(execution.parentId === undefined ? {} : { parentId: execution.parentId }),
       ...(execution.stopReason === undefined ? {} : { stopReason: execution.stopReason }),
     })),
     session,
@@ -181,7 +238,66 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
       resume: checkpoints.some((checkpoint) => checkpoint.resumable),
       fork: checkpoints.some((checkpoint) => checkpoint.resumable),
     },
+    ...(inputs.simulated === undefined ? {} : { simulated: inputs.simulated }),
     ...layoutOf(inputs.workspace),
+  };
+}
+
+/**
+ * Names one execution among its siblings.
+ *
+ * The main execution is the run, so its role is its name. A child or fork is
+ * named by its position among the siblings that share its parent: three children
+ * of one parent would otherwise all read "child", and a reader could not say
+ * which one is waiting or which one a selection would open. The ordinal is
+ * derived from the recorded order, so it is stable across reads.
+ */
+function labelOf(execution: ExecutionRow, ordered: readonly ExecutionRow[]): string {
+  if (execution.role === "main") return "main";
+  const siblings = ordered.filter((candidate) =>
+    candidate.role === execution.role && candidate.parentId === execution.parentId);
+  if (siblings.length <= 1) return execution.role;
+  return `${execution.role} ${siblings.findIndex((candidate) => candidate.id === execution.id) + 1}`;
+}
+
+/**
+ * Reads one turn out of a published `session_entry` body.
+ *
+ * The record holds the whole native entry, so the text and the role both come
+ * from the recorded message rather than from the entry kind: every native entry
+ * is a `message` entry, and only the message says whether the user or the agent
+ * spoke. A body that is absent, unparseable or carries no text yields an empty
+ * turn rather than a fabricated one.
+ */
+function turnOf(body: string | undefined): { role: SessionTurn["role"]; label: string; body: string } {
+  const empty = { role: "assistant" as const, label: "message", body: "" };
+  if (body === undefined) return empty;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return empty;
+  }
+  if (typeof parsed !== "object" || parsed === null) return empty;
+  const message = (parsed as { message?: unknown }).message;
+  if (typeof message !== "object" || message === null) return empty;
+  const record = message as { role?: unknown; content?: unknown };
+  const parts = Array.isArray(record.content) ? record.content : [];
+  const text = parts.flatMap((part) => {
+    if (typeof part !== "object" || part === null) return [];
+    const candidate = part as { type?: unknown; text?: unknown; name?: unknown };
+    return candidate.type === "text" && typeof candidate.text === "string" ? [candidate.text] : [];
+  }).join("");
+  const tool = parts.find((part): part is { type: "toolCall"; name: string } => {
+    if (typeof part !== "object" || part === null) return false;
+    const candidate = part as { type?: unknown; name?: unknown };
+    return candidate.type === "toolCall" && typeof candidate.name === "string";
+  });
+  if (tool !== undefined) return { role: "tool", label: tool.name, body: text };
+  return {
+    role: record.role === "user" ? "user" : "assistant",
+    label: typeof record.role === "string" ? record.role : "message",
+    body: text,
   };
 }
 
