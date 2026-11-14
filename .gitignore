@@ -12,7 +12,7 @@ web/dist/
 
 # Root-level working records; they are process material, not project contracts.
 /issues.md
-/drafts.md
-/plans.md
+/drafts/
+/plans/
 /frictions.md
 /tickets.md
