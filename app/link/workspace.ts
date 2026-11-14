@@ -217,15 +217,17 @@ function closePage(snapshot: WorkspaceSnapshot, viewId: string, context: IntentC
   });
 
   if (remaining.length === 0) {
-    // Closing the last view leaves the home view rather than an empty window.
-    const home: ViewDescriptor = { viewId: HOME_PAGE_ID, hostId: null, kind: "home", target: {}, viewState: {} };
-    const group: TabsNode = { kind: "tabs", id: "group-1", viewIds: [home.viewId], activeViewId: home.viewId };
+    // An empty window is a valid arrangement, so closing the last view leaves
+    // the window empty rather than substituting a view the user did not open.
+    // The closed view is retained, so it can be restored like any other.
+    const empty: TabsNode = { kind: "tabs", id: "group-1", viewIds: [] };
     return {
       snapshot: {
         ...snapshot,
         revision: snapshot.revision + 1,
-        views: [home],
-        windows: [{ windowId: "window-1", root: group, focusedGroupId: group.id }],
+        views: [],
+        windows: [{ windowId: "window-1", root: empty, focusedGroupId: empty.id }],
+        closedViews: [...snapshot.closedViews, view],
       },
       operation: operation(context, "page_close", viewId),
     };

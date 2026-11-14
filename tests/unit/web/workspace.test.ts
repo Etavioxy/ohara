@@ -97,12 +97,17 @@ describe("workspace layout", () => {
     expect(snapshot.closedViews.map((view) => view.viewId)).toContain("view-report");
   });
 
-  it("leaves the home view when the last view closes", () => {
+  it("leaves an empty window when the last view closes", () => {
+    // app/spec.md: "an empty window remains a valid arrangement". Substituting
+    // a view the user did not open would silently change what they saved.
     const workspace = emptyWorkspace("profile-1");
     const { snapshot } = applyIntent(workspace, { kind: "close", viewId: "view-home" }, { at: "2026-01-02T09:00:00.000Z", operationId: "op-1" });
 
-    expect(snapshot.views.map((view) => view.kind)).toEqual(["home"]);
+    expect(snapshot.views).toEqual([]);
     expect(snapshot.windows[0]?.root.kind).toBe("tabs");
+    expect(snapshot.windows[0]?.root.kind === "tabs" ? snapshot.windows[0].root.viewIds : undefined).toEqual([]);
+    // The closed view is retained, so it can be restored like any other.
+    expect(snapshot.closedViews.map((view) => view.viewId)).toEqual(["view-home"]);
   });
 
   it("restores the most recently closed view with its own identity", () => {
