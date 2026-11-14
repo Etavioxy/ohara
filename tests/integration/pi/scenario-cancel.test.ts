@@ -1,0 +1,79 @@
+import { describe, expect, it } from "vitest";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { ScenarioKernel } from "../../../src/scenarios/scenario-kernel.js";
+
+const roots: string[] = [];
+
+async function root(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "ohara-cancel-"));
+  roots.push(dir);
+  return dir;
+}
+
+describe("cancelling a designed sequence", () => {
+  it("accepts a stop through the control path and reports it as stopping", async () => {
+    // The acceptance criterion names cancellation. Without a check through the
+    // control path, "cancel" is a claim nothing exercises.
+    const kernel = await ScenarioKernel.open({ root: await root(), packId: "recursive-work", seed: "fixed" });
+    try {
+      await kernel.runUntil("inspect-waiting");
+      const runId = kernel.runId;
+      const revision = kernel.control.revisionOf(runId)!;
+
+      const outcome = kernel.control.submit({
+        requestId: "cancel-1",
+        actor: { principalId: "host-user" },
+        action: { kind: "stop", executionId: runId },
+        expectedRevision: revision,
+      });
+
+      expect(outcome.accepted).toBe(true);
+      // Acceptance is not completion: the execution is stopping, not stopped.
+      expect(kernel.control.stateOf(runId)).toBe("stopping");
+    } finally {
+      await kernel.close();
+    }
+  }, 20_000);
+
+  it("refuses a stop whose expected revision is stale", async () => {
+    const kernel = await ScenarioKernel.open({ root: await root(), packId: "recursive-work", seed: "fixed" });
+    try {
+      await kernel.runUntil("inspect-waiting");
+      const runId = kernel.runId;
+
+      expect(() => kernel.control.submit({
+        requestId: "cancel-stale",
+        actor: { principalId: "host-user" },
+        action: { kind: "stop", executionId: runId },
+        expectedRevision: 0,
+      })).toThrow(/revision/);
+      // A refused action changes nothing.
+      expect(kernel.control.stateOf(runId)).not.toBe("stopping");
+    } finally {
+      await kernel.close();
+    }
+  }, 20_000);
+
+  it("returns the recorded outcome for a repeated request identity", async () => {
+    const kernel = await ScenarioKernel.open({ root: await root(), packId: "recursive-work", seed: "fixed" });
+    try {
+      await kernel.runUntil("inspect-waiting");
+      const runId = kernel.runId;
+      const request = {
+        requestId: "cancel-repeat",
+        actor: { principalId: "host-user" },
+        action: { kind: "stop" as const, executionId: runId },
+        expectedRevision: kernel.control.revisionOf(runId)!,
+      };
+
+      const first = kernel.control.submit(request);
+      const second = kernel.control.submit(request);
+
+      expect(second).toEqual(first);
+    } finally {
+      await kernel.close();
+    }
+  }, 20_000);
+});
