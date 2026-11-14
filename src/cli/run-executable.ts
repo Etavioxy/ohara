@@ -28,6 +28,8 @@ export interface CliDependencies {
   /** Moves an inactive payload into an archive bundle. */
   archive(reference: string): Promise<Record<string, unknown>>;
   tool(path: string, argv: string[]): Promise<{ exitCode: number; stdout: string }>;
+  /** Starts the isolated development host and returns its enrollment URL. */
+  scenario(options: { packId: string; seed: string; port?: number }): Promise<Record<string, unknown>>;
 }
 
 export interface CliResult {
@@ -155,6 +157,18 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         const published = await dependencies.serve(port === undefined ? {} : { port: Number(port) });
         return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(published) };
       }
+      case "scenario": {
+        const packId = takeFlag(rest, "--pack");
+        const seed = takeFlag(rest, "--seed");
+        if (packId === undefined || seed === undefined) {
+          return fail(EXIT_CODES.malformed, "malformed_arguments", "scenario needs --pack <id> and --seed <value>");
+        }
+        const port = takeFlag(rest, "--port");
+        const published = await dependencies.scenario({
+          packId, seed, ...(port === undefined ? {} : { port: Number(port) }),
+        });
+        return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(published) };
+      }
       case "backup": {
         const destination = takeFlag(rest, "--to");
         if (destination === undefined) {
@@ -215,6 +229,8 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         return fail(EXIT_CODES.rejected, "unreadable_input", message);
       case "unknown_execution":
         return fail(EXIT_CODES.rejected, "unknown_execution", message);
+      case "scenario_unknown_pack":
+        return fail(EXIT_CODES.rejected, "scenario_unknown_pack", message);
       default:
         return fail(EXIT_CODES.hostUnavailable, "unexpected_failure", message);
     }

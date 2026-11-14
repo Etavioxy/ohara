@@ -601,6 +601,24 @@ const dependencies: CliDependencies = {
     }
   },
 
+  async scenario(options: { packId: string; seed: string; port?: number }) {
+    const { ScenarioHost } = await import("../scenarios/scenario-host.js");
+    const host = await ScenarioHost.open({
+      packId: options.packId, seed: options.seed, port: options.port ?? 0,
+    });
+    // The host stays alive for the browser session; the process is the host.
+    const shutdown = (): void => { void host.close().finally(() => process.exit(0)); };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
+    return {
+      origin: host.origin,
+      workspaceUrl: host.workspaceUrl(),
+      packId: options.packId,
+      seed: options.seed,
+      source: "scripted-session",
+    };
+  },
+
   async tool(path: string, argv: string[]) {
     const { InvocationEntry } = await import("../tools/invocation-entry-runner.js");
     const { loadCatalogView } = await import("../tools/catalog-view.js");

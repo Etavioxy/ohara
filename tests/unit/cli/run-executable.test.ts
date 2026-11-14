@@ -27,6 +27,9 @@ function dependencies(overrides: Partial<CliDependencies> = {}): CliDependencies
     async tool() {
       return { exitCode: 0, stdout: "ok" };
     },
+    async scenario() {
+      return { origin: "http://127.0.0.1:4100", workspaceUrl: "http://127.0.0.1:4100/#pair=x" };
+    },
     ...overrides,
   };
 }
