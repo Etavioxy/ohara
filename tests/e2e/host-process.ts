@@ -65,10 +65,11 @@ async function writeInputs(
   inputs: { aboutMe: string; whither: string } | undefined,
 ): Promise<void> {
   const { mkdir, writeFile } = await import("node:fs/promises");
+  const { INPUT_FILENAMES } = await import("../../src/host/inputs.js");
   await mkdir(dataRoot, { recursive: true, mode: 0o700 });
   const chosen = inputs ?? INPUT_FIXTURE;
-  await writeFile(join(dataRoot, "about-me.md"), chosen.aboutMe, { mode: 0o600 });
-  await writeFile(join(dataRoot, "whither.md"), chosen.whither, { mode: 0o600 });
+  await writeFile(join(dataRoot, INPUT_FILENAMES.aboutMe), chosen.aboutMe, { mode: 0o600 });
+  await writeFile(join(dataRoot, INPUT_FILENAMES.whither), chosen.whither, { mode: 0o600 });
 }
 
 /**

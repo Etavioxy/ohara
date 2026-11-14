@@ -8,7 +8,7 @@
  * produces only after it has authenticated the caller.
  */
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface InputFiles {
@@ -16,8 +16,69 @@ export interface InputFiles {
   whither: string;
 }
 
-/** The fixed names the data root uses for the two inputs. */
-export const INPUT_FILENAMES = { aboutMe: "about-me.md", whither: "whither.md" } as const;
+/**
+ * The fixed names the data root uses for the two inputs.
+ *
+ * These are files a person writes and reads, so they are named the way a person
+ * would name a document rather than the way a module is named. The reference
+ * segment stays lowercase: it is an identifier a caller types, not a filename.
+ */
+export const INPUT_FILENAMES = { aboutMe: "AboutMe.md", whither: "Whither.md" } as const;
+
+/**
+ * The content written when an input does not exist yet.
+ *
+ * The guidance is an HTML comment because a comment is for the person editing
+ * the file, not for the agent reading it. `stripGuidance` removes it before the
+ * body reaches a prompt, so a placeholder that was never edited contributes no
+ * instructions to the agent's context.
+ */
+export const INPUT_TEMPLATES: Record<string, string> = {
+  [INPUT_FILENAMES.aboutMe]: `# About Me
+
+<!--
+Your description of yourself, written for the agent to read.
+
+Write what the agent needs in order to work with you: your circumstances,
+what you already know, what you cannot or will not do. Facts about you are
+useful; a diary is not.
+
+The agent reads this file and cannot change it. Only you edit it.
+-->
+
+<!-- ## How to talk to me -->
+<!-- Uncomment the heading above, or replace this file with your own structure. -->
+`,
+  [INPUT_FILENAMES.whither]: `# Whither
+
+<!--
+Your statement of what to aim at, written for the agent to read.
+
+Write the outcome you want, and what would count as reaching it. A direction
+without a test is not a goal: "live better" cannot be assessed, "a catalogue
+that pays without me in the room" can.
+
+The agent reads this file and cannot change it. Only you edit it.
+-->
+
+<!-- ## What to aim at -->
+<!-- Uncomment the heading above, or replace this file with your own structure. -->
+`,
+};
+
+/**
+ * Removes HTML comments from an input body.
+ *
+ * A comment is guidance for the person editing the file. Passing it to the agent
+ * would make the placeholder's own instructions look like something the user
+ * wrote about themselves, which is the one thing these files must not contain.
+ *
+ * The removal is not a Markdown parse: an input is prose, and a comment is
+ * delimited by `<!--` and `-->` wherever it appears.
+ */
+export function stripGuidance(body: string): string {
+  return body.replace(/<!--[\s\S]*?-->/g, "").replace(/\n{3,}/g, "\n\n").trim();
+}
 
 /**
  * A principal the host has authenticated as the user.
@@ -43,13 +104,16 @@ export function authenticatedUser(principalId: string): AuthenticatedUser {
  * as "not readable" and refuses activation. A reference that does not name one
  * of the two known inputs is not readable either, so a caller cannot use this
  * path to read an arbitrary file.
+ *
+ * The returned body has its guidance comments removed. A file that is only a
+ * placeholder therefore reads as empty rather than as a set of instructions.
  */
 export function readInputFor(dataRoot: string): (reference: string, principalId: string) => string | undefined {
   return (reference) => {
     const name = inputNameOf(reference);
     if (name === undefined) return undefined;
     try {
-      return readFileSync(join(dataRoot, name), "utf8");
+      return stripGuidance(readFileSync(join(dataRoot, name), "utf8"));
     } catch {
       return undefined;
     }
@@ -62,6 +126,10 @@ export function readInputFor(dataRoot: string): (reference: string, principalId:
  * The match is exact on the reference's last segment. A substring test would
  * accept any reference that merely contains an input's name, so a caller could
  * write an input through a reference that is not one.
+ *
+ * The reference segment is lowercase and hyphenated; the filename it resolves to
+ * is not. A caller types `ohara://input/about-me`, and the file it reaches is
+ * `AboutMe.md`.
  */
 export function inputNameOf(reference: string): string | undefined {
   const segment = reference.split(/[/?#]/).filter((part) => part.length > 0).at(-1);
@@ -92,4 +160,24 @@ export function writeInputFor(
     }
     writeFileSync(join(dataRoot, name), content, { encoding: "utf8", mode: 0o600 });
   };
+}
+
+/**
+ * Writes the placeholder for an input that does not exist yet.
+ *
+ * An existing file is never overwritten: the placeholder exists to give a new
+ * user something to edit, and replacing a file someone already wrote would
+ * destroy their words to save them a step.
+ *
+ * Returns whether a file was written.
+ */
+export function seedInputs(dataRoot: string): { aboutMe: boolean; whither: boolean } {
+  const written = { aboutMe: false, whither: false };
+  for (const [key, name] of Object.entries(INPUT_FILENAMES) as [keyof typeof INPUT_FILENAMES, string][]) {
+    const path = join(dataRoot, name);
+    if (existsSync(path)) continue;
+    writeFileSync(path, INPUT_TEMPLATES[name]!, { encoding: "utf8", mode: 0o600 });
+    written[key] = true;
+  }
+  return written;
 }

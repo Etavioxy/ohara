@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { authenticatedUser, readInputFor, writeInputFor, INPUT_FILENAMES } from "../../../src/host/inputs.js";
+import { authenticatedUser, readInputFor, writeInputFor, seedInputs, stripGuidance, INPUT_FILENAMES, INPUT_TEMPLATES } from "../../../src/host/inputs.js";
 
 const roots: string[] = [];
 
@@ -67,5 +67,52 @@ describe("writeInputFor", () => {
     const write = writeInputFor(dir);
 
     expect(() => write("ohara://input/secrets", authenticatedUser("user-1"), "nope")).toThrow(/not an input/);
+  });
+});
+
+describe("stripGuidance", () => {
+  it("removes an HTML comment and keeps the prose around it", () => {
+    const body = "# About Me\n\n<!-- guidance -->\n\nI am a person.\n";
+
+    expect(stripGuidance(body)).toBe("# About Me\n\nI am a person.");
+  });
+
+  it("removes a multi-line comment", () => {
+    const body = "# Whither\n\n<!--\nline one\nline two\n-->\n\nA goal.\n";
+
+    expect(stripGuidance(body)).toBe("# Whither\n\nA goal.");
+  });
+
+  it("leaves a body with no comment unchanged apart from trimming", () => {
+    expect(stripGuidance("  plain prose  ")).toBe("plain prose");
+  });
+});
+
+describe("seedInputs", () => {
+  it("writes a placeholder for each input that does not exist", async () => {
+    const dir = await root();
+
+    const written = seedInputs(dir);
+
+    expect(written).toEqual({ aboutMe: true, whither: true });
+    expect(await readFile(join(dir, INPUT_FILENAMES.aboutMe), "utf8")).toBe(INPUT_TEMPLATES[INPUT_FILENAMES.aboutMe]);
+    expect(await readFile(join(dir, INPUT_FILENAMES.whither), "utf8")).toBe(INPUT_TEMPLATES[INPUT_FILENAMES.whither]);
+  });
+
+  it("does not overwrite a file the user already wrote", async () => {
+    const dir = await root();
+    await writeFile(join(dir, INPUT_FILENAMES.aboutMe), "my own words", "utf8");
+
+    const written = seedInputs(dir);
+
+    expect(written).toEqual({ aboutMe: false, whither: true });
+    expect(await readFile(join(dir, INPUT_FILENAMES.aboutMe), "utf8")).toBe("my own words");
+  });
+
+  it("reads a placeholder that was never edited as empty", async () => {
+    const dir = await root();
+    seedInputs(dir);
+
+    expect(readInputFor(dir)("ohara://input/about-me", "user-1")).toBe("# About Me");
   });
 });
