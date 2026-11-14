@@ -1,0 +1,154 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { HostServer, type HostServerOptions } from "../host/server.js";
+import { ObservationEndpoint, type ObservationEndpointOptions } from "../host/observation.js";
+import { InMemoryPairingTokens } from "../host/pairing.js";
+import { CursorCodec } from "../storage/cursor.js";
+import { ScenarioKernel } from "./scenario-kernel.js";
+import type { ScenarioDevelopmentCommand } from "./development-protocol.js";
+
+export interface ScenarioHostOptions {
+  packId: string;
+  seed: string;
+  port: number;
+  /** An owned temporary root; the factory never reuses a real data root. */
+  root?: string;
+  /** The built web assets; without them the host serves no page. */
+  assetsDirectory?: string;
+}
+
+/**
+ * The isolated development host.
+ *
+ * It composes the same host, observation and control surfaces an ordinary host
+ * uses, and replaces only the session decision source. The data root is a
+ * temporary directory the factory owns and removes, so a scenario can never
+ * write into the user's real data.
+ *
+ * Loading another pack replaces the kernel behind the same origin, so a browser
+ * keeps its enrollment while the dataset it observes is rebuilt.
+ */
+export class ScenarioHost {
+  readonly #root: string;
+  readonly #ownsRoot: boolean;
+  readonly #pairing: InMemoryPairingTokens;
+  readonly #server: HostServer;
+  readonly #observation: ObservationEndpoint;
+  #kernel: ScenarioKernel;
+  #packId: string;
+  #seed: string;
+  readonly #origin: string;
+  #closed = false;
+
+  private constructor(options: {
+    root: string; ownsRoot: boolean; server: HostServer; observation: ObservationEndpoint;
+    kernel: ScenarioKernel; origin: string; packId: string; seed: string; pairing: InMemoryPairingTokens;
+  }) {
+    this.#root = options.root;
+    this.#ownsRoot = options.ownsRoot;
+    this.#server = options.server;
+    this.#observation = options.observation;
+    this.#kernel = options.kernel;
+    this.#origin = options.origin;
+    this.#packId = options.packId;
+    this.#seed = options.seed;
+    this.#pairing = options.pairing;
+  }
+
+  static async open(options: ScenarioHostOptions): Promise<ScenarioHost> {
+    const ownsRoot = options.root === undefined;
+    const root = options.root ?? await mkdtemp(join(tmpdir(), "ohara-scenario-host-"));
+    let kernel: ScenarioKernel | undefined;
+    let server: HostServer | undefined;
+    let observation: ObservationEndpoint | undefined;
+    try {
+      kernel = await ScenarioKernel.open({ root, packId: options.packId, seed: options.seed });
+      const pairing = new InMemoryPairingTokens();
+      // The options are read per request, so loading another pack swaps the
+      // kernel behind the same origin instead of leaving stale references.
+      const hostOptions: HostServerOptions = {
+        port: options.port,
+        pairing,
+        ...(options.assetsDirectory === undefined ? {} : { assetsDirectory: options.assetsDirectory }),
+        get control() { return kernel!.control; },
+        get store() { return kernel!.store; },
+        get development() {
+          return {
+            describe: () => kernel!.describe(),
+            execute: (command: ScenarioDevelopmentCommand) => ScenarioHost.#execute(host, command),
+          };
+        },
+        readRecord: (principal, id, revision) => kernel!.readRecord(principal, id, revision),
+      };
+      server = new HostServer(hostOptions);
+      const published = await server.listen();
+      const cursors = await CursorCodec.open(join(root, "runtime"));
+      const observationOptions: ObservationEndpointOptions = {
+        server: server.server!,
+        cursors,
+        origin: published.origin,
+        authenticate: (token) => (token === server!.credential ? "host-user" : undefined),
+        authorize: (principal, runId) => kernel!.authorizeExecution(principal, runId),
+        authorizationRevisionOf: () => kernel!.authorizationRevision,
+        readSnapshot: (principal) => kernel!.snapshot(principal),
+        get store() { return kernel!.store; },
+      };
+      observation = new ObservationEndpoint(observationOptions);
+      const host: ScenarioHost = new ScenarioHost({
+        root, ownsRoot, server, observation, kernel, origin: published.origin,
+        packId: options.packId, seed: options.seed, pairing,
+      });
+      return host;
+    } catch (error) {
+      await observation?.close().catch(() => undefined);
+      await server?.close().catch(() => undefined);
+      await kernel?.close().catch(() => undefined);
+      if (ownsRoot) await rm(root, { recursive: true, force: true });
+      throw error;
+    }
+  }
+
+  static async #execute(host: ScenarioHost, command: ScenarioDevelopmentCommand): Promise<unknown> {
+    switch (command.kind) {
+      case "step": await host.#kernel.step(); return host.#kernel.describe();
+      case "run_until": await host.#kernel.runUntil(command.gate); return host.#kernel.describe();
+      case "release": host.#kernel.release(command.gate); return host.#kernel.describe();
+      case "reset": await host.#load(host.#packId, host.#seed); return host.#kernel.describe();
+      case "load": await host.#load(command.packId, command.seed); return host.#kernel.describe();
+    }
+  }
+
+  async #load(packId: string, seed: string): Promise<void> {
+    if (this.#closed) throw new Error("scenario_closed");
+    const next = await ScenarioKernel.open({ root: this.#root, packId, seed });
+    const previous = this.#kernel;
+    this.#kernel = next;
+    this.#packId = packId;
+    this.#seed = seed;
+    await previous.close();
+  }
+
+  get origin(): string { return this.#origin; }
+  get kernel(): ScenarioKernel { return this.#kernel; }
+
+  /** The enrollment URL a browser opens; the pairing token is in the fragment. */
+  workspaceUrl(): string {
+    const token = this.#pairing.issue();
+    // The run is named in the query so the page attaches to the scenario it was
+    // enrolled for; the token stays in the fragment and never reaches a referrer.
+    return `${this.#origin}/?run=${encodeURIComponent(this.#kernel.runId)}#pair=${encodeURIComponent(token)}`;
+  }
+
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    this.#closed = true;
+    await this.#observation.close();
+    await this.#server.close();
+    await this.#kernel.close();
+    if (this.#ownsRoot) {
+      if (!this.#root.startsWith(join(tmpdir(), "ohara-scenario-host-"))) throw new Error("invalid scenario host cleanup path");
+      await rm(this.#root, { recursive: true, force: true });
+    }
+  }
+}

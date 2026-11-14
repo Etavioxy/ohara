@@ -603,8 +603,13 @@ const dependencies: CliDependencies = {
 
   async scenario(options: { packId: string; seed: string; port?: number }) {
     const { ScenarioHost } = await import("../scenarios/scenario-host.js");
+    const { existsSync: exists } = await import("node:fs");
+    // The built SPA is what a browser opens; without it the host would answer
+    // the enrollment URL with a 404 and look like a broken scenario.
+    const assets = join(import.meta.dirname, "..", "..", "web", "dist");
     const host = await ScenarioHost.open({
       packId: options.packId, seed: options.seed, port: options.port ?? 0,
+      ...(exists(assets) ? { assetsDirectory: assets } : {}),
     });
     // The host stays alive for the browser session; the process is the host.
     const shutdown = (): void => { void host.close().finally(() => process.exit(0)); };
