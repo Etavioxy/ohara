@@ -14,8 +14,8 @@ import { InMemoryProjectionStore } from "./link/projection-store.ts";
 import { deriveViewModel } from "./link/view-model.ts";
 import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
-import { DevelopmentClient, type DevelopmentState } from "./link/development.ts";
-import type { ScenarioDevelopmentCommand } from "../src/scenarios/development-protocol.ts";
+import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentCommand } from "./link/development.ts";
+import { ControlClient } from "./link/control.ts";
 import {
   applyIntent, emptyWorkspace, openView,
   type OpenPlacement, type WorkspaceIntent, type WorkspaceSnapshot,
@@ -161,18 +161,32 @@ function openRunView(placement: OpenPlacement = "tab"): void {
  * Reads the bodies of the entries the projection knows about.
  *
  * A body is read only for a confirmed entry reference, and a failed read leaves
- * the row without text rather than substituting a placeholder.
+ * the row without text rather than substituting a placeholder. The revision
+ * comes from the reference the host published: inventing one would ask for a
+ * revision the client never confirmed.
  */
 async function loadBodies(): Promise<void> {
   for (const entry of store.state().entries.values()) {
     if (bodies.has(entry.entryRef)) continue;
+    const revision = revisionOf(entry.entryRef);
+    if (revision === undefined) continue;
     try {
-      bodies.set(entry.entryRef, await records.read(entry.entryRef, "1"));
+      bodies.set(entry.entryRef, await records.read(entry.entryRef, revision));
     } catch {
       // The row stays visible without a body; the failure is not hidden as text.
     }
   }
   refresh();
+}
+
+/** Reads the concrete revision a published reference names. */
+function revisionOf(recordRef: string): string | undefined {
+  try {
+    const revision = new URL(recordRef).searchParams.get("revision");
+    return revision === null || revision.length === 0 ? undefined : revision;
+  } catch {
+    return undefined;
+  }
 }
 
 // The socket emits its own state as a frame, so the projection has one entry
@@ -198,7 +212,13 @@ void (async () => {
  * undefined, so an ordinary host simply never shows the indicator. The token is
  * read at call time because it arrives after the first render.
  */
-const development = new DevelopmentClient({
+/**
+ * The one HTTP transport both clients share.
+ *
+ * The token is read at call time because it arrives after the first render, and
+ * a request made before it would be rejected as unauthenticated.
+ */
+const http: { request(path: string, init: { method: string; body?: string }): Promise<{ status: number; body: unknown }> } = {
   async request(path, init) {
     const response = await fetch(path, {
       method: init.method,
@@ -210,7 +230,40 @@ const development = new DevelopmentClient({
     });
     return { status: response.status, body: await response.json().catch(() => undefined) };
   },
-});
+};
+
+const development = new DevelopmentClient(http);
+const controls = new ControlClient(http);
+
+/** The revision the user is looking at, which a control submission must match. */
+function selectedRevision(): number | undefined {
+  const state = store.state();
+  const id = selectedExecutionId ?? [...state.executions.values()].find((row) => row.role === "main")?.id;
+  return id === undefined ? undefined : state.executions.get(id)?.revision;
+}
+
+/** Submits one control action and reports a rejection rather than swallowing it. */
+async function submitControl(action: "stop" | "resume" | "fork"): Promise<void> {
+  const state = store.state();
+  const id = selectedExecutionId ?? [...state.executions.values()].find((row) => row.role === "main")?.id;
+  const revision = selectedRevision();
+  if (id === undefined || revision === undefined) return;
+  try {
+    if (action === "stop") await controls.stop({ executionId: id, expectedRevision: revision });
+    else {
+      // Resume and fork need a checkpoint; without one the control is disabled,
+      // so reaching here means the projection changed under the click.
+      const checkpoint = [...state.checkpoints.values()].find((row) => row.resumable);
+      if (checkpoint === undefined) return;
+      if (action === "resume") await controls.resume({ executionId: id, expectedRevision: revision, checkpointId: checkpoint.id });
+      else await controls.fork({ executionId: id, expectedRevision: revision, checkpointId: checkpoint.id, question: "" });
+    }
+    scenarioError = undefined;
+  } catch (error) {
+    scenarioError = error instanceof Error ? error.message : "control_failed";
+  }
+  refresh();
+}
 
 /** Runs one development command and republishes what it produced. */
 async function runScenario(command: ScenarioDevelopmentCommand): Promise<void> {
@@ -249,11 +302,7 @@ const app = mount(App, {
       selectedExecutionId = executionId;
       refresh();
     },
-    onSelectView: (viewId: string) => {
-      const window = workspace.windows[0];
-      if (window === undefined) return;
-      dispatch({ kind: "move", viewId, destinationId: window.focusedGroupId, index: 0 });
-    },
+    onSelectView: (viewId: string) => dispatch({ kind: "activate", viewId }),
     onCloseView: (viewId: string) => dispatch({ kind: "close", viewId }),
     onSplit: (viewId: string, placement: "split-right" | "split-down") => {
       const view = workspace.views.find((candidate) => candidate.viewId === viewId);
@@ -272,6 +321,9 @@ const app = mount(App, {
       workspace = { ...workspace, windows: [{ ...window, focusedGroupId: groupId }] };
       refresh();
     },
+    onStop: () => void submitControl("stop"),
+    onResume: () => void submitControl("resume"),
+    onFork: () => void submitControl("fork"),
     onScenarioStep: () => void runScenario({ kind: "step" }),
     onScenarioRunUntil: (gate: string) => void runScenario({ kind: "run_until", gate }),
     onScenarioRelease: (gate: string) => void runScenario({ kind: "release", gate }),

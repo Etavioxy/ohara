@@ -60,6 +60,27 @@ export class RunObservationReader {
         }),
       };
     });
-    return { executions, checkpoints: [], presentationRefs: [] };
+    // Checkpoints are read from the store rather than reported as an empty list:
+    // an empty list is a claim that none exist, and it would leave resume and
+    // fork permanently disabled for an execution that has one.
+    const checkpoints = rows.flatMap((row) =>
+      store.readCheckpoints(row.id).map((checkpoint) => ({
+        id: checkpoint.checkpointId,
+        executionId: checkpoint.executionId,
+        // A checkpoint whose state record is still addressable can be resumed;
+        // one whose record is gone cannot, and saying so is not the same as
+        // omitting it.
+        resumable: authorizeRecord(principalId, checkpoint.stateRef),
+        positionRef: checkpoint.stateRef,
+      })));
+
+    // A presentation is a published record the run produced; the snapshot names
+    // the references so a client can open one without a second query.
+    const presentationRefs = rows.flatMap((row) =>
+      store.readEvents(row.id, (policy) => authorizeRecord(principalId, policy), { generation: row.activeGeneration })
+        .filter((event) => event.kind === "presentation" && event.payloadRef !== undefined)
+        .map((event) => event.payloadRef!));
+
+    return { executions, checkpoints, presentationRefs };
   }
 }

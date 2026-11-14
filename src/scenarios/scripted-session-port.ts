@@ -1,3 +1,4 @@
+import { ScenarioError } from "./scenario-error.js";
 import type { AgentSessionEvent, SessionManager } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxToolCall, type ToolCall } from "@earendil-works/pi-ai";
 import { Check } from "typebox/value";
@@ -45,12 +46,12 @@ class ScriptedSession implements ControllableSession {
   }
 
   async prompt(text: string): Promise<void> {
-    if (this.#disposed) throw new Error("scenario_session_disposed");
+    if (this.#disposed) throw new ScenarioError("scenario_session_disposed");
     this.publish({ role: "user", content: text, timestamp: Date.parse(this.#logicalTime) });
   }
 
-  async steer(_text: string): Promise<void> { throw new Error("scenario_steering_not_supported"); }
-  async followUp(_text: string): Promise<void> { throw new Error("scenario_follow_up_not_supported"); }
+  async steer(_text: string): Promise<void> { throw new ScenarioError("scenario_steering_not_supported"); }
+  async followUp(_text: string): Promise<void> { throw new ScenarioError("scenario_follow_up_not_supported"); }
 
   async abort(): Promise<void> {
     if (this.#disposed || this.#idle) return;
@@ -93,13 +94,13 @@ class ScriptedSession implements ControllableSession {
       const result = await this.#tools.invoke(
         this.#launch, step.tool, step.callKey, step.parameters, this.#cancellation.signal,
       );
-      if (this.#disposed || this.#cancellation.signal.aborted) throw new Error("scenario_call_cancelled");
+      if (this.#disposed || this.#cancellation.signal.aborted) throw new ScenarioError("scenario_call_cancelled");
       this.emit({ type: "tool_execution_end", toolCallId: step.callKey, toolName: step.tool, result, isError: result.isError === true });
       this.publish({
         role: "toolResult", toolCallId: step.callKey, toolName: step.tool,
         content: result.content, isError: result.isError === true, timestamp: Date.parse(logicalTime),
       });
-      if (result.isError === true) throw new Error("scenario_tool_failed");
+      if (result.isError === true) throw new ScenarioError("scenario_tool_failed");
       return { status: "applied" };
     }
     if (step.kind === "fail") {
@@ -117,7 +118,7 @@ class ScriptedSession implements ControllableSession {
     if (step.kind === "settle") {
       const entryId = this.sessionManager.appendCustomEntry("ohara.scenario.outcome", { outcome: step.outcome });
       const entry = this.sessionManager.getEntry(entryId);
-      if (entry === undefined) throw new Error("scenario_native_entry_missing");
+      if (entry === undefined) throw new ScenarioError("scenario_native_entry_missing");
       this.emit({ type: "entry_appended", entry });
       this.emit({ type: "agent_end", messages: [], willRetry: false });
       this.emit({ type: "agent_settled", aborted: step.outcome !== "completed" });
@@ -130,7 +131,7 @@ class ScriptedSession implements ControllableSession {
   publish(message: NativeMessage): void {
     const entryId = this.sessionManager.appendMessage(message);
     const entry = this.sessionManager.getEntry(entryId);
-    if (entry === undefined) throw new Error("scenario_native_entry_missing");
+    if (entry === undefined) throw new ScenarioError("scenario_native_entry_missing");
     this.emit({ type: "entry_appended", entry });
     this.emit({ type: "message_end", message });
   }
@@ -159,11 +160,11 @@ export class ScriptedSessionPort implements SessionPort, ScenarioEffects {
   async open(launch: SessionLaunch): Promise<ControllableSession> {
     const actor = this.#options.actorOf(launch);
     if (actor === undefined || !this.#options.program.actors.some((candidate) => candidate.key === actor)) {
-      throw new Error("scenario_unknown_actor");
+      throw new ScenarioError("scenario_unknown_actor");
     }
     const binding = this.#bindings.get(actor);
     if (binding !== undefined && (binding.executionId !== launch.executionId || binding.generation === launch.generation)) {
-      throw new Error("scenario_actor_identity_conflict");
+      throw new ScenarioError("scenario_actor_identity_conflict");
     }
     const session = new ScriptedSession(this.#options, launch);
     this.#bindings.set(actor, { executionId: launch.executionId, generation: launch.generation });

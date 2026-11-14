@@ -1,3 +1,4 @@
+import { ScenarioError } from "./scenario-error.js";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -6,6 +7,7 @@ import { ObservationEndpoint, type ObservationEndpointOptions } from "../host/ob
 import { InMemoryPairingTokens } from "../host/pairing.js";
 import { CursorCodec } from "../storage/cursor.js";
 import { ScenarioKernel } from "./scenario-kernel.js";
+import { loadScenarioPack } from "./feature-packs.js";
 import { workspaceEventOf } from "../host/observation-events.js";
 import type { ScenarioDevelopmentCommand } from "./development-protocol.js";
 
@@ -132,14 +134,31 @@ export class ScenarioHost {
     }
   }
 
+  /**
+   * Replaces the dataset behind the same origin.
+   *
+   * The replacement opens the same data root, and opening a store takes the host
+   * lease, so the previous kernel must release it first. A failed load leaves the
+   * previous dataset serving: a host with no kernel would answer every request
+   * with an internal error.
+   */
   async #load(packId: string, seed: string): Promise<void> {
-    if (this.#closed) throw new Error("scenario_closed");
-    const next = await ScenarioKernel.open({ root: this.#root, packId, seed });
+    if (this.#closed) throw new ScenarioError("scenario_closed");
+    // Validate before tearing anything down, so an unknown pack is a rejected
+    // command rather than a host that lost its dataset.
+    loadScenarioPack(packId, { seed });
     const previous = this.#kernel;
-    this.#kernel = next;
+    await previous.close();
+    try {
+      this.#kernel = await ScenarioKernel.open({ root: this.#root, packId, seed });
+    } catch (error) {
+      // The previous kernel is already closed; reopen it so the host keeps
+      // serving something rather than failing every later request.
+      this.#kernel = await ScenarioKernel.open({ root: this.#root, packId: this.#packId, seed: this.#seed });
+      throw error;
+    }
     this.#packId = packId;
     this.#seed = seed;
-    await previous.close();
   }
 
   get origin(): string { return this.#origin; }

@@ -1,6 +1,23 @@
 import { describe, expect, it } from "vitest";
-import { DevelopmentClient, type DevelopmentTransport } from "../../../app/link/development.js";
-import type { ScenarioDevelopmentCommand } from "../../../src/scenarios/development-protocol.js";
+import {
+  DevelopmentClient,
+  type DevelopmentTransport,
+  type ScenarioDevelopmentCommand as ClientCommand,
+} from "../../../app/link/development.js";
+import {
+  parseScenarioDevelopmentCommand,
+  type ScenarioDevelopmentCommand as HostCommand,
+} from "../../../src/scenarios/development-protocol.js";
+
+/**
+ * The two sides declare the wire format independently, so a test is the only
+ * place that can see both. These assertions are what keep the declarations from
+ * drifting apart: the application must not import the host's module, and the
+ * host must accept exactly what the application sends.
+ */
+function assertSameCommand(client: ClientCommand, host: HostCommand): void {
+  expect(client).toEqual(host);
+}
 
 function state(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -94,7 +111,7 @@ describe("development surface client", () => {
   });
 
   it("carries every command the protocol defines", async () => {
-    const commands: ScenarioDevelopmentCommand[] = [
+    const commands: ClientCommand[] = [
       { kind: "step" },
       { kind: "run_until", gate: "g" },
       { kind: "release", gate: "g" },
@@ -106,6 +123,34 @@ describe("development surface client", () => {
 
     for (const command of commands) await client.execute(command);
 
-    expect(wire.sent.map((entry) => JSON.parse(entry.body!) as ScenarioDevelopmentCommand)).toEqual(commands);
+    expect(wire.sent.map((entry) => JSON.parse(entry.body!) as ClientCommand)).toEqual(commands);
+  });
+});
+
+describe("the two declarations of the wire format agree", () => {
+  it("accepts every command the application sends", () => {
+    // The application declares the command shape itself rather than importing
+    // the host's module, so nothing but a test can see both declarations. If
+    // they drift, the host rejects a command the application believes it sent.
+    const sent: ClientCommand[] = [
+      { kind: "step" },
+      { kind: "run_until", gate: "inspect-waiting" },
+      { kind: "release", gate: "inspect-waiting" },
+      { kind: "reset" },
+      { kind: "load", packId: "recursive-work", seed: "fixed" },
+    ];
+
+    for (const command of sent) {
+      const parsed = parseScenarioDevelopmentCommand(JSON.parse(JSON.stringify(command)));
+      expect(parsed, `the host rejects ${command.kind}`).toBeDefined();
+      assertSameCommand(command, parsed as HostCommand);
+    }
+  });
+
+  it("rejects a command the application does not send", () => {
+    // The host's parser is stricter than the application's type: a payload the
+    // application would never build must not be accepted as if it had.
+    expect(parseScenarioDevelopmentCommand({ kind: "step", extra: true })).toBeUndefined();
+    expect(parseScenarioDevelopmentCommand({ kind: "load", packId: "p" })).toBeUndefined();
   });
 });

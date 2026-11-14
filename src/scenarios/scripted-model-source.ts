@@ -1,3 +1,4 @@
+import { ScenarioError } from "./scenario-error.js";
 import {
   createAssistantMessageEventStream, fauxAssistantMessage, fauxToolCall,
   type AssistantMessage, type AssistantMessageEventStream, type Model, type ToolCall,
@@ -34,7 +35,7 @@ export class ScriptedModelSource implements ScenarioEffects {
 
   constructor(program: AgentScenario, options: { maxQueuedSteps: number; identityOf(actor: string): SessionIdentity | undefined }) {
     if (!Number.isSafeInteger(options.maxQueuedSteps) || options.maxQueuedSteps <= 0) {
-      throw new Error("scenario_invalid_queue_limit");
+      throw new ScenarioError("scenario_invalid_queue_limit");
     }
     this.#identityOf = options.identityOf;
     this.#epoch = program.epoch;
@@ -44,7 +45,7 @@ export class ScriptedModelSource implements ScenarioEffects {
 
   streamFor(actor: string): StreamFunction<string, SimpleStreamOptions> {
     const channel = this.#channels.get(actor);
-    if (channel === undefined) throw new Error("scenario_unknown_actor");
+    if (channel === undefined) throw new ScenarioError("scenario_unknown_actor");
     return (model, _context, options) => this.#open(channel, model, options?.signal);
   }
 
@@ -99,7 +100,7 @@ export class ScriptedModelSource implements ScenarioEffects {
   }
 
   #open(channel: ActorChannel, model: Model<string>, signal: AbortSignal | undefined): AssistantMessageEventStream {
-    if (channel.active !== undefined) throw new Error("scenario_model_response_in_progress");
+    if (channel.active !== undefined) throw new ScenarioError("scenario_model_response_in_progress");
     const stream = createAssistantMessageEventStream();
     const message = fauxAssistantMessage([], { timestamp: Date.parse(this.#epoch) });
     message.api = model.api;

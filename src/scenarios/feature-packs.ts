@@ -1,3 +1,4 @@
+import { ScenarioError } from "./scenario-error.js";
 import type { AgentScenario, ScriptedStep } from "./scenario-controller.js";
 
 export type ScenarioAssertion =
@@ -200,23 +201,23 @@ const templates: PackTemplate[] = [
 
 export function validateScenarioPack(pack: ScenarioPack): void {
   const features = requiredFeatures[pack.program.id];
-  if (features === undefined) throw new Error("scenario_unknown_pack");
+  if (features === undefined) throw new ScenarioError("scenario_unknown_pack");
   for (const feature of [...pack.program.covers, ...pack.claims.map((claim) => claim.feature)]) {
-    if (!features.includes(feature)) throw new Error("scenario_unknown_feature");
+    if (!features.includes(feature)) throw new ScenarioError("scenario_unknown_feature");
   }
   for (const feature of features) {
     if (!pack.program.covers.includes(feature) || !pack.claims.some((claim) => claim.feature === feature)) {
-      throw new Error("scenario_missing_feature");
+      throw new ScenarioError("scenario_missing_feature");
     }
   }
   for (const claim of pack.claims) {
     const action = claim.action;
     if (action.kind === "step") {
       if (!Number.isSafeInteger(action.position) || action.position < 0 || action.position >= pack.program.steps.length) {
-        throw new Error("scenario_unreachable_action");
+        throw new ScenarioError("scenario_unreachable_action");
       }
     } else if (!action.command.trim() || !pack.program.steps.some((step) => step.kind === "await_input" && step.gate === action.gate)) {
-      throw new Error("scenario_unreachable_action");
+      throw new ScenarioError("scenario_unreachable_action");
     }
   }
 }
@@ -228,7 +229,7 @@ export function listScenarioPacks(): { id: string; title: string; description: s
 /** Descriptions are designed checks, never evidence that a product feature passed. */
 export function loadScenarioPack(id: string, options: { seed: string }): ScenarioPack {
   const template = templates.find((candidate) => candidate.id === id);
-  if (template === undefined) throw new Error("scenario_unknown_pack");
+  if (template === undefined) throw new ScenarioError("scenario_unknown_pack");
   const { title, description, actors, steps, claims } = structuredClone(template);
   const pack: ScenarioPack = {
     title, description,

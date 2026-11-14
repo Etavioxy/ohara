@@ -849,6 +849,26 @@ export class ExecutionStore {
     };
   }
 
+  /**
+   * Reads the checkpoints recorded for one execution.
+   *
+   * A reader that returned an empty list without asking would report "no
+   * checkpoint" for an execution that has one, and a resume control would stay
+   * disabled forever.
+   */
+  readCheckpoints(executionId: string): CheckpointRow[] {
+    const rows = this.#database
+      .prepare(`select * from checkpoints where execution_id = ? order by event_seq`)
+      .all(executionId) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      checkpointId: String(row["id"]),
+      executionId: String(row["execution_id"]),
+      generation: String(row["generation"]),
+      stateRef: String(row["state_ref"]),
+      eventSeq: Number(row["event_seq"]),
+    }));
+  }
+
   putRecord(row: RecordInput): void {
     this.#database
       .prepare(

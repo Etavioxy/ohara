@@ -75,6 +75,14 @@ export type OpenPlacement = "current" | "tab" | "split-left" | "split-right" | "
 export type ViewIntent =
   | { kind: "open"; viewId: string; view: Omit<ViewDescriptor, "viewId">; placement: OpenPlacement; duplicateView?: boolean }
   | { kind: "move"; viewId: string; destinationId: string; index: number }
+  /**
+   * Shows a view that is already in a region.
+   *
+   * Activating is not moving: a move changes where a view sits, while an
+   * activation changes which view of that region is showing. Using one for the
+   * other reorders the saved layout when the user meant to switch tabs.
+   */
+  | { kind: "activate"; viewId: string }
   | { kind: "close"; viewId: string }
   | { kind: "restore_closed" }
   | { kind: "navigate"; viewId: string; direction: "back" | "forward" };
@@ -184,6 +192,8 @@ export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent
       return closePage(snapshot, intent.viewId, context);
     case "move":
       return movePage(snapshot, intent, context);
+    case "activate":
+      return activatePage(snapshot, intent.viewId, context);
     case "restore_closed":
       return restoreClosed(snapshot, context);
     case "resize":
@@ -315,6 +325,26 @@ function activeWindow(snapshot: WorkspaceSnapshot): WindowLayout {
   const window = snapshot.windows[0];
   if (window === undefined) throw new Error("no_window");
   return window;
+}
+
+/**
+ * Shows an existing view without changing where it sits.
+ *
+ * The saved layout is untouched: only the region's active view changes, so a
+ * user switching tabs does not find their arrangement reordered afterwards.
+ */
+function activatePage(snapshot: WorkspaceSnapshot, viewId: string, context: IntentContext): IntentResult {
+  if (!snapshot.views.some((view) => view.viewId === viewId)) throw new Error("unknown_page");
+  const windows = snapshot.windows.map((window) => {
+    const group = groupsOf(window.root).find((candidate) => candidate.viewIds.includes(viewId));
+    if (group === undefined) return window;
+    const root = replaceNode(window.root, group.id, { ...group, activeViewId: viewId });
+    return { ...window, root, focusedGroupId: group.id };
+  });
+  return {
+    snapshot: { ...snapshot, revision: snapshot.revision + 1, windows },
+    operation: operation(context, "selection_change", viewId),
+  };
 }
 
 function activate(snapshot: WorkspaceSnapshot, viewId: string): WorkspaceSnapshot {

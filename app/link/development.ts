@@ -9,9 +9,21 @@
  * The controller is a development capability, not application chrome. A host
  * that does not expose it answers 404, and the application then shows no
  * developer controls at all.
+ *
+ * The command shape is declared here rather than imported from the host. The
+ * application reaches the host over HTTP, so the wire format is a contract the
+ * two sides agree on, not a module the application depends on: importing the
+ * host's declaration would make the app package compile against host source and
+ * invert the dependency the layout fixes.
  */
 
-import type { ScenarioDevelopmentCommand } from "../../src/scenarios/development-protocol.js";
+/** One closed command the development surface accepts. */
+export type ScenarioDevelopmentCommand =
+  | { kind: "step" }
+  | { kind: "run_until"; gate: string }
+  | { kind: "release"; gate: string }
+  | { kind: "reset" }
+  | { kind: "load"; packId: string; seed: string };
 
 export interface ScenarioPackSummary {
   id: string;

@@ -128,8 +128,11 @@ export class HostServer {
     }
 
     // Every API call carries the host-only local credential. A loopback socket is
-    // not authentication: any local process can reach it.
-    if (url.pathname.startsWith("/api/") && !this.#isAuthorized(request)) {
+    // not authentication: any local process can reach it. The principal is
+    // resolved here rather than assumed later: a record read authorizes against
+    // the caller, so a literal principal would authorize against nobody.
+    const principalId = url.pathname.startsWith("/api/") ? this.#principalOf(request) : undefined;
+    if (url.pathname.startsWith("/api/") && principalId === undefined) {
       this.#json(response, 401, { code: "unauthenticated", message: "a valid bearer token is required" });
       return;
     }
@@ -144,7 +147,7 @@ export class HostServer {
         return;
       }
       if (url.pathname.startsWith("/api/records/") && request.method === "GET") {
-        await this.#handleRecord(url, response);
+        await this.#handleRecord(url, response, principalId!);
         return;
       }
       if (url.pathname.startsWith("/api/executions/") && request.method === "GET") {
@@ -198,7 +201,7 @@ export class HostServer {
     }
   }
 
-  async #handleRecord(url: URL, response: ServerResponse): Promise<void> {
+  async #handleRecord(url: URL, response: ServerResponse, principalId: string): Promise<void> {
     let id: string;
     try {
       id = decodeURIComponent(url.pathname.slice("/api/records/".length));
@@ -217,7 +220,7 @@ export class HostServer {
     }
     let record: AuthorizedRecordBody | undefined;
     try {
-      record = await this.#options.readRecord("host-user", id, revision);
+      record = await this.#options.readRecord(principalId, id, revision);
     } catch {
       this.#json(response, 503, { code: "record_read_failed", message: "The record could not be read." });
       return;
@@ -229,12 +232,19 @@ export class HostServer {
     this.#json(response, 200, record);
   }
 
-  #isAuthorized(request: IncomingMessage): boolean {
+  /**
+   * Resolves the principal a request authenticates as.
+   *
+   * The host issues one local credential, so a matching token is the host user.
+   * Returning the identity rather than a boolean is what lets a caller authorize
+   * against the actual principal instead of a literal.
+   */
+  #principalOf(request: IncomingMessage): string | undefined {
     const header = request.headers.authorization;
-    if (header === undefined) return false;
+    if (header === undefined) return undefined;
     const [scheme, token] = header.split(" ");
-    if (scheme !== "Bearer" || token === undefined) return false;
-    return token === this.#endpoint.credential;
+    if (scheme !== "Bearer" || token === undefined) return undefined;
+    return token === this.#endpoint.credential ? "host-user" : undefined;
   }
 
   /**

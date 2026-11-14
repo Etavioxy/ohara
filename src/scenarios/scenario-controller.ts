@@ -1,3 +1,5 @@
+import { ScenarioError } from "./scenario-error.js";
+
 export interface AgentScenario {
   id: string;
   seed: string;
@@ -60,30 +62,30 @@ export class ScenarioPlayer {
   #halted = false;
 
   constructor(program: AgentScenario, options: { effects: ScenarioEffects; maxSteps: number }) {
-    if (!Number.isSafeInteger(options.maxSteps) || options.maxSteps <= 0) throw new Error("scenario_invalid_step_limit");
+    if (!Number.isSafeInteger(options.maxSteps) || options.maxSteps <= 0) throw new ScenarioError("scenario_invalid_step_limit");
     const actors = new Set<string>();
     for (const actor of program.actors) {
-      if (actors.has(actor.key)) throw new Error("scenario_duplicate_actor");
+      if (actors.has(actor.key)) throw new ScenarioError("scenario_duplicate_actor");
       if ((actor.role !== "main" || actor.sourceKey !== undefined) &&
-          (actor.sourceKey === undefined || !actors.has(actor.sourceKey))) throw new Error("scenario_unknown_source");
+          (actor.sourceKey === undefined || !actors.has(actor.sourceKey))) throw new ScenarioError("scenario_unknown_source");
       actors.add(actor.key);
     }
     const calls = new Map<string, string>();
     for (const step of program.steps) {
-      if ("actor" in step && !actors.has(step.actor)) throw new Error("scenario_unknown_actor");
+      if ("actor" in step && !actors.has(step.actor)) throw new ScenarioError("scenario_unknown_actor");
       if (step.kind === "call") {
-        if (calls.has(step.callKey)) throw new Error("scenario_duplicate_call");
+        if (calls.has(step.callKey)) throw new ScenarioError("scenario_duplicate_call");
         calls.set(step.callKey, step.actor);
       }
-      if (step.kind === "await_result" && calls.get(step.callKey) !== step.actor) throw new Error("scenario_unowned_call");
+      if (step.kind === "await_result" && calls.get(step.callKey) !== step.actor) throw new ScenarioError("scenario_unowned_call");
     }
     let instant = Date.parse(program.epoch);
-    if (!Number.isFinite(instant)) throw new Error("scenario_invalid_time");
+    if (!Number.isFinite(instant)) throw new ScenarioError("scenario_invalid_time");
     for (const step of program.steps) {
       if (step.kind !== "advance_time") continue;
       const next = Date.parse(step.to);
-      if (!Number.isFinite(next)) throw new Error("scenario_invalid_time");
-      if (next < instant) throw new Error("scenario_time_reversal");
+      if (!Number.isFinite(next)) throw new ScenarioError("scenario_invalid_time");
+      if (next < instant) throw new ScenarioError("scenario_time_reversal");
       instant = next;
     }
     this.#program = structuredClone(program);
@@ -138,7 +140,7 @@ export class ScenarioPlayer {
       }
     } else if (step.kind === "await_result") {
       const slot = this.#calls.get(step.callKey);
-      if (slot === undefined || slot.actor !== step.actor) throw new Error("scenario_unowned_call");
+      if (slot === undefined || slot.actor !== step.actor) throw new ScenarioError("scenario_unowned_call");
       const result = slot.result;
       if (result === undefined) {
         const blockedOn = `result:${step.callKey}`;
@@ -203,7 +205,7 @@ export class ScenarioPlayer {
   }
 
   async #control<T>(operation: () => Promise<T>): Promise<T> {
-    if (this.#busy) throw new Error("scenario_control_busy");
+    if (this.#busy) throw new ScenarioError("scenario_control_busy");
     this.#busy = true;
     try {
       return await operation();
@@ -214,7 +216,7 @@ export class ScenarioPlayer {
 
   #requireGate(gate: string): void {
     if (!this.#program.steps.some((step) => step.kind === "await_input" && step.gate === gate)) {
-      throw new Error("scenario_unknown_gate");
+      throw new ScenarioError("scenario_unknown_gate");
     }
   }
 

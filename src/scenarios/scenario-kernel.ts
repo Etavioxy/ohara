@@ -1,3 +1,4 @@
+import { ScenarioError } from "./scenario-error.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { isUtf8 } from "node:buffer";
@@ -26,15 +27,6 @@ const profileRef = "fixture://profile/scripted";
 const readOnlyScope = "fixture://scope/read-only";
 const readWriteScope = "fixture://scope/read-write";
 const terminal = new Set(["completed", "failed", "stopped", "interrupted"]);
-
-export class ScenarioKernelError extends Error {
-  readonly code: string;
-  constructor(code: string) {
-    super(code);
-    this.name = "ScenarioKernelError";
-    this.code = code;
-  }
-}
 
 /** Development composition: the session decision source is replaced, not RLM or storage. */
 export class ScenarioKernel {
@@ -105,7 +97,7 @@ export class ScenarioKernel {
         const seen = new Set<string>();
         let execution = store.readExecution(executionId);
         while (execution?.parentId !== undefined) {
-          if (seen.has(execution.id)) throw new ScenarioKernelError("scenario_parent_cycle");
+          if (seen.has(execution.id)) throw new ScenarioError("scenario_parent_cycle");
           seen.add(execution.id);
           chain.push(execution.parentId);
           execution = store.readExecution(execution.parentId);
@@ -184,7 +176,7 @@ export class ScenarioKernel {
   }
 
   async #advance(): Promise<{ position: number; blockedOn?: string }> {
-    if (this.#closed) throw new ScenarioKernelError("scenario_closed");
+    if (this.#closed) throw new ScenarioError("scenario_closed");
     const progress = await this.#player.step();
     await this.#drain();
     return progress;
@@ -196,7 +188,7 @@ export class ScenarioKernel {
 
   async #runUntil(gate: string): Promise<{ position: number; blockedOn?: string }> {
     if (!this.#pack.program.steps.some((step) => step.kind === "await_input" && step.gate === gate)) {
-      throw new ScenarioKernelError("scenario_unknown_gate");
+      throw new ScenarioError("scenario_unknown_gate");
     }
     const ceiling = this.#pack.program.steps.length * 2 + 1;
     for (let count = 0; count < ceiling; count += 1) {
@@ -204,18 +196,18 @@ export class ScenarioKernel {
       if (progress.blockedOn?.startsWith("result:") && this.#toolJobs.get(progress.blockedOn.slice(7))?.ready) continue;
       if (progress.blockedOn !== undefined || progress.position === this.#pack.program.steps.length) return progress;
     }
-    throw new ScenarioKernelError("scenario_step_limit");
+    throw new ScenarioError("scenario_step_limit");
   }
 
   release(gate: string): void {
-    if (this.#closed) throw new ScenarioKernelError("scenario_closed");
-    if (this.#operation !== undefined) throw new ScenarioKernelError("scenario_control_busy");
+    if (this.#closed) throw new ScenarioError("scenario_closed");
+    if (this.#operation !== undefined) throw new ScenarioError("scenario_control_busy");
     this.#player.release(gate);
   }
 
   #runControl(operation: () => Promise<{ position: number; blockedOn?: string }>): Promise<{ position: number; blockedOn?: string }> {
-    if (this.#closed) return Promise.reject(new ScenarioKernelError("scenario_closed"));
-    if (this.#operation !== undefined) return Promise.reject(new ScenarioKernelError("scenario_control_busy"));
+    if (this.#closed) return Promise.reject(new ScenarioError("scenario_closed"));
+    if (this.#operation !== undefined) return Promise.reject(new ScenarioError("scenario_control_busy"));
     const pending = Promise.resolve().then(operation);
     this.#operation = pending;
     const release = () => { if (this.#operation === pending) this.#operation = undefined; };
@@ -248,7 +240,7 @@ export class ScenarioKernel {
 
   async #launchActor(actor: string, prompt: string, parentId?: string, scopeRef = readWriteScope): Promise<string> {
     const declaration = this.#pack.program.actors.find((candidate) => candidate.key === actor);
-    if (declaration === undefined || this.#executionIds.has(actor)) throw new ScenarioKernelError("scenario_actor_identity_conflict");
+    if (declaration === undefined || this.#executionIds.has(actor)) throw new ScenarioError("scenario_actor_identity_conflict");
     const id = randomUUID();
     this.#executionIds.set(actor, id);
     this.#actorsByExecution.set(id, actor);
@@ -318,11 +310,11 @@ export class ScenarioKernel {
     const calls = this.#pack.program.steps.filter((step) => step.kind === "call" && step.actor === caller && step.tool === "rlm");
     const ordinal = calls.findIndex((step) => step.kind === "call" && `rlm-${step.callKey}` === request.requestId);
     const actor = this.#pack.program.actors.filter((candidate) => candidate.role === "child" && candidate.sourceKey === caller)[ordinal];
-    if (actor === undefined) throw new ScenarioKernelError("scenario_missing_actor_binding");
+    if (actor === undefined) throw new ScenarioError("scenario_missing_actor_binding");
     const launched = this.#launchActor(actor.key, request.task, request.callerExecutionId, request.requestedScopeRef);
     const id = this.#executionIds.get(actor.key)!;
     const invocation = this.#runtime.invocations().find((record) => record.requestId === request.requestId);
-    if (invocation === undefined) throw new ScenarioKernelError("scenario_missing_invocation");
+    if (invocation === undefined) throw new ScenarioError("scenario_missing_invocation");
     this.#runtime.linkChild(invocation.invocationId, id);
     await launched;
     await this.#driver.waitForSettlement(id);
@@ -358,7 +350,7 @@ export class ScenarioKernel {
       }
     }
     await this.#journal;
-    if (this.#journalFailed) throw new ScenarioKernelError("scenario_recording_failed");
+    if (this.#journalFailed) throw new ScenarioError("scenario_recording_failed");
     await Promise.all([...this.#recorders.values()].map((recorder) => recorder.flush()));
     for (const id of this.#executionIds.values()) {
       const stored = this.store.readExecution(id);

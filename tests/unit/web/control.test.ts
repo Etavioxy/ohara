@@ -1,0 +1,83 @@
+import { describe, expect, it } from "vitest";
+import { ControlClient, type ControlTransport } from "../../../app/link/control.js";
+
+function transport(responses: { status: number; body: unknown }[]): ControlTransport & { sent: { path: string; body?: string }[] } {
+  const sent: { path: string; body?: string }[] = [];
+  const queue = [...responses];
+  return {
+    sent,
+    async request(path, init) {
+      sent.push({ path, ...(init.body === undefined ? {} : { body: init.body }) });
+      const next = queue.shift();
+      if (next === undefined) throw new Error("no queued response");
+      return next;
+    },
+  };
+}
+
+describe("control client", () => {
+  it("submits a stop with the selected execution and its revision", async () => {
+    const wire = transport([{ status: 202, body: { requestId: "r1", state: "stopping", revision: 4 } }]);
+    const client = new ControlClient(wire);
+
+    const outcome = await client.stop({ executionId: "execution-1", expectedRevision: 3 });
+
+    expect(outcome).toEqual({ requestId: "r1", state: "stopping", revision: 4 });
+    expect(JSON.parse(wire.sent[0]!.body!)).toEqual({
+      requestId: expect.any(String),
+      expectedRevision: 3,
+      action: { kind: "stop", executionId: "execution-1" },
+    });
+  });
+
+  it("gives every submission its own request identity", async () => {
+    // A repeated identity with a different payload is a conflict, so two
+    // submissions must not share one.
+    const wire = transport([
+      { status: 202, body: { requestId: "r1", state: "stopping", revision: 4 } },
+      { status: 202, body: { requestId: "r2", state: "stopping", revision: 5 } },
+    ]);
+    const client = new ControlClient(wire);
+
+    await client.stop({ executionId: "execution-1", expectedRevision: 3 });
+    await client.stop({ executionId: "execution-1", expectedRevision: 4 });
+
+    const ids = wire.sent.map((entry) => (JSON.parse(entry.body!) as { requestId: string }).requestId);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it("reports acceptance separately from completion", async () => {
+    // The host answers 202 with the accepted state; the execution has not
+    // finished, and the client must not present it as finished.
+    const wire = transport([{ status: 202, body: { requestId: "r1", state: "stopping", revision: 4 } }]);
+    const client = new ControlClient(wire);
+
+    const outcome = await client.stop({ executionId: "execution-1", expectedRevision: 3 });
+
+    expect(outcome.state).toBe("stopping");
+  });
+
+  it("surfaces a stale revision as a conflict rather than retrying", async () => {
+    const wire = transport([{ status: 409, body: { code: "revision_conflict" } }]);
+    const client = new ControlClient(wire);
+
+    await expect(client.stop({ executionId: "execution-1", expectedRevision: 1 })).rejects.toThrow("revision_conflict");
+  });
+
+  it("surfaces an unavailable host rather than pretending the action happened", async () => {
+    const wire = transport([{ status: 503, body: { code: "host_unavailable" } }]);
+    const client = new ControlClient(wire);
+
+    await expect(client.stop({ executionId: "execution-1", expectedRevision: 3 })).rejects.toThrow("host_unavailable");
+  });
+
+  it("reconciles a submission by its request identity", async () => {
+    const wire = transport([{ status: 200, body: { requestId: "r1", state: "stopped", revision: 5 } }]);
+    const client = new ControlClient(wire);
+
+    const outcome = await client.reconcile("r1");
+
+    expect(outcome).toEqual({ requestId: "r1", state: "stopped", revision: 5 });
+    expect(wire.sent[0]!.path).toBe("/api/requests/r1");
+  });
+});
