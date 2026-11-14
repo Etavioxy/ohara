@@ -6,6 +6,7 @@ import { ObservationEndpoint, type ObservationEndpointOptions } from "../host/ob
 import { InMemoryPairingTokens } from "../host/pairing.js";
 import { CursorCodec } from "../storage/cursor.js";
 import { ScenarioKernel } from "./scenario-kernel.js";
+import { workspaceEventOf } from "../host/observation-events.js";
 import type { ScenarioDevelopmentCommand } from "./development-protocol.js";
 
 export interface ScenarioHostOptions {
@@ -95,6 +96,18 @@ export class ScenarioHost {
         get store() { return kernel!.store; },
       };
       observation = new ObservationEndpoint(observationOptions);
+      // The scenario host serves the same observation surface as an ordinary
+      // host, so it publishes through the same projection. Without this the
+      // socket accepts attachments and never sends an event frame, and the
+      // scripted decisions would only be visible through the development
+      // controller rather than through the application's own data link.
+      kernel.store.onEvent((event, seq) => {
+        const projected = workspaceEventOf(event, seq, {
+          executionOf: (id) => kernel!.store.readExecution(id),
+          nativeEntryOf: (sessionId, entryId) => kernel!.store.readNativeEntry(sessionId, entryId),
+        });
+        if (projected !== undefined) observation!.publish(event.rootRunId, projected);
+      });
       const host: ScenarioHost = new ScenarioHost({
         root, ownsRoot, server, observation, kernel, origin: published.origin,
         packId: options.packId, seed: options.seed, pairing,

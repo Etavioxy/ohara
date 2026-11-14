@@ -430,7 +430,16 @@ export class ExecutionStore {
     return this.#database.transaction(work)();
   }
 
-  recordExecution(row: ExecutionRow): void {
+  /**
+   * Writes an execution row, optionally announcing it.
+   *
+   * A row written without event metadata is setup: a fixture, a migration or a
+   * host restart rebuilding what it already knew. Announcing that would tell a
+   * viewer a change happened when nothing did. A row written with metadata is a
+   * change, and the announcement carries the same fact the snapshot enumerates,
+   * so a client that never saw the snapshot can still add the identity.
+   */
+  recordExecution(row: ExecutionRow, announce?: { policyRef: string; recordedAt: string }): void {
     this.#database
       .prepare(
         `insert into executions (id, root_run_id, role, parent_id, active_generation, state, revision)
@@ -439,6 +448,18 @@ export class ExecutionStore {
            state = excluded.state, revision = excluded.revision`,
       )
       .run(row.id, row.rootRunId, row.role, row.parentId ?? null, row.activeGeneration, row.state, row.revision);
+    if (announce === undefined) return;
+    this.appendEvent({
+      rootRunId: row.rootRunId,
+      executionId: row.id,
+      generation: row.activeGeneration,
+      kind: "execution",
+      // The revision is the fact's identity: the same revision is the same
+      // state, so a repeat is deduplicated rather than delivered twice.
+      sourceKey: `execution:${row.id}:${row.revision}`,
+      policyRef: announce.policyRef,
+      recordedAt: announce.recordedAt,
+    });
   }
 
   readExecution(id: string): ExecutionRow | undefined {
@@ -623,6 +644,26 @@ export class ExecutionStore {
       position: Number(row["position"]),
       sessionLocator: String(row["session_locator"]),
     }));
+  }
+
+  /**
+   * Reads one indexed native entry.
+   *
+   * An event names its entry by identity, so announcing it must not scan the
+   * whole session: the scan would grow with history while the event stays one row.
+   */
+  readNativeEntry(sessionId: string, entryId: string): NativeEntryRow | undefined {
+    const row = this.#database
+      .prepare(`select * from native_entries where session_id = ? and entry_id = ?`)
+      .get(sessionId, entryId) as Record<string, unknown> | undefined;
+    if (row === undefined) return undefined;
+    return {
+      sessionId: String(row["session_id"]),
+      entryId: String(row["entry_id"]),
+      ...(row["parent_entry_id"] === null ? {} : { parentEntryId: String(row["parent_entry_id"]) }),
+      position: Number(row["position"]),
+      sessionLocator: String(row["session_locator"]),
+    };
   }
 
   /**

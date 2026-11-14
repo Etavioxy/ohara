@@ -168,7 +168,15 @@ export class InMemoryProjectionStore implements ProjectionStore {
     }
 
     const event = frame["event"] as
-      | { kind: string; executionId: string; revision: number; recordRef: string }
+      | {
+          kind: string;
+          executionId: string;
+          revision: number;
+          recordRef?: string;
+          execution?: ExecutionRow;
+          position?: number;
+          parentEntryRef?: string;
+        }
       | undefined;
     if (event === undefined) return { kind: "ignored", reason: "unknown_run" };
 
@@ -177,20 +185,28 @@ export class InMemoryProjectionStore implements ProjectionStore {
       return { kind: "ignored", reason: "stale_revision" };
     }
 
+    // An `execution` event carries the whole fact, so an identity the client has
+    // never seen is added rather than dropped. The snapshot is the only place
+    // the set is enumerated, and re-sending it would reset the confirmed
+    // position and re-deliver every entry the client already holds.
     const executions = new Map(this.#state.executions);
-    if (existing !== undefined) {
+    if (event.kind === "execution" && event.execution !== undefined) {
+      executions.set(event.execution.id, event.execution);
+    } else if (existing !== undefined) {
       executions.set(event.executionId, { ...existing, revision: event.revision });
     }
 
     // A native-entry event adds the row the trajectory renders; other event
-    // kinds only move the execution's revision.
+    // kinds only move the execution's revision. The row's position comes from
+    // the event, so a replay orders rows the same way the live stream did.
     const entries = new Map(this.#state.entries);
-    if (event.kind === "native_entry" && !entries.has(event.recordRef)) {
+    if (event.kind === "native_entry" && event.recordRef !== undefined && !entries.has(event.recordRef)) {
       entries.set(event.recordRef, {
         entryRef: event.recordRef,
         sessionId: event.executionId,
-        position: entries.size,
+        position: typeof event.position === "number" ? event.position : entries.size,
         kind: "message",
+        ...(event.parentEntryRef === undefined ? {} : { parentEntryRef: event.parentEntryRef }),
       });
     }
 

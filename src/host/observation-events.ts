@@ -1,0 +1,104 @@
+/**
+ * Maps a durable event to the frame the observation endpoint broadcasts.
+ *
+ * The client contract names the changed object by reference and orders frames by
+ * the durable sequence, so an event that has no published reference cannot be
+ * broadcast: the client would be told to read a record that does not exist. Such
+ * an event stays durable and is simply not announced.
+ *
+ * An `execution` event is the exception: its fact is read from the authoritative
+ * execution row rather than from a published record, because the row is what the
+ * snapshot enumerates and a second copy could disagree with it.
+ */
+
+import type { EventInput, ExecutionRow, NativeEntryRow } from "../storage/execution-store.js";
+
+export type WorkspaceEventKind =
+  | "execution"
+  | "checkpoint"
+  | "native_entry"
+  | "invocation"
+  | "presentation"
+  | "usage";
+
+const KINDS: ReadonlySet<string> = new Set<WorkspaceEventKind>([
+  "execution",
+  "checkpoint",
+  "native_entry",
+  "invocation",
+  "presentation",
+  "usage",
+]);
+
+/** The execution fact a client needs to add or replace one row. */
+export interface ExecutionFact {
+  id: string;
+  role: ExecutionRow["role"];
+  parentId?: string;
+  generation: string;
+  state: string;
+  revision: number;
+}
+
+export type WorkspaceEvent =
+  | { kind: "execution"; executionId: string; revision: number; execution: ExecutionFact }
+  | { kind: "native_entry"; executionId: string; revision: number; recordRef: string; position: number; parentEntryRef?: string }
+  | { kind: "checkpoint" | "invocation" | "presentation" | "usage"; executionId: string; revision: number; recordRef: string };
+
+export interface WorkspaceEventSources {
+  /** The authoritative row; the snapshot enumerates the same rows. */
+  executionOf(executionId: string): ExecutionRow | undefined;
+  /** The indexed native entry, which carries the position and parent relation. */
+  nativeEntryOf(sessionId: string, entryId: string): NativeEntryRow | undefined;
+}
+
+export function executionFactOf(row: ExecutionRow): ExecutionFact {
+  return {
+    id: row.id,
+    role: row.role,
+    ...(row.parentId === undefined ? {} : { parentId: row.parentId }),
+    generation: row.activeGeneration,
+    state: row.state,
+    revision: row.revision,
+  };
+}
+
+export function workspaceEventOf(
+  event: EventInput,
+  sequence: number,
+  sources: WorkspaceEventSources,
+): WorkspaceEvent | undefined {
+  if (!KINDS.has(event.kind)) return undefined;
+
+  if (event.kind === "execution") {
+    const row = sources.executionOf(event.executionId);
+    if (row === undefined) return undefined;
+    return { kind: "execution", executionId: event.executionId, revision: sequence, execution: executionFactOf(row) };
+  }
+
+  if (event.payloadRef === undefined) return undefined;
+
+  if (event.kind === "native_entry") {
+    // Position and parent come from the index, not from arrival order: a replay
+    // must produce the same row order as the live stream.
+    const entry = event.nativeSessionId === undefined || event.nativeEntryId === undefined
+      ? undefined
+      : sources.nativeEntryOf(event.nativeSessionId, event.nativeEntryId);
+    if (entry === undefined) return undefined;
+    return {
+      kind: "native_entry",
+      executionId: event.executionId,
+      revision: sequence,
+      recordRef: event.payloadRef,
+      position: entry.position,
+      ...(entry.parentEntryId === undefined ? {} : { parentEntryRef: entry.parentEntryId }),
+    };
+  }
+
+  return {
+    kind: event.kind as "checkpoint" | "invocation" | "presentation" | "usage",
+    executionId: event.executionId,
+    revision: sequence,
+    recordRef: event.payloadRef,
+  };
+}

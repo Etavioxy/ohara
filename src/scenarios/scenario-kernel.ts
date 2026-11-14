@@ -256,7 +256,7 @@ export class ScenarioKernel {
     this.store.recordExecution({
       id, rootRunId: parentId === undefined ? id : this.runId, role: declaration.role,
       ...(parentId === undefined ? {} : { parentId }), activeGeneration: "1", state: "running", revision: 1,
-    });
+    }, { policyRef, recordedAt: this.#player.inspect().logicalTime });
     this.control.registerHostedExecution({ executionId: id, generation: "1", state: "running", revision: 1 });
     const job = this.#driver.start({
       executionId: id, generation: "1", cwd: this.#root, agentDir: join(this.#root, "agent"),
@@ -359,9 +359,13 @@ export class ScenarioKernel {
     for (const id of this.#executionIds.values()) {
       const stored = this.store.readExecution(id);
       const state = this.control.stateOf(id);
-      if (stored !== undefined && state !== undefined) this.store.recordExecution({
-        ...stored, state, revision: this.control.revisionOf(id)!, activeGeneration: this.control.generationOf(id)!,
-      });
+      if (stored === undefined || state === undefined) continue;
+      const revision = this.control.revisionOf(id)!;
+      // A drain that changed nothing must not announce a change: the revision is
+      // the fact's identity, so an unchanged one is deduplicated by the store.
+      this.store.recordExecution({
+        ...stored, state, revision, activeGeneration: this.control.generationOf(id)!,
+      }, { policyRef: this.#policyOf(id), recordedAt: this.#player.inspect().logicalTime });
     }
   }
 }

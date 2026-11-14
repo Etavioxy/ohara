@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest } from "./run-executable.js";
 import { resolveDataRoot } from "../storage/layout.js";
+import { workspaceEventOf } from "../host/observation-events.js";
 
 function dataRoot(): string {
   return resolveDataRoot(process.env, homedir(), process.env["OHARA_DATA_ROOT"]);
@@ -400,16 +401,15 @@ const dependencies: CliDependencies = {
       authorizationRevisionOf: () => policies.currentRevision(),
     });
     // An appended event is what the endpoint publishes. Without this the socket
-    // accepts attachments but never sends an event frame.
+    // accepts attachments but never sends an event frame. The projection reads
+    // the execution row and the native entry index, so a frame carries the same
+    // facts a snapshot would rather than a second copy that could disagree.
     store.onEvent((event, seq) => {
-      observation.publish(event.rootRunId, {
-        seq,
-        executionId: event.executionId,
-        generation: event.generation,
-        kind: event.kind,
-        ...(event.nativeEntryId === undefined ? {} : { nativeEntryId: event.nativeEntryId }),
-        recordedAt: event.recordedAt,
+      const projected = workspaceEventOf(event, seq, {
+        executionOf: (id) => store.readExecution(id),
+        nativeEntryOf: (sessionId, entryId) => store.readNativeEntry(sessionId, entryId),
       });
+      if (projected !== undefined) observation.publish(event.rootRunId, projected);
     });
     return {
       origin: published.origin,
