@@ -8,7 +8,7 @@
    */
   import type { WorkspaceViewModel } from "../link/view-model.ts";
   import ExecutionList from "./components/ExecutionList.svelte";
-  import TrajectoryList from "./components/TrajectoryList.svelte";
+  import RunWorkspace from "./components/RunWorkspace.svelte";
   import ConnectionBadge from "./components/ConnectionBadge.svelte";
   import ControlBar from "./components/ControlBar.svelte";
   import WorkspaceLayout from "./components/WorkspaceLayout.svelte";
@@ -25,16 +25,20 @@
     onStop?: () => void;
     onResume?: () => void;
     onFork?: () => void;
-    onSelectPage?: (pageId: string) => void;
-    onClosePage?: (pageId: string) => void;
-    onSplit?: (pageId: string, placement: "split-right" | "split-down") => void;
+    onSelectView?: (viewId: string) => void;
+    onCloseView?: (viewId: string) => void;
+    onSplit?: (viewId: string, placement: "split-right" | "split-down") => void;
     onFocusGroup?: (groupId: string) => void;
     onSelectExecution?: (executionId: string) => void;
+    onOpenTrajectory?: () => void;
+    onCloseTrajectory?: () => void;
+    trajectoryOpen?: boolean;
   }
 
   let {
     view, onStop, onResume, onFork,
-    onSelectPage, onClosePage, onSplit, onFocusGroup, onSelectExecution,
+    onSelectView, onCloseView, onSplit, onFocusGroup, onSelectExecution,
+    onOpenTrajectory, onCloseTrajectory, trajectoryOpen,
   }: Props = $props();
   const current = $derived(view());
 </script>
@@ -62,21 +66,29 @@
     <div class="flex min-h-0 min-w-0 flex-1">
       <WorkspaceLayout
         layout={current.layout}
-        {onSelectPage}
-        {onClosePage}
+        {onSelectView}
+        {onCloseView}
         {onSplit}
         {onFocusGroup}
       >
-        {#snippet content(page)}
-          {#if page?.kind === "run" || page?.kind === "fork"}
-            <TrajectoryList rows={current.trajectory} />
-          {:else if page?.kind === "presentation"}
+        {#snippet content(view)}
+          {#if view?.kind === "run" || view?.kind === "fork"}
+            <RunWorkspace
+              session={current.session}
+              mainDisplay={current.mainDisplay}
+              trajectoryAvailable={current.trajectoryAvailable}
+              trajectory={() => current.session}
+              {onOpenTrajectory}
+              {onCloseTrajectory}
+              {trajectoryOpen}
+            />
+          {:else if view?.kind === "presentation"}
             <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
               The report body is read from its record revision.
             </p>
           {:else}
             <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
-              {page?.title ?? "Home"} has no content module in this build.
+              {view?.title ?? "Home"} has no content module in this build.
             </p>
           {/if}
         {/snippet}

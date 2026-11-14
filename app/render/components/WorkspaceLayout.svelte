@@ -3,26 +3,26 @@
    * Renders one region of the saved arrangement.
    *
    * A split renders two regions; a tabs node renders its tab strip and the
-   * active page. The component receives a resolved layout and emits intents; it
-   * never reads a socket, a store or a cursor. Page content arrives as a snippet
-   * so this component does not know what any page kind renders.
+   * active view. The component receives a resolved layout and emits intents; it
+   * never reads a socket, a store or a cursor. View content arrives as a snippet
+   * so this component does not know what any view kind renders.
    */
-  import type { LayoutViewModel, PageViewModel } from "../../link/view-model.ts";
+  import type { LayoutViewModel, ViewViewModel } from "../../link/view-model.ts";
   import type { Snippet } from "svelte";
 
   interface Props {
     layout: LayoutViewModel;
-    content: Snippet<[PageViewModel | undefined]>;
-    onSelectPage?: (pageId: string) => void;
-    onClosePage?: (pageId: string) => void;
-    onSplit?: (pageId: string, placement: "split-right" | "split-down") => void;
+    content: Snippet<[ViewViewModel | undefined]>;
+    onSelectView?: (viewId: string) => void;
+    onCloseView?: (viewId: string) => void;
+    onSplit?: (viewId: string, placement: "split-right" | "split-down") => void;
     onFocusGroup?: (groupId: string) => void;
   }
 
-  let { layout, content, onSelectPage, onClosePage, onSplit, onFocusGroup }: Props = $props();
+  let { layout, content, onSelectView, onCloseView, onSplit, onFocusGroup }: Props = $props();
 
-  function activeOf(pages: PageViewModel[], activePageId: string | undefined): PageViewModel | undefined {
-    return pages.find((page) => page.pageId === activePageId) ?? pages[0];
+  function activeOf(views: ViewViewModel[], activeViewId: string | undefined): ViewViewModel | undefined {
+    return views.find((view) => view.viewId === activeViewId) ?? views[0];
   }
 </script>
 
@@ -46,25 +46,25 @@
       onfocusin={() => onFocusGroup?.(node.id)}
     >
       <div class="flex items-center gap-1 border-b px-2 py-1" style="border-color: var(--color-border)">
-        {#each node.pages as page (page.pageId)}
+        {#each node.views as view (view.viewId)}
           <div class="flex items-center">
             <button
               type="button"
               class="rounded-t px-2 py-1 text-[length:var(--text-sm)]"
-              style={page.pageId === node.activePageId
+              style={view.viewId === node.activeViewId
                 ? "background: var(--color-surface-raised); color: var(--color-text)"
                 : "color: var(--color-text-muted)"}
-              aria-current={page.pageId === node.activePageId ? "page" : undefined}
-              onclick={() => onSelectPage?.(page.pageId)}
+              aria-current={view.viewId === node.activeViewId ? "page" : undefined}
+              onclick={() => onSelectView?.(view.viewId)}
             >
-              {page.title}{#if page.unavailable}<span aria-hidden="true"> ·</span>{/if}
+              {view.title}{#if view.unavailable}<span aria-hidden="true"> ·</span>{/if}
             </button>
             <button
               type="button"
               class="px-1 text-[length:var(--text-sm)]"
               style="color: var(--color-text-muted)"
-              aria-label={`Close ${page.title}`}
-              onclick={() => onClosePage?.(page.pageId)}
+              aria-label={`Close ${view.title}`}
+              onclick={() => onCloseView?.(view.viewId)}
             >×</button>
           </div>
         {/each}
@@ -74,24 +74,24 @@
             class="px-1 text-[length:var(--text-sm)]"
             style="color: var(--color-text-muted)"
             aria-label="Split region to the right"
-            onclick={() => onSplit?.(node.activePageId ?? node.pages[0]?.pageId ?? "", "split-right")}
+            onclick={() => onSplit?.(node.activeViewId ?? node.views[0]?.viewId ?? "", "split-right")}
           >⇥</button>
           <button
             type="button"
             class="px-1 text-[length:var(--text-sm)]"
             style="color: var(--color-text-muted)"
             aria-label="Split region downward"
-            onclick={() => onSplit?.(node.activePageId ?? node.pages[0]?.pageId ?? "", "split-down")}
+            onclick={() => onSplit?.(node.activeViewId ?? node.views[0]?.viewId ?? "", "split-down")}
           >⇩</button>
         </span>
       </div>
       <div class="min-h-0 flex-1 overflow-auto p-3">
-        {#if activeOf(node.pages, node.activePageId)?.unavailable}
+        {#if activeOf(node.views, node.activeViewId)?.unavailable}
           <p class="text-[length:var(--text-sm)]" style="color: var(--color-warning)">
-            This page could not be restored. Its saved target is kept.
+            This view could not be restored. Its saved target is kept.
           </p>
         {:else}
-          {@render content(activeOf(node.pages, node.activePageId))}
+          {@render content(activeOf(node.views, node.activeViewId))}
         {/if}
       </div>
     </section>

@@ -3,28 +3,28 @@
  *
  * This module is pure: it takes a snapshot and an intent and returns the next
  * snapshot plus the one meaningful operation that intent recorded. It performs
- * no I/O, reads no clock and never replays a business action — restoring a page
- * restores what the page was showing, not what it once did.
+ * no I/O, reads no clock and never replays a business action — restoring a view
+ * restores what the view was showing, not what it once did.
  *
- * Page identity is the unit of continuity. A duplicate view is a different page
+ * View identity is the unit of continuity. A duplicate view is a different view
  * identity with the same target, so its reading state is independent.
  */
 
-export type PageKind =
+export type ViewKind =
   | "home" | "run" | "fork" | "probe" | "memory" | "search"
   | "toolset" | "storage" | "configuration" | "presentation" | "editor";
 
-export interface PageTarget {
+export interface ViewTarget {
   recordRef?: string;
   revision?: string;
   anchor?: string;
 }
 
-export interface PageDescriptor {
-  pageId: string;
+export interface ViewDescriptor {
+  viewId: string;
   hostId: string | null;
-  kind: PageKind;
-  target: PageTarget;
+  kind: ViewKind;
+  target: ViewTarget;
   viewState: Record<string, unknown>;
   draftRef?: string;
 }
@@ -32,8 +32,8 @@ export interface PageDescriptor {
 export interface TabsNode {
   kind: "tabs";
   id: string;
-  pageIds: string[];
-  activePageId?: string;
+  viewIds: string[];
+  activeViewId?: string;
 }
 
 export interface SplitNode {
@@ -58,31 +58,31 @@ export interface WorkspaceSnapshot {
   schemaVersion: number;
   revision: number;
   profileId: string;
-  pages: PageDescriptor[];
+  views: ViewDescriptor[];
   windows: WindowLayout[];
   /**
-   * Closed pages, most recently closed last.
+   * Closed views, most recently closed last.
    *
    * The descriptors are retained rather than their ids: an id alone cannot
-   * restore what the page was showing.
+   * restore what the view was showing.
    */
-  closedPages: PageDescriptor[];
+  closedViews: ViewDescriptor[];
   pendingRequestRefs: { hostId: string; requestId: string }[];
 }
 
 export type OpenPlacement = "current" | "tab" | "split-left" | "split-right" | "split-up" | "split-down" | "window";
 
-export type PageIntent =
-  | { kind: "open"; pageId: string; page: Omit<PageDescriptor, "pageId">; placement: OpenPlacement; duplicateView?: boolean }
-  | { kind: "move"; pageId: string; destinationId: string; index: number }
-  | { kind: "close"; pageId: string }
+export type ViewIntent =
+  | { kind: "open"; viewId: string; view: Omit<ViewDescriptor, "viewId">; placement: OpenPlacement; duplicateView?: boolean }
+  | { kind: "move"; viewId: string; destinationId: string; index: number }
+  | { kind: "close"; viewId: string }
   | { kind: "restore_closed" }
-  | { kind: "navigate"; pageId: string; direction: "back" | "forward" };
+  | { kind: "navigate"; viewId: string; direction: "back" | "forward" };
 
-/** A layout intent changes arrangement, not which page is showing. */
+/** A layout intent changes arrangement, not which view is showing. */
 export type LayoutIntent = { kind: "resize"; groupId: string; ratio: number };
 
-export type WorkspaceIntent = PageIntent | LayoutIntent;
+export type WorkspaceIntent = ViewIntent | LayoutIntent;
 
 export type WorkspaceOperationKind =
   | "page_open" | "page_close" | "page_move" | "navigate"
@@ -93,7 +93,7 @@ export interface WorkspaceOperation {
   operationId: string;
   at: string;
   kind: WorkspaceOperationKind;
-  pageId?: string;
+  viewId?: string;
   subjectRef?: string;
   requestId?: string;
 }
@@ -114,74 +114,74 @@ const SCHEMA_VERSION = 1;
 const MIN_RATIO = 0.15;
 const MAX_RATIO = 0.85;
 const DEFAULT_RATIO = 0.5;
-const HOME_PAGE_ID = "page-home";
+const HOME_PAGE_ID = "view-home";
 
 export function emptyWorkspace(profileId: string): WorkspaceSnapshot {
-  const home: PageDescriptor = { pageId: HOME_PAGE_ID, hostId: null, kind: "home", target: {}, viewState: {} };
-  const group: TabsNode = { kind: "tabs", id: "group-1", pageIds: [home.pageId], activePageId: home.pageId };
+  const home: ViewDescriptor = { viewId: HOME_PAGE_ID, hostId: null, kind: "home", target: {}, viewState: {} };
+  const group: TabsNode = { kind: "tabs", id: "group-1", viewIds: [home.viewId], activeViewId: home.viewId };
   return {
     schemaVersion: SCHEMA_VERSION,
     revision: 0,
     profileId,
-    pages: [home],
+    views: [home],
     windows: [{ windowId: "window-1", root: group, focusedGroupId: group.id }],
-    closedPages: [],
+    closedViews: [],
     pendingRequestRefs: [],
   };
 }
 
-export function openPage(snapshot: WorkspaceSnapshot, intent: Extract<PageIntent, { kind: "open" }>, context: IntentContext): IntentResult {
+export function openView(snapshot: WorkspaceSnapshot, intent: Extract<ViewIntent, { kind: "open" }>, context: IntentContext): IntentResult {
   if (intent.placement === "window") {
     // A second native window is a desktop capability; silently opening a tab
-    // instead would misreport where the page went.
+    // instead would misreport where the view went.
     return { snapshot, unsupported: "window_placement" };
   }
 
   const existing = intent.duplicateView === true
     ? undefined
-    : snapshot.pages.find((page) => sameTarget(page, intent.page));
+    : snapshot.views.find((view) => sameTarget(view, intent.view));
 
   if (existing !== undefined) {
-    const activated = activate(snapshot, existing.pageId);
-    return { snapshot: activated, operation: operation(context, "page_open", existing.pageId) };
+    const activated = activate(snapshot, existing.viewId);
+    return { snapshot: activated, operation: operation(context, "page_open", existing.viewId) };
   }
 
-  const pageId = uniquePageId(snapshot, intent.pageId);
-  const descriptor: PageDescriptor = { pageId, ...intent.page };
+  const viewId = uniquePageId(snapshot, intent.viewId);
+  const descriptor: ViewDescriptor = { viewId, ...intent.view };
 
   if (intent.placement === "current") {
     const window = activeWindow(snapshot);
     const group = findGroup(window.root, window.focusedGroupId) ?? firstGroup(window.root);
-    const current = group.activePageId === undefined ? undefined : snapshot.pages.find((page) => page.pageId === group.activePageId);
+    const current = group.activeViewId === undefined ? undefined : snapshot.views.find((view) => view.viewId === group.activeViewId);
     if (current !== undefined) {
       // Navigating the current tab keeps its identity and replaces what it shows.
-      const pages = snapshot.pages.map((page) => page.pageId === current.pageId
-        ? { ...page, kind: descriptor.kind, target: descriptor.target, viewState: descriptor.viewState }
-        : page);
+      const views = snapshot.views.map((view) => view.viewId === current.viewId
+        ? { ...view, kind: descriptor.kind, target: descriptor.target, viewState: descriptor.viewState }
+        : view);
       return {
-        snapshot: { ...snapshot, revision: snapshot.revision + 1, pages },
-        operation: operation(context, "page_open", current.pageId),
+        snapshot: { ...snapshot, revision: snapshot.revision + 1, views },
+        operation: operation(context, "page_open", current.viewId),
       };
     }
   }
 
-  const pages = [...snapshot.pages, descriptor];
+  const views = [...snapshot.views, descriptor];
   const windows = intent.placement === "tab" || intent.placement === "current"
-    ? addToFocusedGroup(snapshot.windows, pageId)
-    : splitFocusedGroup(snapshot.windows, pageId, intent.placement);
+    ? addToFocusedGroup(snapshot.windows, viewId)
+    : splitFocusedGroup(snapshot.windows, viewId, intent.placement);
 
   return {
-    snapshot: { ...snapshot, revision: snapshot.revision + 1, pages, windows },
-    operation: operation(context, "page_open", pageId),
+    snapshot: { ...snapshot, revision: snapshot.revision + 1, views, windows },
+    operation: operation(context, "page_open", viewId),
   };
 }
 
 export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent, context: IntentContext): IntentResult {
   switch (intent.kind) {
     case "open":
-      return openPage(snapshot, intent, context);
+      return openView(snapshot, intent, context);
     case "close":
-      return closePage(snapshot, intent.pageId, context);
+      return closePage(snapshot, intent.viewId, context);
     case "move":
       return movePage(snapshot, intent, context);
     case "restore_closed":
@@ -189,35 +189,35 @@ export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent
     case "resize":
       return resize(snapshot, intent, context);
     case "navigate":
-      // Per-page history is not modelled yet; reporting it keeps the gap visible
+      // Per-view history is not modelled yet; reporting it keeps the gap visible
       // instead of pretending the navigation happened.
       return { snapshot, unsupported: "page_history" };
   }
 }
 
-function closePage(snapshot: WorkspaceSnapshot, pageId: string, context: IntentContext): IntentResult {
-  const page = snapshot.pages.find((candidate) => candidate.pageId === pageId);
-  if (page === undefined) throw new Error("unknown_page");
+function closePage(snapshot: WorkspaceSnapshot, viewId: string, context: IntentContext): IntentResult {
+  const view = snapshot.views.find((candidate) => candidate.viewId === viewId);
+  if (view === undefined) throw new Error("unknown_page");
 
-  const remaining = snapshot.pages.filter((candidate) => candidate.pageId !== pageId);
+  const remaining = snapshot.views.filter((candidate) => candidate.viewId !== viewId);
   const windows = snapshot.windows.map((window) => {
-    const root = removeFromLayout(window.root, pageId);
+    const root = removeFromLayout(window.root, viewId);
     if (root === undefined) return window;
     return { ...window, root, focusedGroupId: groupIdOf(root, window.focusedGroupId) };
   });
 
   if (remaining.length === 0) {
-    // Closing the last page leaves the home view rather than an empty window.
-    const home: PageDescriptor = { pageId: HOME_PAGE_ID, hostId: null, kind: "home", target: {}, viewState: {} };
-    const group: TabsNode = { kind: "tabs", id: "group-1", pageIds: [home.pageId], activePageId: home.pageId };
+    // Closing the last view leaves the home view rather than an empty window.
+    const home: ViewDescriptor = { viewId: HOME_PAGE_ID, hostId: null, kind: "home", target: {}, viewState: {} };
+    const group: TabsNode = { kind: "tabs", id: "group-1", viewIds: [home.viewId], activeViewId: home.viewId };
     return {
       snapshot: {
         ...snapshot,
         revision: snapshot.revision + 1,
-        pages: [home],
+        views: [home],
         windows: [{ windowId: "window-1", root: group, focusedGroupId: group.id }],
       },
-      operation: operation(context, "page_close", pageId),
+      operation: operation(context, "page_close", viewId),
     };
   }
 
@@ -225,47 +225,47 @@ function closePage(snapshot: WorkspaceSnapshot, pageId: string, context: IntentC
     snapshot: {
       ...snapshot,
       revision: snapshot.revision + 1,
-      pages: remaining,
+      views: remaining,
       windows,
-      closedPages: [...snapshot.closedPages, page],
+      closedViews: [...snapshot.closedViews, view],
     },
-    operation: operation(context, "page_close", pageId),
+    operation: operation(context, "page_close", viewId),
   };
 }
 
-function movePage(snapshot: WorkspaceSnapshot, intent: Extract<PageIntent, { kind: "move" }>, context: IntentContext): IntentResult {
-  if (!snapshot.pages.some((page) => page.pageId === intent.pageId)) throw new Error("unknown_page");
+function movePage(snapshot: WorkspaceSnapshot, intent: Extract<ViewIntent, { kind: "move" }>, context: IntentContext): IntentResult {
+  if (!snapshot.views.some((view) => view.viewId === intent.viewId)) throw new Error("unknown_page");
   const destination = snapshot.windows.flatMap((window) => groupsOf(window.root)).find((group) => group.id === intent.destinationId);
   if (destination === undefined) throw new Error("unknown_group");
 
   const windows = snapshot.windows.map((window) => {
-    const withoutPage = removeFromLayout(window.root, intent.pageId);
+    const withoutPage = removeFromLayout(window.root, intent.viewId);
     if (withoutPage === undefined) return window;
-    const root = insertIntoGroup(withoutPage, intent.destinationId, intent.pageId, intent.index);
+    const root = insertIntoGroup(withoutPage, intent.destinationId, intent.viewId, intent.index);
     return { ...window, root, focusedGroupId: intent.destinationId };
   });
 
   return {
     snapshot: { ...snapshot, revision: snapshot.revision + 1, windows },
-    operation: operation(context, "page_move", intent.pageId),
+    operation: operation(context, "page_move", intent.viewId),
   };
 }
 
 function restoreClosed(snapshot: WorkspaceSnapshot, context: IntentContext): IntentResult {
-  const page = snapshot.closedPages.at(-1);
-  if (page === undefined) return { snapshot, unsupported: "no_closed_page" };
+  const view = snapshot.closedViews.at(-1);
+  if (view === undefined) return { snapshot, unsupported: "no_closed_page" };
 
-  const pages = [...snapshot.pages, page];
-  const windows = addToFocusedGroup(snapshot.windows, page.pageId);
+  const views = [...snapshot.views, view];
+  const windows = addToFocusedGroup(snapshot.windows, view.viewId);
   return {
     snapshot: {
       ...snapshot,
       revision: snapshot.revision + 1,
-      pages,
+      views,
       windows,
-      closedPages: snapshot.closedPages.slice(0, -1),
+      closedViews: snapshot.closedViews.slice(0, -1),
     },
-    operation: operation(context, "page_open", page.pageId),
+    operation: operation(context, "page_open", view.viewId),
   };
 }
 
@@ -285,8 +285,8 @@ function resize(snapshot: WorkspaceSnapshot, intent: LayoutIntent, context: Inte
   };
 }
 
-function operation(context: IntentContext, kind: WorkspaceOperationKind, pageId?: string): WorkspaceOperation {
-  return { operationId: context.operationId, at: context.at, kind, ...(pageId === undefined ? {} : { pageId }) };
+function operation(context: IntentContext, kind: WorkspaceOperationKind, viewId?: string): WorkspaceOperation {
+  return { operationId: context.operationId, at: context.at, kind, ...(viewId === undefined ? {} : { viewId }) };
 }
 
 function clampRatio(ratio: number): number {
@@ -294,16 +294,16 @@ function clampRatio(ratio: number): number {
   return Math.min(MAX_RATIO, Math.max(MIN_RATIO, ratio));
 }
 
-function sameTarget(page: PageDescriptor, candidate: Omit<PageDescriptor, "pageId">): boolean {
-  return page.hostId === candidate.hostId
-    && page.kind === candidate.kind
-    && page.target.recordRef === candidate.target.recordRef
-    && page.target.revision === candidate.target.revision
-    && page.target.anchor === candidate.target.anchor;
+function sameTarget(view: ViewDescriptor, candidate: Omit<ViewDescriptor, "viewId">): boolean {
+  return view.hostId === candidate.hostId
+    && view.kind === candidate.kind
+    && view.target.recordRef === candidate.target.recordRef
+    && view.target.revision === candidate.target.revision
+    && view.target.anchor === candidate.target.anchor;
 }
 
 function uniquePageId(snapshot: WorkspaceSnapshot, requested: string): string {
-  const taken = new Set(snapshot.pages.map((page) => page.pageId));
+  const taken = new Set(snapshot.views.map((view) => view.viewId));
   if (!taken.has(requested)) return requested;
   for (let suffix = 2; ; suffix += 1) {
     const candidate = `${requested}-${suffix}`;
@@ -317,34 +317,34 @@ function activeWindow(snapshot: WorkspaceSnapshot): WindowLayout {
   return window;
 }
 
-function activate(snapshot: WorkspaceSnapshot, pageId: string): WorkspaceSnapshot {
+function activate(snapshot: WorkspaceSnapshot, viewId: string): WorkspaceSnapshot {
   const windows = snapshot.windows.map((window) => {
-    const group = groupsOf(window.root).find((candidate) => candidate.pageIds.includes(pageId));
+    const group = groupsOf(window.root).find((candidate) => candidate.viewIds.includes(viewId));
     if (group === undefined) return window;
-    const root = replaceNode(window.root, group.id, { ...group, activePageId: pageId });
+    const root = replaceNode(window.root, group.id, { ...group, activeViewId: viewId });
     return { ...window, root, focusedGroupId: group.id };
   });
   return { ...snapshot, revision: snapshot.revision + 1, windows };
 }
 
-function addToFocusedGroup(windows: WindowLayout[], pageId: string): WindowLayout[] {
+function addToFocusedGroup(windows: WindowLayout[], viewId: string): WindowLayout[] {
   return windows.map((window, index) => {
     if (index !== 0) return window;
     const group = findGroup(window.root, window.focusedGroupId) ?? firstGroup(window.root);
     const root = replaceNode(window.root, group.id, {
-      ...group, pageIds: [...group.pageIds, pageId], activePageId: pageId,
+      ...group, viewIds: [...group.viewIds, viewId], activeViewId: viewId,
     });
     return { ...window, root, focusedGroupId: group.id };
   });
 }
 
-function splitFocusedGroup(windows: WindowLayout[], pageId: string, placement: OpenPlacement): WindowLayout[] {
+function splitFocusedGroup(windows: WindowLayout[], viewId: string, placement: OpenPlacement): WindowLayout[] {
   const axis = placement === "split-up" || placement === "split-down" ? "vertical" : "horizontal";
   const before = placement === "split-left" || placement === "split-up";
   return windows.map((window, index) => {
     if (index !== 0) return window;
     const group = findGroup(window.root, window.focusedGroupId) ?? firstGroup(window.root);
-    const created: TabsNode = { kind: "tabs", id: nextGroupId(window.root), pageIds: [pageId], activePageId: pageId };
+    const created: TabsNode = { kind: "tabs", id: nextGroupId(window.root), viewIds: [viewId], activeViewId: viewId };
     const split: SplitNode = {
       kind: "split", id: nextSplitId(window.root), axis, ratio: DEFAULT_RATIO,
       first: before ? created : group,
@@ -354,29 +354,29 @@ function splitFocusedGroup(windows: WindowLayout[], pageId: string, placement: O
   });
 }
 
-function removeFromLayout(node: LayoutNode, pageId: string): LayoutNode | undefined {
+function removeFromLayout(node: LayoutNode, viewId: string): LayoutNode | undefined {
   if (node.kind === "tabs") {
-    const pageIds = node.pageIds.filter((candidate) => candidate !== pageId);
-    if (pageIds.length === 0) return undefined;
-    const activePageId = node.activePageId === pageId ? pageIds[0] : node.activePageId;
-    return { ...node, pageIds, ...(activePageId === undefined ? {} : { activePageId }) };
+    const viewIds = node.viewIds.filter((candidate) => candidate !== viewId);
+    if (viewIds.length === 0) return undefined;
+    const activeViewId = node.activeViewId === viewId ? viewIds[0] : node.activeViewId;
+    return { ...node, viewIds, ...(activeViewId === undefined ? {} : { activeViewId }) };
   }
-  const first = removeFromLayout(node.first, pageId);
-  const second = removeFromLayout(node.second, pageId);
+  const first = removeFromLayout(node.first, viewId);
+  const second = removeFromLayout(node.second, viewId);
   if (first === undefined) return second;
   if (second === undefined) return first;
   return { ...node, first, second };
 }
 
-function insertIntoGroup(node: LayoutNode, groupId: string, pageId: string, index: number): LayoutNode {
+function insertIntoGroup(node: LayoutNode, groupId: string, viewId: string, index: number): LayoutNode {
   if (node.kind === "tabs") {
     if (node.id !== groupId) return node;
-    const pageIds = [...node.pageIds];
-    const at = Math.min(Math.max(0, Math.trunc(index)), pageIds.length);
-    pageIds.splice(at, 0, pageId);
-    return { ...node, pageIds, activePageId: pageId };
+    const viewIds = [...node.viewIds];
+    const at = Math.min(Math.max(0, Math.trunc(index)), viewIds.length);
+    viewIds.splice(at, 0, viewId);
+    return { ...node, viewIds, activeViewId: viewId };
   }
-  return { ...node, first: insertIntoGroup(node.first, groupId, pageId, index), second: insertIntoGroup(node.second, groupId, pageId, index) };
+  return { ...node, first: insertIntoGroup(node.first, groupId, viewId, index), second: insertIntoGroup(node.second, groupId, viewId, index) };
 }
 
 function replaceNode(node: LayoutNode, id: string, replacement: LayoutNode): LayoutNode {

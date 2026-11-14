@@ -2,7 +2,7 @@
   import type { WorkspaceViewModel } from "../../link/view-model.ts";
 
   interface Props {
-    rows: WorkspaceViewModel["trajectory"];
+    rows: WorkspaceViewModel["session"];
   }
 
   let { rows }: Props = $props();
@@ -13,7 +13,7 @@
 {:else}
   <ol class="space-y-1 text-[length:var(--text-sm)]">
     {#each rows as row (row.entryRef)}
-      <li class="rounded px-2 py-1" style="margin-left: calc({row.depth} * var(--space-5))">
+      <li class="rounded px-2 py-1">
         <span class="text-[length:var(--text-sm)] uppercase tracking-wide" style="color: var(--color-text-muted)">
           {row.label}
         </span>

@@ -15,7 +15,7 @@ import { deriveViewModel } from "./link/view-model.ts";
 import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import {
-  applyIntent, emptyWorkspace, openPage,
+  applyIntent, emptyWorkspace, openView,
   type OpenPlacement, type WorkspaceIntent, type WorkspaceSnapshot,
 } from "./link/workspace.ts";
 import "./render/app.css";
@@ -24,6 +24,7 @@ const store = new InMemoryProjectionStore();
 const bodies = new Map<string, string>();
 let workspace: WorkspaceSnapshot = emptyWorkspace("local-profile");
 let selectedExecutionId: string | undefined;
+let trajectoryOpen = false;
 let sessionToken: string | undefined;
 let operationCount = 0;
 
@@ -69,7 +70,7 @@ const socket = new ObservationSocket({
   heartbeatMs: 15_000,
 });
 
-/** The run this workspace is attached to, from the page's own query string. */
+/** The run this workspace is attached to, from the view's own query string. */
 const runId = new URLSearchParams(window.location.search).get("run") ?? undefined;
 
 /**
@@ -141,12 +142,12 @@ function dispatch(intent: WorkspaceIntent): void {
   refresh();
 }
 
-function openRunPage(placement: OpenPlacement = "tab"): void {
+function openRunView(placement: OpenPlacement = "tab"): void {
   if (runId === undefined) return;
   dispatch({
     kind: "open",
-    pageId: `page-run-${runId}`,
-    page: { hostId: window.location.origin, kind: "run", target: { recordRef: `ohara://execution/${runId}?revision=1` }, viewState: {} },
+    viewId: `view-run-${runId}`,
+    view: { hostId: window.location.origin, kind: "run", target: { recordRef: `ohara://execution/${runId}?revision=1` }, viewState: {} },
     placement,
   });
 }
@@ -166,7 +167,6 @@ async function loadBodies(): Promise<void> {
       // The row stays visible without a body; the failure is not hidden as text.
     }
   }
-  store.apply({ type: "connection", state: store.state().connection });
   refresh();
 }
 
@@ -179,6 +179,9 @@ void (async () => {
       // The durable projection is gone; reattach without a cursor.
       socket.attach(runId);
     }
+    // Every applied frame publishes a new view model; without this the shell
+    // would keep rendering the state it saw at mount.
+    refresh();
     if (frame.type === "snapshot" || frame.type === "event") void loadBodies();
   }
 })();
@@ -186,30 +189,40 @@ void (async () => {
 const app = mount(App, {
   target: document.getElementById("app")!,
   props: {
-    // The shell reads the view model through this getter, so a projection change
-    // is what re-renders it. There is no second path that pushes a value in.
-    view: () => deriveViewModel(store.state(), {
+    // The shell reads the reactive cell, so publishing a newly derived view model
+    // is what re-renders it. Reading the projection directly here would be
+    // invisible to Svelte: `store.state()` is a plain function, not a signal.
+    view: () => viewState() ?? deriveViewModel(store.state(), {
       bodies,
       workspace,
       ...(selectedExecutionId === undefined ? {} : { selectedExecutionId }),
     }),
+    onOpenTrajectory: () => {
+      trajectoryOpen = true;
+      refresh();
+    },
+    onCloseTrajectory: () => {
+      trajectoryOpen = false;
+      refresh();
+    },
+    get trajectoryOpen() { return trajectoryOpen; },
     onSelectExecution: (executionId: string) => {
       selectedExecutionId = executionId;
-      store.apply({ type: "connection", state: store.state().connection });
+      refresh();
     },
-    onSelectPage: (pageId: string) => {
+    onSelectView: (viewId: string) => {
       const window = workspace.windows[0];
       if (window === undefined) return;
-      dispatch({ kind: "move", pageId, destinationId: window.focusedGroupId, index: 0 });
+      dispatch({ kind: "move", viewId, destinationId: window.focusedGroupId, index: 0 });
     },
-    onClosePage: (pageId: string) => dispatch({ kind: "close", pageId }),
-    onSplit: (pageId: string, placement: "split-right" | "split-down") => {
-      const page = workspace.pages.find((candidate) => candidate.pageId === pageId);
-      if (page === undefined) return;
+    onCloseView: (viewId: string) => dispatch({ kind: "close", viewId }),
+    onSplit: (viewId: string, placement: "split-right" | "split-down") => {
+      const view = workspace.views.find((candidate) => candidate.viewId === viewId);
+      if (view === undefined) return;
       dispatch({
         kind: "open",
-        pageId: `${page.pageId}-split`,
-        page: { hostId: page.hostId, kind: page.kind, target: page.target, viewState: page.viewState },
+        viewId: `${view.viewId}-split`,
+        view: { hostId: view.hostId, kind: view.kind, target: view.target, viewState: view.viewState },
         placement,
         duplicateView: true,
       });
@@ -218,7 +231,7 @@ const app = mount(App, {
       const window = workspace.windows[0];
       if (window === undefined || window.focusedGroupId === groupId) return;
       workspace = { ...workspace, windows: [{ ...window, focusedGroupId: groupId }] };
-      store.apply({ type: "connection", state: store.state().connection });
+      refresh();
     },
   },
 });
@@ -229,7 +242,7 @@ void (async () => {
   sessionToken = token;
   socket.connect(window.location.origin, token);
   if (runId !== undefined) {
-    openRunPage("tab");
+    openRunView("tab");
     socket.attach(runId);
   }
 })();

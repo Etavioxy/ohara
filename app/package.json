@@ -1,5 +1,5 @@
 {
-  "name": "@ohara/web",
+  "name": "@ohara/app",
   "version": "0.0.0",
   "private": true,
   "type": "module",
