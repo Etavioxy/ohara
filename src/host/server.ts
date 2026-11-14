@@ -11,6 +11,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize, resolve } from "node:path";
 import { HostEndpoint, type PublishedEndpoint } from "./endpoint.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
+import { parseScenarioDevelopmentCommand, type ScenarioDevelopmentSurface } from "../scenarios/development-protocol.js";
 import {
   ControlError,
   type ControlFailureCode,
@@ -42,6 +43,8 @@ export interface HostServerOptions {
    * so a leaked URL cannot be replayed.
    */
   pairing?: PairingTokens;
+  /** Installed only by the isolated local scenario host factory. */
+  development?: ScenarioDevelopmentSurface;
   /** Resolves metadata and content only after authorizing this principal at a concrete revision. */
   readRecord?(principalId: string, id: string, revision: string): Promise<AuthorizedRecordBody | undefined>;
 }
@@ -136,6 +139,10 @@ export class HostServer {
         await this.#handleControl(request, response);
         return;
       }
+      if (url.pathname === "/api/development/scenario") {
+        await this.#handleDevelopment(request, response);
+        return;
+      }
       if (url.pathname.startsWith("/api/records/") && request.method === "GET") {
         await this.#handleRecord(url, response);
         return;
@@ -151,6 +158,43 @@ export class HostServer {
       await this.#serveAsset(url.pathname, response);
     } catch (error) {
       this.#json(response, 500, { code: "internal_error", message: (error as Error).message });
+    }
+  }
+
+  async #handleDevelopment(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const surface = this.#options.development;
+    if (surface === undefined) {
+      this.#json(response, 404, { code: "scenario_controller_unavailable", message: "This host does not expose scenario controls." });
+      return;
+    }
+    try {
+      if (request.method === "GET") {
+        this.#json(response, 200, surface.describe());
+        return;
+      }
+      if (request.method !== "POST") {
+        this.#json(response, 405, { code: "unsupported_method", message: "Use GET or POST for scenario controls." });
+        return;
+      }
+      let body: unknown;
+      try { body = JSON.parse(await readBody(request)); } catch {
+        this.#json(response, 400, { code: "malformed_input", message: "The scenario command must be JSON." });
+        return;
+      }
+      const command = parseScenarioDevelopmentCommand(body);
+      if (command === undefined) {
+        this.#json(response, 400, { code: "malformed_input", message: "The scenario command is malformed." });
+        return;
+      }
+      this.#json(response, 200, await surface.execute(command));
+    } catch (error) {
+      const candidate = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+      const statuses = new Map<string, number>([
+        ["scenario_control_busy", 409], ["scenario_closed", 503], ["scenario_unknown_pack", 400],
+        ["scenario_unknown_gate", 422], ["scenario_recording_failed", 503],
+      ]);
+      const code = typeof candidate === "string" && statuses.has(candidate) ? candidate : "scenario_control_failed";
+      this.#json(response, statuses.get(code) ?? 500, { code, message: "The scenario command could not be completed." });
     }
   }
 
