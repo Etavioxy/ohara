@@ -1,0 +1,120 @@
+<script lang="ts">
+  /**
+   * The run workspace.
+   *
+   * A session surface and a main display are peers, not a header and a body. The
+   * trajectory is not part of this composition: it opens as a modal over the
+   * workspace, so inspecting structure never replaces what the user was reading.
+   */
+  import type { WorkspaceViewModel } from "../../link/view-model.ts";
+  import TrajectoryList from "./TrajectoryList.svelte";
+
+  interface Props {
+    session: WorkspaceViewModel["session"];
+    mainDisplay: WorkspaceViewModel["mainDisplay"];
+    trajectoryAvailable: boolean;
+    /** The trajectory rows, read only when the modal is open. */
+    trajectory: () => WorkspaceViewModel["session"];
+    onOpenTrajectory?: () => void;
+    onCloseTrajectory?: () => void;
+    trajectoryOpen?: boolean;
+  }
+
+  let {
+    session, mainDisplay, trajectoryAvailable, trajectory,
+    onOpenTrajectory, onCloseTrajectory, trajectoryOpen = false,
+  }: Props = $props();
+
+  let dialog: HTMLDialogElement | undefined = $state();
+
+  $effect(() => {
+    if (dialog === undefined) return;
+    if (trajectoryOpen && !dialog.open) dialog.showModal();
+    if (!trajectoryOpen && dialog.open) dialog.close();
+  });
+
+  function close(): void {
+    onCloseTrajectory?.();
+  }
+</script>
+
+<div class="flex min-h-0 flex-1 gap-2">
+  <section class="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+    <div
+      class="flex items-center justify-between rounded-md border px-3 py-2"
+      style="border-color: var(--color-border); background: var(--color-surface)"
+    >
+      <h2 class="text-[length:var(--text-sm)] uppercase tracking-wide" style="color: var(--color-text-muted)">
+        Main display
+      </h2>
+      <button
+        type="button"
+        class="rounded border px-2 py-1 text-[length:var(--text-sm)] disabled:opacity-40"
+        style="border-color: var(--color-border); color: var(--color-text)"
+        disabled={!trajectoryAvailable}
+        onclick={() => onOpenTrajectory?.()}
+      >
+        Trajectory
+      </button>
+    </div>
+    <div
+      class="min-h-0 flex-1 overflow-auto rounded-md border p-3"
+      style="border-color: var(--color-border); background: var(--color-surface)"
+    >
+      {#if mainDisplay.kind === "empty"}
+        <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+          Nothing has been produced yet.
+        </p>
+      {:else if mainDisplay.kind === "report"}
+        <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+          Report {mainDisplay.recordRef} is read from its record revision.
+        </p>
+      {:else}
+        <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+          The execution is working; progress appears here as it is recorded.
+        </p>
+      {/if}
+    </div>
+  </section>
+
+  <section
+    class="flex min-h-0 w-80 shrink-0 flex-col rounded-md border"
+    style="border-color: var(--color-border); background: var(--color-surface)"
+    aria-label="Session"
+  >
+    <h2
+      class="border-b px-3 py-2 text-[length:var(--text-sm)] uppercase tracking-wide"
+      style="border-color: var(--color-border); color: var(--color-text-muted)"
+    >
+      Session
+    </h2>
+    <div class="min-h-0 flex-1 overflow-auto p-2">
+      <TrajectoryList rows={session} />
+    </div>
+  </section>
+</div>
+
+<dialog
+  bind:this={dialog}
+  class="max-h-[80vh] w-[min(90vw,72rem)] rounded-md border p-0"
+  style="border-color: var(--color-border); background: var(--color-canvas); color: var(--color-text)"
+  onclose={close}
+  aria-label="Trajectory"
+>
+  <div class="flex items-center justify-between border-b px-3 py-2" style="border-color: var(--color-border)">
+    <h2 class="text-[length:var(--text-sm)] uppercase tracking-wide" style="color: var(--color-text-muted)">
+      Trajectory
+    </h2>
+    <button
+      type="button"
+      class="rounded border px-2 py-1 text-[length:var(--text-sm)]"
+      style="border-color: var(--color-border); color: var(--color-text)"
+      onclick={close}
+    >
+      Close
+    </button>
+  </div>
+  <div class="max-h-[70vh] overflow-auto p-3">
+    <TrajectoryList rows={trajectory()} />
+  </div>
+</dialog>
