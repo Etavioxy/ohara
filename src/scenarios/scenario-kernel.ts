@@ -1,0 +1,367 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { isUtf8 } from "node:buffer";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { ExecutionStore } from "../storage/execution-store.js";
+import { ContentObjectStore } from "../storage/content-objects.js";
+import { RecordService } from "../storage/records.js";
+import { PolicyStore } from "../storage/policies.js";
+import { formatReference } from "../storage/reference.js";
+import { ControlService } from "../run/control.js";
+import { ExecutionDriver } from "../run/execution-driver.js";
+import { SessionHost, type SessionLaunch } from "../pi/session-host.js";
+import { ApplicationToolRegistry } from "../pi/application-tools.js";
+import { rlmTool } from "../pi/rlm-tool.js";
+import type { NormalizedSessionEvent } from "../pi/session-events.js";
+import { buildRlmRuntime } from "../rlm/services.js";
+import { RlmError, type InvocationRecord, type RlmRuntime, type InvocationRequest } from "../rlm/runtime.js";
+import { NativeHistoryRecorder } from "../host/native-history-recorder.js";
+import { RunObservationReader } from "../host/run-observation-reader.js";
+import type { AuthorizedRecordBody } from "../host/server.js";
+import { ScenarioPlayer, type ScenarioEffectResult, type ScriptedStep } from "./scenario-controller.js";
+import { ScriptedSessionPort } from "./scripted-session-port.js";
+import { loadScenarioPack, type ScenarioPack } from "./feature-packs.js";
+
+const profileRef = "fixture://profile/scripted";
+const readOnlyScope = "fixture://scope/read-only";
+const readWriteScope = "fixture://scope/read-write";
+const terminal = new Set(["completed", "failed", "stopped", "interrupted"]);
+
+export class ScenarioKernelError extends Error {
+  readonly code: string;
+  constructor(code: string) {
+    super(code);
+    this.name = "ScenarioKernelError";
+    this.code = code;
+  }
+}
+
+/** Development composition: the session decision source is replaced, not RLM or storage. */
+export class ScenarioKernel {
+  readonly store: ExecutionStore;
+  readonly control: ControlService;
+  readonly #root: string;
+  readonly #pack: ScenarioPack;
+  readonly #records: RecordService;
+  readonly #policies: PolicyStore;
+  readonly #policyOwners = new Map<string, string>();
+  readonly #executionIds = new Map<string, string>();
+  readonly #actorsByExecution = new Map<string, string>();
+  readonly #managers = new Map<string, SessionManager>();
+  readonly #recorders = new Map<string, NativeHistoryRecorder>();
+  readonly #launchJobs = new Map<string, Promise<unknown>>();
+  readonly #toolJobs = new Map<string, { promise: Promise<ScenarioEffectResult>; ready: boolean }>();
+  readonly #activeTools = new Map<string, Set<string>>();
+  readonly #domainReferences = new Set<string>();
+  readonly #sessions: SessionHost;
+  readonly #driver: ExecutionDriver;
+  readonly #port: ScriptedSessionPort;
+  readonly #runtime: RlmRuntime;
+  readonly #player: ScenarioPlayer;
+  readonly #reader: RunObservationReader;
+  #journal: Promise<void> = Promise.resolve();
+  #journalFailed = false;
+  #closed = false;
+  #operation: Promise<{ position: number; blockedOn?: string }> | undefined;
+
+  private constructor(root: string, store: ExecutionStore, pack: ScenarioPack) {
+    this.#root = root;
+    this.store = store;
+    this.#pack = pack;
+    this.#records = new RecordService(store, new ContentObjectStore(join(root, "objects")));
+    this.#policies = new PolicyStore(store);
+    this.control = new ControlService({ readInput: () => undefined });
+    const tools = new ApplicationToolRegistry({ authority: (scope) => ({
+      permits: (name) => name === "rlm" && store.readExecution(scope.executionId)?.activeGeneration === scope.generation,
+    }) });
+    this.#port = new ScriptedSessionPort({
+      program: pack.program, tools,
+      actorOf: (launch) => this.#actorsByExecution.get(launch.executionId),
+      createSessionManager: (launch) => this.#createManager(launch),
+    });
+    this.#sessions = new SessionHost(this.#port);
+    this.#driver = new ExecutionDriver({
+      host: this.#sessions, control: () => this.control,
+      recordEvent: (_execution, _generation, event) => this.#observe(event),
+    });
+    this.#runtime = buildRlmRuntime({
+      limits: {
+        maxDepth: Math.max(1, pack.program.actors.length),
+        maxInvocations: Math.max(1, pack.program.steps.filter((step) => step.kind === "call").length),
+        maxRunnableChildren: Math.max(1, pack.program.actors.filter((actor) => actor.role === "child").length),
+      },
+      resolveProfile: (reference) => {
+        if (reference !== profileRef) throw new RlmError("scenario_unknown_profile", "The fixture profile is unavailable.");
+        return { profileId: "scripted", provider: "scripted", model: "scripted", capabilities: ["tool_use"] };
+      },
+      callerScopeOf: (executionId) => store.readGenerations(executionId)
+        .find((generation) => generation.generation === store.readExecution(executionId)?.activeGeneration)?.scopeRef,
+      intersectScope: (caller, requested) => {
+        if ((caller === readOnlyScope || caller === readWriteScope) && requested === readOnlyScope) return readOnlyScope;
+        throw new RlmError("scope_denied", "The requested fixture scope is unavailable.");
+      },
+      parentChainOf: (executionId) => {
+        const chain: string[] = [];
+        const seen = new Set<string>();
+        let execution = store.readExecution(executionId);
+        while (execution?.parentId !== undefined) {
+          if (seen.has(execution.id)) throw new ScenarioKernelError("scenario_parent_cycle");
+          seen.add(execution.id);
+          chain.push(execution.parentId);
+          execution = store.readExecution(execution.parentId);
+        }
+        return chain;
+      },
+      launchChild: (request) => this.#launchChild(request),
+      recordInvocation: (record) => this.#recordInvocation(record),
+    });
+    tools.register(rlmTool({ runtime: this.#runtime, childProfileRef: profileRef }));
+    this.#player = new ScenarioPlayer(pack.program, {
+      maxSteps: pack.program.steps.length + 1,
+      effects: { apply: (step, context) => this.#apply(step, context), reset: () => this.#port.reset() },
+    });
+    this.#reader = new RunObservationReader({
+      store,
+      authorizeExecution: (principal, executionId) => this.authorizeExecution(principal, executionId),
+      authorizeRecord: (principal, policy) => this.#authorizeRecord(principal, policy),
+      activeEntryIdsOf: (sessionId) => this.#managers.get(sessionId)?.getBranch().map((entry) => entry.id),
+    });
+  }
+
+  static async open(options: { root: string; packId: string; seed: string }): Promise<ScenarioKernel> {
+    const pack = loadScenarioPack(options.packId, { seed: options.seed });
+    const store = await ExecutionStore.open(options.root);
+    const kernel = new ScenarioKernel(options.root, store, pack);
+    try {
+      await kernel.#launchActor("main", `Simulated fixture task: ${pack.description}`);
+      await kernel.#drain();
+      return kernel;
+    } catch (error) {
+      await kernel.close();
+      throw error;
+    }
+  }
+
+  get runId(): string { return this.#executionIds.get("main")!; }
+  get authorizationRevision(): string { return this.#policies.currentRevision(); }
+
+  describe() {
+    return {
+      source: "scripted-session" as const,
+      ...this.#player.inspect(),
+      title: this.#pack.title, description: this.#pack.description,
+      runId: this.runId,
+      executionIds: Object.fromEntries(this.#executionIds),
+      actors: structuredClone(this.#pack.program.actors),
+      steps: structuredClone(this.#pack.program.steps),
+      claims: structuredClone(this.#pack.claims),
+      recordRefs: [...this.#domainReferences],
+      trace: this.#player.trace(),
+    };
+  }
+
+  snapshot(principalId: string) { return this.#reader.snapshot(principalId, this.runId); }
+
+  authorizeExecution(principalId: string, executionId: string): boolean {
+    return this.#policies.authorizes(this.#policyOf(executionId), principalId, executionId, "read");
+  }
+
+  async readRecord(principalId: string, id: string, revision: string): Promise<AuthorizedRecordBody | undefined> {
+    const authorize = (policy: string) => this.#authorizeRecord(principalId, policy);
+    const metadata = this.#records.describe(id, revision, authorize);
+    if (metadata === undefined) return undefined;
+    const body = await this.#records.read(id, revision, authorize);
+    if (body === undefined) return undefined;
+    return { id, revision, kind: metadata.kind, encoding: isUtf8(body) ? "utf8" : "base64", body: body.toString(isUtf8(body) ? "utf8" : "base64") };
+  }
+
+  step(): Promise<{ position: number; blockedOn?: string }> {
+    return this.#runControl(() => this.#advance());
+  }
+
+  async #advance(): Promise<{ position: number; blockedOn?: string }> {
+    if (this.#closed) throw new ScenarioKernelError("scenario_closed");
+    const progress = await this.#player.step();
+    await this.#drain();
+    return progress;
+  }
+
+  runUntil(gate: string): Promise<{ position: number; blockedOn?: string }> {
+    return this.#runControl(() => this.#runUntil(gate));
+  }
+
+  async #runUntil(gate: string): Promise<{ position: number; blockedOn?: string }> {
+    if (!this.#pack.program.steps.some((step) => step.kind === "await_input" && step.gate === gate)) {
+      throw new ScenarioKernelError("scenario_unknown_gate");
+    }
+    const ceiling = this.#pack.program.steps.length * 2 + 1;
+    for (let count = 0; count < ceiling; count += 1) {
+      const progress = await this.#advance();
+      if (progress.blockedOn?.startsWith("result:") && this.#toolJobs.get(progress.blockedOn.slice(7))?.ready) continue;
+      if (progress.blockedOn !== undefined || progress.position === this.#pack.program.steps.length) return progress;
+    }
+    throw new ScenarioKernelError("scenario_step_limit");
+  }
+
+  release(gate: string): void {
+    if (this.#closed) throw new ScenarioKernelError("scenario_closed");
+    if (this.#operation !== undefined) throw new ScenarioKernelError("scenario_control_busy");
+    this.#player.release(gate);
+  }
+
+  #runControl(operation: () => Promise<{ position: number; blockedOn?: string }>): Promise<{ position: number; blockedOn?: string }> {
+    if (this.#closed) return Promise.reject(new ScenarioKernelError("scenario_closed"));
+    if (this.#operation !== undefined) return Promise.reject(new ScenarioKernelError("scenario_control_busy"));
+    const pending = Promise.resolve().then(operation);
+    this.#operation = pending;
+    const release = () => { if (this.#operation === pending) this.#operation = undefined; };
+    void pending.then(release, release);
+    return pending;
+  }
+
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    this.#closed = true;
+    const operation = this.#operation;
+    await Promise.allSettled([...this.#launchJobs.values()]);
+    for (const id of this.#executionIds.values()) {
+      if (this.#driver.isRunning(id)) await this.#driver.stop(id);
+    }
+    await this.#sessions.shutdown();
+    await operation?.catch(() => undefined);
+    await Promise.allSettled([...this.#toolJobs.values()].map((job) => job.promise));
+    await this.#journal;
+    await Promise.all([...this.#recorders.values()].map((recorder) => recorder.flush()));
+    await this.store.close();
+  }
+
+  #policyOf(executionId: string): string { return `fixture-policy:${executionId}`; }
+
+  #authorizeRecord(principalId: string, policy: string): boolean {
+    const owner = this.#policyOwners.get(policy);
+    return owner !== undefined && this.#policies.authorizes(policy, principalId, owner, "read");
+  }
+
+  async #launchActor(actor: string, prompt: string, parentId?: string, scopeRef = readWriteScope): Promise<string> {
+    const declaration = this.#pack.program.actors.find((candidate) => candidate.key === actor);
+    if (declaration === undefined || this.#executionIds.has(actor)) throw new ScenarioKernelError("scenario_actor_identity_conflict");
+    const id = randomUUID();
+    this.#executionIds.set(actor, id);
+    this.#actorsByExecution.set(id, actor);
+    const policyRef = this.#policyOf(id);
+    this.#policyOwners.set(policyRef, id);
+    this.#policies.publish({ id: policyRef, inheritedRefs: [], grants: [
+      { principalId: "host-user", resourceId: id, actions: ["read", "write", "control"] },
+    ] });
+    this.store.recordExecution({
+      id, rootRunId: parentId === undefined ? id : this.runId, role: declaration.role,
+      ...(parentId === undefined ? {} : { parentId }), activeGeneration: "1", state: "running", revision: 1,
+    });
+    this.control.registerHostedExecution({ executionId: id, generation: "1", state: "running", revision: 1 });
+    const job = this.#driver.start({
+      executionId: id, generation: "1", cwd: this.#root, agentDir: join(this.#root, "agent"),
+      modelProfileRef: profileRef, scopeRef, configurationRef: "fixture://configuration",
+    }, prompt);
+    this.#launchJobs.set(id, job);
+    try { await job; } finally { this.#launchJobs.delete(id); }
+    return id;
+  }
+
+  #createManager(launch: SessionLaunch): SessionManager {
+    const manager = SessionManager.create(this.#root, join(this.#root, "sessions"));
+    this.#managers.set(manager.getSessionId(), manager);
+    const policyRef = this.#policyOf(launch.executionId);
+    this.store.recordGeneration({
+      executionId: launch.executionId, generation: launch.generation, sessionId: manager.getSessionId(),
+      scopeRef: launch.scopeRef, configurationRef: launch.configurationRef, readPolicies: [policyRef], state: "running",
+    });
+    this.#recorders.set(launch.executionId, new NativeHistoryRecorder({
+      identity: { executionId: launch.executionId, rootRunId: this.runId, generation: launch.generation, policyRef },
+      manager, store: this.store, records: this.#records,
+      authorizePublish: (policy) => this.#policies.authorizes(policy, "host-user", launch.executionId, "write"),
+      now: () => this.#player.inspect().logicalTime,
+    }));
+    return manager;
+  }
+
+  #observe(event: NormalizedSessionEvent): void {
+    this.#recorders.get(event.executionId)?.observe(event);
+    if (event.kind !== "tool_execution_start" && event.kind !== "tool_execution_end") return;
+    const active = this.#activeTools.get(event.executionId) ?? new Set<string>();
+    this.#activeTools.set(event.executionId, active);
+    if (event.kind === "tool_execution_start") {
+      active.add(event.toolCallId);
+      this.control.recordWaiting(event.executionId);
+    } else {
+      active.delete(event.toolCallId);
+      const state = this.control.stateOf(event.executionId);
+      if (active.size === 0 && state === "waiting") this.control.settleExecution(event.executionId, "running");
+    }
+  }
+
+  #apply(step: ScriptedStep, context: { logicalTime: string; seed: string }): Promise<ScenarioEffectResult> {
+    const promise = this.#port.apply(step, context);
+    if (step.kind === "call") {
+      const job = { promise, ready: false };
+      this.#toolJobs.set(step.callKey, job);
+      void promise.then(() => { job.ready = true; }, () => { job.ready = true; });
+    }
+    return promise;
+  }
+
+  async #launchChild(request: InvocationRequest): Promise<{ childExecutionId: string; probeRecordRefs: string[]; unresolved: string[] }> {
+    const caller = this.#actorsByExecution.get(request.callerExecutionId);
+    const calls = this.#pack.program.steps.filter((step) => step.kind === "call" && step.actor === caller && step.tool === "rlm");
+    const ordinal = calls.findIndex((step) => step.kind === "call" && `rlm-${step.callKey}` === request.requestId);
+    const actor = this.#pack.program.actors.filter((candidate) => candidate.role === "child" && candidate.sourceKey === caller)[ordinal];
+    if (actor === undefined) throw new ScenarioKernelError("scenario_missing_actor_binding");
+    const launched = this.#launchActor(actor.key, request.task, request.callerExecutionId, request.requestedScopeRef);
+    const id = this.#executionIds.get(actor.key)!;
+    const invocation = this.#runtime.invocations().find((record) => record.requestId === request.requestId);
+    if (invocation === undefined) throw new ScenarioKernelError("scenario_missing_invocation");
+    this.#runtime.linkChild(invocation.invocationId, id);
+    await launched;
+    await this.#driver.waitForSettlement(id);
+    if (this.control.stateOf(id) !== "completed") throw new RlmError("scenario_child_failed", "The fixture child did not complete.");
+    return { childExecutionId: id, probeRecordRefs: [], unresolved: [] };
+  }
+
+  #recordInvocation(record: InvocationRecord): void {
+    const snapshot = structuredClone(record);
+    const recordedAt = this.#player.inspect().logicalTime;
+    const policyRef = this.#policyOf(record.callerExecutionId);
+    this.#journal = this.#journal.then(async () => {
+      await this.#records.publish({
+        id: snapshot.invocationId, revision: "1", kind: "invocation", content: JSON.stringify(snapshot),
+        policyRef, producerId: snapshot.callerExecutionId, recordedAt,
+      }, (policy) => this.#policies.authorizes(policy, "host-user", snapshot.callerExecutionId, "write"));
+      const reference = formatReference({ kind: "invocation", id: snapshot.invocationId, revision: "1" });
+      this.store.appendEvent({
+        rootRunId: this.runId, executionId: snapshot.callerExecutionId, generation: "1", kind: "invocation",
+        payloadRef: reference, sourceKey: `invocation:${snapshot.invocationId}:1`, policyRef, recordedAt,
+      });
+      this.#domainReferences.add(reference);
+    }).catch(() => { this.#journalFailed = true; });
+  }
+
+  async #drain(): Promise<void> {
+    await Promise.all([...this.#launchJobs.values()]);
+    for (const [callKey, job] of this.#toolJobs) {
+      const invocation = this.#runtime.invocations().find((record) => record.requestId === `rlm-${callKey}`);
+      const childState = invocation?.childExecutionId === undefined ? undefined : this.control.stateOf(invocation.childExecutionId);
+      if (job.ready || invocation?.result !== undefined || (childState !== undefined && terminal.has(childState))) {
+        await job.promise.catch(() => undefined);
+      }
+    }
+    await this.#journal;
+    if (this.#journalFailed) throw new ScenarioKernelError("scenario_recording_failed");
+    await Promise.all([...this.#recorders.values()].map((recorder) => recorder.flush()));
+    for (const id of this.#executionIds.values()) {
+      const stored = this.store.readExecution(id);
+      const state = this.control.stateOf(id);
+      if (stored !== undefined && state !== undefined) this.store.recordExecution({
+        ...stored, state, revision: this.control.revisionOf(id)!, activeGeneration: this.control.generationOf(id)!,
+      });
+    }
+  }
+}
