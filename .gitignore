@@ -9,3 +9,10 @@ web/dist/
 # Runtime data written by tests and local runs.
 .tmp/
 *.log
+
+# Root-level working records; they are process material, not project contracts.
+/issues.md
+/drafts.md
+/plans.md
+/frictions.md
+/tickets.md
