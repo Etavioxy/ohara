@@ -4,7 +4,6 @@
 # Dependencies and build output.
 node_modules/
 dist/
-web/dist/
 
 # Runtime data written by tests and local runs.
 .tmp/
