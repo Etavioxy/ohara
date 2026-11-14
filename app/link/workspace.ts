@@ -440,19 +440,34 @@ function groupIdOf(node: LayoutNode, preferred: string): string {
   return findGroup(node, preferred) === undefined ? firstGroup(node).id : preferred;
 }
 
+/**
+ * Allocates an identifier no node in the layout already uses.
+ *
+ * Counting the nodes and adding one collides after a close: closing the second
+ * of three groups leaves two, and the next allocation reuses the third's id,
+ * which corrupts the saved layout. The allocator therefore skips taken ids
+ * rather than assuming the count is the next free number.
+ */
 function nextGroupId(node: LayoutNode): string {
-  return `group-${groupsOf(node).length + 1}`;
+  const taken = new Set(groupsOf(node).map((group) => group.id));
+  for (let suffix = taken.size + 1; ; suffix += 1) {
+    const candidate = `group-${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
 }
 
 function nextSplitId(node: LayoutNode): string {
-  let count = 0;
+  const taken = new Set<string>();
   const walk = (candidate: LayoutNode): void => {
     if (candidate.kind === "split") {
-      count += 1;
+      taken.add(candidate.id);
       walk(candidate.first);
       walk(candidate.second);
     }
   };
   walk(node);
-  return `split-${count + 1}`;
+  for (let suffix = taken.size + 1; ; suffix += 1) {
+    const candidate = `split-${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
 }

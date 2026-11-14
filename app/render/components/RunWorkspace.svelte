@@ -12,6 +12,10 @@
   interface Props {
     session: WorkspaceViewModel["session"];
     mainDisplay: WorkspaceViewModel["mainDisplay"];
+    /** The selected execution's state, so the display does not claim progress. */
+    executionState: WorkspaceViewModel["executions"][number]["state"];
+    /** Why the execution ended, when it recorded one. */
+    stopReason?: string;
     trajectoryAvailable: boolean;
     /** The trajectory rows, read only when the modal is open. */
     trajectory: () => WorkspaceViewModel["trajectory"];
@@ -21,7 +25,7 @@
   }
 
   let {
-    session, mainDisplay, trajectoryAvailable, trajectory,
+    session, mainDisplay, executionState, stopReason, trajectoryAvailable, trajectory,
     onOpenTrajectory, onCloseTrajectory, trajectoryOpen = false,
   }: Props = $props();
 
@@ -49,7 +53,7 @@
       </h2>
       <button
         type="button"
-        class="rounded border px-2 py-1 text-[length:var(--text-sm)] disabled:opacity-40"
+        class="rounded border px-2 py-1 text-[length:var(--text-sm)]"
         style="border-color: var(--color-border); color: var(--color-text)"
         disabled={!trajectoryAvailable}
         onclick={() => onOpenTrajectory?.()}
@@ -68,6 +72,18 @@
       {:else if mainDisplay.kind === "report"}
         <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
           Report {mainDisplay.recordRef} is read from its record revision.
+        </p>
+      {:else if executionState === "failed" || executionState === "stopped" || executionState === "interrupted"}
+        {#if stopReason}
+          <p class="text-[length:var(--text-sm)]" style="color: var(--color-danger)">{stopReason}</p>
+        {:else}
+          <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+            The execution ended without recording a reason.
+          </p>
+        {/if}
+      {:else if executionState === "waiting"}
+        <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+          The execution is waiting; progress appears here as it is recorded.
         </p>
       {:else}
         <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">

@@ -1,10 +1,17 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { describe, expect, it } from "vitest";
 import { HostServer } from "../../../src/host/server.js";
 import { ScenarioKernel } from "../../../src/scenarios/scenario-kernel.js";
 import { ControlService } from "../../../src/run/control.js";
+import { afterEach, describe, expect, it } from "vitest";
+
+/** Roots created by a fixture; a failed setup must not leak one. */
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
 
 describe("optional local scenario control over normal host authentication", () => {
   it("does not install a hidden scenario on an ordinary host", async () => {
@@ -23,6 +30,7 @@ describe("optional local scenario control over normal host authentication", () =
 
   it("runs a real kernel step and rejects unauthenticated requests and unknown escape-hatch fields", async () => {
     const root = await mkdtemp(join(tmpdir(), "ohara-scenario-http-"));
+    roots.push(root);
     const kernel = await ScenarioKernel.open({ root, packId: "recursive-work", seed: "fixed" });
     const server = new HostServer({
       port: 0, control: kernel.control, store: kernel.store,

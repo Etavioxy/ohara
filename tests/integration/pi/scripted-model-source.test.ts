@@ -1,7 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
 import { Type } from "typebox";
 import { ApplicationToolRegistry } from "../../../src/pi/application-tools.js";
 import { normalizeSessionEvent } from "../../../src/pi/session-events.js";
@@ -14,6 +13,14 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { ScenarioPlayer, type AgentScenario } from "../../../src/scenarios/scenario-controller.js";
 import { ScriptedModelSource } from "../../../src/scenarios/scripted-model-source.js";
+import { afterEach, describe, expect, it } from "vitest";
+
+/** Roots created by a fixture; a failed setup must not leak one. */
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
 
 const scenario: AgentScenario = {
   id: "native-scripted", seed: "repeatable", epoch: "2026-01-02T09:00:00.000Z", timeZone: "UTC",
@@ -58,6 +65,7 @@ async function nativeSession(root: string, source: ScriptedModelSource, tools?: 
 describe("scripted decisions beneath real Pi", () => {
   it("records actual Pi public notifications only after their native entries exist", async () => {
     const root = await mkdtemp(join(tmpdir(), "ohara-native-scenario-"));
+    roots.push(root);
     const source = new ScriptedModelSource(scenario, { maxQueuedSteps: 16, identityOf: () => ({ executionId: "native-root", generation: "1" }) });
     const player = new ScenarioPlayer(scenario, { effects: source, maxSteps: 100 });
     const store = await ExecutionStore.open(root);
@@ -107,6 +115,7 @@ describe("scripted decisions beneath real Pi", () => {
       toolCallId: "prior-call", toolName: "lookup", isError: false,
     });
     const root = await mkdtemp(join(tmpdir(), "ohara-native-scenario-"));
+    roots.push(root);
     const player = new ScenarioPlayer(program, { effects: source, maxSteps: 100 });
     const tools = new ApplicationToolRegistry({ authority: () => ({ permits: () => true }) });
     tools.register({
@@ -146,6 +155,7 @@ describe("scripted decisions beneath real Pi", () => {
 
   it("streams and settles a real Pi turn and retains its native history without network calls", async () => {
     const root = await mkdtemp(join(tmpdir(), "ohara-native-scenario-"));
+    roots.push(root);
     const source = new ScriptedModelSource(scenario, { maxQueuedSteps: 16, identityOf: () => ({ executionId: "native-root", generation: "1" }) });
     const player = new ScenarioPlayer(scenario, { effects: source, maxSteps: 100 });
     const { session } = await nativeSession(root, source);

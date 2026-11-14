@@ -189,11 +189,14 @@ export class InMemoryProjectionStore implements ProjectionStore {
     // never seen is added rather than dropped. The snapshot is the only place
     // the set is enumerated, and re-sending it would reset the confirmed
     // position and re-deliver every entry the client already holds.
+    //
+    // Only an `execution` event may change an execution's revision. Every other
+    // event's `revision` is the durable sequence, which orders frames; writing
+    // it into the row would make a control submission compare a sequence number
+    // against a control revision and be refused as a conflict.
     const executions = new Map(this.#state.executions);
     if (event.kind === "execution" && event.execution !== undefined) {
       executions.set(event.execution.id, event.execution);
-    } else if (existing !== undefined) {
-      executions.set(event.executionId, { ...existing, revision: event.revision });
     }
 
     // A native-entry event adds the row the trajectory renders; other event

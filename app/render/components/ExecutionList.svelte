@@ -33,9 +33,7 @@
           <button
             type="button"
             class="flex w-full items-center justify-between rounded px-2 py-1 text-left"
-            style={`${execution.selected
-              ? "background: var(--color-surface-raised); color: var(--color-text)"
-              : "color: var(--color-text)"}; padding-left: calc(var(--space-2) + ${execution.depth} * var(--space-3))`}
+            style={`padding-left: calc(var(--space-2) + ${execution.depth} * var(--space-3))`}
             aria-current={execution.selected ? "true" : undefined}
             onclick={() => onSelectExecution?.(execution.id)}
           >

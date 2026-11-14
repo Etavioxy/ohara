@@ -151,6 +151,13 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
     return left.entryRef.localeCompare(right.entryRef);
   });
 
+  // A delta is keyed by execution and stream, not by entry, so the projection
+  // cannot say which entry is streaming. Marking every entry of the session
+  // would claim more than is known; the flag is set only when the session has
+  // exactly one entry, where the stream can only belong to it.
+  const streamingOf = (sessionId: string, entryCount: number): boolean =>
+    entryCount === 1 && [...state.deltas.keys()].some((key) => key.startsWith(`${sessionId}:`));
+
   const depthOf = (executionId: string): number => {
     let depth = 0;
     let current = state.executions.get(executionId);
@@ -192,17 +199,16 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
   // entry rather than its text. Reading the text out of it here keeps the
   // renderer from knowing the record's shape, and keeps a body that has not been
   // read distinguishable from one that is empty.
-  const session: SessionTurn[] = entries
-    .filter((entry) => entry.sessionId === selected?.id)
+  const sessionEntries = entries.filter((entry) => entry.sessionId === selected?.id);
+  const session: SessionTurn[] = sessionEntries
     .map((entry) => {
-      const streaming = [...state.deltas.keys()].some((key) => key.startsWith(`${entry.sessionId}:`));
       const turn = turnOf(inputs.bodies?.get(entry.entryRef));
       return {
         entryRef: entry.entryRef,
         role: turn.role,
         label: turn.label,
         body: turn.body,
-        streaming,
+        streaming: streamingOf(entry.sessionId, sessionEntries.length),
       };
     });
 
@@ -210,8 +216,8 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
   // recursive structure rather than repeating the session surface.
   const trajectory: TrajectoryRow[] = ordered.flatMap((execution) => {
     const depth = depthOf(execution.id);
-    return entries
-      .filter((entry) => entry.sessionId === execution.id)
+    const own = entries.filter((entry) => entry.sessionId === execution.id);
+    return own
       .map((entry) => {
         const turn = turnOf(inputs.bodies?.get(entry.entryRef));
         return {
@@ -220,7 +226,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
           depth,
           label: `${labelOf(execution, ordered)} · ${turn.label}`,
           body: turn.body,
-          streaming: [...state.deltas.keys()].some((key) => key.startsWith(`${entry.sessionId}:`)),
+          streaming: streamingOf(entry.sessionId, own.length),
         };
       });
   });
@@ -263,9 +269,13 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
     trajectory,
     checkpoints,
     controls: {
+      // Every mutating control is gated by the same condition: an offline view
+      // or a terminal execution must not offer a mutation, whatever the
+      // checkpoints say. A resumable checkpoint on a stopped execution is a
+      // reason resume *could* work, not a reason the control is live now.
       stop: canControl,
-      resume: checkpoints.some((checkpoint) => checkpoint.resumable),
-      fork: checkpoints.some((checkpoint) => checkpoint.resumable),
+      resume: canControl && checkpoints.some((checkpoint) => checkpoint.resumable),
+      fork: canControl && checkpoints.some((checkpoint) => checkpoint.resumable),
     },
     ...(inputs.simulated === undefined ? {} : { simulated: inputs.simulated }),
     ...layoutOf(inputs.workspace),

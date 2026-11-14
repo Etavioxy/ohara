@@ -10,7 +10,7 @@
 
   let { controls, onStop, onResume, onFork }: Props = $props();
 
-  const buttonClass = "rounded border px-3 py-1 text-[length:var(--text-sm)] disabled:opacity-40";
+  const buttonClass = "rounded border px-3 py-1 text-[length:var(--text-sm)]";
   const buttonStyle = "border-color: var(--color-border); color: var(--color-text)";
 </script>
 

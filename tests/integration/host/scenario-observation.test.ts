@@ -82,10 +82,10 @@ describe("scripted scenario over the real transport and projection", () => {
       // The command publishes while it runs, so the frames arrive after the
       // response. Reading until the projection holds the child executions is the
       // gate: it stops when the facts are there, and a frame that never arrives
-      // fails the wait rather than being silently missed.
-      const deadline = Date.now() + 5_000;
-      while (store.state().executions.size < 2) {
-        if (Date.now() > deadline) throw new Error("the run published no child execution");
+      // exhausts the bound rather than being silently missed. The bound is a
+      // frame count, not a duration, so the check does not read the clock.
+      for (let remaining = 64; store.state().executions.size < 2; remaining -= 1) {
+        if (remaining === 0) throw new Error("the run published no child execution");
         store.apply(await frames.next());
       }
 

@@ -35,7 +35,7 @@
     if (packId === "") packId = simulated.scenarioId;
   });
 
-  const buttonClass = "rounded border px-2 py-0.5 text-[length:var(--text-sm)] disabled:opacity-40";
+  const buttonClass = "rounded border px-2 py-0.5 text-[length:var(--text-sm)]";
   const buttonStyle = "border-color: var(--color-border); color: var(--color-text)";
 </script>
 

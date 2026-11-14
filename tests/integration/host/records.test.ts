@@ -1,7 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { describe, expect, it } from "vitest";
 import { HostServer } from "../../../src/host/server.js";
 import { ControlService } from "../../../src/run/control.js";
 import { ExecutionStore } from "../../../src/storage/execution-store.js";
@@ -9,9 +8,18 @@ import { ContentObjectStore } from "../../../src/storage/content-objects.js";
 import { RecordService } from "../../../src/storage/records.js";
 import { parseReference } from "../../../src/storage/reference.js";
 import { QueryCache } from "../../../app/link/query-cache.js";
+import { afterEach, describe, expect, it } from "vitest";
+
+/** Roots created by a fixture; a failed setup must not leak one. */
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
 
 async function harness() {
   const root = await mkdtemp(join(tmpdir(), "ohara-record-http-"));
+    roots.push(root);
   const store = await ExecutionStore.open(root);
   const records = new RecordService(store, new ContentObjectStore(join(root, "objects")));
   const server = new HostServer({

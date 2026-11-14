@@ -51,9 +51,6 @@
             <button
               type="button"
               class="rounded-t px-2 py-1 text-[length:var(--text-sm)]"
-              style={view.viewId === node.activeViewId
-                ? "background: var(--color-surface-raised); color: var(--color-text)"
-                : "color: var(--color-text-muted)"}
               aria-current={view.viewId === node.activeViewId ? "page" : undefined}
               onclick={() => onSelectView?.(view.viewId)}
             >

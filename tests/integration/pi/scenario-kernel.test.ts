@@ -1,14 +1,22 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { describe, expect, it } from "vitest";
 import { ScenarioKernel } from "../../../src/scenarios/scenario-kernel.js";
 import { parseReference } from "../../../src/storage/reference.js";
+import { afterEach, describe, expect, it } from "vitest";
+
+/** Roots created by a fixture; a failed setup must not leak one. */
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
 
 // This is the scripted-session lane, not a second native Pi compatibility claim.
 describe("isolated scenarios over actual host domain modules", () => {
   it("rejects a competing control while the previous step is still publishing real records", async () => {
     const root = await mkdtemp(join(tmpdir(), "ohara-scenario-kernel-"));
+    roots.push(root);
     const kernel = await ScenarioKernel.open({ root, packId: "recursive-work", seed: "fixed" });
     let competing: Promise<unknown> | undefined;
     const unsubscribe = kernel.store.onEvent(() => {
@@ -31,6 +39,7 @@ describe("isolated scenarios over actual host domain modules", () => {
 
   it("joins real child settlements and publishes readable invocation records before the root completes", async () => {
     const root = await mkdtemp(join(tmpdir(), "ohara-scenario-kernel-"));
+    roots.push(root);
     const kernel = await ScenarioKernel.open({ root, packId: "recursive-work", seed: "fixed" });
     try {
       await kernel.runUntil("inspect-waiting");
@@ -57,6 +66,7 @@ describe("isolated scenarios over actual host domain modules", () => {
 
   it("creates nested and parallel child records from real RLM tool calls, not a precomputed client tree", async () => {
     const root = await mkdtemp(join(tmpdir(), "ohara-scenario-kernel-"));
+    roots.push(root);
     const kernel = await ScenarioKernel.open({ root, packId: "recursive-work", seed: "fixed" });
     try {
       const progress = await kernel.runUntil("inspect-waiting");

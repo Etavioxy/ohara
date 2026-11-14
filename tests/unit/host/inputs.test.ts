@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -124,5 +125,36 @@ describe("seedInputs", () => {
     seedInputs(dir);
 
     expect(readInputFor(dir)("ohara://input/about-me", "user-1")).toBe("# About Me");
+  });
+});
+
+describe("input files written before the rename", () => {
+  it("still reads a file under its old name", async () => {
+    // A person's writing is their own; renaming the file must not make it
+    // disappear from the agent's context.
+    const dir = await root();
+    await writeFile(join(dir, "about-me.md"), "my own words", "utf8");
+
+    const read = readInputFor(dir)("ohara://input/about-me", "user-1");
+
+    expect(read).toBe("my own words");
+  });
+
+  it("prefers the current name when both exist", async () => {
+    const dir = await root();
+    await writeFile(join(dir, "about-me.md"), "older words", "utf8");
+    await writeFile(join(dir, INPUT_FILENAMES.aboutMe), "current words", "utf8");
+
+    expect(readInputFor(dir)("ohara://input/about-me", "user-1")).toBe("current words");
+  });
+
+  it("does not write a placeholder beside a file under the old name", async () => {
+    const dir = await root();
+    await writeFile(join(dir, "about-me.md"), "my own words", "utf8");
+
+    const written = seedInputs(dir);
+
+    expect(written.aboutMe).toBe(false);
+    expect(existsSync(join(dir, INPUT_FILENAMES.aboutMe))).toBe(false);
   });
 });

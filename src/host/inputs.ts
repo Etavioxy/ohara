@@ -26,6 +26,19 @@ export interface InputFiles {
 export const INPUT_FILENAMES = { aboutMe: "AboutMe.md", whither: "Whither.md" } as const;
 
 /**
+ * The names these files had before they were renamed.
+ *
+ * A person's file is their own writing, so a rename must not make it disappear:
+ * the old name is still read when the new one is absent, and seeding never
+ * writes a placeholder over it. The list is ordered newest first, so a root that
+ * somehow holds both reads the current name.
+ */
+export const LEGACY_INPUT_FILENAMES: Record<keyof typeof INPUT_FILENAMES, readonly string[]> = {
+  aboutMe: ["about-me.md"],
+  whither: ["whither.md"],
+};
+
+/**
  * The content written when an input does not exist yet.
  *
  * The guidance is an HTML comment because a comment is for the person editing
@@ -112,12 +125,25 @@ export function readInputFor(dataRoot: string): (reference: string, principalId:
   return (reference) => {
     const name = inputNameOf(reference);
     if (name === undefined) return undefined;
-    try {
-      return stripGuidance(readFileSync(join(dataRoot, name), "utf8"));
-    } catch {
-      return undefined;
+    // The current name wins; the name the file had before the rename is still
+    // read, so a person who wrote it earlier does not find it gone.
+    for (const candidate of [name, ...legacyNamesOf(name)]) {
+      try {
+        return stripGuidance(readFileSync(join(dataRoot, candidate), "utf8"));
+      } catch {
+        // Try the next name; only an absent file is a reason to continue.
+      }
     }
+    return undefined;
   };
+}
+
+/** The names one input had before it was renamed, newest first. */
+function legacyNamesOf(name: string): readonly string[] {
+  for (const [key, current] of Object.entries(INPUT_FILENAMES) as [keyof typeof INPUT_FILENAMES, string][]) {
+    if (current === name) return LEGACY_INPUT_FILENAMES[key];
+  }
+  return [];
 }
 
 /**
@@ -174,9 +200,12 @@ export function writeInputFor(
 export function seedInputs(dataRoot: string): { aboutMe: boolean; whither: boolean } {
   const written = { aboutMe: false, whither: false };
   for (const [key, name] of Object.entries(INPUT_FILENAMES) as [keyof typeof INPUT_FILENAMES, string][]) {
-    const path = join(dataRoot, name);
-    if (existsSync(path)) continue;
-    writeFileSync(path, INPUT_TEMPLATES[name]!, { encoding: "utf8", mode: 0o600 });
+    // A file under the old name is the person's own writing, so it counts as
+    // present: writing a placeholder beside it would leave two files and read
+    // the empty one.
+    const present = [name, ...LEGACY_INPUT_FILENAMES[key]].some((candidate) => existsSync(join(dataRoot, candidate)));
+    if (present) continue;
+    writeFileSync(join(dataRoot, name), INPUT_TEMPLATES[name]!, { encoding: "utf8", mode: 0o600 });
     written[key] = true;
   }
   return written;

@@ -50,6 +50,22 @@
     scenarioError,
   }: Props = $props();
   const current = $derived(view());
+  /** The execution the workspace is showing, which the display describes. */
+  const selectedExecution = $derived(current.executions.find((execution) => execution.selected));
+
+  /**
+   * What a screen reader is told when the connection or the execution changes.
+   *
+   * The text names both facts, because they are separate scales: an offline
+   * view does not mean the execution stopped, and the announcement must not
+   * imply that it did.
+   */
+  const announcement = $derived(
+    `Connection ${current.connection.state}. ` +
+    (selectedExecution === undefined
+      ? "No execution selected."
+      : `Execution ${selectedExecution.label} is ${selectedExecution.state}.`),
+  );
 </script>
 
 <main class="flex h-screen flex-col" style="background: var(--color-canvas); color: var(--color-text)">
@@ -61,6 +77,15 @@
     <ConnectionBadge connection={current.connection} />
   </header>
 
+  <!--
+    Connection and execution changes are announced politely. The region is
+    always present so a screen reader has something to announce into; it is
+    visually hidden because the same facts are already on screen.
+  -->
+  <p class="sr-only" aria-live="polite" aria-atomic="true">
+    {announcement}
+  </p>
+
   {#if current.simulated}
     <SimulatedSourceBar
       simulated={current.simulated}
@@ -69,8 +94,20 @@
       onRelease={onScenarioRelease}
       onReset={onScenarioReset}
       onLoad={onScenarioLoad}
-      error={scenarioError}
     />
+  {/if}
+
+  <!--
+    A rejected command is shown wherever it happened. The simulated-source bar
+    only exists on a development host, so an error rendered there would be
+    invisible on a real one.
+  -->
+  {#if scenarioError}
+    <p
+      role="alert"
+      class="border-b px-4 py-1 text-[length:var(--text-sm)]"
+      style="border-color: var(--color-border); color: var(--color-danger)"
+    >{scenarioError}</p>
   {/if}
 
   <div class="flex min-h-0 flex-1 gap-2 p-2">
@@ -97,6 +134,8 @@
             <RunWorkspace
               session={current.session}
               mainDisplay={current.mainDisplay}
+              executionState={selectedExecution?.state ?? "ready"}
+              stopReason={selectedExecution?.stopReason}
               trajectoryAvailable={current.trajectoryAvailable}
               trajectory={() => current.trajectory}
               {onOpenTrajectory}

@@ -242,21 +242,38 @@ function selectedRevision(): number | undefined {
   return id === undefined ? undefined : state.executions.get(id)?.revision;
 }
 
-/** Submits one control action and reports a rejection rather than swallowing it. */
-async function submitControl(action: "stop" | "resume" | "fork"): Promise<void> {
+/**
+ * Submits one control action and reports a rejection rather than swallowing it.
+ *
+ * A fork carries the question the user is asking, so it is submitted only when
+ * there is one. Submitting an empty question would create an execution with no
+ * direction and present it as a Fork the user asked for.
+ */
+async function submitControl(action: "stop" | "resume" | "fork", question?: string): Promise<void> {
   const state = store.state();
   const id = selectedExecutionId ?? [...state.executions.values()].find((row) => row.role === "main")?.id;
   const revision = selectedRevision();
   if (id === undefined || revision === undefined) return;
   try {
-    if (action === "stop") await controls.stop({ executionId: id, expectedRevision: revision });
-    else {
+    if (action === "stop") {
+      await controls.stop({ executionId: id, expectedRevision: revision });
+    } else {
       // Resume and fork need a checkpoint; without one the control is disabled,
       // so reaching here means the projection changed under the click.
       const checkpoint = [...state.checkpoints.values()].find((row) => row.resumable);
       if (checkpoint === undefined) return;
-      if (action === "resume") await controls.resume({ executionId: id, expectedRevision: revision, checkpointId: checkpoint.id });
-      else await controls.fork({ executionId: id, expectedRevision: revision, checkpointId: checkpoint.id, question: "" });
+      if (action === "resume") {
+        await controls.resume({ executionId: id, expectedRevision: revision, checkpointId: checkpoint.id });
+      } else {
+        if (question === undefined || question.trim().length === 0) {
+          // The control is disabled without a question; reaching here means the
+          // caller asked for a fork it cannot describe.
+          scenarioError = "a fork needs a question";
+          refresh();
+          return;
+        }
+        await controls.fork({ executionId: id, expectedRevision: revision, checkpointId: checkpoint.id, question });
+      }
     }
     scenarioError = undefined;
   } catch (error) {

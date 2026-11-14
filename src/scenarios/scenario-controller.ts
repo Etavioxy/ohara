@@ -188,7 +188,7 @@ export class ScenarioPlayer {
       const progress = await this.step();
       if (progress.blockedOn !== undefined || progress.position === this.#program.steps.length) return progress;
     }
-    throw new Error(`scenario_step_limit:${gate}`);
+    throw new ScenarioError(`scenario_step_limit:${gate}`);
   }
 
   reset(): Promise<void> {
