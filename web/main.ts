@@ -12,6 +12,7 @@ import App from "./render/App.svelte";
 import { ObservationSocket, type ServerFrame } from "./link/observation-socket.ts";
 import { InMemoryProjectionStore } from "./link/projection-store.ts";
 import { deriveViewModel } from "./link/view-model.ts";
+import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import {
   applyIntent, emptyWorkspace, openPage,
@@ -117,6 +118,15 @@ async function exchangePairingToken(): Promise<string | undefined> {
   return body.token;
 }
 
+/** Re-derives the view model and publishes it to the reactive cell. */
+function refresh(): void {
+  publishViewState(deriveViewModel(store.state(), {
+    bodies,
+    workspace,
+    ...(selectedExecutionId === undefined ? {} : { selectedExecutionId }),
+  }));
+}
+
 /** Applies one workspace intent and re-renders through the projection change. */
 function dispatch(intent: WorkspaceIntent): void {
   operationCount += 1;
@@ -128,7 +138,7 @@ function dispatch(intent: WorkspaceIntent): void {
   if (result.unsupported !== undefined) {
     console.warn(`unsupported workspace capability: ${result.unsupported}`);
   }
-  store.apply({ type: "connection", state: store.state().connection });
+  refresh();
 }
 
 function openRunPage(placement: OpenPlacement = "tab"): void {
@@ -157,6 +167,7 @@ async function loadBodies(): Promise<void> {
     }
   }
   store.apply({ type: "connection", state: store.state().connection });
+  refresh();
 }
 
 // The socket emits its own state as a frame, so the projection has one entry
