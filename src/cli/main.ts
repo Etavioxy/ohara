@@ -1,11 +1,12 @@
 /**
  * The `ohara` executable entry point.
  *
- * Reads the published endpoint and local credential, submits the requested
- * control action and prints one JSON object. Exit codes follow
- * [run-lifecycle](../../docs/run-lifecycle.md): `0` accepted or read, `2`
- * malformed arguments, `3` unavailable host, `4` revision conflict, `5`
- * rejected action.
+ * This is the executable's entry, not a client-only module: `serve` starts the
+ * host in the foreground, while the control subcommands read the published
+ * endpoint and local credential, submit one action and print one JSON object.
+ * Exit codes follow [run-lifecycle](../../docs/run-lifecycle.md): `0` accepted or
+ * read, `2` malformed arguments, `3` unavailable host, `4` revision conflict,
+ * `5` rejected action.
  *
  * `serve` discovers an existing host before creating one: a live lease means the
  * host is already running, and starting a second one would give the data root
@@ -30,10 +31,19 @@ function dataRoot(): string {
  * A credential reference is an opaque `ohara://` URI; the host maps it to a
  * variable name so the value never enters a profile record, a prompt or a viewer
  * payload.
+ *
+ * The reference's own `credential` segment is dropped: it names the kind of
+ * thing being referenced, and repeating it in the variable name produces
+ * `OHARA_CREDENTIAL_CREDENTIAL_ANTHROPIC` for a reference that already says
+ * `credential`.
  */
 function credentialVariable(credentialRef: string): string {
-  const name = credentialRef.replace(/^ohara:\/\//, "").replace(/[^A-Za-z0-9]+/g, "_").toUpperCase();
-  return `OHARA_CREDENTIAL_${name}`;
+  const name = credentialRef
+    .replace(/^ohara:\/\//, "")
+    .replace(/^credential\//, "")
+    .replace(/[^A-Za-z0-9]+/g, "_")
+    .toUpperCase();
+  return `OHARA_SECRET_${name}`;
 }
 
 function runtimeDirectory(): string {
@@ -606,7 +616,7 @@ const dependencies: CliDependencies = {
     const { existsSync: exists } = await import("node:fs");
     // The built SPA is what a browser opens; without it the host would answer
     // the enrollment URL with a 404 and look like a broken scenario.
-    const assets = join(import.meta.dirname, "..", "..", "web", "dist");
+    const assets = join(import.meta.dirname, "..", "..", "app", "dist");
     const host = await ScenarioHost.open({
       packId: options.packId, seed: options.seed, port: options.port ?? 0,
       ...(exists(assets) ? { assetsDirectory: assets } : {}),
