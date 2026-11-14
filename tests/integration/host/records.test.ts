@@ -107,9 +107,9 @@ describe("authorized concrete record HTTP reads", () => {
         policyRef: "public-policy", recordedAt: "2026-01-02T09:00:00.000Z",
       }, () => true);
       const cache = new QueryCache({
-        async fetch(reference, revision) {
-          const ref = parseReference(reference);
-          const response = await globalThis.fetch(`${h.origin}/api/records/${encodeURIComponent(ref.id)}?revision=${encodeURIComponent(revision)}`, {
+        async fetch(key) {
+          const ref = parseReference(key.recordRef);
+          const response = await globalThis.fetch(`${h.origin}/api/records/${encodeURIComponent(ref.id)}?revision=${encodeURIComponent(key.revision)}`, {
             headers: { authorization: `Bearer ${h.server.credential}` },
           });
           expect(response.status).toBe(200);
@@ -119,7 +119,9 @@ describe("authorized concrete record HTTP reads", () => {
         },
       });
 
-      expect(await cache.read("ohara://report/report-1?revision=1", "1"))
+      expect(await cache.read({
+        hostId: h.origin, recordRef: "ohara://report/report-1?revision=1", revision: "1", authorizationRevision: "1",
+      }))
         .toBe("# A fixture report\n\nThe evidence has a boundary.");
       expect(cache.size()).toBe(1);
     } finally {

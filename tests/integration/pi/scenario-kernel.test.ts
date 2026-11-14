@@ -46,8 +46,13 @@ describe("isolated scenarios over actual host domain modules", () => {
       kernel.release("inspect-waiting");
       expect(await kernel.runUntil("open-report")).toEqual({ position: 15, blockedOn: "open-report" });
       const references = kernel.describe().recordRefs;
-      expect(references).toHaveLength(3);
-      for (const reference of references) {
+      // The pack's initial material is published before any execution starts,
+      // so it is one of the references; the rest are the invocations the run
+      // actually recorded.
+      const invocations = references.filter((reference) => parseReference(reference).kind === "invocation");
+      expect(invocations).toHaveLength(3);
+      expect(references.filter((reference) => parseReference(reference).kind === "material")).toHaveLength(1);
+      for (const reference of invocations) {
         const parsed = parseReference(reference);
         const record = await kernel.readRecord("host-user", parsed.id, parsed.revision);
         expect(record?.kind).toBe("invocation");

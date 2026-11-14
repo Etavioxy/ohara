@@ -125,6 +125,12 @@ export class ScenarioKernel {
     const store = await ExecutionStore.open(options.root);
     const kernel = new ScenarioKernel(options.root, store, pack);
     try {
+      // The pack's initial material is published through the ordinary record
+      // service before any execution starts, so a scenario reads fixture
+      // records the same way it reads any other: by reference, through the
+      // authorized reader. Seeding is setup, not evidence that an execution
+      // performed an external action.
+      await kernel.#seedInitialMaterial();
       await kernel.#launchActor("main", `Simulated fixture task: ${pack.description}`);
       await kernel.#drain();
       return kernel;
@@ -132,6 +138,35 @@ export class ScenarioKernel {
       await kernel.close();
       throw error;
     }
+  }
+
+  /**
+   * Publishes the pack's initial material.
+   *
+   * The reference names the dataset, and the record carries what the pack says
+   * it starts from. Without this the reference would be a label nothing reads,
+   * and a scenario that claims to start from recorded material would start from
+   * nothing.
+   */
+  async #seedInitialMaterial(): Promise<void> {
+    const policyRef = "fixture-policy:initial-material";
+    this.#policies.publish({ id: policyRef, inheritedRefs: [], grants: [
+      { principalId: "host-user", resourceId: this.#pack.program.initialDataRef, actions: ["read", "write"] },
+    ] });
+    this.#policyOwners.set(policyRef, this.#pack.program.initialDataRef);
+    const id = this.#pack.program.initialDataRef;
+    await this.#records.publish({
+      id, revision: "1", kind: "material",
+      content: JSON.stringify({
+        packId: this.#pack.program.id,
+        seed: this.#pack.program.seed,
+        epoch: this.#pack.program.epoch,
+        timeZone: this.#pack.program.timeZone,
+        description: this.#pack.description,
+      }),
+      policyRef, producerId: "fixture", recordedAt: this.#pack.program.epoch,
+    }, (policy) => this.#policies.authorizes(policy, "host-user", id, "write"));
+    this.#domainReferences.add(formatReference({ kind: "material", id, revision: "1" }));
   }
 
   get runId(): string { return this.#executionIds.get("main")!; }

@@ -84,10 +84,10 @@ const runId = new URLSearchParams(window.location.search).get("run") ?? undefine
  * never served from memory.
  */
 const records = new QueryCache({
-  async fetch(recordRef, revision) {
-    const reference = new URL(recordRef);
+  async fetch(key) {
+    const reference = new URL(key.recordRef);
     const id = decodeURIComponent(reference.pathname.slice(1));
-    const response = await fetch(`/api/records/${encodeURIComponent(id)}?revision=${encodeURIComponent(revision)}`, {
+    const response = await fetch(`/api/records/${encodeURIComponent(id)}?revision=${encodeURIComponent(key.revision)}`, {
       headers: sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` },
     });
     if (!response.ok) throw new Error("record_unavailable");
@@ -171,7 +171,14 @@ async function loadBodies(): Promise<void> {
     const revision = revisionOf(entry.entryRef);
     if (revision === undefined) continue;
     try {
-      bodies.set(entry.entryRef, await records.read(entry.entryRef, revision));
+      bodies.set(entry.entryRef, await records.read({
+        hostId: window.location.origin,
+        recordRef: entry.entryRef,
+        revision,
+        // The authority the read is made under. A revocation advances it, so
+        // content read before the revocation is not served after it.
+        authorizationRevision: store.state().cursor ?? "unattached",
+      }));
     } catch {
       // The row stays visible without a body; the failure is not hidden as text.
     }
