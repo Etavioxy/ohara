@@ -9,9 +9,9 @@ import { HostServer } from "../../../src/host/server.js";
 import { ObservationEndpoint } from "../../../src/host/observation.js";
 import { ControlService } from "../../../src/run/control.js";
 import { RunObservationReader } from "../../../src/host/run-observation-reader.js";
-import { InMemoryProjectionStore } from "../../../web/link/projection-store.js";
-import { deriveViewModel } from "../../../web/link/view-model.js";
-import type { ServerFrame } from "../../../web/link/observation-socket.js";
+import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
+import { deriveViewModel } from "../../../app/link/view-model.js";
+import type { ServerFrame } from "../../../app/link/observation-socket.js";
 
 const roots: string[] = [];
 

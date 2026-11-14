@@ -8,7 +8,7 @@ import { ExecutionStore } from "../../../src/storage/execution-store.js";
 import { ContentObjectStore } from "../../../src/storage/content-objects.js";
 import { RecordService } from "../../../src/storage/records.js";
 import { parseReference } from "../../../src/storage/reference.js";
-import { QueryCache } from "../../../web/link/query-cache.js";
+import { QueryCache } from "../../../app/link/query-cache.js";
 
 async function harness() {
   const root = await mkdtemp(join(tmpdir(), "ohara-record-http-"));

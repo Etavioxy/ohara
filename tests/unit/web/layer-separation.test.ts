@@ -3,7 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const webRoot = fileURLToPath(new URL("../../../web/", import.meta.url));
+const webRoot = fileURLToPath(new URL("../../../app/", import.meta.url));
 const renderRoot = join(webRoot, "render");
 const linkRoot = join(webRoot, "link");
 
@@ -15,7 +15,7 @@ async function filesUnder(directory: string): Promise<string[]> {
 }
 
 describe("client layer separation", () => {
-  it("does not let web/link import web/render", async () => {
+  it("does not let app/link import app/render", async () => {
     const files = await filesUnder(linkRoot);
 
     for (const file of files) {
@@ -24,7 +24,7 @@ describe("client layer separation", () => {
     }
   });
 
-  it("lets web/render import only view-model.ts from web/link", async () => {
+  it("lets app/render import only view-model.ts from app/link", async () => {
     const files = await filesUnder(renderRoot);
 
     for (const file of files) {

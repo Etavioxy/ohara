@@ -1,6 +1,6 @@
 packages:
   - .
-  - web
+  - app
 
 allowBuilds:
   better-sqlite3: true

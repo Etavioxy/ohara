@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { InMemoryProjectionStore, emptyProjectionState } from "../../../web/link/projection-store.js";
-import { deriveViewModel } from "../../../web/link/view-model.js";
-import type { ServerFrame } from "../../../web/link/observation-socket.js";
+import { InMemoryProjectionStore, emptyProjectionState } from "../../../app/link/projection-store.js";
+import { deriveViewModel } from "../../../app/link/view-model.js";
+import type { ServerFrame } from "../../../app/link/observation-socket.js";
 
 function snapshotFrame(): ServerFrame {
   return {

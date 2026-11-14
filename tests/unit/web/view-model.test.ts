@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { InMemoryProjectionStore } from "../../../web/link/projection-store.js";
-import { deriveViewModel } from "../../../web/link/view-model.js";
-import type { ServerFrame } from "../../../web/link/observation-socket.js";
-import { emptyWorkspace, openPage } from "../../../web/link/workspace.js";
+import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
+import { deriveViewModel } from "../../../app/link/view-model.js";
+import type { ServerFrame } from "../../../app/link/observation-socket.js";
+import { emptyWorkspace, openView } from "../../../app/link/workspace.js";
 
 function seeded(): InMemoryProjectionStore {
   const store = new InMemoryProjectionStore();
@@ -77,7 +77,7 @@ describe("deriveViewModel", () => {
     expect(JSON.stringify(view.controls)).not.toContain("kind");
   });
 
-  it("nests a child execution's rows under its parent relation", () => {
+  it("keeps a child execution out of the session surface", () => {
     const store = seeded();
     store.apply({
       type: "event",
@@ -87,10 +87,23 @@ describe("deriveViewModel", () => {
     });
 
     const view = deriveViewModel(store.state());
-    const childRow = view.trajectory.find((row) => row.entryRef === "entry-child");
 
-    expect(childRow?.depth).toBe(1);
+    expect(view.session.map((turn) => turn.entryRef)).not.toContain("entry-child");
     expect(view.executions.filter((execution) => execution.role === "child")).toHaveLength(1);
+  });
+
+  it("reports the trajectory as available only when a child execution has recorded structure", () => {
+    const store = seeded();
+    expect(deriveViewModel(store.state()).trajectoryAvailable).toBe(false);
+
+    store.apply({
+      type: "event",
+      runId: "execution-1",
+      cursor: "c2",
+      event: { kind: "native_entry", executionId: "execution-2", revision: 2, recordRef: "entry-child" },
+    });
+
+    expect(deriveViewModel(store.state()).trajectoryAvailable).toBe(true);
   });
 
   it("orders rows by native entry position then stable identity", () => {
@@ -112,7 +125,7 @@ describe("deriveViewModel", () => {
 
     const view = deriveViewModel(state);
 
-    expect(view.trajectory.map((row) => row.entryRef)).toEqual(["a", "b", "c"]);
+    expect(view.session.map((turn) => turn.entryRef)).toEqual(["a", "b", "c"]);
   });
 
   it("marks a row streaming while a delta is open for its execution", () => {
@@ -127,7 +140,7 @@ describe("deriveViewModel", () => {
 
     const view = deriveViewModel(state);
 
-    expect(view.trajectory[0]?.streaming).toBe(true);
+    expect(view.session[0]?.streaming).toBe(true);
   });
 
   it("shows the last confirmed revision", () => {
@@ -163,7 +176,7 @@ describe("deriveViewModel", () => {
 
     const view = deriveViewModel(store.state(), { bodies: new Map([["entry-1", "The confirmed finding."]]) });
 
-    expect(view.trajectory[0]?.body).toBe("The confirmed finding.");
+    expect(view.session[0]?.body).toBe("The confirmed finding.");
   });
 
   it("leaves a body empty when its record has not been read, rather than inventing text", () => {
@@ -177,10 +190,10 @@ describe("deriveViewModel", () => {
 
     const view = deriveViewModel(store.state());
 
-    expect(view.trajectory[0]?.body).toBe("");
+    expect(view.session[0]?.body).toBe("");
   });
 
-  it("selects the execution the page asked for and falls back to main for an unknown one", () => {
+  it("selects the execution the view asked for and falls back to main for an unknown one", () => {
     const store = seeded();
 
     expect(deriveViewModel(store.state(), { selectedExecutionId: "execution-2" })
@@ -189,31 +202,31 @@ describe("deriveViewModel", () => {
       .executions.find((execution) => execution.selected)?.role).toBe("main");
   });
 
-  it("renders the saved split arrangement with its focused page", () => {
+  it("renders the saved split arrangement with its focused view", () => {
     const store = seeded();
-    const workspace = openPage(emptyWorkspace("profile-1"), {
-      kind: "open", pageId: "page-report",
-      page: { hostId: "host-1", kind: "presentation", target: { recordRef: "ohara://report/r1?revision=1" }, viewState: {} },
+    const workspace = openView(emptyWorkspace("profile-1"), {
+      kind: "open", viewId: "view-report",
+      view: { hostId: "host-1", kind: "presentation", target: { recordRef: "ohara://report/r1?revision=1" }, viewState: {} },
       placement: "split-right",
     }, { at: "2026-01-02T09:00:00.000Z", operationId: "op-1" }).snapshot;
 
     const view = deriveViewModel(store.state(), { workspace });
 
     expect(view.layout.kind).toBe("split");
-    expect(view.activePage?.kind).toBe("presentation");
-    expect(view.activePage?.title).toBe("Report");
+    expect(view.activeView?.kind).toBe("presentation");
+    expect(view.activeView?.title).toBe("Report");
   });
 
-  it("keeps an unresolvable saved page visible as unavailable", () => {
+  it("keeps an unresolvable saved view visible as unavailable", () => {
     const store = seeded();
     const workspace = emptyWorkspace("profile-1");
     const broken = {
       ...workspace,
-      windows: [{ ...workspace.windows[0]!, root: { kind: "tabs" as const, id: "group-1", pageIds: ["page-gone"], activePageId: "page-gone" } }],
+      windows: [{ ...workspace.windows[0]!, root: { kind: "tabs" as const, id: "group-1", viewIds: ["view-gone"], activeViewId: "view-gone" } }],
     };
 
     const view = deriveViewModel(store.state(), { workspace: broken });
 
-    expect(view.activePage).toMatchObject({ pageId: "page-gone", unavailable: "unknown_page" });
+    expect(view.activeView).toMatchObject({ viewId: "view-gone", unavailable: "unknown_view" });
   });
 });
