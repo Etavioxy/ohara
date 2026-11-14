@@ -36,7 +36,7 @@ describe("designed scenario feature packs", () => {
       expect(pack.claims.map((claim) => claim.feature)).toEqual(pack.program.covers);
       expect(pack.claims.length).toBeGreaterThan(0);
       for (const claim of pack.claims) {
-        expect(claim.contract).toMatch(/^docs\/[a-z-]+\.md#/);
+        expect(claim.contract).toMatch(/^docs\/(?:views\/)?[a-z-]+\.md#/);
         expect(claim.assertion.kind).toBeTruthy();
         if (claim.action.kind === "step") {
           expect(pack.program.steps[claim.action.position]).toBeDefined();
