@@ -14,7 +14,7 @@
     mainDisplay: WorkspaceViewModel["mainDisplay"];
     trajectoryAvailable: boolean;
     /** The trajectory rows, read only when the modal is open. */
-    trajectory: () => WorkspaceViewModel["session"];
+    trajectory: () => WorkspaceViewModel["trajectory"];
     onOpenTrajectory?: () => void;
     onCloseTrajectory?: () => void;
     trajectoryOpen?: boolean;

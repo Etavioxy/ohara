@@ -98,7 +98,7 @@
               session={current.session}
               mainDisplay={current.mainDisplay}
               trajectoryAvailable={current.trajectoryAvailable}
-              trajectory={() => current.session}
+              trajectory={() => current.trajectory}
               {onOpenTrajectory}
               {onCloseTrajectory}
               {trajectoryOpen}

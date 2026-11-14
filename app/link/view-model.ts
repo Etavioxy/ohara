@@ -65,6 +65,15 @@ export interface WorkspaceViewModel {
   mainDisplay: MainDisplay;
   /** Whether the trajectory modal can be opened for the selected execution. */
   trajectoryAvailable: boolean;
+  /**
+   * The recursive structure the modal shows.
+   *
+   * This is not the session surface: the session carries the selected
+   * execution's own turns, while the trajectory carries every execution's rows
+   * nested by depth, so a parent waiting on children is visible as structure
+   * rather than as a second copy of the conversation.
+   */
+  trajectory: TrajectoryRow[];
   checkpoints: { id: string; resumable: boolean }[];
   controls: { stop: boolean; resume: boolean; fork: boolean };
   /** The view arrangement, already resolved to what a region renders. */
@@ -197,6 +206,25 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
       };
     });
 
+  // The trajectory nests every execution's rows by depth, so the modal shows
+  // recursive structure rather than repeating the session surface.
+  const trajectory: TrajectoryRow[] = ordered.flatMap((execution) => {
+    const depth = depthOf(execution.id);
+    return entries
+      .filter((entry) => entry.sessionId === execution.id)
+      .map((entry) => {
+        const turn = turnOf(inputs.bodies?.get(entry.entryRef));
+        return {
+          entryRef: entry.entryRef,
+          kind: entry.kind,
+          depth,
+          label: `${labelOf(execution, ordered)} · ${turn.label}`,
+          body: turn.body,
+          streaming: [...state.deltas.keys()].some((key) => key.startsWith(`${entry.sessionId}:`)),
+        };
+      });
+  });
+
   // The main display names what the workspace shows. A report entry becomes the
   // display; otherwise the workspace is showing progress, or nothing yet.
   const reportEntry = entries.find((entry) => entry.kind === "control" && entry.entryRef.includes("report"));
@@ -232,6 +260,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
     session,
     mainDisplay,
     trajectoryAvailable,
+    trajectory,
     checkpoints,
     controls: {
       stop: canControl,

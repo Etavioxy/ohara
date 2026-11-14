@@ -95,8 +95,18 @@ describe("seedInputs", () => {
     const written = seedInputs(dir);
 
     expect(written).toEqual({ aboutMe: true, whither: true });
-    expect(await readFile(join(dir, INPUT_FILENAMES.aboutMe), "utf8")).toBe(INPUT_TEMPLATES[INPUT_FILENAMES.aboutMe]);
-    expect(await readFile(join(dir, INPUT_FILENAMES.whither), "utf8")).toBe(INPUT_TEMPLATES[INPUT_FILENAMES.whither]);
+    // The placeholder is guidance for a person, so it must read as guidance and
+    // must not survive into the prompt: asserting the file equals the constant
+    // the code just wrote would only restate the implementation. The heading
+    // stays outside the comment, so what remains after stripping is the title
+    // and nothing that reads as the user's own words.
+    for (const name of [INPUT_FILENAMES.aboutMe, INPUT_FILENAMES.whither]) {
+      const content = await readFile(join(dir, name), "utf8");
+      expect(content).toMatch(/<!--[\s\S]*-->/);
+      const remaining = stripGuidance(content).trim();
+      expect(remaining).toMatch(/^#\s+\S/);
+      expect(remaining.split("\n").filter((line) => line.trim().length > 0)).toHaveLength(1);
+    }
   });
 
   it("does not overwrite a file the user already wrote", async () => {

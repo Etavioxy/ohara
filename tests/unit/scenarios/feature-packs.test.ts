@@ -2,6 +2,17 @@ import { describe, expect, it } from "vitest";
 import { listScenarioPacks, loadScenarioPack, validateScenarioPack } from "../../../src/scenarios/feature-packs.js";
 import { ScenarioPlayer } from "../../../src/scenarios/scenario-controller.js";
 
+/**
+ * The assertion kinds the contract defines.
+ *
+ * Listed here rather than derived from the type, because a type cannot be read
+ * at runtime: the point of the check is that a claim names one of these, and a
+ * typo in a fixture would otherwise pass as a valid check.
+ */
+const ASSERTION_KINDS = [
+  "execution", "invocation", "probe", "memory", "workspace", "transport", "search", "timeline",
+] as const;
+
 const expectedPacks = [
   "daily-and-fork", "recursive-work", "failure-and-limits", "probe-reuse", "memory-and-editor",
   "workspace-continuity", "transport-and-access", "scale-and-mixed-text",
@@ -37,12 +48,16 @@ describe("designed scenario feature packs", () => {
       expect(pack.claims.length).toBeGreaterThan(0);
       for (const claim of pack.claims) {
         expect(claim.contract).toMatch(/^docs\/(?:views\/)?[a-z-]+\.md#/);
-        expect(claim.assertion.kind).toBeTruthy();
+        // The assertion kind must be one the contract defines, not merely a
+        // non-empty string: a typo would otherwise pass as a valid check.
+        expect(ASSERTION_KINDS).toContain(claim.assertion.kind);
         if (claim.action.kind === "step") {
           expect(pack.program.steps[claim.action.position]).toBeDefined();
         } else {
           expect(pack.program.steps).toContainEqual(expect.objectContaining({ kind: "await_input", gate: claim.action.gate }));
-          expect(claim.action.command).toBeTruthy();
+          // The command names the operator action the claim demonstrates, so it
+          // must be a real command rather than any non-empty text.
+          expect(claim.action.command).toMatch(/^[a-z][a-z_]*$/);
         }
       }
       expect(() => new ScenarioPlayer(pack.program, {

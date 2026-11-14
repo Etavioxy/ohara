@@ -6,14 +6,12 @@ import { deriveViewModel } from "../../../app/link/view-model.js";
 import type { ServerFrame } from "../../../app/link/observation-socket.js";
 
 /**
- * Collects frames in arrival order and lets a caller drain what has arrived.
+ * Collects frames in arrival order.
  *
  * A `once` listener drops a frame that arrives before the next call, which makes
- * a multi-frame sequence flaky; the queue keeps arrival order instead. The
- * non-blocking drain is what lets the test read the frames a completed command
- * already produced without waiting for a duration.
+ * a multi-frame sequence flaky; the queue keeps arrival order instead.
  */
-function frameQueue(ws: WebSocket): { next(): Promise<ServerFrame>; drain(): ServerFrame[] } {
+function frameQueue(ws: WebSocket): { next(): Promise<ServerFrame> } {
   const queue: ServerFrame[] = [];
   const waiting: ((frame: ServerFrame) => void)[] = [];
   ws.on("message", (raw) => {
@@ -27,9 +25,6 @@ function frameQueue(ws: WebSocket): { next(): Promise<ServerFrame>; drain(): Ser
       const frame = queue.shift();
       if (frame !== undefined) return Promise.resolve(frame);
       return new Promise<ServerFrame>((resolve) => waiting.push(resolve));
-    },
-    drain() {
-      return queue.splice(0);
     },
   };
 }
@@ -84,11 +79,15 @@ describe("scripted scenario over the real transport and projection", () => {
       });
       expect(advanced.status).toBe(200);
 
-      // The command publishes synchronously, so every frame it produced is
-      // already queued; draining reads them without waiting for a duration.
-      const produced = frames.drain();
-      expect(produced.length).toBeGreaterThan(0);
-      for (const frame of produced) store.apply(frame);
+      // The command publishes while it runs, so the frames arrive after the
+      // response. Reading until the projection holds the child executions is the
+      // gate: it stops when the facts are there, and a frame that never arrives
+      // fails the wait rather than being silently missed.
+      const deadline = Date.now() + 5_000;
+      while (store.state().executions.size < 2) {
+        if (Date.now() > deadline) throw new Error("the run published no child execution");
+        store.apply(await frames.next());
+      }
 
       const view = deriveViewModel(store.state());
       expect(view.executions.length).toBeGreaterThan(1);
