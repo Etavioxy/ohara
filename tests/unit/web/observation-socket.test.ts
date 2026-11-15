@@ -176,4 +176,29 @@ describe("ObservationSocket reconnection", () => {
     });
     socket.close();
   });
+
+  it("reports a transport failure as offline rather than as a closure", async () => {
+    // An error is not a closure: the socket says the connection is offline
+    // instead of scheduling a reconnect, so a caller can tell a transport that
+    // failed from a link that was merely dropped.
+    const transport = new ScriptedObservationTransport();
+    const socket = new ObservationSocket({ open: () => transport, reconnectDelayMs: 1_000 });
+    socket.connect("http://host.test", "token");
+    const frames: ServerFrame[] = [];
+    const iterator = socket.frames()[Symbol.asyncIterator]();
+    void (async () => {
+      for (;;) {
+        const next = await iterator.next();
+        if (next.done === true) return;
+        frames.push(next.value);
+      }
+    })();
+
+    transport.receive({ type: "authenticated", principalId: "user-1" });
+    transport.fail();
+    await vi.waitFor(() => {
+      expect(frames).toContainEqual({ type: "connection", state: "offline" });
+    });
+    socket.close();
+  });
 });
