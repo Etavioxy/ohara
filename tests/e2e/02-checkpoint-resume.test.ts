@@ -43,6 +43,27 @@ describe("scenario 02: a checkpoint resume keeps later history", () => {
     // Unblocking it needs either a provider that can be held open, or a tool the
     // scripted response calls that blocks — and application tools are not wired
     // into the host yet.
+    //
+    // Measured since: the diagnosis above names the wrong cause. `fauxProvider`
+    // does pace by `tokensPerSecond` — `scheduleChunk` waits
+    // `estimateTokens(chunk) / tokensPerSecond` per chunk, and a stream driven
+    // directly emits its first six chunks over 3.5s. What fails is that the
+    // scripted provider never reaches the session. `stubProvider` puts
+    // `streamSimple` in the configuration object that becomes an environment
+    // variable, and a function does not survive `JSON.stringify`: the key is
+    // gone before the host parses it. The remaining `api` is a random id owned by
+    // the one provider instance, so nothing is registered under it. The session
+    // records the refusal it then receives, verbatim:
+    //
+    //   stopReason: "error"
+    //   errorMessage: "No API provider registered for api: faux:<timestamp>:<id>"
+    //
+    // An error settles the execution in under 50ms as `completed`, because a
+    // session that never called a model is not an abort. So the state this step
+    // looks for is missing for a reason that has nothing to do with speed, and
+    // no scenario in this suite exercises the scripted model at all: scenario 01
+    // only asserts that a start is accepted. Recorded as topic 3 in the design
+    // repo's tickets; this check unblocks when that topic lands.
     const stub = stubProvider({
       tokensPerSecond: 1,
       responses: [fauxAssistantMessage([fauxText("working ".repeat(200))])],
