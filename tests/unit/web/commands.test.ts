@@ -16,6 +16,7 @@ const DECLARED = [
   { id: "new-tab", shortcut: "Mod+T" },
   { id: "close-view", shortcut: "Mod+W" },
   { id: "split-right", shortcut: "Mod+\\" },
+  { id: "split-down", shortcut: "Mod+Shift+\\" },
   { id: "next-region", shortcut: "Mod+]" },
   { id: "previous-region", shortcut: "Mod+[" },
   ...Array.from({ length: 9 }, (_, index) => ({ id: `select-tab-${index + 1}`, shortcut: `Mod+${index + 1}` })),
@@ -77,8 +78,11 @@ function oneRegion(): WorkspaceSnapshot {
   };
 }
 
-function enabledIn(workspace: WorkspaceSnapshot, overlay?: "trajectory" | "palette"): Map<string, boolean> {
-  const view = deriveViewModel(seededStore().state(), viewInputs({ workspace, overlay }));
+function enabledIn(workspace: WorkspaceSnapshot, overlay?: "trajectory" | "palette", selection?: string): Map<string, boolean> {
+  const view = deriveViewModel(
+    seededStore().state(),
+    viewInputs({ workspace, overlay, ...(selection === undefined ? {} : { selectedExecutionId: selection }) }),
+  );
   return new Map(view.commands.map((command) => [command.id, command.enabled]));
 }
 
@@ -141,6 +145,24 @@ describe("the shell's command list", () => {
     // alone is enough to make the command act.
     expect(enabledIn(workspace, "trajectory").get("dismiss")).toBe(true);
     expect(enabledIn(workspace, "palette").get("dismiss")).toBe(true);
+  });
+
+  it("enables dismiss for a selection the reader stated", () => {
+    // `Escape` closes the topmost overlay and then clears the selection. With no
+    // overlay open, the second half is the only thing the command can do, so
+    // disabling it there would leave the clear-selection path unreachable by any
+    // key — the handler would have a branch nothing can enter.
+    const workspace = openRun(emptyWorkspace("profile-1"));
+
+    expect(enabledIn(workspace, undefined, "run-1").get("dismiss")).toBe(true);
+  });
+
+  it("keeps dismiss disabled when the reader has stated nothing", () => {
+    // The run's main execution is displayed without being chosen, so there is no
+    // selection of the reader's to clear.
+    const workspace = openRun(emptyWorkspace("profile-1"));
+
+    expect(enabledIn(workspace, undefined, undefined).get("dismiss")).toBe(false);
   });
 
   it("keeps the palette itself always available", () => {

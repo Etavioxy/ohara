@@ -66,7 +66,9 @@ describe("shortcut matching", () => {
 
   it("agrees with the table the view model derives", () => {
     // The shell matches against the derived list, so every declared shortcut has
-    // to be matchable by the same spelling the palette shows.
+    // to be matchable by the same spelling the palette shows. The event is built
+    // from the shortcut's own spelling, so a declaration the matcher cannot read
+    // is caught here rather than shipped as an unreachable binding.
     const store = new InMemoryProjectionStore();
     store.apply({
       type: "snapshot", runId: "r", cursor: "c",
@@ -75,8 +77,15 @@ describe("shortcut matching", () => {
     const { commands } = deriveViewModel(store.state(), viewInputs());
 
     for (const entry of commands) {
-      const [head, tail] = entry.shortcut.split("+");
-      const event = tail === undefined ? press(head!) : press(tail, { mod: head === "Mod" });
+      const parts = entry.shortcut.split("+");
+      const key = parts.pop()!;
+      const event = {
+        key,
+        metaKey: parts.includes("Mod"),
+        ctrlKey: false,
+        shiftKey: parts.includes("Shift"),
+        altKey: parts.includes("Alt"),
+      };
       expect(matchShellCommand(commands, event)?.id, `${entry.shortcut} is not matchable`).toBe(entry.id);
     }
   });

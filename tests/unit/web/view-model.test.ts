@@ -62,6 +62,7 @@ describe("deriveViewModel", () => {
         { id: "new-tab", label: "New tab", shortcut: "Mod+T", enabled: true },
         { id: "close-view", label: "Close tab", shortcut: "Mod+W", enabled: true },
         { id: "split-right", label: "Split region to the right", shortcut: "Mod+\\", enabled: true },
+        { id: "split-down", label: "Split region downward", shortcut: "Mod+Shift+\\", enabled: true },
         { id: "next-region", label: "Focus next region", shortcut: "Mod+]", enabled: false },
         { id: "previous-region", label: "Focus previous region", shortcut: "Mod+[", enabled: false },
         { id: "select-tab-1", label: "Select tab 1", shortcut: "Mod+1", enabled: true },

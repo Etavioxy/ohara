@@ -24,18 +24,49 @@
   function activeOf(views: ViewViewModel[], activeViewId: string | undefined): ViewViewModel | undefined {
     return views.find((view) => view.viewId === activeViewId) ?? views[0];
   }
+
+  /**
+   * Whether a subtree holds the focused region.
+   *
+   * The narrow-window composition shows one column, and which column that is
+   * follows the reader's focus. The saved arrangement is untouched — the
+   * collapse is a rendering rule, so widening the window brings the other column
+   * back rather than making the reader restore it.
+   */
+  function holdsFocus(node: LayoutViewModel): boolean {
+    return node.kind === "tabs" ? node.focused : holdsFocus(node.first) || holdsFocus(node.second);
+  }
 </script>
 
 {#snippet region(node: LayoutViewModel)}
   {#if node.kind === "split"}
-    <div class="flex min-h-0 min-w-0 flex-1 gap-2" class:flex-col={node.axis === "vertical"}>
-      <div class="flex min-h-0 min-w-0" style={`flex:${node.ratio} 1 0`}>
-        {@render region(node.first)}
+    {#if node.axis === "horizontal"}
+      <div class="flex min-h-0 min-w-0 flex-1 gap-2">
+        <div
+          class="workspace-column flex min-h-0 min-w-0"
+          class:hidden-narrow={!holdsFocus(node.first)}
+          style={`flex:${node.ratio} 1 0`}
+        >
+          {@render region(node.first)}
+        </div>
+        <div
+          class="workspace-column flex min-h-0 min-w-0"
+          class:hidden-narrow={!holdsFocus(node.second)}
+          style={`flex:${1 - node.ratio} 1 0`}
+        >
+          {@render region(node.second)}
+        </div>
       </div>
-      <div class="flex min-h-0 min-w-0" style={`flex:${1 - node.ratio} 1 0`}>
-        {@render region(node.second)}
+    {:else}
+      <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+        <div class="flex min-h-0 min-w-0" style={`flex:${node.ratio} 1 0`}>
+          {@render region(node.first)}
+        </div>
+        <div class="flex min-h-0 min-w-0" style={`flex:${1 - node.ratio} 1 0`}>
+          {@render region(node.second)}
+        </div>
       </div>
-    </div>
+    {/if}
   {:else}
     <section
       class="flex min-h-0 min-w-0 flex-1 flex-col rounded-md border"

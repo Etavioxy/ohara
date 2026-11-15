@@ -130,6 +130,20 @@
 :root[data-theme="deep-charcoal"] { color-scheme: dark; }
 :root[data-density="compact"] { --density: 0.85; --control-target: 1.5rem; }
 
+/*
+ * The narrow-window composition.
+ *
+ * `docs/app-experience.md` §Default composition: "The right region collapses as
+ * the window narrows and the workspace becomes a single column, with the current
+ * view taking the available width." The saved arrangement keeps both regions —
+ * widening the window brings the other column back — so the collapse is this
+ * rule, not an edit to the snapshot. The column holding the reader's focus is the
+ * one that stays, because that is the column they are working in.
+ */
+@media (max-width: 60rem) {
+  .workspace-column.hidden-narrow { display: none; }
+}
+
 html, body {
   min-height: 100%;
   margin: 0;

@@ -103,9 +103,11 @@
    * Runs one command by identity.
    *
    * The keyboard and the palette both call this, so an action reachable one way
-   * is the same action reachable the other. A command the list disables is still
-   * runnable here: the arrest happens at dispatch, and the palette does not offer
-   * a disabled entry in the first place.
+   * is the same action reachable the other. `onKeydown` refuses a disabled
+   * command, and the palette does not offer one, so a disabled command has no
+   * caller — which is why the list's `enabled` state has to match what this
+   * function can actually do. It carries the `split-down` case for exactly that
+   * reason: the pointer offers the action, so a key has to reach it.
    */
   function runCommand(commandId: string): void {
     const region = focusedRegion();
@@ -127,6 +129,13 @@
       case "split-right":
         if (active === undefined) return;
         onSplit?.(active, "split-right");
+        return;
+      case "split-down":
+        // The pointer offers a downward split too, and every pointer action has
+        // a keyboard equivalent. The command list carries it; this is the case
+        // that runs it.
+        if (active === undefined) return;
+        onSplit?.(active, "split-down");
         return;
       case "next-region":
       case "previous-region": {

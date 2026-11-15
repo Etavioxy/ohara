@@ -435,7 +435,9 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
     pending: inputs.pending,
     ...(state.refusedRequest === undefined ? {} : { refusedRequest: state.refusedRequest }),
     ...layout,
-    commands: shellCommands(layout.layout, inputs.overlay),
+    // A stated selection is something Escape can clear; the run's default
+    // execution is not, because the reader never chose it.
+    commands: shellCommands(layout.layout, inputs.overlay, inputs.selectedExecutionId !== undefined && requested !== undefined),
   };
 }
 
@@ -499,6 +501,7 @@ const SHORTCUTS: readonly { id: string; label: string; shortcut: string }[] = [
   { id: "new-tab", label: "New tab", shortcut: "Mod+T" },
   { id: "close-view", label: "Close tab", shortcut: "Mod+W" },
   { id: "split-right", label: "Split region to the right", shortcut: "Mod+\\" },
+  { id: "split-down", label: "Split region downward", shortcut: "Mod+Shift+\\" },
   { id: "next-region", label: "Focus next region", shortcut: "Mod+]" },
   { id: "previous-region", label: "Focus previous region", shortcut: "Mod+[" },
   ...Array.from({ length: 9 }, (_, index) => ({
@@ -514,15 +517,22 @@ const SHORTCUTS: readonly { id: string; label: string; shortcut: string }[] = [
  *
  * Enabled state follows the same facts the handler would find: the commands that
  * act on the focused region need a view there, the region commands need two
- * regions to move between, and dismissing needs something to dismiss. Leaving
- * them all enabled would offer actions that silently do nothing.
+ * regions to move between, and dismissing needs something to dismiss — an open
+ * overlay, or a selection the reader stated and can now clear. Leaving them all
+ * enabled would offer actions that silently do nothing; leaving `dismiss` off
+ * whenever no overlay is open would leave the handler's clear-selection branch
+ * unreachable, which is the same defect seen from the other side.
  *
  * The arrangement is the resolved one, not the saved snapshot, because that is
  * what the shell shows: a workspace with no saved state still renders a home
  * view, and a command list read off the empty snapshot would disable an action
  * the reader can see.
  */
-function shellCommands(layout: LayoutViewModel, overlay: Overlay | undefined): ShellCommand[] {
+function shellCommands(
+  layout: LayoutViewModel,
+  overlay: Overlay | undefined,
+  hasSelection: boolean,
+): ShellCommand[] {
   const groups = tabRegions(layout);
   const focused = groups.find((group) => group.focused) ?? groups[0];
   const hasActiveView = focused !== undefined && (focused.activeViewId ?? focused.views[0]?.viewId) !== undefined;
@@ -535,9 +545,10 @@ function shellCommands(layout: LayoutViewModel, overlay: Overlay | undefined): S
     "new-tab": true,
     "close-view": hasActiveView,
     "split-right": hasActiveView,
+    "split-down": hasActiveView,
     "next-region": groups.length > 1,
     "previous-region": groups.length > 1,
-    dismiss: overlay !== undefined,
+    dismiss: overlay !== undefined || hasSelection,
   };
   for (let position = 1; position <= 9; position += 1) enabled[`select-tab-${position}`] = tabCount >= position;
   return SHORTCUTS.map((command) => ({ ...command, enabled: enabled[command.id] === true }));

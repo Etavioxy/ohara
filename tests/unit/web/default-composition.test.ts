@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { emptyWorkspace, applyIntent, openView, type LayoutNode, type WorkspaceSnapshot } from "../../../app/link/workspace.js";
+import { emptyWorkspace, applyIntent, openView, type LayoutNode } from "../../../app/link/workspace.js";
 import { deriveViewModel } from "../../../app/link/view-model.js";
 import { viewInputs } from "../../support/view-inputs.js";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
@@ -66,13 +66,13 @@ describe("the default workspace composition", () => {
     expect(columns.every((column) => column.kind === "tabs")).toBe(true);
   });
 
-  it("collapses the right region when the window narrows", () => {
-    // The collapse is a rendering decision, not a layout edit: the saved
-    // arrangement keeps both regions, so restoring the width restores the
-    // column. The shell therefore renders the right column through a container
-    // query rather than by rewriting the snapshot, and this is where the
-    // behaviour is observed — a unit check of the derived layout can only see
-    // that both regions are still there.
+  it("leaves the narrow-window collapse to the rendering lane", () => {
+    // `docs/app-experience.md` §Default composition makes the collapse a
+    // rendering decision: the saved arrangement keeps both regions, and the
+    // shell shows one column while the window is narrow. A unit check of the
+    // derived layout cannot see it — both regions are still there by design —
+    // so this states what the derivation guarantees and the browser lane checks
+    // the collapse itself.
     const workspace = emptyWorkspace("profile-1");
     const view = deriveViewModel(store().state(), viewInputs({ workspace }));
 
@@ -96,13 +96,5 @@ describe("the default workspace composition", () => {
     }).snapshot;
 
     expect(regionsOf(closed.windows[0]!.root)).toHaveLength(2);
-  });
-
-  it("keeps the arrangement restorable to the same two regions", () => {
-    const first: WorkspaceSnapshot = emptyWorkspace("profile-1");
-    const second: WorkspaceSnapshot = emptyWorkspace("profile-1");
-
-    expect(regionsOf(second.windows[0]!.root).map((region) => region.id))
-      .toEqual(regionsOf(first.windows[0]!.root).map((region) => region.id));
   });
 });
