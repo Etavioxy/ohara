@@ -384,21 +384,6 @@ export class ObservationEndpoint {
     return connection.selectedExecutionId === executionId && connection.observingSelection === true;
   }
 
-  /**
-   * Whether any reader is currently observing an execution.
-   *
-   * Presentation asks this before it generates: a request with no observing
-   * recipient has nowhere to go. It answers about the connections that exist
-   * now, so a viewer that has gone away cannot receive a payload produced for it.
-   */
-  hasObservingRecipient(executionId: string): boolean {
-    for (const connection of this.#connections.values()) {
-      if (!connection.attached) continue;
-      if (this.#observes(connection, executionId)) return true;
-    }
-    return false;
-  }
-
   #onAttach(ws: WebSocket, connection: Connection, frame: Record<string, unknown>): void {
     const runId = frame["runId"];
     if (typeof runId !== "string") {
