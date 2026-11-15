@@ -575,6 +575,61 @@ describe("ObservationEndpoint", () => {
     }
   });
 
+  it("replays only the generation the snapshot enumerates", async () => {
+    // A relaunch retires the generation that recorded an event while the
+    // execution keeps its identity. The snapshot reads one generation, so a
+    // replay that read every generation would hand a catching-up client rows
+    // the snapshot deliberately left out, and the two would disagree about the
+    // same execution.
+    const h = await harness();
+    try {
+      const first = await connect(h.origin);
+      const firstFrame = frameQueue(first);
+      first.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await firstFrame();
+      first.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+      await firstFrame();
+      const cursor = (await firstFrame())["cursor"] as string;
+      first.close();
+
+      // Recorded under generation "1", which the execution then left.
+      h.store.appendEvent({
+        rootRunId: "execution-1", executionId: "execution-1", generation: "1",
+        kind: "presentation", payloadRef: "ohara://report/retired?revision=1",
+        sourceKey: "presentation-retired", policyRef: "policy-1",
+        recordedAt: "2026-01-02T09:00:00.000Z",
+      });
+      h.store.recordGeneration({
+        executionId: "execution-1", generation: "2", sessionId: "session-2",
+        scopeRef: "scope-1", configurationRef: "configuration-1", readPolicies: [], state: "running",
+      });
+      h.store.recordExecution({
+        id: "execution-1", rootRunId: "execution-1", role: "main",
+        activeGeneration: "2", state: "running", revision: 2,
+      });
+
+      const second = await connect(h.origin);
+      const secondFrame = frameQueue(second);
+      second.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await secondFrame();
+      second.send(JSON.stringify({ type: "attach", requestId: "r2", runId: "execution-1", cursor }));
+
+      const replayed: Record<string, unknown>[] = [];
+      for (;;) {
+        const frame = await secondFrame();
+        if (frame["type"] === "caught_up") break;
+        replayed.push(frame);
+      }
+
+      // The retired generation's record is not replayed, because the snapshot
+      // this connection could have asked for instead would not have named it.
+      expect(replayed.filter((frame) => frame["type"] === "event")).toEqual([]);
+      second.close();
+    } finally {
+      await h.close();
+    }
+  });
+
   it("closes a socket that does not authenticate before its window elapses", async () => {
     // The deadline is advanced rather than waited for: what is asserted is the
     // host's decision at the window, not how fast this machine reaches it.

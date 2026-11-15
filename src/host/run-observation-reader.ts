@@ -117,10 +117,14 @@ export class RunObservationReader {
     const rows = [root, ...store.readRunExecutions(root.rootRunId).filter((row) => row.id !== root.id)]
       .filter((row) => authorizeExecution(principalId, row.id));
 
+    // One generation per execution, the same one the snapshot enumerates: a
+    // relaunch retires the events of the generation it left behind, and a
+    // replay that read every generation would hand a catching-up client rows
+    // the snapshot it replaces would not have named.
     return rows.flatMap((row) => store.readEvents(
       row.id,
       (policy) => authorizeRecord(principalId, policy),
-      { afterSeq: afterSequence },
+      { generation: row.activeGeneration, afterSeq: afterSequence },
     ))
       .filter((event) => event.seq <= throughSequence)
       .flatMap((event) => {
