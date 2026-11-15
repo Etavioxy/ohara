@@ -185,7 +185,10 @@ const dependencies: CliDependencies = {
       },
       // No pending external effect is recorded yet, so there is nothing to
       // reconcile. An empty set is reconciled by definition; a non-empty one is
-      // not, because nothing here can say what became of it.
+      // not, because nothing here can say what became of it. This is a real
+      // answer rather than a constant: the moment a checkpoint carries a pending
+      // effect, the same predicate reports it unreconciled until a disposition
+      // is recorded, which is the safe direction.
       pendingEffectsReconciled: (references) => references.length === 0,
     });
     // The archive service moves inactive payloads into bundles and records where

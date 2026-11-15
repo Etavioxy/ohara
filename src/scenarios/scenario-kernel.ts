@@ -8,7 +8,7 @@ import { ContentObjectStore } from "../storage/content-objects.js";
 import { RecordService } from "../storage/records.js";
 import { PolicyStore } from "../storage/policies.js";
 import { formatReference } from "../storage/reference.js";
-import { ControlService } from "../run/control.js";
+import { ControlService, TERMINAL_STATES } from "../run/control.js";
 import { ExecutionDriver } from "../run/execution-driver.js";
 import { SessionHost, type SessionLaunch } from "../pi/session-host.js";
 import { ApplicationToolRegistry } from "../pi/application-tools.js";
@@ -27,7 +27,7 @@ import { evaluateClaim } from "./claim-evaluation.js";
 const profileRef = "fixture://profile/scripted";
 const readOnlyScope = "fixture://scope/read-only";
 const readWriteScope = "fixture://scope/read-write";
-const terminal = new Set(["completed", "failed", "stopped", "interrupted"]);
+
 
 /** Development composition: the session decision source is replaced, not RLM or storage. */
 export class ScenarioKernel {
@@ -501,7 +501,7 @@ export class ScenarioKernel {
     for (const [callKey, job] of this.#toolJobs) {
       const invocation = this.#runtime.invocations().find((record) => record.requestId === `rlm-${callKey}`);
       const childState = invocation?.childExecutionId === undefined ? undefined : this.control.stateOf(invocation.childExecutionId);
-      if (job.ready || invocation?.result !== undefined || (childState !== undefined && terminal.has(childState))) {
+      if (job.ready || invocation?.result !== undefined || (childState !== undefined && TERMINAL_STATES.has(childState))) {
         await job.promise.catch(() => undefined);
       }
     }

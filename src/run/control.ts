@@ -124,7 +124,18 @@ export interface ControlServiceOptions {
   };
 }
 
-const TERMINAL: ReadonlySet<ExecutionState> = new Set(["stopped", "completed", "failed", "interrupted"]);
+/**
+ * The states an execution cannot leave.
+ *
+ * Exported so a host-side module can ask the same question rather than keeping
+ * its own copy: a second copy drifts the moment a state is added, and the copy
+ * that is not updated silently treats the new state as non-terminal. The
+ * application package keeps its own copy because it may not import host source;
+ * that boundary is the reason, not an oversight.
+ */
+export const TERMINAL_STATES: ReadonlySet<ExecutionState> = new Set(["stopped", "completed", "failed", "interrupted"]);
+
+const TERMINAL = TERMINAL_STATES;
 
 export class ControlService {
   readonly #executions = new Map<string, ExecutionRecord>();

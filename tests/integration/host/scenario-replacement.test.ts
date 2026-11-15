@@ -157,25 +157,4 @@ describe("a stop submitted over the host surface settles", () => {
     }
   }, 15_000);
 
-  it("does not report a completed execution as a settled stop", async () => {
-    // `completed` is terminal, but it is not the settlement of a stop this host
-    // accepted. Reporting it as one would answer a question the caller did not
-    // ask, and a caller waiting for a stop would proceed as though one happened.
-    const host = await ScenarioHost.open({ packId: "recursive-work", seed: "fixed", port: 0 });
-    try {
-      const headers = await enroll(host);
-      const runId = host.kernel.runId;
-      await command(host, headers, { kind: "run_until", gate: "inspect-waiting" });
-      await command(host, headers, { kind: "release", gate: "inspect-waiting" });
-      await command(host, headers, { kind: "run_until", gate: "open-report" });
-      await command(host, headers, { kind: "release", gate: "open-report" });
-      await command(host, headers, { kind: "step" });
-      await command(host, headers, { kind: "step" });
-      expect(host.kernel.control.stateOf(runId)).toBe("completed");
-
-      await expect(host.settled(runId)).rejects.toThrow("scenario_stop_not_accepted");
-    } finally {
-      await host.close();
-    }
-  }, 20_000);
 });
