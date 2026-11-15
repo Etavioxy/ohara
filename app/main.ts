@@ -11,6 +11,10 @@ import { mount } from "svelte";
 import App from "./render/App.svelte";
 import { ObservationSocket, type ServerFrame } from "./link/observation-socket.ts";
 import { InMemoryProjectionStore } from "./link/projection-store.ts";
+import {
+  RunObservationInterestTracker,
+  type RunObservationAttachmentEffect,
+} from "./link/observation-interests.ts";
 import { deriveViewModel, type ViewInputs } from "./link/view-model.ts";
 import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
@@ -19,7 +23,7 @@ import { ControlClient, type ControlOutcome } from "./link/control.ts";
 import { applyAppearance, readAppearance, writeAppearance, type Appearance } from "./link/appearance.ts";
 import {
   applyIntent, emptyWorkspace, openView,
-  type OpenPlacement, type WorkspaceIntent, type WorkspaceSnapshot,
+  type OpenPlacement, type ViewDescriptor, type WorkspaceIntent, type WorkspaceSnapshot,
 } from "./link/workspace.ts";
 import "./render/app.css";
 
@@ -41,6 +45,7 @@ let appearance: Appearance = readAppearance();
 applyAppearance(appearance);
 let scenarioError: string | undefined;
 
+const observationInterests = new RunObservationInterestTracker();
 const socket = new ObservationSocket({
   open(origin, token) {
     const url = new URL("/api/observe", origin);
@@ -156,6 +161,28 @@ function refresh(): void {
   publishViewState(deriveViewModel(store.state(), viewInputs()));
 }
 
+function observedRunIdOfView(view: ViewDescriptor | undefined): string | undefined {
+  if (view === undefined || (view.kind !== "run" && view.kind !== "fork") || view.hostId !== window.location.origin) {
+    return undefined;
+  }
+  const reference = view.target.recordRef;
+  if (reference === undefined) return undefined;
+  try {
+    const parsed = new URL(reference);
+    if (parsed.protocol !== "ohara:" || parsed.hostname !== "execution") return undefined;
+    return decodeURIComponent(parsed.pathname.slice(1));
+  } catch {
+    return undefined;
+  }
+}
+
+function applyObservationEffects(effects: RunObservationAttachmentEffect[]): void {
+  for (const effect of effects) {
+    if (effect.kind === "attach") socket.attach(effect.runId);
+    else socket.detach(effect.runId);
+  }
+}
+
 /** Applies one workspace intent and re-renders through the projection change. */
 function dispatch(intent: WorkspaceIntent): void {
   operationCount += 1;
@@ -163,7 +190,21 @@ function dispatch(intent: WorkspaceIntent): void {
     at: new Date().toISOString(),
     operationId: `op-${operationCount}`,
   });
+  const openedViewId = result.operation?.kind === "page_open" ? result.operation.viewId : undefined;
+  const previousRunId = observedRunIdOfView(workspace.views.find((view) => view.viewId === openedViewId));
   workspace = result.snapshot;
+  if (openedViewId !== undefined) {
+    const nextRunId = observedRunIdOfView(workspace.views.find((view) => view.viewId === openedViewId));
+    if (previousRunId !== nextRunId) {
+      applyObservationEffects(observationInterests.release(openedViewId));
+      if (nextRunId !== undefined) {
+        applyObservationEffects(observationInterests.retain(openedViewId, nextRunId));
+      }
+    }
+  }
+  if (intent.kind === "close") {
+    applyObservationEffects(observationInterests.release(intent.viewId));
+  }
   if (result.unsupported !== undefined) {
     console.warn(`unsupported workspace capability: ${result.unsupported}`);
   }
@@ -397,7 +438,20 @@ async function runScenario(command: ScenarioDevelopmentCommand): Promise<void> {
     // from the replaced run does not name content in the new one.
     if (simulated.runId !== previousRunId) {
       forgetReadBodies();
-      socket.attach(simulated.runId);
+      const replacedViews = workspace.views.filter((view) => observedRunIdOfView(view) === previousRunId);
+      for (const view of replacedViews) {
+        applyObservationEffects(observationInterests.release(view.viewId));
+      }
+      workspace = {
+        ...workspace,
+        revision: workspace.revision + 1,
+        views: workspace.views.map((view) => replacedViews.some((replaced) => replaced.viewId === view.viewId)
+          ? { ...view, target: { ...view.target, recordRef: `ohara://execution/${simulated!.runId}` } }
+          : view),
+      };
+      for (const view of replacedViews) {
+        applyObservationEffects(observationInterests.retain(view.viewId, simulated.runId));
+      }
     }
   } catch (error) {
     // A rejected command is shown, not swallowed: a control that silently does
@@ -476,10 +530,7 @@ void (async () => {
   if (token === undefined) return;
   sessionToken = token;
   socket.connect(window.location.origin, token);
-  if (runId !== undefined) {
-    openRunView("tab");
-    socket.attach(runId);
-  }
+  if (runId !== undefined) openRunView("tab");
   // The development surface is read after authentication: it uses the same
   // bearer token as every other host call, so an unauthenticated read would
   // report an absent surface for a host that has one.
