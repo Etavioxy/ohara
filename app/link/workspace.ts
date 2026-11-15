@@ -358,10 +358,15 @@ function restoreClosed(snapshot: WorkspaceSnapshot, context: IntentContext): Int
 /**
  * Records a submission the host has accepted but not yet settled.
  *
- * The reference goes into the snapshot, which is what the device keeps, so a
- * reload still knows the action is outstanding. Recording it twice is recording
- * one action twice: reconciliation reads the same identity again, so the second
- * reference is the same one and is dropped rather than kept beside it.
+ * The reference goes into the snapshot rather than into a map beside it, because
+ * the snapshot is the structure a device profile persists. This build has no
+ * local persistence yet, so the reference lives as long as the page does; what
+ * this function establishes is that the retained fact is in the structure that
+ * gets stored, not in one beside it.
+ *
+ * Recording it twice is recording one action twice: reconciliation reads the same
+ * identity again, so the second reference is the same one and is dropped rather
+ * than kept beside it.
  */
 function recordRequest(
   snapshot: WorkspaceSnapshot,
