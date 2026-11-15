@@ -622,7 +622,9 @@ describe("ObservationEndpoint", () => {
     }
   });
 
-  it("closes a live connection that stops answering the heartbeat", async () => {
+  // The bound is stated rather than inherited: a host that kept the link must
+  // fail the check in seconds, not sit until the runner's default timeout.
+  it("closes a live connection that stops answering the heartbeat", { timeout: 2_000 }, async () => {
     const h = await harness({ heartbeatMs: 50 });
     try {
       // A client that opens and identifies itself but never answers a ping is
@@ -639,15 +641,13 @@ describe("ObservationEndpoint", () => {
       const closed = closureOf(ws);
 
       // The host closes on the second window: the first ping is sent and the
-      // next one finds it unanswered. The state is read before awaiting the
-      // close event so a host that kept the link says so immediately instead of
-      // leaving the check to expire.
-      await vi.advanceTimersByTimeAsync(100);
-      expect(ws.readyState).not.toBe(WebSocket.OPEN);
-
-      // 1006 is an abnormal closure, which is what a terminated transport
-      // reports: the host stopped waiting and dropped the link rather than
-      // closing it politely.
+      // next one finds it unanswered. 1006 is an abnormal closure, which is what
+      // a terminated transport reports: the host stopped waiting and dropped the
+      // link rather than closing it politely.
+      //
+      // The window is advanced far enough to cover the ping and its answer
+      // round trip, because both run on the connection the check is driving.
+      await vi.advanceTimersByTimeAsync(150);
       expect((await closed).code).toBe(1006);
       vi.useRealTimers();
     } finally {
