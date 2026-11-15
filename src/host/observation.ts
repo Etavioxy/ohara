@@ -363,17 +363,24 @@ export class ObservationEndpoint {
       case "attach":
         this.#onAttach(ws, connection, frame);
         return;
-      case "detach":
+      case "detach": {
         // A detach names the run it ends, and one connection holds one
         // subscription. A view closing a run this socket is not attached to must
         // not end the subscription it does hold, or the sibling view reading that
         // run loses an attachment nobody asked to leave.
-        if (frame["runId"] !== connection.runId) return;
+        //
+        // The name is normalized before it is compared, exactly as `attach`
+        // normalizes it: an attachment may name any execution in the run, so a
+        // detach naming that same execution names this subscription. Comparing
+        // the raw strings would accept the attach and then ignore its detach.
+        const named = frame["runId"];
+        if (typeof named !== "string" || this.#options.rootRunOf(named) !== connection.runId) return;
         this.#releaseBuffer(connection);
         connection.runId = undefined;
         connection.attached = false;
         this.#clearSelection(connection);
         return;
+      }
       case "select":
         this.#onSelect(ws, connection, frame);
         return;

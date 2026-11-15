@@ -864,6 +864,38 @@ describe("ObservationEndpoint", () => {
     }
   });
 
+  it("ends the subscription when the detach names the execution that attached", async () => {
+    // An attachment may name any execution in the run, and the host normalizes
+    // it to the run. A detach naming that same execution therefore names the
+    // subscription it created, and must end it: comparing the two as raw strings
+    // would accept an attach to a child and then silently ignore its detach.
+    const h = await harness({ child: true });
+    try {
+      const ws = await connect(h.origin);
+      const nextFrame = frameQueue(ws);
+      ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await nextFrame();
+      ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "child-1" }));
+      await nextFrame();
+      await nextFrame();
+
+      ws.send(JSON.stringify({ type: "detach", runId: "child-1" }));
+      await flush(nextFrame, ws);
+      h.endpoint.publish("execution-1", {
+        sequence: 2,
+        event: {
+          kind: "execution", executionId: "execution-1", revision: 2,
+          execution: { id: "execution-1", role: "main", generation: "1", state: "running", revision: 2 },
+        },
+      });
+
+      expect(await flush(nextFrame, ws)).toEqual([]);
+      ws.close();
+    } finally {
+      await h.close();
+    }
+  });
+
   it("does not charge a later attachment for bytes a previous one left behind", async () => {
     // The buffer and its byte count describe one attachment on one connection. A
     // refused attach that had already buffered events must release both, or the
