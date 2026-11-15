@@ -277,6 +277,10 @@ export class ScenarioKernel {
    */
   snapshot(principalId: string, runId: string) { return this.#reader.snapshot(principalId, runId); }
 
+  events(principalId: string, runId: string, afterSequence: number, throughSequence: number) {
+    return this.#reader.events(principalId, runId, afterSequence, throughSequence);
+  }
+
   /** The run an execution belongs to; the shared rule, not a second copy. */
   rootRunOf(executionId: string): string {
     return rootRunOf(this.store, executionId);

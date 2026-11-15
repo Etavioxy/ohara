@@ -47,6 +47,7 @@ describe("ObservationEndpoint construction", () => {
       authorize: () => true,
       authorizationRevisionOf: () => "1",
       readSnapshot: () => ({ executions: [], checkpoints: [], presentationRefs: [] }),
+      readEvents: () => [],
       rootRunOf: (runId) => runId,
     });
 

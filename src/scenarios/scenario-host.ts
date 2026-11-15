@@ -123,6 +123,8 @@ export class ScenarioHost {
         authorize: (principal, runId) => current().authorizeExecution(principal, runId),
         authorizationRevisionOf: () => current().authorizationRevision,
         readSnapshot: (principal, runId) => current().snapshot(principal, runId),
+        readEvents: (principal, runId, afterSequence, throughSequence) =>
+          current().events(principal, runId, afterSequence, throughSequence),
         // Events are published under the run, so a connection attached to a
         // child has to match them against the run that child belongs to.
         rootRunOf: (runId) => current().rootRunOf(runId),
@@ -166,7 +168,7 @@ export class ScenarioHost {
         executionOf: (id) => kernel.store.readExecution(id),
         nativeEntryOf: (sessionId, entryId) => kernel.store.readNativeEntry(sessionId, entryId),
       });
-      if (projected !== undefined) this.#observation.publish(event.rootRunId, projected);
+      if (projected !== undefined) this.#observation.publish(event.rootRunId, { sequence: seq, event: projected });
     });
   }
 

@@ -1,6 +1,7 @@
 import type { ExecutionStore, ExecutionRole } from "../storage/execution-store.js";
 import type { ExecutionState } from "../run/control.js";
 import { parseReference } from "../storage/reference.js";
+import { workspaceEventOf, type WorkspaceEvent } from "./observation-events.js";
 
 export interface RunSnapshot {
   executions: {
@@ -100,5 +101,35 @@ export class RunObservationReader {
         .map((event) => event.payloadRef!));
 
     return { executions, checkpoints, presentationRefs };
+  }
+
+  /** Reads the same authorized event facts for durable cursor replay. */
+  events(
+    principalId: string,
+    runId: string,
+    afterSequence: number,
+    throughSequence: number,
+  ): { sequence: number; event: WorkspaceEvent }[] | undefined {
+    const { store, authorizeExecution, authorizeRecord } = this.#options;
+    if (!authorizeExecution(principalId, runId)) return undefined;
+    const root = store.readExecution(runId);
+    if (root === undefined) return undefined;
+    const rows = [root, ...store.readRunExecutions(root.rootRunId).filter((row) => row.id !== root.id)]
+      .filter((row) => authorizeExecution(principalId, row.id));
+
+    return rows.flatMap((row) => store.readEvents(
+      row.id,
+      (policy) => authorizeRecord(principalId, policy),
+      { afterSeq: afterSequence },
+    ))
+      .filter((event) => event.seq <= throughSequence)
+      .flatMap((event) => {
+        const projected = workspaceEventOf(event, event.seq, {
+          executionOf: (id) => store.readExecution(id),
+          nativeEntryOf: (sessionId, entryId) => store.readNativeEntry(sessionId, entryId),
+        });
+        return projected === undefined ? [] : [{ sequence: event.seq, event: projected }];
+      })
+      .sort((left, right) => left.sequence - right.sequence);
   }
 }

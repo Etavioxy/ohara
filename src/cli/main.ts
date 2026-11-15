@@ -430,6 +430,12 @@ const dependencies: CliDependencies = {
     // installs the upgrade listener, so without this the host answers HTTP but
     // never accepts a WebSocket and the workspace can never attach.
     const cursors = await CursorCodec.open(runtimeDirectory());
+    const observationReader = buildHostObservationReader({
+      store,
+      policies,
+      activeEntryIdsOf: (sessionId) => store.readNativeEntries(sessionId).map((entry) => entry.entryId),
+      isResumable: (checkpointId) => checkpoints.isResumable(checkpointId),
+    });
     const observation = new ObservationEndpoint({
       server: server.server!,
       store,
@@ -452,14 +458,9 @@ const dependencies: CliDependencies = {
       // the raw row: a host that answered with unfiltered facts would attach a
       // viewer to executions it may not observe. The wiring lives in one module
       // so a test runs the same composition this host runs.
-      readSnapshot: (principal, runId) => buildHostObservationReader({
-        store,
-        policies,
-        activeEntryIdsOf: (sessionId) => store.readNativeEntries(sessionId).map((entry) => entry.entryId),
-        // Readable is not resumable: the checkpoint service owns that rule, so a
-        // resume control is not offered for a checkpoint it would refuse.
-        isResumable: (checkpointId) => checkpoints.isResumable(checkpointId),
-      }).snapshot(principal, runId),
+      readSnapshot: (principal, runId) => observationReader.snapshot(principal, runId),
+      readEvents: (principal, runId, afterSequence, throughSequence) =>
+        observationReader.events(principal, runId, afterSequence, throughSequence),
       // Events are published under the run, so a connection attached to a child
       // has to be matched against the run that child belongs to. Without this a
       // child attachment receives its snapshot and then no events at all.
@@ -474,7 +475,7 @@ const dependencies: CliDependencies = {
         executionOf: (id) => store.readExecution(id),
         nativeEntryOf: (sessionId, entryId) => store.readNativeEntry(sessionId, entryId),
       });
-      if (projected !== undefined) observation.publish(event.rootRunId, projected);
+      if (projected !== undefined) observation.publish(event.rootRunId, { sequence: seq, event: projected });
     });
     return {
       origin: published.origin,

@@ -70,6 +70,8 @@ async function harness(options: { snapshotDenied?: boolean; child?: boolean } = 
       && (runId === "execution-1" || (options.child === true && runId === "child-1")),
     authorizationRevisionOf: () => "1",
     readSnapshot: (principal, runId) => reader.snapshot(principal, runId),
+    readEvents: (principal, runId, afterSequence, throughSequence) =>
+      reader.events(principal, runId, afterSequence, throughSequence),
     // The run an execution belongs to, read from the row rather than assumed:
     // a child belongs to its root, and an attachment to the child has to be
     // matched against events published under that root.
@@ -275,7 +277,13 @@ describe("ObservationEndpoint", () => {
     await nextFrame();
     await nextFrame();
 
-    h.endpoint.publish("execution-1", { kind: "execution", executionId: "execution-1", revision: 2, recordRef: "r" });
+    h.endpoint.publish("execution-1", {
+      sequence: 2,
+      event: {
+        kind: "execution", executionId: "execution-1", revision: 2,
+        execution: { id: "execution-1", role: "main", generation: "1", state: "running", revision: 2 },
+      },
+    });
     const event = await nextFrame();
 
     expect(event["type"]).toBe("event");
@@ -297,7 +305,15 @@ describe("ObservationEndpoint", () => {
     await nextFrame();
     await nextFrame();
 
-    h.endpoint.publish("execution-1", { kind: "execution", executionId: "child-1", revision: 2, recordRef: "r" });
+    h.endpoint.publish("execution-1", {
+      sequence: 2,
+      event: {
+        kind: "execution", executionId: "child-1", revision: 2,
+        execution: {
+          id: "child-1", role: "child", parentId: "execution-1", generation: "1", state: "running", revision: 2,
+        },
+      },
+    });
     const event = await nextFrame();
 
     expect(event["type"]).toBe("event");
@@ -309,6 +325,51 @@ describe("ObservationEndpoint", () => {
     await h.close();
   });
 
+  it("replays events after a valid cursor without replacing the projection", async () => {
+    const h = await harness();
+    const first = await connect(h.origin);
+    const firstFrame = frameQueue(first);
+    first.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+    await firstFrame();
+    first.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+    const snapshot = await firstFrame();
+    const caughtUp = await firstFrame();
+    const cursor = caughtUp["cursor"];
+    expect(typeof cursor).toBe("string");
+
+    const projection = new InMemoryProjectionStore();
+    projection.apply(snapshot as ServerFrame);
+    await new Promise<void>((resolve) => {
+      first.once("close", () => resolve());
+      first.close();
+    });
+
+    h.store.recordExecution({
+      id: "execution-1", rootRunId: "execution-1", role: "main",
+      activeGeneration: "1", state: "waiting", revision: 2,
+    });
+    h.store.appendEvent({
+      rootRunId: "execution-1", executionId: "execution-1", generation: "1", kind: "execution",
+      sourceKey: "execution-1:waiting", policyRef: "policy-1", recordedAt: "2026-01-02T09:00:00.000Z",
+    });
+
+    const second = await connect(h.origin);
+    const secondFrame = frameQueue(second);
+    second.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+    await secondFrame();
+    second.send(JSON.stringify({ type: "attach", requestId: "r2", runId: "execution-1", cursor }));
+
+    const replayed = await secondFrame();
+    expect(replayed).toMatchObject({ type: "event", runId: "execution-1" });
+    expect(replayed["cursor"]).toEqual(expect.any(String));
+    expect((await secondFrame())["type"]).toBe("caught_up");
+    projection.apply(replayed as ServerFrame);
+    expect(projection.state().executions.get("execution-1")?.state).toBe("waiting");
+
+    second.close();
+    await h.close();
+  });
+
   it("does not deliver an event to a connection that has not attached", async () => {
     const h = await harness();
     const ws = await connect(h.origin);
@@ -316,7 +377,13 @@ describe("ObservationEndpoint", () => {
     ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
     await nextFrame();
 
-    h.endpoint.publish("execution-1", { kind: "execution", executionId: "execution-1", revision: 2, recordRef: "r" });
+    h.endpoint.publish("execution-1", {
+      sequence: 2,
+      event: {
+        kind: "execution", executionId: "execution-1", revision: 2,
+        execution: { id: "execution-1", role: "main", generation: "1", state: "running", revision: 2 },
+      },
+    });
 
     // The next frame the client sees is its own attach reply, not the event.
     ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));

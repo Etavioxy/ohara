@@ -18,6 +18,12 @@ import { WebSocketServer, type WebSocket } from "ws";
 import type { CursorCodec } from "../storage/cursor.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
 import type { RunSnapshot } from "./run-observation-reader.js";
+import type { WorkspaceEvent } from "./observation-events.js";
+
+export interface SequencedWorkspaceEvent {
+  sequence: number;
+  event: WorkspaceEvent;
+}
 
 export interface ObservationEndpointOptions {
   server: Server;
@@ -39,6 +45,13 @@ export interface ObservationEndpointOptions {
    * would make the unfiltered path the default for every host that forgot it.
    */
   readSnapshot(principalId: string, runId: string): RunSnapshot | undefined;
+  /** Reads authorized events after a confirmed cursor, through the attach high-water mark. */
+  readEvents(
+    principalId: string,
+    runId: string,
+    afterSequence: number,
+    throughSequence: number,
+  ): SequencedWorkspaceEvent[] | undefined;
   /**
    * The run an attached identity belongs to.
    *
@@ -63,7 +76,7 @@ interface Connection {
    * against a second identity.
    */
   runId?: string;
-  buffer: unknown[];
+  buffer: SequencedWorkspaceEvent[];
   attached: boolean;
 }
 
@@ -104,17 +117,32 @@ export class ObservationEndpoint {
   }
 
   /** Pushes a durable event to every connection observing its run. */
-  publish(runId: string, event: unknown): void {
+  publish(runId: string, sequenced: SequencedWorkspaceEvent): void {
     for (const [ws, connection] of this.#connections) {
       // A connection is matched by the run it observes. The identity it named
       // was normalized to this value at attach, so there is nothing to resolve.
       if (connection.runId !== runId) continue;
       if (!connection.attached) {
-        connection.buffer.push(event);
+        connection.buffer.push(sequenced);
         continue;
       }
-      ws.send(JSON.stringify({ type: "event", runId: connection.runId, event }));
+      this.#sendEvent(ws, connection, sequenced);
     }
+  }
+
+  #sendEvent(ws: WebSocket, connection: Connection, sequenced: SequencedWorkspaceEvent): void {
+    const rootRunId = connection.runId!;
+    ws.send(JSON.stringify({
+      type: "event",
+      runId: rootRunId,
+      cursor: this.#options.cursors.encode({
+        principalId: connection.principalId!,
+        rootRunId,
+        authorizationRevision: this.#options.authorizationRevisionOf(connection.principalId!),
+        sequence: sequenced.sequence,
+      }),
+      event: sequenced.event,
+    }));
   }
 
   #acceptUpgrade(request: IncomingMessage): boolean {
@@ -205,13 +233,14 @@ export class ObservationEndpoint {
     // frame it sends carries that value.
     const rootRunId = this.#options.rootRunOf(runId);
 
+    let afterSequence: number | undefined;
     if (typeof cursor === "string") {
       try {
-        this.#options.cursors.decode(cursor, {
+        afterSequence = this.#options.cursors.decode(cursor, {
           principalId: connection.principalId!,
           rootRunId,
           authorizationRevision: this.#options.authorizationRevisionOf(connection.principalId!),
-        });
+        }).sequence;
       } catch {
         ws.send(JSON.stringify({ type: "reset_required", runId: rootRunId }));
         return;
@@ -222,27 +251,36 @@ export class ObservationEndpoint {
     connection.attached = false;
     connection.buffer = [];
 
-    // The snapshot is sent before the connection counts as attached. While it is
-    // not attached, `publish` buffers, so an event published between the
-    // high-water read and the snapshot cannot arrive ahead of the snapshot it
-    // belongs after.
-    let snapshot: unknown;
-    try {
-      // The snapshot is read for the run, not for the identity that was named:
-      // the run is the unit of observation, and the frame that carries this
-      // snapshot names the same run.
-      snapshot = this.#options.readSnapshot(connection.principalId!, rootRunId);
-    } catch {
-      snapshot = undefined;
-    }
-    if (snapshot === undefined) {
-      connection.runId = undefined;
-      connection.buffer = [];
-      ws.send(JSON.stringify({ type: "error", code: "observation_unavailable", message: "The run observation is unavailable." }));
-      return;
-    }
-    ws.send(
-      JSON.stringify({
+    if (afterSequence !== undefined) {
+      let replay: SequencedWorkspaceEvent[] | undefined;
+      try {
+        replay = this.#options.readEvents(connection.principalId!, rootRunId, afterSequence, highWater);
+      } catch {
+        replay = undefined;
+      }
+      if (replay === undefined) {
+        connection.runId = undefined;
+        connection.buffer = [];
+        ws.send(JSON.stringify({ type: "error", code: "observation_unavailable", message: "The run observation is unavailable." }));
+        return;
+      }
+      for (const sequenced of replay) this.#sendEvent(ws, connection, sequenced);
+    } else {
+      // The snapshot is sent before the connection counts as attached. While it
+      // is not attached, `publish` buffers events that belong after it.
+      let snapshot: RunSnapshot | undefined;
+      try {
+        snapshot = this.#options.readSnapshot(connection.principalId!, rootRunId);
+      } catch {
+        snapshot = undefined;
+      }
+      if (snapshot === undefined) {
+        connection.runId = undefined;
+        connection.buffer = [];
+        ws.send(JSON.stringify({ type: "error", code: "observation_unavailable", message: "The run observation is unavailable." }));
+        return;
+      }
+      ws.send(JSON.stringify({
         type: "snapshot",
         runId: rootRunId,
         cursor: this.#options.cursors.encode({
@@ -252,16 +290,14 @@ export class ObservationEndpoint {
           sequence: highWater,
         }),
         state: snapshot,
-      }),
-    );
+      }));
+    }
 
     connection.attached = true;
 
-    // Buffered events are stamped with the same identity the live path uses, so
-    // a client cannot tell a buffered event from a live one by its frame.
-    for (const event of connection.buffer) {
-      ws.send(JSON.stringify({ type: "event", runId: connection.runId, event }));
-    }
+    // Buffering was installed before either the snapshot or replay was read, so
+    // newer events cannot overtake the history they belong after.
+    for (const sequenced of connection.buffer) this.#sendEvent(ws, connection, sequenced);
     connection.buffer = [];
 
     ws.send(
