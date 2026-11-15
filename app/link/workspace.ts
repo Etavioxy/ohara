@@ -83,6 +83,15 @@ export type ViewIntent =
    * other reorders the saved layout when the user meant to switch tabs.
    */
   | { kind: "activate"; viewId: string }
+  /**
+   * Re-points a view at the resource it now shows.
+   *
+   * A dataset replacement gives the run a new identity, so the views reading it
+   * must follow. Retargeting keeps the view's identity and reading state: the
+   * user did not open a different view, the resource behind the one they had
+   * moved.
+   */
+  | { kind: "retarget"; viewId: string; recordRef: string }
   | { kind: "close"; viewId: string }
   | { kind: "restore_closed" }
   | { kind: "navigate"; viewId: string; direction: "back" | "forward" };
@@ -94,7 +103,7 @@ export type WorkspaceIntent = ViewIntent | LayoutIntent;
 
 export type WorkspaceOperationKind =
   | "page_open" | "page_close" | "page_move" | "navigate"
-  | "layout_change" | "filter_change" | "selection_change"
+  | "layout_change" | "filter_change" | "selection_change" | "retarget"
   | "draft_saved" | "request_submitted";
 
 export interface WorkspaceOperation {
@@ -194,6 +203,8 @@ export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent
       return movePage(snapshot, intent, context);
     case "activate":
       return activatePage(snapshot, intent.viewId, context);
+    case "retarget":
+      return retargetView(snapshot, intent, context);
     case "restore_closed":
       return restoreClosed(snapshot, context);
     case "resize":
@@ -242,6 +253,30 @@ function closePage(snapshot: WorkspaceSnapshot, viewId: string, context: IntentC
       closedViews: [...snapshot.closedViews, view],
     },
     operation: operation(context, "page_close", viewId),
+  };
+}
+
+/**
+ * Re-points one view at the resource it now shows.
+ *
+ * The target is replaced and the view keeps its identity, placement and reading
+ * state, so a restored layout does not lose what a reader had open. The
+ * operation names the view, and the target is the caller's decision about which
+ * resource the same view now reads.
+ */
+function retargetView(
+  snapshot: WorkspaceSnapshot,
+  intent: Extract<ViewIntent, { kind: "retarget" }>,
+  context: IntentContext,
+): IntentResult {
+  if (!snapshot.views.some((view) => view.viewId === intent.viewId)) throw new Error("unknown_page");
+
+  const views = snapshot.views.map((view) => view.viewId === intent.viewId
+    ? { ...view, target: { ...view.target, recordRef: intent.recordRef } }
+    : view);
+  return {
+    snapshot: { ...snapshot, revision: snapshot.revision + 1, views },
+    operation: operation(context, "retarget", intent.viewId),
   };
 }
 

@@ -439,15 +439,13 @@ async function runScenario(command: ScenarioDevelopmentCommand): Promise<void> {
       for (const view of replacedViews) {
         applyObservationEffects(observationInterests.release(view.viewId));
       }
-      workspace = {
-        ...workspace,
-        revision: workspace.revision + 1,
-        views: workspace.views.map((view) => replacedViews.some((replaced) => replaced.viewId === view.viewId)
-          ? { ...view, target: { ...view.target, recordRef: `ohara://execution/${simulated!.runId}` } }
-          : view),
-      };
+      // The views keep their identity and reading state; only the resource they
+      // read moved. Going through the reducer keeps that operation in the record
+      // the workspace already keeps, rather than rewriting the snapshot here.
+      const replacementRunId = simulated.runId;
       for (const view of replacedViews) {
-        applyObservationEffects(observationInterests.retain(view.viewId, simulated.runId));
+        dispatch({ kind: "retarget", viewId: view.viewId, recordRef: `ohara://execution/${replacementRunId}` });
+        applyObservationEffects(observationInterests.retain(view.viewId, replacementRunId));
       }
     }
   } catch (error) {

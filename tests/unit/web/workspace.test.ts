@@ -155,6 +155,29 @@ describe("workspace layout", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 
+  it("re-points a view at a new resource while keeping its identity and placement", () => {
+    // A dataset replacement gives the run a new identity. The views reading it
+    // must follow, but they are the same views: the user did not open a new one.
+    const first = opened();
+    const { snapshot, operation } = applyIntent(
+      first,
+      { kind: "retarget", viewId: "view-run", recordRef: "ohara://execution/run-2" },
+      { at: "2026-01-02T09:05:00.000Z", operationId: "op-6" },
+    );
+
+    const view = snapshot.views.find((candidate) => candidate.viewId === "view-run");
+    expect(view?.target.recordRef).toBe("ohara://execution/run-2");
+    expect(view?.viewState).toEqual({});
+    expect(snapshot.views.map((candidate) => candidate.viewId)).toEqual(["view-home", "view-run"]);
+    expect(operation).toMatchObject({ kind: "retarget", viewId: "view-run" });
+  });
+
+  it("rejects a retarget that names an unknown view", () => {
+    expect(() => applyIntent(opened(), { kind: "retarget", viewId: "absent", recordRef: "ohara://execution/run-2" }, {
+      at: "2026-01-02T09:05:00.000Z", operationId: "op-6",
+    })).toThrow("unknown_page");
+  });
+
   it("rejects an intent that names an unknown view", () => {
     expect(() => applyIntent(opened(), { kind: "close", viewId: "absent" } as ViewIntent, {
       at: "2026-01-02T09:03:00.000Z", operationId: "op-4",
