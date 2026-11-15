@@ -11,7 +11,7 @@
  * snapshot enumerates and a second copy could disagree with it.
  */
 
-import type { EventInput, ExecutionRow, NativeEntryRow } from "../storage/execution-store.js";
+import type { EventInput, ExecutionRow, ExecutionStore, NativeEntryRow } from "../storage/execution-store.js";
 
 export type WorkspaceEventKind =
   | "execution"
@@ -50,6 +50,21 @@ export interface WorkspaceEventSources {
   executionOf(executionId: string): ExecutionRow | undefined;
   /** The indexed native entry, which carries the position and parent relation. */
   nativeEntryOf(sessionId: string, entryId: string): NativeEntryRow | undefined;
+}
+
+/**
+ * The sources one store answers an event projection from.
+ *
+ * Live publication and durable replay both turn an event into the frame the
+ * client reads, so they must read the same facts: a live frame built from one
+ * row and a replayed frame built from another would make catching up change what
+ * the workspace shows. Stating the pair once is what keeps the two paths equal.
+ */
+export function storeEventSources(store: ExecutionStore): WorkspaceEventSources {
+  return {
+    executionOf: (id) => store.readExecution(id),
+    nativeEntryOf: (sessionId, entryId) => store.readNativeEntry(sessionId, entryId),
+  };
 }
 
 export function executionFactOf(row: ExecutionRow): ExecutionFact {

@@ -1,7 +1,7 @@
 import type { ExecutionStore, ExecutionRole } from "../storage/execution-store.js";
 import type { ExecutionState } from "../run/control.js";
 import { parseReference } from "../storage/reference.js";
-import { workspaceEventOf, type WorkspaceEvent } from "./observation-events.js";
+import { storeEventSources, workspaceEventOf, type WorkspaceEvent } from "./observation-events.js";
 
 export interface RunSnapshot {
   executions: {
@@ -124,10 +124,7 @@ export class RunObservationReader {
     ))
       .filter((event) => event.seq <= throughSequence)
       .flatMap((event) => {
-        const projected = workspaceEventOf(event, event.seq, {
-          executionOf: (id) => store.readExecution(id),
-          nativeEntryOf: (sessionId, entryId) => store.readNativeEntry(sessionId, entryId),
-        });
+        const projected = workspaceEventOf(event, event.seq, storeEventSources(store));
         return projected === undefined ? [] : [{ sequence: event.seq, event: projected }];
       })
       .sort((left, right) => left.sequence - right.sequence);

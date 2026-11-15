@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest } from "./run-executable.js";
 import { resolveDataRoot } from "../storage/layout.js";
-import { workspaceEventOf } from "../host/observation-events.js";
+import { storeEventSources, workspaceEventOf } from "../host/observation-events.js";
 
 function dataRoot(): string {
   return resolveDataRoot(process.env, homedir(), process.env["OHARA_DATA_ROOT"]);
@@ -475,10 +475,7 @@ const dependencies: CliDependencies = {
     // the execution row and the native entry index, so a frame carries the same
     // facts a snapshot would rather than a second copy that could disagree.
     store.onEvent((event, seq) => {
-      const projected = workspaceEventOf(event, seq, {
-        executionOf: (id) => store.readExecution(id),
-        nativeEntryOf: (sessionId, entryId) => store.readNativeEntry(sessionId, entryId),
-      });
+      const projected = workspaceEventOf(event, seq, storeEventSources(store));
       if (projected !== undefined) observation.publish(event.rootRunId, { sequence: seq, event: projected });
     });
     return {

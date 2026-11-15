@@ -7,6 +7,7 @@ import { ExecutionStore } from "../../../src/storage/execution-store.js";
 import { CursorCodec } from "../../../src/storage/cursor.js";
 import { HostServer } from "../../../src/host/server.js";
 import { ObservationEndpoint, type SequencedWorkspaceEvent } from "../../../src/host/observation.js";
+import { storeEventSources, workspaceEventOf } from "../../../src/host/observation-events.js";
 import { ControlService } from "../../../src/run/control.js";
 import { RunObservationReader } from "../../../src/host/run-observation-reader.js";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
@@ -110,6 +111,14 @@ async function harness(options: {
     // a child belongs to its root, and an attachment to the child has to be
     // matched against events published under that root.
     rootRunOf: (runId) => store.readExecution(runId)?.rootRunId ?? runId,
+  });
+
+  // The host publishes every appended event, exactly as the composition root
+  // does; a harness that skipped this would make a live frame a thing the check
+  // wrote rather than a thing the host produced.
+  store.onEvent((event, seq) => {
+    const projected = workspaceEventOf(event, seq, storeEventSources(store));
+    if (projected !== undefined) endpoint.publish(event.rootRunId, { sequence: seq, event: projected });
   });
 
   return {
@@ -465,6 +474,50 @@ describe("ObservationEndpoint", () => {
 
     second.close();
     await h.close();
+  });
+
+  it("delivers the same event fact live and when replayed from a cursor", async () => {
+    // One event must read the same either way: a client that reconnects and
+    // catches up from its cursor must land on the frame it would have received
+    // had it stayed attached.
+    const h = await harness();
+    try {
+      const live = await connect(h.origin);
+      const liveFrame = frameQueue(live);
+      live.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await liveFrame();
+      live.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+      await liveFrame();
+      await liveFrame();
+
+      h.store.recordExecution({
+        id: "execution-1", rootRunId: "execution-1", role: "main",
+        activeGeneration: "1", state: "waiting", revision: 2,
+      });
+      const appended = h.store.appendEvent({
+        rootRunId: "execution-1", executionId: "execution-1", generation: "1",
+        kind: "execution", sourceKey: "execution-1:waiting", policyRef: "policy-1",
+        recordedAt: "2026-01-02T09:00:00.000Z",
+      });
+      const liveEvent = (await liveFrame())["event"];
+
+      const replaying = await connect(h.origin);
+      const replayFrame = frameQueue(replaying);
+      replaying.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await replayFrame();
+      const cursor = h.cursors.encode({
+        principalId: "user-1", rootRunId: "execution-1",
+        authorizationRevision: "1", sequence: appended.seq - 1,
+      });
+      replaying.send(JSON.stringify({ type: "attach", requestId: "r2", runId: "execution-1", cursor }));
+
+      expect((await replayFrame())["event"]).toEqual(liveEvent);
+
+      replaying.close();
+      live.close();
+    } finally {
+      await h.close();
+    }
   });
 
   it("closes a socket that does not authenticate within the heartbeat window", async () => {
