@@ -2,6 +2,26 @@ import { describe, expect, it } from "vitest";
 import { ReaderSelection, RunObservationInterestTracker, selectionFrames } from "../../../app/link/observation-interests.js";
 
 describe("reader selection", () => {
+  it("claims the main execution an attachment lands on, so its reports have a recipient", () => {
+    // A reader that opened a run and clicked nothing is still looking at
+    // something: the run's main execution. Without this claim the host addresses
+    // every presentation to a recipient that never announced itself.
+    const reader = new ReaderSelection();
+
+    expect(reader.observeDefault("execution-1")).toEqual([
+      { executionId: "execution-1", presentationInterest: true },
+    ]);
+    expect(reader.observeDefault("execution-1")).toEqual([]);
+  });
+
+  it("leaves a reader's own selection alone when an attachment lands", () => {
+    const reader = new ReaderSelection();
+    reader.observe("child-1");
+
+    expect(reader.observeDefault("execution-1")).toEqual([]);
+    expect(reader.selected()).toBe("child-1");
+  });
+
   it("withdraws interest from the execution it is leaving before claiming the next", () => {
     expect(selectionFrames("execution-1", "child-2")).toEqual([
       { executionId: "execution-1", presentationInterest: false },

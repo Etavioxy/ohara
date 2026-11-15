@@ -34,6 +34,22 @@ export class ReaderSelection {
     return frames;
   }
 
+  /**
+   * Claims the execution an attachment lands on when the reader has said nothing.
+   *
+   * Opening a run *is* looking at it: the run's main execution is what the
+   * workspace displays, so a reader that never clicked anything is still
+   * observing something. Without this claim no presentation would have a
+   * recipient until the reader happened to select.
+   *
+   * A reader that already said what it reads keeps that answer: an attachment
+   * landing is not a reason to move the reader off the execution it chose.
+   */
+  observeDefault(executionId: string): SelectionFrame[] {
+    if (this.#selectedExecutionId !== undefined) return [];
+    return this.observe(executionId);
+  }
+
   /** The execution this reader is reading, if it has said. */
   selected(): string | undefined {
     return this.#selectedExecutionId;

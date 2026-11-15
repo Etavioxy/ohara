@@ -49,6 +49,8 @@ let scenarioError: string | undefined;
 const observationInterests = new RunObservationInterestTracker();
 /** What this reader is observing, so moving it withdraws the interest it leaves. */
 const readerSelection = new ReaderSelection();
+/** Whether the landed attachment has claimed what the reader is looking at. */
+let selectionClaimed = false;
 const socket = new ObservationSocket({
   open(origin, token) {
     const url = new URL("/api/observe", origin);
@@ -185,6 +187,22 @@ function applyObservationEffects(effects: RunObservationAttachmentEffect[]): voi
   }
 }
 
+/**
+ * Claims the main execution of the attached run, if the reader has not chosen.
+ *
+ * The workspace displays the run, so opening it is looking at its main
+ * execution. Claiming it is what gives a presentation a recipient before the
+ * reader has clicked anything.
+ */
+function claimDefaultSelection(): void {
+  const state = store.state();
+  const attachedRunId = state.runId;
+  if (attachedRunId === undefined) return;
+  for (const frame of readerSelection.observeDefault(attachedRunId)) {
+    socket.select(attachedRunId, frame.executionId, frame.presentationInterest);
+  }
+}
+
 /** Applies one workspace intent and re-renders through the projection change. */
 function dispatch(intent: WorkspaceIntent): void {
   operationCount += 1;
@@ -303,11 +321,18 @@ void (async () => {
     if (outcome.kind === "reset_required") {
       // The socket reattaches its current run without a cursor. The cursor was
       // bound to the authority the reads were made under, so every body read
-      // under that authority is dropped rather than revalidated, and the
-      // selection is re-stated against the projection that replaces it.
+      // under that authority is dropped rather than revalidated. What the reader
+      // is reading is not authority-dependent, so the selection stays and the
+      // socket restates it with the subscription it renews.
       forgetReadBodies();
-      readerSelection.forget();
-      selectedExecutionId = undefined;
+    }
+    if (frame.type === "snapshot" && !selectionClaimed) {
+      // The attachment landed, so the reader is looking at the run's main
+      // execution until it chooses another. A presentation addressed to this
+      // reader resolves against that claim, and without it the host has no
+      // recipient to address.
+      selectionClaimed = true;
+      claimDefaultSelection();
     }
     // Every applied frame publishes a new view model; without this the shell
     // would keep rendering the state it saw at mount.
@@ -441,6 +466,10 @@ async function runScenario(command: ScenarioDevelopmentCommand): Promise<void> {
     // from the replaced run does not name content in the new one.
     if (simulated.runId !== previousRunId) {
       forgetReadBodies();
+      // The reader now reads a different run, so the claim it made against the
+      // old one does not apply: the next attachment claims again.
+      selectionClaimed = false;
+      readerSelection.forget();
       const replacedViews = workspace.views.filter((view) => observedRunIdOfView(view) === previousRunId);
       for (const view of replacedViews) {
         applyObservationEffects(observationInterests.release(view.viewId));
