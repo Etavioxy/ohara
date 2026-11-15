@@ -485,11 +485,12 @@ describe("ObservationEndpoint", () => {
     await h.close();
   });
 
-  it("does not replay a presentation to a reader that has not stated its selection", async () => {
-    // Addressing holds on both paths. A client catching up from a cursor states
-    // its selection after the attachment lands, so during replay the host knows
-    // nothing about what it observes; delivering the run's presentations then
-    // would hand it one the live stream would have withheld.
+  it("replays a run's presentations to a reader catching up from a cursor", async () => {
+    // A presentation is a record the run produced, so catching up from a cursor
+    // hands the reader the same records the live stream would have: a reader
+    // that reconnects must not silently lose what was published while it was
+    // away. Withholding until it states a selection would lose them for good,
+    // because the cursor advances past what the host already delivered.
     const h = await harness({ child: true });
     try {
       const first = await connect(h.origin);
@@ -523,7 +524,7 @@ describe("ObservationEndpoint", () => {
         replayed.push(frame);
       }
 
-      expect(replayed.filter((frame) => frame["type"] === "event")).toEqual([]);
+      expect(replayed.filter((frame) => frame["type"] === "event")).toHaveLength(2);
       second.close();
     } finally {
       await h.close();
@@ -655,93 +656,29 @@ describe("ObservationEndpoint", () => {
     }
   });
 
-  it("stops addressing presentations to a reader that withdrew its interest", async () => {
-    // Withdrawing interest is not ending the subscription: the reader keeps its
-    // attachment and its cursor, and only stops being a presentation recipient.
-    // An accessor would pass this by reporting a field; the frame is what a
-    // presentation actually resolves against.
+  it("delivers a run's presentation to every reader of the run", async () => {
+    // A presentation is a record the run produced, so it travels to the run's
+    // readers the way every other record does. Addressing it by the execution
+    // that produced it instead would make one event kind reach a different set
+    // of connections than the rest, and the snapshot — which names the run's
+    // presentations — would disagree with what the stream delivers.
     const h = await harness({ child: true });
     try {
-      const ws = await connect(h.origin);
-      const nextFrame = frameQueue(ws);
-      ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
-      await nextFrame();
-      ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
-      await nextFrame();
-      await nextFrame();
+      const first = await connect(h.origin);
+      const firstFrame = frameQueue(first);
+      first.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await firstFrame();
+      first.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+      await firstFrame();
+      await firstFrame();
 
-      ws.send(JSON.stringify({
-        type: "select", requestId: "s1", runId: "execution-1", executionId: "child-1", presentationInterest: true,
-      }));
-      await flush(nextFrame, ws);
-      h.endpoint.publish("execution-1", {
-        sequence: 2,
-        event: {
-          kind: "presentation", executionId: "child-1", revision: 2,
-          recordRef: "ohara://report/report-1?revision=1",
-        },
-      });
-      expect((await nextFrame())["type"]).toBe("event");
-
-      ws.send(JSON.stringify({
-        type: "select", requestId: "s2", runId: "execution-1", executionId: "child-1", presentationInterest: false,
-      }));
-      await flush(nextFrame, ws);
-      h.endpoint.publish("execution-1", {
-        sequence: 3,
-        event: {
-          kind: "presentation", executionId: "child-1", revision: 3,
-          recordRef: "ohara://report/report-2?revision=1",
-        },
-      });
-
-      // The reader is still attached and still observing the run; it is simply no
-      // longer a recipient for this execution.
-      expect(await flush(nextFrame, ws)).toEqual([]);
-
-      // It is still subscribed: a run-level event still reaches it.
-      h.endpoint.publish("execution-1", {
-        sequence: 4,
-        event: {
-          kind: "execution", executionId: "child-1", revision: 4,
-          execution: {
-            id: "child-1", role: "child", parentId: "execution-1",
-            generation: "1", state: "running", revision: 4,
-          },
-        },
-      });
-      expect((await nextFrame())["type"]).toBe("event");
-      ws.close();
-    } finally {
-      await h.close();
-    }
-  });
-
-  it("delivers a presentation only to a reader observing its execution", async () => {
-    // A presentation is addressed to a recipient, so it reaches the connections
-    // that are observing that execution and no others. Broadcasting it to every
-    // reader of the run would hand one viewer's report to another.
-    const h = await harness({ child: true });
-    try {
-      const observer = await connect(h.origin);
-      const observerFrame = frameQueue(observer);
-      observer.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
-      await observerFrame();
-      observer.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
-      await observerFrame();
-      await observerFrame();
-      observer.send(JSON.stringify({
-        type: "select", requestId: "s1", runId: "execution-1", executionId: "child-1", presentationInterest: true,
-      }));
-      await flush(observerFrame, observer);
-
-      const bystander = await connect(h.origin);
-      const bystanderFrame = frameQueue(bystander);
-      bystander.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
-      await bystanderFrame();
-      bystander.send(JSON.stringify({ type: "attach", requestId: "r2", runId: "execution-1" }));
-      await bystanderFrame();
-      await bystanderFrame();
+      const second = await connect(h.origin);
+      const secondFrame = frameQueue(second);
+      second.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await secondFrame();
+      second.send(JSON.stringify({ type: "attach", requestId: "r2", runId: "execution-1" }));
+      await secondFrame();
+      await secondFrame();
 
       h.endpoint.publish("execution-1", {
         sequence: 3,
@@ -751,13 +688,11 @@ describe("ObservationEndpoint", () => {
         },
       });
 
-      expect((await observerFrame())["type"]).toBe("event");
-      // The bystander observes the run but not that execution, so the report is
-      // not addressed to it.
-      expect(await flush(bystanderFrame, bystander)).toEqual([]);
+      expect(await flush(firstFrame, first)).toHaveLength(1);
+      expect(await flush(secondFrame, second)).toHaveLength(1);
 
-      observer.close();
-      bystander.close();
+      first.close();
+      second.close();
     } finally {
       await h.close();
     }
@@ -765,8 +700,9 @@ describe("ObservationEndpoint", () => {
 
   it("forgets the selection when the connection moves to another run", async () => {
     // A selection names an execution inside one run. Attaching to a different
-    // run leaves that name behind: it does not exist there, so a presentation
-    // addressed to it would reach a reader that is no longer in that run.
+    // run leaves that name behind: it is a reading position inside a run the
+    // reader left, and asking the host to target an execution there would be
+    // asking about a run this connection no longer observes.
     const h = await harness({ child: true, siblingRun: true });
     try {
       const ws = await connect(h.origin);
@@ -785,16 +721,12 @@ describe("ObservationEndpoint", () => {
       await nextFrame();
       await nextFrame();
 
-      // The old selection named an execution in the run it left. It is not
-      // carried over, so nothing is addressed to it there either.
-      h.endpoint.publish("execution-2", {
-        sequence: 9,
-        event: {
-          kind: "presentation", executionId: "child-1", revision: 9,
-          recordRef: "ohara://report/report-1?revision=1",
-        },
-      });
-      expect(await flush(nextFrame, ws)).toEqual([]);
+      // The selection was cleared by the move, so naming the execution it left
+      // behind is refused rather than answered as if the reader still read it.
+      ws.send(JSON.stringify({
+        type: "select", requestId: "s2", runId: "execution-2", executionId: "child-1", presentationInterest: true,
+      }));
+      expect(await nextFrame()).toMatchObject({ type: "error", code: "forbidden" });
       ws.close();
     } finally {
       await h.close();
@@ -833,9 +765,10 @@ describe("ObservationEndpoint", () => {
     }
   });
 
-  it("stops addressing a presentation once the reader detaches", async () => {
-    // Detaching ends the subscription, so a reader that went away is not a
-    // recipient: a payload produced for it would be produced for nobody.
+  it("stops delivering to a reader once it detaches", async () => {
+    // Detaching ends the subscription, so nothing reaches a reader that went
+    // away. The frame is what proves it: the connection stays open, so a socket
+    // that merely stopped being listed would look the same as a closed one.
     const h = await harness({ child: true });
     try {
       const ws = await connect(h.origin);
@@ -845,18 +778,14 @@ describe("ObservationEndpoint", () => {
       ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
       await nextFrame();
       await nextFrame();
-      ws.send(JSON.stringify({
-        type: "select", requestId: "s1", runId: "execution-1", executionId: "child-1", presentationInterest: true,
-      }));
-      await flush(nextFrame, ws);
 
       ws.send(JSON.stringify({ type: "detach", runId: "execution-1" }));
       await flush(nextFrame, ws);
       h.endpoint.publish("execution-1", {
         sequence: 2,
         event: {
-          kind: "presentation", executionId: "child-1", revision: 2,
-          recordRef: "ohara://report/report-1?revision=1",
+          kind: "execution", executionId: "execution-1", revision: 2,
+          execution: { id: "execution-1", role: "main", generation: "1", state: "running", revision: 2 },
         },
       });
 
