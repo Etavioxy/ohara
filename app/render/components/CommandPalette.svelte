@@ -13,6 +13,7 @@
   import type { ShellCommand } from "../../link/view-model.ts";
   import { dialogFocusReturn, syncModal } from "../dialog-focus.ts";
   import { focusReturnTarget } from "../focus-target.ts";
+  import { filterCommands, queryOnOpenChange } from "../palette.ts";
 
   interface Props {
     commands: ShellCommand[];
@@ -26,16 +27,21 @@
   let dialog: HTMLDialogElement | undefined = $state();
   const focus = dialogFocusReturn();
   let query: string = $state("");
+  /**
+   * Whether the palette was open when the effect last ran.
+   *
+   * The filter is cleared on the opening edge, not while the palette is open:
+   * reading `query` in the effect that writes it would make every keystroke a
+   * reason to run again and wipe what the reader typed.
+   */
+  let wasOpen = false;
 
-  const listed = $derived(
-    commands.filter((command) =>
-      command.label.toLowerCase().includes(query.trim().toLowerCase())
-      || command.shortcut.toLowerCase().includes(query.trim().toLowerCase())),
-  );
+  const listed = $derived(filterCommands(commands, query));
 
   $effect(() => {
     syncModal(focus, dialog, open, focusReturnTarget());
-    if (open && query !== "") query = "";
+    query = queryOnOpenChange(wasOpen, open, query);
+    wasOpen = open;
   });
 
   /**
