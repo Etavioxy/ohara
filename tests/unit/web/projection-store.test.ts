@@ -58,6 +58,28 @@ describe("ProjectionStore", () => {
     ]);
   });
 
+  it("records a refusal so the view can show the run as unavailable", () => {
+    const store = new InMemoryProjectionStore();
+
+    const outcome = store.apply({
+      type: "error", code: "forbidden", message: "the run is not observable",
+    });
+
+    expect(outcome).toEqual({ kind: "refused", code: "forbidden" });
+    expect(store.state().unavailable).toEqual({
+      code: "forbidden", message: "the run is not observable",
+    });
+  });
+
+  it("clears a recorded refusal when a later attachment succeeds", () => {
+    const store = new InMemoryProjectionStore();
+    store.apply({ type: "error", code: "forbidden", message: "the run is not observable" });
+
+    store.apply(snapshotFrame());
+
+    expect(store.state().unavailable).toBeUndefined();
+  });
+
   it("does not throw on any well-formed frame", () => {
     const store = new InMemoryProjectionStore();
     const frames: ServerFrame[] = [

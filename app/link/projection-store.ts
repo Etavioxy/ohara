@@ -50,10 +50,24 @@ export interface NativeEntryRow {
   kind: "message" | "tool_call" | "tool_result" | "control";
 }
 
+/**
+ * A refusal the host reported for this run.
+ *
+ * A refusal is not a connection failure and not an empty projection: the run is
+ * unavailable to this principal, so the view says so instead of showing a run
+ * that appears to have produced nothing.
+ */
+export interface ObservationRefusal {
+  code: string;
+  message: string;
+}
+
 export interface ProjectionState {
   connection: "connecting" | "live" | "reconnecting" | "offline";
   runId?: string;
   cursor?: string;
+  /** The refusal the host reported, cleared by a later accepted attachment. */
+  unavailable?: ObservationRefusal;
   executions: ReadonlyMap<string, ExecutionRow>;
   checkpoints: ReadonlyMap<string, CheckpointRow>;
   entries: ReadonlyMap<string, NativeEntryRow>;
@@ -64,6 +78,7 @@ export interface ProjectionState {
 export type ProjectionOutcome =
   | { kind: "applied"; advanced: boolean }
   | { kind: "reset_required" }
+  | { kind: "refused"; code: string }
   | { kind: "ignored"; reason: "stale_revision" | "unknown_run" | "malformed_frame" };
 
 export interface ProjectionStore {
@@ -123,7 +138,7 @@ export class InMemoryProjectionStore implements ProjectionStore {
         return { kind: "applied", advanced: false };
       }
       case "error":
-        return { kind: "ignored", reason: "malformed_frame" };
+        return this.#applyError(frame);
       default:
         return { kind: "ignored", reason: "unknown_run" };
     }
@@ -170,6 +185,9 @@ export class InMemoryProjectionStore implements ProjectionStore {
       entries,
       deltas: new Map(),
       confirmedRevision: 0,
+      // An accepted attachment is the opposite of a refusal: a run that was
+      // reported unavailable and now answers is available again.
+      unavailable: undefined,
     });
     return { kind: "applied", advanced: true };
   }
@@ -270,6 +288,27 @@ export class InMemoryProjectionStore implements ProjectionStore {
       ...(typeof frame["runId"] === "string" ? { runId: frame["runId"] } : {}),
     });
     return { kind: "reset_required" };
+  }
+
+  /**
+   * Records a refusal so the view reports the run as unavailable.
+   *
+   * A refused attachment is a result, not a malformed frame: the host answered
+   * that this principal may not observe the run. Reporting it as ignored would
+   * leave the workspace showing the empty projection an attach starts from,
+   * which is indistinguishable from a run that has produced nothing.
+   */
+  #applyError(frame: ServerFrame): ProjectionOutcome {
+    const code = frame["code"];
+    if (typeof code !== "string") return { kind: "ignored", reason: "malformed_frame" };
+    // A refusal closes this attachment; the durable projection it never
+    // delivered is not kept as if it were still being observed.
+    this.#commit({
+      ...emptyProjectionState(),
+      connection: this.#state.connection,
+      unavailable: { code, message: typeof frame["message"] === "string" ? frame["message"] : code },
+    });
+    return { kind: "refused", code };
   }
 
   #commit(state: ProjectionState): void {

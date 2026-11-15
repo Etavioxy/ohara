@@ -56,6 +56,18 @@ describe("deriveViewModel", () => {
     });
   });
 
+  it("reports a refused run as unavailable instead of as an empty one", () => {
+    const store = new InMemoryProjectionStore();
+    store.apply({ type: "error", code: "forbidden", message: "the run is not observable" });
+
+    const view = deriveViewModel(store.state(), viewInputs());
+
+    expect(view.unavailable).toEqual({ code: "forbidden", message: "the run is not observable" });
+    // The run is not observable, so no control may be offered for it: a stop
+    // submitted here would be a request against a run this principal cannot see.
+    expect(view.controls).toEqual({ stop: false, resume: false, fork: false });
+  });
+
   it("is pure: two independently built stores holding the same state derive the same view", () => {
     // Two stores, not two calls on one: the point is that the derivation
     // depends on the state alone, so a second store built the same way must

@@ -48,6 +48,13 @@ export interface MainDisplay {
 
 export interface WorkspaceViewModel {
   connection: { state: ProjectionState["connection"]; lastConfirmedRevision: number };
+  /**
+   * Why the run is not available to this principal, when the host refused it.
+   *
+   * A refusal is not an empty run: the workspace reports the refusal rather than
+   * rendering an empty projection that reads as an execution producing nothing.
+   */
+  unavailable?: { code: string; message: string };
   executions: {
     id: string;
     role: ExecutionRole;
@@ -302,17 +309,20 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
   // Offline means the last confirmed position is all we have: mutating controls
   // are disabled, and the execution state is not implied to have changed.
   const online = state.connection === "live";
-  const canControl = online && selected !== undefined && !TERMINAL.has(selected.state);
+  // A refused run is not observable, so no control is offered for it: a stop
+  // submitted here would name a run the principal cannot see.
+  const canControl = online && state.unavailable === undefined && selected !== undefined && !TERMINAL.has(selected.state);
 
   // A checkpoint belongs to the execution it was captured from, so resume and
   // fork are available only when the selected execution has a resumable one.
   // A resumable checkpoint on another execution would enable a control that
   // then finds nothing to resume and silently does nothing.
-  const resumableHere = online && selected !== undefined
+  const resumableHere = online && state.unavailable === undefined && selected !== undefined
     && checkpoints.some((checkpoint) => checkpoint.resumable && checkpoint.executionId === selected.id);
 
   return {
     connection: { state: state.connection, lastConfirmedRevision: state.confirmedRevision },
+    ...(state.unavailable === undefined ? {} : { unavailable: state.unavailable }),
     executions: ordered.map((execution) => ({
       id: execution.id,
       role: execution.role,

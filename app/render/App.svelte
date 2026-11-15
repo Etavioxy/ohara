@@ -212,6 +212,19 @@
     />
   {/if}
 
+  {#if current.unavailable}
+    <!--
+      A refusal is a result the host reported, not a connection failure: the run
+      is unavailable to this principal, so it is said here rather than left as an
+      empty workspace that reads as an execution that produced nothing.
+    -->
+    <p
+      role="alert"
+      class="border-b px-4 py-1 text-[length:var(--text-sm)]"
+      style="border-color: var(--color-border); color: var(--color-danger)"
+    >This run is unavailable ({current.unavailable.code}).</p>
+  {/if}
+
   <!--
     A rejected command is shown wherever it happened. The simulated-source bar
     only exists on a development host, so an error rendered there would be
