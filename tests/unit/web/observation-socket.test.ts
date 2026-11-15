@@ -103,6 +103,27 @@ describe("ObservationSocket reconnection", () => {
       .not.toBe(first.sent.find((frame) => frame["type"] === "select")?.["requestId"]);
   });
 
+  it("does not restate a selection under a run it was not made in", () => {
+    // A selection names an execution inside one run. Restating it under another
+    // run would ask the host about an execution that run does not contain, and
+    // the answer would be a refusal of a request the reader never made — the
+    // reader attached to the new run would simply have no recipient.
+    const transport = new ScriptedObservationTransport();
+    const socket = new ObservationSocket({ open: () => transport, reconnectDelayMs: 1_000 });
+    socket.connect("http://host.test", "token");
+    transport.receive({ type: "authenticated", principalId: "user-1" });
+    socket.attach("run-1");
+    socket.select("run-1", "child-1", true);
+    transport.receive({ type: "snapshot", runId: "run-1", cursor: "cursor-1", state: {} });
+    transport.sent.length = 0;
+
+    socket.attach("run-2");
+    transport.receive({ type: "snapshot", runId: "run-2", cursor: "cursor-2", state: {} });
+
+    expect(transport.sent.filter((frame) => frame["type"] === "select")).toEqual([]);
+    socket.close();
+  });
+
   it("restates the selection when the host requires a reset", () => {
     // A reset replaces the authority the cursor was bound to, so the client
     // reattaches without one. The selection belongs to the subscription that

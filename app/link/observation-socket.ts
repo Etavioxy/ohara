@@ -55,7 +55,7 @@ export class ObservationSocket {
    * reattached socket restates it rather than leaving the reader reading an
    * execution it is no longer a recipient for.
    */
-  #selection: { executionId: string; presentationInterest: boolean } | undefined;
+  #selection: { runId: string; executionId: string; presentationInterest: boolean } | undefined;
   /** How many selections this socket has stated, so each request has its own identity. */
   #selectRequests = 0;
   #state: ConnectionState = "offline";
@@ -111,13 +111,13 @@ export class ObservationSocket {
   select(runId: string, executionId: string, presentationInterest: boolean): void {
     // The request identity is what lets the host's answer stay attached to this
     // selection instead of reading as a refusal of the run.
-    this.#selection = { executionId, presentationInterest };
+    this.#selection = { runId, executionId, presentationInterest };
     this.#sendSelection(runId);
   }
 
   #sendSelection(runId: string): void {
     const selection = this.#selection;
-    if (selection === undefined) return;
+    if (selection === undefined || selection.runId !== runId) return;
     this.#selectRequests += 1;
     this.#transport?.send({
       type: "select",
