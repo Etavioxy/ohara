@@ -83,7 +83,17 @@ interface TextScalePreference {
 | `--elevation-raised` | 一条边框加一层柔和阴影 |
 | `--elevation-overlay` | 模态与浮层 |
 
-密度是乘数而非第二套刻度：`comfortable` 设 `--density: 1`，`compact` 设 `--density: 0.85`，间距解析为 `calc(var(--space-n) * var(--density))`。内容不缩小到阅读度量或最小目标尺寸以下。
+密度是乘数而非第二套刻度：`comfortable` 设 `--density: 1`，`compact` 设 `--density: 0.85`，每个间距步进解析为 `calc(<基准> * var(--density))`。乘法只在步进内部发生一次，组件消费 `var(--space-n)` 而不再乘一次；再乘一次等于把偏好平方。内容不缩小到阅读度量或最小目标尺寸以下。
+
+度量是区域可取的宽度，按区域命名而非按数字命名：
+
+| 令牌 | 取值 | 用途 |
+| --- | --- | --- |
+| `--measure-rail` | `16rem` | 导航与执行栏 |
+| `--measure-session` | `20rem` | 主显示旁的会话面 |
+| `--measure-control` | `18rem` | 带标签控件的最小宽度 |
+
+浮层边界不是度量：它约束对话框可覆盖多少窗口，而不是区域有多宽。`--overlay-inline`（`72rem`）是首选宽度，`--overlay-inline-max`（`90vw`）是不得超出的比例，`--overlay-block-max`（`80vh`）是高度上限，`--overlay-body-block-max`（`70vh`）是滚动正文的上限。外壳自身高度是 `--viewport-block`（`100vh`）。硬编码宽度、高度或视口比例的组件是缺陷，但有两处例外，它们不是区域的尺寸：把内容从视觉上裁掉却仍让辅助技术读到的单像素裁剪，以及文档自身的 `min-height: 100%`。
 
 ## 动效
 

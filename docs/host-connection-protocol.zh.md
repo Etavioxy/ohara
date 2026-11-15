@@ -73,21 +73,23 @@ JSON 失败包含 `code`、安全 `message` 和可选 `requestId`。400 表示�
 `/api/observe` 升级时检查 Origin，会话有效前只接受认证。认证必须在配置心跳周期内完成，每次重连重新认证。撤权关闭相关 socket；畸形和超大帧在访问未检查 JSON 属性前拒绝。
 
 ```typescript
+interface ExecutionFact {
+  id: string; role: "main" | "child" | "fork"; parentId?: string;
+  generation: string; state: ExecutionState; revision: number;
+}
 interface RunSnapshot {
-  executions: { id: string; role: "main" | "child" | "fork";
-    parentId?: string; generation: string; state: ExecutionState;
-    revision: number; stopReason?: string; activeEntryRefs: string[] }[];
+  executions: (ExecutionFact & { activeEntryRefs: string[] })[];
   checkpoints: { id: string; executionId: string;
     resumable: boolean; positionRef: string }[];
   presentationRefs: string[];
 }
-interface WorkspaceEvent {
-  kind: "execution" | "checkpoint" | "native_entry" | "invocation"
-    | "presentation" | "usage";
-  executionId: string;
-  revision: number;
-  recordRef: string;
-}
+type WorkspaceEvent =
+  | { kind: "execution"; executionId: string; revision: number;
+      execution: ExecutionFact }
+  | { kind: "native_entry"; executionId: string; revision: number;
+      recordRef: string; position: number; parentEntryRef?: string }
+  | { kind: "checkpoint" | "invocation" | "presentation" | "usage";
+      executionId: string; revision: number; recordRef: string };
 type ClientFrame =
   | { type: "authenticate"; token: string }
   | { type: "attach"; requestId: string; runId: string; cursor?: string }
@@ -108,13 +110,11 @@ type ServerFrame =
 
 `connection` 由客户端传输层贡献，不由宿主发送，录制它才能同时重放持久投影和连接呈现。`RunSnapshot` 是执行数据，不等于 [app-workspace](app-workspace.zh.md) 的本地布局快照。
 
-附着检查执行访问权，原子取得数据库高水位并安装实时缓冲。无游标发送获准快照，有有效游标回放其后至高水位的获准事件，再顺序排空更新缓冲并发送 `caught_up`。游标绑定与保留遵循 [storage](storage.zh.md)。游标历史缺失、过期或授权不匹配时发送 `reset_required`，客户端丢弃该持久投影并不带游标重新附着，不将连接误判为离线。授权变化使相关读模型和受保护缓存失效。
+附着命名什么、其快照枚举什么、其游标绑定什么、事件携带什么、关注与分离如何工作、拒绝与恢复如何表现，归 [run-observation-attachment](run-observation-attachment.zh.md)。游标保留遵循 [storage](storage.zh.md)。授权变化使相关读模型和受保护缓存失效。
+
+`native_entry` 事件携带条目位置与父引用，使客户端按事件排序而非按到达顺序，重放因此与实时流得到相同顺序。
 
 原生历史观察在公开事件分派之后核对所属 SessionManager，不把 `message_end` 通知假定为叶节点已经追加。记录器将每个确认的原生条目发布为不可变 `session_entry` 记录，并以事务同时登记原生身份和去重的 `native_entry` 事件。保留条目身份与原生位置，不把最新叶节点分配给每个排队消息。每个所属会话合并记录任务，错误保持显式，flush 只确认调用前已接受的工作。
-
-增量为临时数据，不推进游标／确认修订；重连时按原生历史替换，不拼接旧的部分输出。队列溢出断开查看者以便持久补齐，不暂停 Agent。心跳失败关闭 socket，时序与队列／帧上限来自配置。每个选中视图持有关注引用，关闭一个视图不能分离同执行的其他查看者。
-
-客户端休眠会失去连接。唤醒后重新认证、重新附着并按游标补齐；补齐不重复已经呈现的内容，断线期间发生的状态变化不被报告为刚刚发生。界面显示最后一次确认位置与当前实际状态的差异，而不是把旧快照当作当前状态。
 
 ## 失败与恢复检查
 

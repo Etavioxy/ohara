@@ -73,21 +73,23 @@ JSON failures contain `code`, safe `message` and optional `requestId`. Status 40
 `/api/observe` checks Origin at upgrade and accepts only authentication until the session is valid. Authentication must finish within the configured heartbeat interval. Every reconnect authenticates again. Revocation closes related sockets; malformed or oversized frames are rejected without property access on unchecked JSON.
 
 ```typescript
+interface ExecutionFact {
+  id: string; role: "main" | "child" | "fork"; parentId?: string;
+  generation: string; state: ExecutionState; revision: number;
+}
 interface RunSnapshot {
-  executions: { id: string; role: "main" | "child" | "fork";
-    parentId?: string; generation: string; state: ExecutionState;
-    revision: number; stopReason?: string; activeEntryRefs: string[] }[];
+  executions: (ExecutionFact & { activeEntryRefs: string[] })[];
   checkpoints: { id: string; executionId: string;
     resumable: boolean; positionRef: string }[];
   presentationRefs: string[];
 }
-interface WorkspaceEvent {
-  kind: "execution" | "checkpoint" | "native_entry" | "invocation"
-    | "presentation" | "usage";
-  executionId: string;
-  revision: number;
-  recordRef: string;
-}
+type WorkspaceEvent =
+  | { kind: "execution"; executionId: string; revision: number;
+      execution: ExecutionFact }
+  | { kind: "native_entry"; executionId: string; revision: number;
+      recordRef: string; position: number; parentEntryRef?: string }
+  | { kind: "checkpoint" | "invocation" | "presentation" | "usage";
+      executionId: string; revision: number; recordRef: string };
 type ClientFrame =
   | { type: "authenticate"; token: string }
   | { type: "attach"; requestId: string; runId: string; cursor?: string }
@@ -108,13 +110,11 @@ type ServerFrame =
 
 `connection` is contributed by the client transport, not sent by the host. Recording it lets a frame recording replay both durable projection and connection presentation. `RunSnapshot` is execution data, distinct from the local layout snapshot in [app-workspace](app-workspace.md).
 
-Attach checks run access, atomically captures the database high-water mark and installs a live buffer. Without a cursor it sends an authorized snapshot; with a valid cursor it replays subsequent authorized events to that mark, drains buffered newer events in order, then emits `caught_up`. Cursor binding and retention follow [storage](storage.md). Missing, expired or authorization-mismatched cursor history yields `reset_required`; the client drops that durable projection and reattaches without a cursor, not by declaring the connection offline. Authorization changes invalidate affected read models and cached protected content.
+What an attachment names, what its snapshot enumerates, what its cursor binds, what an event carries, how interest and detachment work, and how refusal and recovery behave belong to [run-observation-attachment](run-observation-attachment.md). Cursor retention follows [storage](storage.md). Authorization changes invalidate affected read models and cached protected content.
+
+`native_entry` events carry the entry's position and parent reference so the client orders rows from the event rather than from arrival order, and a replay produces the same order as the live stream.
 
 Native history observation reconciles the owning SessionManager after public event dispatch; a `message_end` notification is not assumed to contain an already-appended leaf. The recorder publishes each confirmed native entry as an immutable `session_entry` record and atomically indexes its native identity with a deduplicated `native_entry` event. Entry identity and native position are retained rather than assigning the newest leaf to every queued message. Recording is coalesced per owning session, errors remain explicit, and a flush confirms only the work accepted before that flush.
-
-Deltas are ephemeral, never advance cursor/confirmed revision, and are replaced by native history after reconnect rather than concatenated with stale partial output. Queue overflow disconnects the viewer for durable catch-up instead of pausing the agent. Heartbeat failure closes the socket; timing and queue/frame ceilings come from configuration. Each selected page has an interest reference, so closing one page cannot detach other viewers of the same run.
-
-A client that suspends loses its connection. On wake it reauthenticates, reattaches and catches up from its cursor; catch-up does not re-present content already shown, and a state change that happened while disconnected is not reported as having just occurred. The interface shows the difference between the last confirmed position and the current actual state rather than presenting the stale snapshot as current.
 
 ## Failure and recovery checks
 

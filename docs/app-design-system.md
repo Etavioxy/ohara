@@ -102,7 +102,17 @@ Enlarged text still wraps at the reading measure and produces no horizontal scro
 | `--elevation-raised` | one border plus one soft shadow |
 | `--elevation-overlay` | modal and popover layer |
 
-Density is a multiplier, not a second scale: `comfortable` sets `--density: 1`, `compact` sets `--density: 0.85`, and spacing resolves as `calc(var(--space-n) * var(--density))`. Content never shrinks below the reading measure or the minimum target size.
+Density is a multiplier, not a second scale: `comfortable` sets `--density: 1`, `compact` sets `--density: 0.85`, and each spacing step resolves as `calc(<base> * var(--density))`. The multiplication happens once, inside the step, so a component consumes `var(--space-n)` and never multiplies it again; a second multiplication would square the preference. Content never shrinks below the reading measure or the minimum target size.
+
+Measures are the widths a region may take, named for the region rather than for a number:
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `--measure-rail` | `16rem` | Navigation and execution rail |
+| `--measure-session` | `20rem` | Session surface beside the main display |
+| `--measure-control` | `18rem` | Minimum width of a labelled control |
+
+Overlay bounds are not measures: they bound how much of the window a dialog may cover rather than how wide a region is. `--overlay-inline` (`72rem`) is the preferred width, `--overlay-inline-max` (`90vw`) the fraction it may not exceed, `--overlay-block-max` (`80vh`) the height cap and `--overlay-body-block-max` (`70vh`) the scrolling body's. The shell's own height is `--viewport-block` (`100vh`). A component that hardcodes a width, a height or a viewport fraction is a defect, with two exceptions that are not dimensions of a region: the one-pixel clip that hides content from sight while keeping it announced, and the document's own `min-height: 100%`.
 
 ## Motion
 

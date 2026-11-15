@@ -25,13 +25,13 @@ The trajectory is not part of this composition. Recursive structure, lanes and m
 
 ## Attachment and data link
 
-Discovery, authentication, HTTP routes, `RunSnapshot`, `ClientFrame`, `ServerFrame`, connection states and cursor replay have one owner: [host-connection-protocol](../host-connection-protocol.md). The host serves built Web assets; desktop uses packaged assets. Neither needs SvelteKit, SSR or a production frontend daemon. shadcn-svelte interaction primitives remain upstream dependencies rather than hand-written replacements.
+Discovery, authentication, HTTP routes, `ClientFrame`, `ServerFrame` and connection states have one owner: [host-connection-protocol](../host-connection-protocol.md); what an attachment names, what its snapshot enumerates and what its cursor binds belong to [run-observation-attachment](../run-observation-attachment.md). The host serves built Web assets; desktop uses packaged assets. Neither needs SvelteKit, SSR or a production frontend daemon. shadcn-svelte interaction primitives remain upstream dependencies rather than hand-written replacements.
 
 ```text
 ServerFrame → ObservationSocket → ProjectionStore → deriveViewModel → Component
 ```
 
-The data link owns transport, projection and cursors. Rendering is a function of its derived view model. A renderer opening a socket, reading a host record or advancing a cursor crosses the interface. App composition keys data links by enrolled host and run; per-view selection is separate so two views of one run do not share mutable reading position. Interest reference counting prevents closing one view from detaching another.
+The data link owns transport, projection and cursors. Rendering is a function of its derived view model. A renderer opening a socket, reading a host record or advancing a cursor crosses the interface. App composition keys data links by enrolled host and run; per-view selection is separate so two views of one run do not share mutable reading position.
 
 ```typescript
 interface ExecutionRow {
@@ -41,7 +41,6 @@ interface ExecutionRow {
   generation: string;
   state: ExecutionState;
   revision: number;
-  stopReason?: string;
 }
 interface CheckpointRow {
   id: string;
@@ -85,7 +84,7 @@ interface ProjectionStore {
 }
 ```
 
-`apply` covers well-formed ServerFrame values without throwing; unapplied frames return a reason. `reset_required` clears the affected durable projection and reattaches without a cursor, not by setting the connection offline. Deltas update only ephemeral text and never cursor/confirmed revision. The client transport's `connection` frame enters through this same interface, preserving the existing single-entry state model and replayability.
+`apply` covers well-formed ServerFrame values without throwing; unapplied frames return a reason. The client transport's `connection` frame enters through this same interface, preserving the existing single-entry state model and replayability.
 
 ## View derivation and rendering
 
@@ -106,15 +105,26 @@ interface MainDisplay {
 interface WorkspaceViewModel {
   connection: { state: ProjectionState["connection"]; lastConfirmedRevision: number };
   executions: { id: string; role: "main" | "child" | "fork"; state: ExecutionState;
-    selected: boolean; stopReason?: string }[];
+    selected: boolean }[];
   session: SessionTurn[];
   mainDisplay: MainDisplay;
-  checkpoints: { id: string; resumable: boolean }[];
+  checkpoints: { id: string; executionId: string; resumable: boolean }[];
   controls: { stop: boolean; resume: boolean; fork: boolean };
+  pending: { requestId: string; executionId: string; acceptedState: string }[];
   trajectoryAvailable: boolean;
 }
-function deriveViewModel(state: ProjectionState): WorkspaceViewModel;
+interface ViewInputs {
+  bodies: ReadonlyMap<string, string>;
+  unreadable: ReadonlySet<string>;
+  selectedExecutionId: string | undefined;
+  workspace: WorkspaceSnapshot | undefined;
+  simulated: SimulatedSource | undefined;
+  pending: { requestId: string; executionId: string; acceptedState: string }[];
+}
+function deriveViewModel(state: ProjectionState, inputs: ViewInputs): WorkspaceViewModel;
 ```
+
+Every input is required. A caller that omitted one would get a view model that silently dropped it — a body that reads as unread, a pending action that reads as finished — and nothing would report the omission; requiring the field makes the omission a compile error at the one place that derives. A field whose value may legitimately be absent is typed `| undefined` and must still be passed, so "required" is about the caller naming the input, not about the value being present. `checkpoints` carries the owning execution so resume and fork can be gated on a checkpoint belonging to the selected execution rather than on any resumable one.
 
 Derivation is pure and synchronous: equal state yields equal output, without I/O or reading a clock. Session turns order by recorded position and stable entry identity. Child executions do not appear as turns; they are reachable through the trajectory modal, which consumes the same authorized facts rather than a second execution projection.
 
@@ -124,7 +134,7 @@ Derivation is pure and synchronous: equal state yields equal output, without I/O
 
 `app/link/` owns network, projection and view derivation; `app/render/` owns styling and event forwarding and imports only the view-model interface/derivation from the data link. The link does not import rendering. App/local-layout reducers remain in `app/workspace/`; composition in `app/` translates intents. Shared mutable state or internal cross-imports are forbidden. A need for additional content changes the declared view model or query seam, not a component-side fetch.
 
-Projection has one entry point and one client implementation. ObservationSocket does not duplicate state queries already answered by ProjectionStore. History/record bodies use QueryCache keyed by `(hostId, recordRef, revision, authorizationRevision)` so equal references on different hosts or under revoked authority cannot collide. Superseding revisions invalidate their cache entries; authorization reset clears affected content. The cache stores requested bodies, not another execution projection. The host publishes facts rather than copying client projection logic.
+Projection has one entry point and one client implementation. ObservationSocket does not duplicate state queries already answered by ProjectionStore. History/record bodies use QueryCache keyed by `(hostId, recordRef, revision, authorizationRevision)` so equal references on different hosts or under revoked authority cannot collide. Superseding revisions invalidate their cache entries; authorization reset clears affected content. A dataset replacement is a third case: when a reset or load gives the run a new identity, the bodies read under the previous dataset are dropped before the client reattaches, because a reference from the replaced run does not name content in the new one. The cache stores requested bodies, not another execution projection. The host publishes facts rather than copying client projection logic.
 
 ## Trajectory modal
 

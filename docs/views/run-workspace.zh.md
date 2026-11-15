@@ -25,7 +25,7 @@
 
 ## 附着与数据链路
 
-端点发现、认证、HTTP 路由、`RunSnapshot`、`ClientFrame`、`ServerFrame`、连接状态与游标回放只有一个真源：[host-connection-protocol](../host-connection-protocol.zh.md)。宿主提供 Web 构建资源，桌面使用打包资源，均不要求 SvelteKit、SSR 或生产前端守护进程。shadcn-svelte 交互基础仍使用上游依赖，不自行重写。
+端点发现、认证、HTTP 路由、`ClientFrame`、`ServerFrame` 与连接状态只有一个真源：[host-connection-protocol](../host-connection-protocol.zh.md)；附着命名什么、其快照枚举什么、其游标绑定什么归 [run-observation-attachment](../run-observation-attachment.zh.md)。宿主提供 Web 构建资源，桌面使用打包资源，均不要求 SvelteKit、SSR 或生产前端守护进程。shadcn-svelte 交互基础仍使用上游依赖，不自行重写。
 
 ```text
 ServerFrame → ObservationSocket → ProjectionStore → deriveViewModel → Component
@@ -41,7 +41,6 @@ interface ExecutionRow {
   generation: string;
   state: ExecutionState;
   revision: number;
-  stopReason?: string;
 }
 interface CheckpointRow {
   id: string;
@@ -106,15 +105,26 @@ interface MainDisplay {
 interface WorkspaceViewModel {
   connection: { state: ProjectionState["connection"]; lastConfirmedRevision: number };
   executions: { id: string; role: "main" | "child" | "fork"; state: ExecutionState;
-    selected: boolean; stopReason?: string }[];
+    selected: boolean }[];
   session: SessionTurn[];
   mainDisplay: MainDisplay;
-  checkpoints: { id: string; resumable: boolean }[];
+  checkpoints: { id: string; executionId: string; resumable: boolean }[];
   controls: { stop: boolean; resume: boolean; fork: boolean };
+  pending: { requestId: string; executionId: string; acceptedState: string }[];
   trajectoryAvailable: boolean;
 }
-function deriveViewModel(state: ProjectionState): WorkspaceViewModel;
+interface ViewInputs {
+  bodies: ReadonlyMap<string, string>;
+  unreadable: ReadonlySet<string>;
+  selectedExecutionId: string | undefined;
+  workspace: WorkspaceSnapshot | undefined;
+  simulated: SimulatedSource | undefined;
+  pending: { requestId: string; executionId: string; acceptedState: string }[];
+}
+function deriveViewModel(state: ProjectionState, inputs: ViewInputs): WorkspaceViewModel;
 ```
+
+每个输入都是必填。漏传一个会得到一个静默丢掉它的视图模型——正文读作未读、待定动作读作已完成——而没有任何东西报告这处遗漏；把字段设为必填，就在唯一的派生处变成编译错误。取值可以合法缺席的字段类型为 `| undefined`，但仍必须传入，所以「必填」指调用方必须点名该输入，不指取值必须存在。`checkpoints` 携带所属执行，使 resume 与 fork 能按「属于所选执行」而非「任意可续」来判定。
 
 派生同步且纯：同状态产生同输出，无 I/O、不读时钟。会话轮次按记录位置和稳定条目身份排序。子执行不作为轮次出现；它们经轨迹模态到达，该模态消费相同获准事实，而不是第二份执行投影。
 
@@ -124,7 +134,7 @@ function deriveViewModel(state: ProjectionState): WorkspaceViewModel;
 
 `app/link/` 拥有网络、投影与视图派生，`app/render/` 拥有样式和事件转发，只从数据链路导入视图模型接口／派生。链路不导入渲染。本地布局 reducer 位于 `app/workspace/`，组合位于 `app/`。禁止共享可变状态或互相导入内部实现。需要新内容时调整声明视图模型或查询接缝，不让组件自行请求。
 
-投影只有一个入口和一份客户端实现。ObservationSocket 不重复暴露 ProjectionStore 已回答的查询。历史与正文使用 QueryCache，键为 `(hostId, recordRef, revision, authorizationRevision)`，避免不同宿主同引用或撤权缓存碰撞。新修订使旧项失效，授权重置清除有关内容。缓存只保存请求过的正文，不是第二个执行投影；宿主发布事实，不复制客户端投影逻辑。
+投影只有一个入口和一份客户端实现。ObservationSocket 不重复暴露 ProjectionStore 已回答的查询。历史与正文使用 QueryCache，键为 `(hostId, recordRef, revision, authorizationRevision)`，避免不同宿主同引用或撤权缓存碰撞。新修订使旧项失效，授权重置清除有关内容。数据集替换是第三种情形：reset 或 load 给运行一个新身份时，客户端在重新附着之前丢弃上一数据集下读到的正文，因为被替换运行的引用并不指向新数据集中的内容。缓存只保存请求过的正文，不是第二个执行投影；宿主发布事实，不复制客户端投影逻辑。
 
 ## 轨迹模态
 
