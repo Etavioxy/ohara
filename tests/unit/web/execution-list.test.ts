@@ -72,7 +72,7 @@ describe("execution list identity", () => {
     const [row] = deriveViewModel(store.state()).executions;
 
     expect(row?.depth).toBe(0);
-    expect(row?.label).toBe("child at depth 0");
+    expect(row?.label).toBe("child 1");
   });
 });
 

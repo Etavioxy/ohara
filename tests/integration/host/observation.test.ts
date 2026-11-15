@@ -153,7 +153,7 @@ describe("ObservationEndpoint", () => {
         { id: "execution-1", role: "main", state: "running", selected: true, label: "main", depth: 0 },
         {
           id: "child-1", role: "child", state: "waiting", selected: false,
-          label: "child at depth 1", depth: 1, parentId: "execution-1",
+          label: "child 1", depth: 1, parentId: "execution-1",
         },
       ]);
       ws.close();

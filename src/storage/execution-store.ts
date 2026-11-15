@@ -966,6 +966,14 @@ export class ExecutionStore {
     this.#database.prepare(`update requests set execution_id = ? where id = ?`).run(executionId, requestId);
   }
 
+  /** The execution a recorded request produced, once it has one. */
+  readRequestExecution(id: string): string | undefined {
+    const row = this.#database
+      .prepare(`select execution_id from requests where id = ?`)
+      .get(id) as { execution_id: string | null } | undefined;
+    return row?.execution_id ?? undefined;
+  }
+
   readRequest(id: string): { payloadHash: string; resultRef: string } | undefined {
     const row = this.#database
       .prepare(`select payload_hash, result_ref from requests where id = ?`)

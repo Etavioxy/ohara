@@ -39,6 +39,14 @@
         {/if}
         {#if row.body}
           <p class="whitespace-pre-wrap" style="max-width: var(--measure-reading)">{row.body}</p>
+        {:else if "unavailable" in row && row.unavailable}
+          <!--
+            An unread body is not an empty one. Saying which it is keeps the
+            row from reading as an empty turn the agent produced.
+          -->
+          <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+            {row.unavailable === "unread" ? "Not read yet." : "This entry could not be read."}
+          </p>
         {/if}
       </li>
     {/each}

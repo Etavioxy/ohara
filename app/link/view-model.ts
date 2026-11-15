@@ -28,6 +28,13 @@ export interface SessionTurn {
   label: string;
   body: string;
   streaming: boolean;
+  /**
+   * Why the body is not shown, when it is not.
+   *
+   * An unread body and an empty one both have no text, but they are not the
+   * same fact: one has not been fetched, the other was fetched and is empty.
+   */
+  unavailable?: "unread" | "unreadable";
 }
 
 /** What the workspace is showing, not how it is rendered. */
@@ -211,6 +218,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
         label: turn.label,
         body: turn.body,
         streaming: streamingOf(entry.sessionId, sessionEntries.length),
+        ...(turn.unavailable === undefined ? {} : { unavailable: turn.unavailable }),
       };
     });
 
@@ -226,7 +234,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
           entryRef: entry.entryRef,
           kind: entry.kind,
           depth,
-          label: `${labelOf(execution, ordered, depth)} · ${turn.label}`,
+          label: `${labelOf(execution, ordered)} · ${turn.label}`,
           body: turn.body,
           streaming: streamingOf(entry.sessionId, own.length),
         };
@@ -267,7 +275,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
       role: execution.role,
       state: execution.state,
       selected: execution.id === selected?.id,
-      label: labelOf(execution, ordered, depthOf(execution.id)),
+      label: labelOf(execution, ordered),
       depth: depthOf(execution.id),
       ...(execution.parentId === undefined ? {} : { parentId: execution.parentId }),
       ...(execution.stopReason === undefined ? {} : { stopReason: execution.stopReason }),
@@ -302,20 +310,29 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
 /**
  * Names one execution so no two rows read the same.
  *
- * The main execution is the run, so its role is its name. A child or fork is
- * named by its position among the siblings that share its parent, and the depth
- * is part of the name: numbering siblings alone lets a child of the root and a
- * grandchild both read "child 1", and a reader cannot then say which row a
- * label names. The ordinal is derived from the recorded order, so it is stable
- * across reads.
+ * The main execution is the run, so its role is its name. Every other execution
+ * is named by its path from the root: the ordinal among its siblings, then the
+ * parent's own path. Counting siblings alone is not enough — two parents that
+ * each have one child would give both children the same name — so the path is
+ * what makes the label unique by construction rather than by luck of the tree
+ * shape. The path is derived from the recorded order, so it is stable across
+ * reads.
  */
-function labelOf(execution: ExecutionRow, ordered: readonly ExecutionRow[], depth: number): string {
+function labelOf(execution: ExecutionRow, ordered: readonly ExecutionRow[]): string {
   if (execution.role === "main") return "main";
-  const siblings = ordered.filter((candidate) =>
-    candidate.role === execution.role && candidate.parentId === execution.parentId);
-  if (siblings.length <= 1) return `${execution.role} at depth ${depth}`;
-  const ordinal = siblings.findIndex((candidate) => candidate.id === execution.id) + 1;
-  return `${execution.role} ${ordinal} at depth ${depth}`;
+  const path: string[] = [];
+  let current: ExecutionRow | undefined = execution;
+  const seen = new Set<string>();
+  while (current !== undefined && current.role !== "main") {
+    if (seen.has(current.id)) break;
+    seen.add(current.id);
+    const siblings = ordered.filter((candidate) =>
+      candidate.role === current!.role && candidate.parentId === current!.parentId);
+    const ordinal = siblings.findIndex((candidate) => candidate.id === current!.id) + 1;
+    path.unshift(`${current.role} ${ordinal}`);
+    current = current.parentId === undefined ? undefined : ordered.find((candidate) => candidate.id === current!.parentId);
+  }
+  return path.join(" / ");
 }
 
 /**
@@ -324,12 +341,20 @@ function labelOf(execution: ExecutionRow, ordered: readonly ExecutionRow[], dept
  * The record holds the whole native entry, so the text and the role both come
  * from the recorded message rather than from the entry kind: every native entry
  * is a `message` entry, and only the message says whether the user or the agent
- * spoke. A body that is absent, unparseable or carries no text yields an empty
- * turn rather than a fabricated one.
+ * spoke. A body that is absent, unparseable or carries no text yields a turn
+ * that says so, rather than one that claims a speaker it never read.
  */
-function turnOf(body: string | undefined): { role: SessionTurn["role"]; label: string; body: string } {
-  const empty = { role: "assistant" as const, label: "message", body: "" };
-  if (body === undefined) return empty;
+function turnOf(body: string | undefined): {
+  role: SessionTurn["role"];
+  label: string;
+  body: string;
+  unavailable?: SessionTurn["unavailable"];
+} {
+  // An unread body is not an empty one: the first has not been fetched, the
+  // second was fetched and carries no text. Neither is given a speaker, because
+  // the record that would name one has not been read.
+  if (body === undefined) return { role: "assistant", label: "message", body: "", unavailable: "unread" };
+  const empty = { role: "assistant" as const, label: "message", body: "", unavailable: "unreadable" as const };
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);

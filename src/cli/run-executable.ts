@@ -229,18 +229,14 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         return fail(EXIT_CODES.rejected, "unreadable_input", message);
       case "unknown_execution":
         return fail(EXIT_CODES.rejected, "unknown_execution", message);
-      // Every scenario rejection is a rejected command, not an unavailable
-      // host: reporting one as `host_unavailable` would tell a caller to retry
-      // a command that will never succeed.
-      case "scenario_unknown_pack":
-      case "scenario_unknown_feature":
-      case "scenario_missing_feature":
-      case "scenario_unreachable_action":
-      case "scenario_unknown_gate":
-      case "scenario_control_busy":
-      case "scenario_step_limit":
-        return fail(EXIT_CODES.rejected, code, message);
       default:
+        // Every scenario rejection is a rejected command, not an unavailable
+        // host: reporting one as `host_unavailable` would tell a caller to retry
+        // a command that will never succeed. The prefix is the contract, so a
+        // code added later is classified without editing this switch.
+        if (code !== undefined && code.startsWith("scenario_")) {
+          return fail(EXIT_CODES.rejected, code, message);
+        }
         return fail(EXIT_CODES.hostUnavailable, "unexpected_failure", message);
     }
   }

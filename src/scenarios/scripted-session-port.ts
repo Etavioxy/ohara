@@ -151,6 +151,8 @@ class ScriptedSession implements ControllableSession {
 export class ScriptedSessionPort implements SessionPort, ScenarioEffects {
   readonly #options: ScriptedSessionPortOptions;
   readonly #sessions = new Map<string, ScriptedSession>();
+  readonly #sessionWaiters = new Map<string, Promise<void>>();
+  readonly #sessionSignals = new Map<string, { resolve: () => void; reject: (error: unknown) => void }>();
   readonly #bindings = new Map<string, { executionId: string; generation: string }>();
 
   constructor(options: ScriptedSessionPortOptions) {
@@ -169,6 +171,8 @@ export class ScriptedSessionPort implements SessionPort, ScenarioEffects {
     const session = new ScriptedSession(this.#options, launch);
     this.#bindings.set(actor, { executionId: launch.executionId, generation: launch.generation });
     this.#sessions.set(actor, session);
+    this.#sessionSignals.get(actor)?.resolve();
+    this.#sessionSignals.delete(actor);
     return session;
   }
 
@@ -179,9 +183,22 @@ export class ScriptedSessionPort implements SessionPort, ScenarioEffects {
     return session.apply(step, context.logicalTime);
   }
 
-  /** Whether the port has a session for an actor yet. */
-  hasSession(actor: string): boolean {
-    return this.#sessions.has(actor);
+  /**
+   * Resolves once the port has a session for an actor.
+   *
+   * The session is created while the driver starts, so a caller that needs it
+   * waits on this signal rather than polling for the map to fill. A launch that
+   * fails rejects the wait instead of leaving it pending.
+   */
+  whenSession(actor: string): Promise<void> {
+    const existing = this.#sessionWaiters.get(actor);
+    if (existing !== undefined) return existing;
+    if (this.#sessions.has(actor)) return Promise.resolve();
+    const pending = new Promise<void>((resolve, reject) => {
+      this.#sessionSignals.set(actor, { resolve, reject });
+    });
+    this.#sessionWaiters.set(actor, pending);
+    return pending;
   }
 
   async reset(): Promise<void> {

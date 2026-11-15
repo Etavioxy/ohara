@@ -152,7 +152,10 @@ function openRunView(placement: OpenPlacement = "tab"): void {
   dispatch({
     kind: "open",
     viewId: `view-run-${runId}`,
-    view: { hostId: window.location.origin, kind: "run", target: { recordRef: `ohara://execution/${runId}?revision=1` }, viewState: {} },
+    // The target names the execution, not a record revision: a run view follows
+    // the execution's current state, so pinning a revision here would freeze it
+    // at a position the client never confirmed.
+    view: { hostId: window.location.origin, kind: "run", target: { recordRef: `ohara://execution/${runId}` }, viewState: {} },
     placement,
   });
 }
@@ -175,15 +178,29 @@ async function loadBodies(): Promise<void> {
         hostId: window.location.origin,
         recordRef: entry.entryRef,
         revision,
-        // The authority the read is made under. A revocation advances it, so
-        // content read before the revocation is not served after it.
-        authorizationRevision: store.state().cursor ?? "unattached",
+        // The authority the read is made under. The host binds a cursor to the
+        // authorization revision it was issued under, so the cursor is the
+        // client's only evidence of that revision; a revocation invalidates the
+        // cursor, and the cache entry with it.
+        authorizationRevision: authorizationRevision(),
       }));
     } catch {
       // The row stays visible without a body; the failure is not hidden as text.
     }
   }
   refresh();
+}
+
+/**
+ * The authority the client's reads are made under.
+ *
+ * A cursor is bound to the authorization revision it was issued under, so a
+ * cursor that the host still accepts is evidence that the authority has not
+ * changed. Without one the client has no evidence, and says so rather than
+ * claiming an authority it cannot name.
+ */
+function authorizationRevision(): string {
+  return store.state().cursor ?? "unattached";
 }
 
 /** Reads the concrete revision a published reference names. */
@@ -265,9 +282,11 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
     if (action === "stop") {
       await controls.stop({ executionId: id, expectedRevision: revision });
     } else {
-      // Resume and fork need a checkpoint; without one the control is disabled,
-      // so reaching here means the projection changed under the click.
-      const checkpoint = [...state.checkpoints.values()].find((row) => row.resumable);
+      // A checkpoint belongs to the execution it was captured from. Taking the
+      // first resumable one would submit this execution with another's
+      // checkpoint, which resumes the wrong work.
+      const checkpoint = [...state.checkpoints.values()]
+        .find((row) => row.resumable && row.executionId === id);
       if (checkpoint === undefined) return;
       if (action === "resume") {
         await controls.resume({ executionId: id, expectedRevision: revision, checkpointId: checkpoint.id });
@@ -347,7 +366,7 @@ const app = mount(App, {
     },
     onStop: () => void submitControl("stop"),
     onResume: () => void submitControl("resume"),
-    onFork: () => void submitControl("fork"),
+    onFork: (question: string) => void submitControl("fork", question),
     onScenarioStep: () => void runScenario({ kind: "step" }),
     onScenarioRunUntil: (gate: string) => void runScenario({ kind: "run_until", gate }),
     onScenarioRelease: (gate: string) => void runScenario({ kind: "release", gate }),

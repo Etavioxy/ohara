@@ -25,7 +25,7 @@
     view: () => WorkspaceViewModel;
     onStop?: () => void;
     onResume?: () => void;
-    onFork?: () => void;
+    onFork?: (question: string) => void;
     onSelectView?: (viewId: string) => void;
     onCloseView?: (viewId: string) => void;
     onSplit?: (viewId: string, placement: "split-right" | "split-down") => void;

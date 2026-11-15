@@ -352,7 +352,7 @@ export class ScenarioKernel {
         const source = declaration.sourceKey === undefined ? undefined : this.#executionIds.get(declaration.sourceKey);
         const launched = this.#launchActor(step.actor, `Simulated fork: ${this.#pack.description}`, source, readWriteScope);
         void launched.catch(() => undefined);
-        await this.#waitForSession(step.actor);
+        await this.#port.whenSession(step.actor);
       }
     }
     const promise = this.#port.apply(step, context);
@@ -362,22 +362,6 @@ export class ScenarioKernel {
       void promise.then(() => { job.ready = true; }, () => { job.ready = true; });
     }
     return promise;
-  }
-
-  /**
-   * Waits until the port has a session for an actor.
-   *
-   * The session is created while the driver starts, so a step that addresses a
-   * freshly launched actor has to wait for that much and no more. The wait is
-   * bounded by the launch settling: a launch that fails rejects the wait rather
-   * than hanging it.
-   */
-  async #waitForSession(actor: string): Promise<void> {
-    for (let attempt = 0; attempt < 1_000; attempt += 1) {
-      if (this.#port.hasSession(actor)) return;
-      await new Promise<void>((resolve) => setImmediate(resolve));
-    }
-    throw new ScenarioError("scenario_actor_not_launched");
   }
 
   async #launchChild(request: InvocationRequest): Promise<{ childExecutionId: string; probeRecordRefs: string[]; unresolved: string[] }> {

@@ -142,6 +142,10 @@ export class HostServer {
         await this.#handleControl(request, response);
         return;
       }
+      if (url.pathname.startsWith("/api/requests/") && request.method === "GET") {
+        this.#handleRequestLookup(url.pathname.slice("/api/requests/".length), response);
+        return;
+      }
       if (url.pathname === "/api/development/scenario") {
         await this.#handleDevelopment(request, response);
         return;
@@ -192,12 +196,20 @@ export class HostServer {
       this.#json(response, 200, await surface.execute(command));
     } catch (error) {
       const candidate = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+      // A scenario rejection is a rejected command, so it is reported with the
+      // code the caller can act on rather than as an internal failure. The
+      // status distinguishes "you asked for something invalid" from "the host
+      // cannot do this now".
       const statuses = new Map<string, number>([
         ["scenario_control_busy", 409], ["scenario_closed", 503], ["scenario_unknown_pack", 400],
         ["scenario_unknown_gate", 422], ["scenario_recording_failed", 503],
+        ["scenario_stopped", 409], ["scenario_unknown_feature", 400],
+        ["scenario_missing_feature", 400], ["scenario_unreachable_action", 400],
       ]);
-      const code = typeof candidate === "string" && statuses.has(candidate) ? candidate : "scenario_control_failed";
-      this.#json(response, statuses.get(code) ?? 500, { code, message: "The scenario command could not be completed." });
+      const code = typeof candidate === "string" && candidate.startsWith("scenario_")
+        ? candidate
+        : "scenario_control_failed";
+      this.#json(response, statuses.get(code) ?? 422, { code, message: "The scenario command could not be completed." });
     }
   }
 
@@ -403,6 +415,43 @@ export class HostServer {
         revision: outcome.revision ?? 1,
       });
     }
+  }
+
+  /**
+   * Reports what became of a submitted action.
+   *
+   * A caller that lost the response to a submission reconciles by the request
+   * identity it chose, so this answers with the recorded outcome rather than
+   * asking the caller to submit again.
+   */
+  #handleRequestLookup(requestId: string, response: ServerResponse): void {
+    let id: string;
+    try {
+      id = decodeURIComponent(requestId);
+    } catch {
+      this.#json(response, 400, { code: "malformed_input", message: "The request identity is malformed." });
+      return;
+    }
+    const store = this.#options.store;
+    if (store === undefined) {
+      this.#json(response, 503, { code: "request_lookup_unavailable", message: "The host cannot look up requests." });
+      return;
+    }
+    const recorded = store.readRequest(id);
+    if (recorded === undefined) {
+      this.#json(response, 404, { code: "resource_unavailable", message: "The request is unavailable." });
+      return;
+    }
+    // The request row names the execution it produced; the live control state
+    // says where that execution is now, which is what a caller reconciles on.
+    const executionId = store.readRequestExecution(id);
+    const state = executionId === undefined ? undefined : this.#options.control.stateOf(executionId);
+    this.#json(response, 200, {
+      requestId: id,
+      ...(executionId === undefined ? {} : { executionId }),
+      ...(state === undefined ? {} : { state }),
+      ...(executionId === undefined ? {} : { revision: this.#options.control.revisionOf(executionId) }),
+    });
   }
 
   #handleExecution(executionId: string, response: ServerResponse): void {
