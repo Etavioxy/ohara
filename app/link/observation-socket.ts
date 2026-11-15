@@ -77,9 +77,25 @@ export class ObservationSocket {
   attach(runId: string, cursor?: string): void {
     this.#runId = runId;
     this.#cursor = cursor;
-    if (this.#state === "live") {
-      this.#transport?.send({ type: "attach", requestId: `attach-${runId}`, runId, ...(cursor === undefined ? {} : { cursor }) });
-    }
+    if (this.#state === "live") this.#sendAttach();
+  }
+
+  /**
+   * States the subscription and, with it, the reader's selection.
+   *
+   * Selection belongs to a subscription, so the host holds it only while one
+   * exists: every path that states a subscription states the selection too.
+   * Sending the attach alone would leave a reattached reader reading a run whose
+   * presentations are addressed to nobody.
+   */
+  #sendAttach(): void {
+    const runId = this.#runId;
+    if (runId === undefined) return;
+    const cursor = this.#cursor;
+    this.#transport?.send({
+      type: "attach", requestId: `attach-${runId}`, runId, ...(cursor === undefined ? {} : { cursor }),
+    });
+    this.#sendSelection(runId);
   }
 
   detach(runId: string): void {
@@ -171,23 +187,15 @@ export class ObservationSocket {
           this.#cursor = frame["cursor"];
         }
         if (frame.type === "reset_required") {
+          // The cursor was bound to authority the reset replaced, so the
+          // subscription is restated without it and the selection with it.
           this.#cursor = undefined;
-          this.attach(frame["runId"]);
+          this.#sendAttach();
         }
       }
       if (frame.type === "authenticated") {
         this.#setState("live");
-        if (this.#runId !== undefined) {
-          transport.send({
-            type: "attach",
-            requestId: `attach-${this.#runId}`,
-            runId: this.#runId,
-            ...(this.#cursor === undefined ? {} : { cursor: this.#cursor }),
-          });
-          // The subscription is restated first; the selection belongs to it, and
-          // the host refuses a selection that names an unattached run.
-          this.#sendSelection(this.#runId);
-        }
+        this.#sendAttach();
       }
       for (const listener of this.#listeners) listener(frame);
     });

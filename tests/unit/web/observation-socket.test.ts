@@ -97,6 +97,31 @@ describe("ObservationSocket reconnection", () => {
     });
   });
 
+  it("restates the selection when the host requires a reset", () => {
+    // A reset replaces the authority the cursor was bound to, so the client
+    // reattaches without one. The selection belongs to the subscription that
+    // attach restates, and the host has already forgotten the old one.
+    const transport = new ScriptedObservationTransport();
+    const socket = new ObservationSocket({ open: () => transport, reconnectDelayMs: 1_000 });
+    socket.connect("http://host.test", "token");
+    transport.receive({ type: "authenticated", principalId: "user-1" });
+    socket.attach("run-1");
+    socket.select("run-1", "child-1", true);
+    transport.receive({ type: "snapshot", runId: "run-1", cursor: "cursor-1", state: {} });
+    transport.sent.length = 0;
+
+    transport.receive({ type: "reset_required", runId: "run-1" });
+
+    expect(transport.sent).toEqual([
+      { type: "attach", requestId: "attach-run-1", runId: "run-1" },
+      {
+        type: "select", requestId: "select-child-1", runId: "run-1",
+        executionId: "child-1", presentationInterest: true,
+      },
+    ]);
+    socket.close();
+  });
+
   it("drops a refused cursor and reattaches to the current run", () => {
     const transport = new ScriptedObservationTransport();
     const socket = new ObservationSocket({
