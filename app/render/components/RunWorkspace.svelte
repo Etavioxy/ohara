@@ -105,8 +105,8 @@
   </section>
 
   <section
-    class="flex min-h-0 w-80 shrink-0 flex-col rounded-md border"
-    style="border-color: var(--color-border); background: var(--color-surface)"
+    class="flex min-h-0 shrink-0 flex-col rounded-md border"
+    style="inline-size: var(--measure-session); border-color: var(--color-border); background: var(--color-surface)"
     aria-label="Session"
   >
     <h2
@@ -123,8 +123,8 @@
 
 <dialog
   bind:this={dialog}
-  class="max-h-[80vh] w-[min(90vw,72rem)] rounded-md border p-0"
-  style="border-color: var(--color-border); background: var(--color-canvas); color: var(--color-text)"
+  class="rounded-md border p-0"
+  style="border-color: var(--color-border); background: var(--color-canvas); color: var(--color-text); max-block-size: var(--measure-overlay-block); inline-size: min(90vw, var(--measure-overlay)); z-index: var(--layer-dialog); box-shadow: var(--elevation-overlay)"
   onclose={close}
   aria-label="Trajectory"
 >
@@ -141,7 +141,7 @@
       Close
     </button>
   </div>
-  <div class="max-h-[70vh] overflow-auto p-3">
+  <div class="overflow-auto p-3" style="max-block-size: var(--measure-overlay-body)">
     <TrajectoryList rows={trajectory()} />
   </div>
 </dialog>

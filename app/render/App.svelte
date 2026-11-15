@@ -227,8 +227,8 @@
 
   <div class="flex min-h-0 flex-1 gap-2 p-2">
     <aside
-      class="w-64 shrink-0 overflow-auto rounded-md border p-3"
-      style="border-color: var(--color-border); background: var(--color-surface)"
+      class="shrink-0 overflow-auto rounded-md border p-3"
+      style="inline-size: var(--measure-rail); border-color: var(--color-border); background: var(--color-surface)"
     >
       <ExecutionList
         executions={current.executions}
@@ -259,7 +259,7 @@
             />
           {:else if view?.kind === "presentation"}
             <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
-              The report body is read from its record revision.
+              A report was published for this run. Its body is not read yet.
             </p>
           {:else}
             <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">

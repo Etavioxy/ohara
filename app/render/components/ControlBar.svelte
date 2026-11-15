@@ -39,7 +39,7 @@
     <input
       type="text"
       class="rounded border px-2 py-1 text-[length:var(--text-sm)]"
-      style="border-color: var(--color-border); background: var(--color-surface); color: var(--color-text); min-inline-size: 18rem"
+      style="border-color: var(--color-border); background: var(--color-surface); color: var(--color-text); min-inline-size: var(--measure-control)"
       bind:value={question}
       placeholder="What would a smaller plan look like?"
       aria-label="Fork question"

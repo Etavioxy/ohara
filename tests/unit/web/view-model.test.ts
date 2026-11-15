@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
 import { deriveViewModel } from "../../../app/link/view-model.js";
+import { viewInputs } from "./view-inputs.js";
 import type { ServerFrame } from "../../../app/link/observation-socket.js";
 import { emptyWorkspace, openView } from "../../../app/link/workspace.js";
 
@@ -27,7 +28,7 @@ describe("deriveViewModel", () => {
     const store = seeded();
     const state = store.state();
 
-    expect(deriveViewModel(state)).toEqual(deriveViewModel(state));
+    expect(deriveViewModel(state, viewInputs())).toEqual(deriveViewModel(state, viewInputs()));
   });
 
   it("does not read the clock", () => {
@@ -40,7 +41,7 @@ describe("deriveViewModel", () => {
       return realNow();
     };
     try {
-      deriveViewModel(state);
+      deriveViewModel(state, viewInputs());
     } finally {
       Date.now = realNow;
     }
@@ -52,7 +53,7 @@ describe("deriveViewModel", () => {
     const store = seeded();
     store.apply({ type: "connection", state: "offline" });
 
-    const view = deriveViewModel(store.state());
+    const view = deriveViewModel(store.state(), viewInputs());
 
     expect(view.connection.state).toBe("offline");
     expect(view.executions[0]?.state).toBe("running");
@@ -62,7 +63,7 @@ describe("deriveViewModel", () => {
     const store = seeded();
     store.apply({ type: "connection", state: "offline" });
 
-    const view = deriveViewModel(store.state());
+    const view = deriveViewModel(store.state(), viewInputs());
 
     expect(view.controls.stop).toBe(false);
   });
@@ -71,7 +72,7 @@ describe("deriveViewModel", () => {
     const store = seeded();
     store.apply({ type: "connection", state: "live" });
 
-    const view = deriveViewModel(store.state());
+    const view = deriveViewModel(store.state(), viewInputs());
 
     expect(view.controls).toEqual({ stop: true, resume: true, fork: true });
     expect(JSON.stringify(view.controls)).not.toContain("kind");
@@ -86,7 +87,7 @@ describe("deriveViewModel", () => {
       event: { kind: "native_entry", executionId: "execution-2", revision: 2, recordRef: "entry-child" },
     });
 
-    const view = deriveViewModel(store.state());
+    const view = deriveViewModel(store.state(), viewInputs());
 
     expect(view.session.map((turn) => turn.entryRef)).not.toContain("entry-child");
     expect(view.executions.filter((execution) => execution.role === "child")).toHaveLength(1);
@@ -97,7 +98,7 @@ describe("deriveViewModel", () => {
     // another execution's entries would deny the modal to a run that never
     // recursed, which is most of them.
     const store = seeded();
-    expect(deriveViewModel(store.state()).trajectoryAvailable).toBe(false);
+    expect(deriveViewModel(store.state(), viewInputs()).trajectoryAvailable).toBe(false);
 
     store.apply({
       type: "event",
@@ -106,7 +107,7 @@ describe("deriveViewModel", () => {
       event: { kind: "native_entry", executionId: "execution-1", revision: 4, recordRef: "entry-main" },
     });
 
-    expect(deriveViewModel(store.state()).trajectoryAvailable).toBe(true);
+    expect(deriveViewModel(store.state(), viewInputs()).trajectoryAvailable).toBe(true);
   });
 
   it("orders rows by native entry position then stable identity", () => {
@@ -126,7 +127,7 @@ describe("deriveViewModel", () => {
       ]),
     };
 
-    const view = deriveViewModel(state);
+    const view = deriveViewModel(state, viewInputs());
 
     expect(view.session.map((turn) => turn.entryRef)).toEqual(["a", "b", "c"]);
   });
@@ -141,7 +142,7 @@ describe("deriveViewModel", () => {
       ]),
     };
 
-    const view = deriveViewModel(state);
+    const view = deriveViewModel(state, viewInputs());
 
     expect(view.session[0]?.streaming).toBe(true);
   });
@@ -155,7 +156,7 @@ describe("deriveViewModel", () => {
       event: { kind: "execution", executionId: "execution-1", revision: 7, recordRef: "r" },
     });
 
-    const view = deriveViewModel(store.state());
+    const view = deriveViewModel(store.state(), viewInputs());
 
     expect(view.connection.lastConfirmedRevision).toBe(7);
   });
@@ -163,7 +164,7 @@ describe("deriveViewModel", () => {
   it("selects the main execution by default", () => {
     const store = seeded();
 
-    const view = deriveViewModel(store.state());
+    const view = deriveViewModel(store.state(), viewInputs());
 
     expect(view.executions.find((execution) => execution.selected)?.role).toBe("main");
   });
@@ -183,7 +184,7 @@ describe("deriveViewModel", () => {
       message: { role: "assistant", content: [{ type: "text", text: "The confirmed finding." }] },
     });
 
-    const view = deriveViewModel(store.state(), { bodies: new Map([["entry-1", body]]) });
+    const view = deriveViewModel(store.state(), viewInputs({ bodies: new Map([["entry-1", body]]) }));
 
     expect(view.session[0]?.body).toBe("The confirmed finding.");
   });
@@ -197,7 +198,7 @@ describe("deriveViewModel", () => {
       event: { kind: "native_entry", executionId: "execution-1", revision: 4, recordRef: "entry-1" },
     });
 
-    const view = deriveViewModel(store.state());
+    const view = deriveViewModel(store.state(), viewInputs());
 
     expect(view.session[0]?.body).toBe("");
   });
@@ -205,9 +206,9 @@ describe("deriveViewModel", () => {
   it("selects the execution the view asked for and falls back to main for an unknown one", () => {
     const store = seeded();
 
-    expect(deriveViewModel(store.state(), { selectedExecutionId: "execution-2" })
+    expect(deriveViewModel(store.state(), viewInputs({ selectedExecutionId: "execution-2" }))
       .executions.find((execution) => execution.selected)?.id).toBe("execution-2");
-    expect(deriveViewModel(store.state(), { selectedExecutionId: "absent" })
+    expect(deriveViewModel(store.state(), viewInputs({ selectedExecutionId: "absent" }))
       .executions.find((execution) => execution.selected)?.role).toBe("main");
   });
 
@@ -219,7 +220,7 @@ describe("deriveViewModel", () => {
       placement: "split-right",
     }, { at: "2026-01-02T09:00:00.000Z", operationId: "op-1" }).snapshot;
 
-    const view = deriveViewModel(store.state(), { workspace });
+    const view = deriveViewModel(store.state(), viewInputs({ workspace }));
 
     expect(view.layout.kind).toBe("split");
     expect(view.activeView?.kind).toBe("presentation");
@@ -234,7 +235,7 @@ describe("deriveViewModel", () => {
       windows: [{ ...workspace.windows[0]!, root: { kind: "tabs" as const, id: "group-1", viewIds: ["view-gone"], activeViewId: "view-gone" } }],
     };
 
-    const view = deriveViewModel(store.state(), { workspace: broken });
+    const view = deriveViewModel(store.state(), viewInputs({ workspace: broken }));
 
     expect(view.activeView).toMatchObject({ viewId: "view-gone", unavailable: "unknown_view" });
   });

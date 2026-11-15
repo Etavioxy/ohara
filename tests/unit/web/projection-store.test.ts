@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryProjectionStore, emptyProjectionState } from "../../../app/link/projection-store.js";
 import { deriveViewModel } from "../../../app/link/view-model.js";
+import { viewInputs } from "./view-inputs.js";
 import type { ServerFrame } from "../../../app/link/observation-socket.js";
 
 function snapshotFrame(): ServerFrame {
@@ -157,7 +158,7 @@ describe("ProjectionStore connection frames", () => {
     // The point is that the connection state is part of the projection, so a
     // replay reproduces it rather than leaving it at the initial value.
     expect(first.state().connection).toBe("reconnecting");
-    expect(deriveViewModel(first.state())).toEqual(deriveViewModel(second.state()));
+    expect(deriveViewModel(first.state(), viewInputs())).toEqual(deriveViewModel(second.state(), viewInputs()));
   });
 
   it("ignores a connection frame whose state is not a known one", () => {

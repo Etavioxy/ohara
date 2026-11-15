@@ -3,6 +3,7 @@ import WebSocket from "ws";
 import { ScenarioHost } from "../../../src/scenarios/scenario-host.js";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
 import { deriveViewModel } from "../../../app/link/view-model.js";
+import { viewInputs } from "../../unit/web/view-inputs.js";
 import type { ServerFrame } from "../../../app/link/observation-socket.js";
 
 /**
@@ -89,7 +90,7 @@ describe("scripted scenario over the real transport and projection", () => {
         store.apply(await frames.next());
       }
 
-      const view = deriveViewModel(store.state());
+      const view = deriveViewModel(store.state(), viewInputs());
       expect(view.executions.length).toBeGreaterThan(1);
       expect(view.executions.some((execution) => execution.role === "child")).toBe(true);
       expect(view.session.length).toBeGreaterThan(0);

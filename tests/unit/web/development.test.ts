@@ -25,6 +25,7 @@ function state(overrides: Record<string, unknown> = {}): Record<string, unknown>
     scenarioId: "recursive-work",
     seed: "fixed",
     position: 5,
+    runId: "execution-1",
     gates: ["inspect-waiting", "open-report"],
     packs: [{ id: "recursive-work", title: "Investigate", description: "Parallel questions." }],
     ...overrides,
@@ -59,6 +60,7 @@ describe("development surface client", () => {
       gates: ["inspect-waiting", "open-report"],
       unsupported: [],
       verdicts: [],
+      runId: "execution-1",
       packs: [{ id: "recursive-work", title: "Investigate", description: "Parallel questions." }],
     });
   });
@@ -81,6 +83,15 @@ describe("development surface client", () => {
 
   it("rejects a state missing the identity a user needs to read", async () => {
     const client = new DevelopmentClient(transport([{ status: 200, body: state({ seed: undefined }) }]));
+
+    expect(await client.describe()).toBeUndefined();
+  });
+
+  it("rejects a state that does not name the run it serves", async () => {
+    // Without a run identity the client cannot tell that a reset replaced the
+    // dataset, so it would keep the socket on a run the host no longer serves
+    // and present the stale dataset as the current one.
+    const client = new DevelopmentClient(transport([{ status: 200, body: state({ runId: undefined }) }]));
 
     expect(await client.describe()).toBeUndefined();
   });

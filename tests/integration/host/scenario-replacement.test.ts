@@ -134,11 +134,10 @@ describe("a stop submitted over the host surface settles", () => {
       expect(accepted.status).toBe(202);
 
       // The host settles the stop itself: a caller that had to settle it would
-      // be doing the host's work, and a real client never calls it.
-      for (let attempt = 0; attempt < 100; attempt += 1) {
-        if (host.kernel.control.stateOf(runId) === "stopped") break;
-        await new Promise<void>((resolve) => setImmediate(resolve));
-      }
+      // be doing the host's work, and a real client never calls it. The
+      // settlement is a promise the host owns, so the test awaits it rather
+      // than polling for the state to change.
+      await host.settled(runId);
 
       expect(host.kernel.control.stateOf(runId)).toBe("stopped");
     } finally {

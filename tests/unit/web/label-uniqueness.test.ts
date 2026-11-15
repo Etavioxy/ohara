@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
 import { deriveViewModel } from "../../../app/link/view-model.js";
+import { viewInputs } from "./view-inputs.js";
 import type { ServerFrame } from "../../../app/link/observation-socket.js";
 
 function tree(executions: { id: string; parentId?: string }[]): InMemoryProjectionStore {
@@ -39,7 +40,7 @@ describe("execution labels are unique across every tree shape", () => {
       { id: "b1", parentId: "b" },
     ]);
 
-    const labels = deriveViewModel(store.state()).executions.map((execution) => execution.label);
+    const labels = deriveViewModel(store.state(), viewInputs()).executions.map((execution) => execution.label);
 
     expect(new Set(labels).size).toBe(labels.length);
   });
@@ -51,7 +52,7 @@ describe("execution labels are unique across every tree shape", () => {
       { id: "a2", parentId: "a1" },
     ]);
 
-    const labels = deriveViewModel(store.state()).executions.map((execution) => execution.label);
+    const labels = deriveViewModel(store.state(), viewInputs()).executions.map((execution) => execution.label);
 
     expect(new Set(labels).size).toBe(labels.length);
   });
@@ -59,8 +60,8 @@ describe("execution labels are unique across every tree shape", () => {
   it("stays stable across reads", () => {
     const store = tree([{ id: "a", parentId: "root" }, { id: "a1", parentId: "a" }]);
 
-    const first = deriveViewModel(store.state()).executions.map((execution) => execution.label);
-    const second = deriveViewModel(store.state()).executions.map((execution) => execution.label);
+    const first = deriveViewModel(store.state(), viewInputs()).executions.map((execution) => execution.label);
+    const second = deriveViewModel(store.state(), viewInputs()).executions.map((execution) => execution.label);
 
     expect(second).toEqual(first);
   });

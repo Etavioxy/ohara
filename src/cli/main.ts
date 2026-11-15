@@ -103,6 +103,7 @@ const dependencies: CliDependencies = {
     const { RecordService } = await import("../storage/records.js");
     const { PolicyStore } = await import("../storage/policies.js");
     const { CursorCodec } = await import("../storage/cursor.js");
+    const { RunObservationReader } = await import("../host/run-observation-reader.js");
     const { readInputFor, seedInputs } = await import("../host/inputs.js");
     const { InMemoryPairingTokens } = await import("../host/pairing.js");
 
@@ -403,6 +404,15 @@ const dependencies: CliDependencies = {
       // policy store publishes, so a cursor issued under an older revision is
       // refused rather than replayed.
       authorizationRevisionOf: () => policies.currentRevision(),
+      // The snapshot is read through the authorized reader rather than from
+      // the raw row: a host that answered with unfiltered facts would attach a
+      // viewer to executions it may not observe.
+      readSnapshot: (principal, runId) => new RunObservationReader({
+        store,
+        authorizeExecution: (who, id) => who === principal && store.readExecution(id) !== undefined,
+        authorizeRecord: (who, policy) => who === principal && policies.authorizes(policy, who, runId, "read"),
+        activeEntryIdsOf: (sessionId) => store.readNativeEntries(sessionId).map((entry) => entry.entryId),
+      }).snapshot(principal, runId),
     });
     // An appended event is what the endpoint publishes. Without this the socket
     // accepts attachments but never sends an event frame. The projection reads

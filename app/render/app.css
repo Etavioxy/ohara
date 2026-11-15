@@ -1,6 +1,11 @@
 @import "tailwindcss";
 
-@custom-variant dark (&:is(.dark *));
+/*
+ * The theme is a token set, not a code path: `appearance.ts` sets `data-theme`
+ * and the palette resolves through `light-dark()`. There is deliberately no
+ * `dark:` variant — a component that branched on the theme would be a second
+ * mechanism, and the design system forbids per-component colour overrides.
+ */
 
 /* CSS-first tokens own the palette. Component-library names below are aliases. */
 @theme {
@@ -65,17 +70,28 @@
 :root {
   color-scheme: light dark;
   --density: 1;
-  --space-1: 0.25rem;
-  --space-2: 0.5rem;
-  --space-3: 0.75rem;
-  --space-4: 1rem;
-  --space-5: 1.5rem;
-  --space-6: 2rem;
-  --space-7: 3rem;
-  --space-8: 4rem;
-  --spacing: calc(var(--space-1) * var(--density));
+  /*
+   * Spacing is a multiplier, not a second scale: each step is its base value
+   * times the density, so a component that uses a step follows the preference
+   * without knowing about it.
+   */
+  --space-1: calc(0.25rem * var(--density));
+  --space-2: calc(0.5rem * var(--density));
+  --space-3: calc(0.75rem * var(--density));
+  --space-4: calc(1rem * var(--density));
+  --space-5: calc(1.5rem * var(--density));
+  --space-6: calc(2rem * var(--density));
+  --space-7: calc(3rem * var(--density));
+  --space-8: calc(4rem * var(--density));
+  --spacing: var(--space-1);
   --control-target: 2.75rem;
+  --measure-control: 18rem;
   --measure-reading: 68ch;
+  --measure-overlay: 72rem;
+  --measure-overlay-block: 80vh;
+  --measure-overlay-body: 70vh;
+  --measure-rail: 16rem;
+  --measure-session: 20rem;
   --motion-fast: 120ms;
   --motion-base: 180ms;
   --motion-ease: cubic-bezier(0.2, 0, 0, 1);
@@ -99,7 +115,7 @@
 }
 
 :root[data-theme="warm-paper"] { color-scheme: light; }
-:root[data-theme="deep-charcoal"], :root.dark { color-scheme: dark; }
+:root[data-theme="deep-charcoal"] { color-scheme: dark; }
 :root[data-density="compact"] { --density: 0.85; --control-target: 1.5rem; }
 
 html, body {
@@ -146,7 +162,8 @@ button, [role="button"], input, select, textarea {
 input, select, textarea {
   border: 1px solid var(--color-text-muted);
   border-radius: var(--radius-md);
-  padding: calc(var(--space-2) * var(--density)) calc(var(--space-3) * var(--density));
+  /* The step already carries the density; multiplying again would square it. */
+  padding: var(--space-2) var(--space-3);
   background: var(--color-surface);
   color: var(--color-text);
   font: inherit;

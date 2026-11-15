@@ -55,6 +55,13 @@ export interface DevelopmentState {
   unsupported: { feature: string; needs: string }[];
   /** What each claim came to, so a claim that was never checked is visible. */
   verdicts: { feature: string; status: string; detail?: string }[];
+  /**
+   * The run this dataset serves.
+   *
+   * A reset or load replaces the dataset and gives it a new run identity, so a
+   * client that kept the old one would attach to a run that no longer exists.
+   */
+  runId: string;
   packs: ScenarioPackSummary[];
 }
 
@@ -108,14 +115,19 @@ function parseState(value: unknown): DevelopmentState | undefined {
   const scenarioId = body["scenarioId"];
   const seed = body["seed"];
   const position = body["position"];
+  // The run identity is required, not defaulted: a state without one would
+  // leave the socket attached to a run the host no longer serves, and the
+  // client would show a stale dataset as if it were the current one.
+  const runId = body["runId"];
   if (typeof scenarioId !== "string" || scenarioId.length === 0) return undefined;
   if (typeof seed !== "string" || seed.length === 0) return undefined;
   if (typeof position !== "number" || !Number.isSafeInteger(position) || position < 0) return undefined;
+  if (typeof runId !== "string" || runId.length === 0) return undefined;
   const gates = Array.isArray(body["gates"]) ? body["gates"].filter((gate): gate is string => typeof gate === "string") : [];
   const packs = Array.isArray(body["packs"]) ? body["packs"].flatMap(parsePack) : [];
   const blockedOn = typeof body["blockedOn"] === "string" ? body["blockedOn"] : undefined;
   return {
-    source: "scripted-session", scenarioId, seed, position, gates, packs,
+    source: "scripted-session", scenarioId, seed, position, runId, gates, packs,
     ...(blockedOn === undefined ? {} : { blockedOn }),
     unsupported: parseUnsupported(body["unsupported"]),
     verdicts: parseVerdicts(body["verdicts"]),

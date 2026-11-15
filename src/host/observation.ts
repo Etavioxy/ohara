@@ -31,8 +31,14 @@ export interface ObservationEndpointOptions {
   authorize(principalId: string, runId: string): boolean;
   /** The authorization revision a cursor is bound to. */
   authorizationRevisionOf(principalId: string): string;
-  /** Reads authorized domain facts; undefined refuses attachment without a fallback. */
-  readSnapshot?(principalId: string, runId: string): RunSnapshot | undefined;
+  /**
+   * Reads authorized domain facts.
+   *
+   * Required: a host that cannot answer with authorized facts must refuse the
+   * attachment, not fall back to an unfiltered snapshot. An optional reader
+   * would make the unfiltered path the default for every host that forgot it.
+   */
+  readSnapshot(principalId: string, runId: string): RunSnapshot | undefined;
 }
 
 interface Connection {
@@ -197,9 +203,7 @@ export class ObservationEndpoint {
     // belongs after.
     let snapshot: unknown;
     try {
-      snapshot = this.#options.readSnapshot === undefined
-        ? this.#snapshotOf(runId)
-        : this.#options.readSnapshot(connection.principalId!, runId);
+      snapshot = this.#options.readSnapshot(connection.principalId!, runId);
     } catch {
       snapshot = undefined;
     }
@@ -242,26 +246,5 @@ export class ObservationEndpoint {
         }),
       }),
     );
-  }
-
-  #snapshotOf(runId: string): unknown {
-    const execution = this.#options.store.readExecution(runId);
-    return {
-      executions:
-        execution === undefined
-          ? []
-          : [
-              {
-                id: execution.id,
-                role: execution.role,
-                ...(execution.parentId === undefined ? {} : { parentId: execution.parentId }),
-                generation: execution.activeGeneration,
-                state: execution.state,
-                revision: execution.revision,
-              },
-            ],
-      checkpoints: [],
-      presentationRefs: [],
-    };
   }
 }

@@ -11,6 +11,7 @@ import { ControlService } from "../../../src/run/control.js";
 import { RunObservationReader } from "../../../src/host/run-observation-reader.js";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
 import { deriveViewModel } from "../../../app/link/view-model.js";
+import { viewInputs } from "../../unit/web/view-inputs.js";
 import type { ServerFrame } from "../../../app/link/observation-socket.js";
 
 const roots: string[] = [];
@@ -61,7 +62,7 @@ async function harness(options: { snapshotReader?: boolean; snapshotDenied?: boo
     authenticate: (token) => (token === "good-token" ? "user-1" : undefined),
     authorize: (principalId, runId) => principalId === "user-1" && runId === "execution-1",
     authorizationRevisionOf: () => "1",
-    readSnapshot: options.snapshotReader ? (principal, runId) => reader.snapshot(principal, runId) : undefined,
+    readSnapshot: (principal, runId) => reader.snapshot(principal, runId),
   });
 
   return {
@@ -149,7 +150,7 @@ describe("ObservationEndpoint", () => {
 
       // The parent is listed before its child, and each row carries the label
       // and depth a reader needs to tell them apart.
-      expect(deriveViewModel(projection.state()).executions).toEqual([
+      expect(deriveViewModel(projection.state(), viewInputs()).executions).toEqual([
         { id: "execution-1", role: "main", state: "running", selected: true, label: "main", depth: 0 },
         {
           id: "child-1", role: "child", state: "waiting", selected: false,

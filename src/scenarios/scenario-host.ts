@@ -43,6 +43,8 @@ export class ScenarioHost {
   #seed: string;
   readonly #origin: string;
   #closed = false;
+  /** Settlements in flight, so a caller can await one instead of polling. */
+  readonly #settlements = new Map<string, Promise<void>>();
 
   private constructor(options: {
     root: string; ownsRoot: boolean; server: HostServer; observation: ObservationEndpoint;
@@ -90,7 +92,18 @@ export class ScenarioHost {
           };
         },
         readRecord: (principal, id, revision) => current().readRecord(principal, id, revision),
-        settleStop: (executionId) => current().settleStops(),
+        settleStop: (executionId) => {
+          // The settlement is recorded so a caller can await it rather than
+          // poll for the state to change.
+          const pending = current().settleStops();
+          // The host starts the settlement without awaiting it, so a rejection
+          // would surface as an unhandled rejection and take the process down.
+          // Attaching a handler here marks it handled; the awaiter still sees
+          // the failure, because it awaits the original promise.
+          void pending.catch(() => undefined);
+          host!.#settlements.set(executionId, pending);
+          return pending;
+        },
       };
       server = new HostServer(hostOptions);
       const published = await server.listen();
@@ -184,6 +197,19 @@ export class ScenarioHost {
     this.#wireEvents(this.#kernel);
     this.#packId = packId;
     this.#seed = seed;
+  }
+
+  /**
+   * Waits for the settlement of a stop the host accepted.
+   *
+   * A settlement that was never started is not a settlement that finished:
+   * awaiting an absent promise would resolve immediately and let a caller
+   * conclude the stop had settled when nothing had run.
+   */
+  async settled(executionId: string): Promise<void> {
+    const pending = this.#settlements.get(executionId);
+    if (pending === undefined) throw new ScenarioError("scenario_stop_not_accepted");
+    await pending;
   }
 
   get origin(): string { return this.#origin; }

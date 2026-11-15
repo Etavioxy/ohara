@@ -138,8 +138,9 @@ function refresh(): void {
     bodies,
     unreadable,
     workspace,
-    ...(selectedExecutionId === undefined ? {} : { selectedExecutionId }),
-    ...(simulated === undefined ? {} : { simulated }),
+    selectedExecutionId,
+    simulated,
+    pending: [...pendingRequests].map(([requestId, entry]) => ({ requestId, ...entry })),
   }));
 }
 
@@ -341,7 +342,14 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
 async function reconcile(requestId: string): Promise<void> {
   try {
     const outcome = await controls.reconcile(requestId);
-    pendingRequests.set(requestId, { executionId: outcome.requestId, acceptedState: outcome.state });
+    // The outcome names the request, not the execution it acts on, so the
+    // execution recorded at submission is kept. Writing the request id into
+    // that field would report a pending action against an execution that does
+    // not exist.
+    const submitted = pendingRequests.get(requestId);
+    if (submitted !== undefined) {
+      pendingRequests.set(requestId, { executionId: submitted.executionId, acceptedState: outcome.state });
+    }
     if (outcome.state === "stopped" || outcome.state === "completed" || outcome.state === "failed") {
       pendingRequests.delete(requestId);
     }
@@ -353,9 +361,16 @@ async function reconcile(requestId: string): Promise<void> {
 
 /** Runs one development command and republishes what it produced. */
 async function runScenario(command: ScenarioDevelopmentCommand): Promise<void> {
+  const previousRunId = simulated?.runId;
   try {
     simulated = await development.execute(command);
     scenarioError = undefined;
+    // A reset or load replaces the dataset and gives it a new run identity.
+    // Keeping the old one would leave the socket attached to a run that no
+    // longer exists, so the client reattaches to the one now being served.
+    if (simulated.runId !== previousRunId) {
+      socket.attach(simulated.runId);
+    }
   } catch (error) {
     // A rejected command is shown, not swallowed: a control that silently does
     // nothing is indistinguishable from a broken one.
@@ -374,7 +389,9 @@ const app = mount(App, {
       bodies,
       unreadable,
       workspace,
-      ...(selectedExecutionId === undefined ? {} : { selectedExecutionId }),
+      selectedExecutionId,
+      simulated,
+      pending: [...pendingRequests].map(([requestId, entry]) => ({ requestId, ...entry })),
     }),
     onOpenTrajectory: () => {
       trajectoryOpen = true;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
 import { deriveViewModel } from "../../../app/link/view-model.js";
+import { viewInputs } from "./view-inputs.js";
 import type { ServerFrame } from "../../../app/link/observation-socket.js";
 
 /** A native entry as the recorder publishes it: the whole entry, not its text. */
@@ -50,7 +51,7 @@ describe("session surface derivation", () => {
       content: [{ type: "text", text: "I will compare the evidence." }],
     })]]);
 
-    const [turn] = deriveViewModel(seeded(bodies).state(), { bodies }).session;
+    const [turn] = deriveViewModel(seeded(bodies).state(), { ...viewInputs({ bodies }) }).session;
 
     expect(turn?.body).toBe("I will compare the evidence.");
   });
@@ -60,7 +61,7 @@ describe("session surface derivation", () => {
     // user turn from an assistant turn; the recorded message role can.
     const bodies = new Map([[ref, entry({ role: "user", content: [{ type: "text", text: "Compare these." }] })]]);
 
-    const [turn] = deriveViewModel(seeded(bodies).state(), { bodies }).session;
+    const [turn] = deriveViewModel(seeded(bodies).state(), { ...viewInputs({ bodies }) }).session;
 
     expect(turn?.role).toBe("user");
   });
@@ -71,14 +72,14 @@ describe("session surface derivation", () => {
       content: [{ type: "text", text: "First. " }, { type: "text", text: "Second." }],
     })]]);
 
-    const [turn] = deriveViewModel(seeded(bodies).state(), { bodies }).session;
+    const [turn] = deriveViewModel(seeded(bodies).state(), { ...viewInputs({ bodies }) }).session;
 
     expect(turn?.body).toBe("First. Second.");
   });
 
   it("leaves the body empty when the record has not been read", () => {
     // An unread body is unread, not empty content: the row stays visible.
-    const [turn] = deriveViewModel(seeded(new Map()).state(), { bodies: new Map() }).session;
+    const [turn] = deriveViewModel(seeded(new Map()).state(), { ...viewInputs({ bodies: new Map() }) }).session;
 
     expect(turn?.body).toBe("");
     expect(turn?.entryRef).toBe(ref);
@@ -87,7 +88,7 @@ describe("session surface derivation", () => {
   it("does not throw on a body that is not a session entry", () => {
     const bodies = new Map([[ref, "not json"]]);
 
-    const [turn] = deriveViewModel(seeded(bodies).state(), { bodies }).session;
+    const [turn] = deriveViewModel(seeded(bodies).state(), { ...viewInputs({ bodies }) }).session;
 
     expect(turn?.body).toBe("");
   });
@@ -98,7 +99,7 @@ describe("session surface derivation", () => {
       content: [{ type: "toolCall", id: "call-1", name: "rlm", arguments: { task: "Investigate" } }],
     })]]);
 
-    const [turn] = deriveViewModel(seeded(bodies).state(), { bodies }).session;
+    const [turn] = deriveViewModel(seeded(bodies).state(), { ...viewInputs({ bodies }) }).session;
 
     expect(turn?.role).toBe("tool");
     expect(turn?.label).toBe("rlm");

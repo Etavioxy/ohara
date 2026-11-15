@@ -81,7 +81,7 @@ export interface WorkspaceViewModel {
    * rather than as a second copy of the conversation.
    */
   trajectory: TrajectoryRow[];
-  checkpoints: { id: string; resumable: boolean }[];
+  checkpoints: { id: string; executionId: string; resumable: boolean }[];
   controls: { stop: boolean; resume: boolean; fork: boolean };
   /**
    * Actions the host accepted but has not reported finished.
@@ -158,20 +158,25 @@ const TERMINAL: ReadonlySet<ExecutionState> = new Set(["stopped", "completed", "
  * read at a concrete revision, and a selection belongs to the view. Passing them
  * in keeps this function pure and keeps the projection from pretending to know
  * content it never read.
+ *
+ * Every field is required. A caller that forgets one would otherwise get a view
+ * model that silently omits it — a body that reads as unread, a pending action
+ * that reads as finished — and nothing would report the omission. Requiring the
+ * field turns that into a compile error at the one place that derives.
  */
 export interface ViewInputs {
   /** Confirmed bodies by entry reference; an absent entry is unread, not empty. */
-  bodies?: ReadonlyMap<string, string>;
+  bodies: ReadonlyMap<string, string>;
   /** Entries whose read failed, which is not the same as not yet read. */
-  unreadable?: ReadonlySet<string>;
+  unreadable: ReadonlySet<string>;
   /** The execution the view selected; an unknown identity falls back to main. */
-  selectedExecutionId?: string;
+  selectedExecutionId: string | undefined;
   /** The saved arrangement; without it the shell renders a single home region. */
-  workspace?: WorkspaceSnapshot;
+  workspace: WorkspaceSnapshot | undefined;
   /** The development surface's state, when the host exposes one. */
-  simulated?: SimulatedSource;
+  simulated: SimulatedSource | undefined;
   /** Actions the host accepted but has not reported finished. */
-  pending?: { requestId: string; executionId: string; acceptedState: string }[];
+  pending: { requestId: string; executionId: string; acceptedState: string }[];
 }
 
 /**
@@ -179,7 +184,7 @@ export interface ViewInputs {
  *
  * `controls` reports availability only; it never constructs an action payload.
  */
-export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {}): WorkspaceViewModel {
+export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): WorkspaceViewModel {
   const executions = [...state.executions.values()].sort((left, right) => left.id.localeCompare(right.id));
   const main = executions.find((execution) => execution.role === "main");
 
@@ -289,7 +294,11 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
 
   const checkpoints = [...state.checkpoints.values()]
     .sort((left, right) => left.id.localeCompare(right.id))
-    .map((checkpoint) => ({ id: checkpoint.id, resumable: checkpoint.resumable }));
+    .map((checkpoint) => ({
+      id: checkpoint.id,
+      executionId: checkpoint.executionId,
+      resumable: checkpoint.resumable,
+    }));
 
   // Offline means the last confirmed position is all we have: mutating controls
   // are disabled, and the execution state is not implied to have changed.
@@ -318,11 +327,14 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
       // work that has stopped, which is what a checkpoint is for. Gating all
       // three on the same condition would make resume and fork unreachable.
       stop: canControl,
-      resume: online && selected !== undefined && checkpoints.some((checkpoint) => checkpoint.resumable),
-      fork: online && selected !== undefined && checkpoints.some((checkpoint) => checkpoint.resumable),
+      // The checkpoint must belong to the selected execution: a resumable
+      // checkpoint on another execution would enable a control that then
+      // finds nothing to resume and silently does nothing.
+      resume: online && selected !== undefined && checkpoints.some((checkpoint) => checkpoint.resumable && checkpoint.executionId === selected.id),
+      fork: online && selected !== undefined && checkpoints.some((checkpoint) => checkpoint.resumable && checkpoint.executionId === selected.id),
     },
     ...(inputs.simulated === undefined ? {} : { simulated: inputs.simulated }),
-    pending: inputs.pending ?? [],
+    pending: inputs.pending,
     ...layoutOf(inputs.workspace),
   };
 }
