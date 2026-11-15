@@ -51,10 +51,16 @@ describe("scenario 02: a checkpoint resume keeps later history", () => {
     // waits `estimateTokens(chunk) / tokensPerSecond` per chunk — so the missing
     // state is a wiring failure, not a speed one.
     //
-    // Scenario 01 of the new set does drive the scripted model, but through
-    // `ScenarioHost`, which registers the scripted provider itself. This file
-    // starts a host from `stubProvider`, and that path cannot inject one: the
-    // difference is the wiring, not the feature.
+    // Scenario 01 of the new set is not a counterexample: it drives the scripted
+    // *session*, because `ScenarioHost` builds a `ScriptedSessionPort`
+    // (`src/scenarios/scenario-kernel.ts`) and never registers a provider. That is
+    // the session-replacing seam, which
+    // [docs/testing/AGENTS.md](../../docs/testing/AGENTS.md) keeps distinct from
+    // the model-response seam a native continuation test needs: "a scripted
+    // session adapter replaces the session; a scripted model source replaces the
+    // model response beneath a real session." `ScriptedModelSource` exists and is
+    // exercised by `tests/integration/pi/scripted-model-source.test.ts`, but no
+    // host composes it, so no lane can stop a real Pi session here.
     const stub = stubProvider({
       tokensPerSecond: 1,
       responses: [fauxAssistantMessage([fauxText("working ".repeat(200))])],
