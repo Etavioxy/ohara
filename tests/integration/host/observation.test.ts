@@ -41,6 +41,8 @@ async function harness(options: {
   /** Refuses only the first snapshot read, so a later attachment can succeed. */
   denyFirstSnapshotOnly?: boolean;
   child?: boolean;
+  /** Records a second root run, so a connection can move between runs. */
+  siblingRun?: boolean;
   heartbeatMs?: number;
   maxBacklogBytes?: number;
   maxFrameBytes?: number;
@@ -62,6 +64,12 @@ async function harness(options: {
   if (options.child === true) {
     store.recordExecution({
       id: "child-1", rootRunId: "execution-1", parentId: "execution-1", role: "child",
+      activeGeneration: "1", state: "running", revision: 1,
+    });
+  }
+  if (options.siblingRun === true) {
+    store.recordExecution({
+      id: "execution-2", rootRunId: "execution-2", role: "main",
       activeGeneration: "1", state: "running", revision: 1,
     });
   }
@@ -90,7 +98,9 @@ async function harness(options: {
     },
     authenticate: (token) => (token === "good-token" ? "user-1" : undefined),
     authorize: (principalId, runId) => principalId === "user-1"
-      && (runId === "execution-1" || (options.child === true && runId === "child-1")),
+      && (runId === "execution-1"
+        || (options.child === true && runId === "child-1")
+        || (options.siblingRun === true && runId === "execution-2")),
     authorizationRevisionOf: () => "1",
     readSnapshot: (principal, runId) => {
       options.whileReadingSnapshot?.((publishedRunId, sequenced) => {
@@ -687,6 +697,44 @@ describe("ObservationEndpoint", () => {
 
       observer.close();
       bystander.close();
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("forgets the selection when the connection moves to another run", async () => {
+    // A selection names an execution inside one run. Attaching to a different
+    // run leaves that name behind: it does not exist there, so a presentation
+    // addressed to it would reach a reader that is no longer in that run.
+    const h = await harness({ child: true, siblingRun: true });
+    try {
+      const ws = await connect(h.origin);
+      const nextFrame = frameQueue(ws);
+      ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await nextFrame();
+      ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+      await nextFrame();
+      await nextFrame();
+      ws.send(JSON.stringify({
+        type: "select", requestId: "s1", runId: "execution-1", executionId: "child-1", presentationInterest: true,
+      }));
+      await flush(nextFrame, ws);
+
+      ws.send(JSON.stringify({ type: "attach", requestId: "r2", runId: "execution-2" }));
+      await nextFrame();
+      await nextFrame();
+
+      // The old selection named an execution in the run it left. It is not
+      // carried over, so nothing is addressed to it there either.
+      h.endpoint.publish("execution-2", {
+        sequence: 9,
+        event: {
+          kind: "presentation", executionId: "child-1", revision: 9,
+          recordRef: "ohara://report/report-1?revision=1",
+        },
+      });
+      expect(await flush(nextFrame, ws)).toEqual([]);
+      ws.close();
     } finally {
       await h.close();
     }

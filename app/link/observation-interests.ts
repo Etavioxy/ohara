@@ -64,23 +64,18 @@ export class ReaderSelection {
 /**
  * The frames a reader must send when it starts reading another execution.
  *
- * Selection is what the reader reads; presentation interest is whether it may
- * be targeted there. Moving the selection therefore withdraws interest from the
- * execution being left and claims it on the one being read. Sending only the
- * claim would leave the old execution looking observed by a reader that has
- * moved on, and a presentation generated for it would target nobody.
+ * A connection holds one selection, and interest qualifies that selection rather
+ * than standing on its own: claiming the new execution is what ends interest in
+ * the old one. Naming the old execution to withdraw would do the opposite — a
+ * `select` says what the reader is reading — so the reader would end up recorded
+ * as reading the execution it just left.
  */
 export function selectionFrames(
   previouslySelected: string | undefined,
   selected: string,
 ): SelectionFrame[] {
   if (previouslySelected === selected) return [];
-  return [
-    ...(previouslySelected === undefined
-      ? []
-      : [{ executionId: previouslySelected, presentationInterest: false }]),
-    { executionId: selected, presentationInterest: true },
-  ];
+  return [{ executionId: selected, presentationInterest: true }];
 }
 
 export class RunObservationInterestTracker {

@@ -421,6 +421,14 @@ export class ObservationEndpoint {
       }
     }
 
+    // A selection names an execution inside one run, so it does not survive a
+    // move to another run: the execution it names is not in the run now being
+    // observed, and a presentation addressed to it would reach a reader that
+    // left. Re-attaching to the same run keeps the selection the reader made.
+    if (connection.runId !== rootRunId) {
+      connection.selectedExecutionId = undefined;
+      connection.observingSelection = undefined;
+    }
     connection.runId = rootRunId;
     connection.attached = false;
     this.#releaseBuffer(connection);

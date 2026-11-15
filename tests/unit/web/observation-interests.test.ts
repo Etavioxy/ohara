@@ -22,9 +22,12 @@ describe("reader selection", () => {
     expect(reader.selected()).toBe("child-1");
   });
 
-  it("withdraws interest from the execution it is leaving before claiming the next", () => {
+  it("moves the selection without naming the execution it leaves", () => {
+    // A connection holds one selection, and interest qualifies that selection.
+    // Claiming the new execution therefore ends interest in the old one; naming
+    // the old one to withdraw would instead declare the reader still reads it,
+    // and that claim would outlive the withdrawal it was sent with.
     expect(selectionFrames("execution-1", "child-2")).toEqual([
-      { executionId: "execution-1", presentationInterest: false },
       { executionId: "child-2", presentationInterest: true },
     ]);
   });
@@ -39,7 +42,6 @@ describe("reader selection", () => {
     expect(reader.observe("child-1")).toEqual([{ executionId: "child-1", presentationInterest: true }]);
     expect(reader.observe("child-1")).toEqual([]);
     expect(reader.observe("child-2")).toEqual([
-      { executionId: "child-1", presentationInterest: false },
       { executionId: "child-2", presentationInterest: true },
     ]);
     expect(reader.selected()).toBe("child-2");
