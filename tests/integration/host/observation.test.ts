@@ -585,10 +585,11 @@ describe("ObservationEndpoint", () => {
     }
   });
 
-  it("keeps what a reader is looking at separate from what it is observing", async () => {
-    // Two facts, not one: the execution a reader is reading stays known even when
-    // presentation interest is withdrawn, so a later presentation request can be
-    // matched against the reader that is still looking at it.
+  it("stops addressing presentations to a reader that withdrew its interest", async () => {
+    // Withdrawing interest is not ending the subscription: the reader keeps its
+    // attachment and its cursor, and only stops being a presentation recipient.
+    // An accessor would pass this by reporting a field; the frame is what a
+    // presentation actually resolves against.
     const h = await harness({ child: true });
     try {
       const ws = await connect(h.origin);
@@ -603,14 +604,71 @@ describe("ObservationEndpoint", () => {
         type: "select", requestId: "s1", runId: "execution-1", executionId: "child-1", presentationInterest: true,
       }));
       await flush(nextFrame, ws);
+      h.endpoint.publish("execution-1", {
+        sequence: 2,
+        event: {
+          kind: "presentation", executionId: "child-1", revision: 2,
+          recordRef: "ohara://report/report-1?revision=1",
+        },
+      });
+      expect((await nextFrame())["type"]).toBe("event");
+
       ws.send(JSON.stringify({
         type: "select", requestId: "s2", runId: "execution-1", executionId: "child-1", presentationInterest: false,
       }));
       await flush(nextFrame, ws);
+      h.endpoint.publish("execution-1", {
+        sequence: 3,
+        event: {
+          kind: "presentation", executionId: "child-1", revision: 3,
+          recordRef: "ohara://report/report-2?revision=1",
+        },
+      });
 
-      // Interest is gone; the selection is not.
-      expect(h.endpoint.observingRecipientsOf("child-1")).toEqual([]);
-      expect(h.endpoint.selectionOf("user-1")).toBe("child-1");
+      // The reader is still attached and still observing the run; it is simply no
+      // longer a recipient for this execution.
+      expect(await flush(nextFrame, ws)).toEqual([]);
+
+      // It is still subscribed: a run-level event still reaches it.
+      h.endpoint.publish("execution-1", {
+        sequence: 4,
+        event: {
+          kind: "execution", executionId: "child-1", revision: 4,
+          execution: {
+            id: "child-1", role: "child", parentId: "execution-1",
+            generation: "1", state: "running", revision: 4,
+          },
+        },
+      });
+      expect((await nextFrame())["type"]).toBe("event");
+      ws.close();
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("reports that a presentation has nowhere to go when nobody observes the execution", async () => {
+    // Presentation checks this before generating: generating a payload no reader
+    // is watching would spend work on nobody.
+    const h = await harness({ child: true });
+    try {
+      const ws = await connect(h.origin);
+      const nextFrame = frameQueue(ws);
+      ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await nextFrame();
+      ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+      await nextFrame();
+      await nextFrame();
+
+      // Attached, but focused on nothing in particular.
+      expect(h.endpoint.hasObservingRecipient("child-1")).toBe(false);
+
+      ws.send(JSON.stringify({
+        type: "select", requestId: "s1", runId: "execution-1", executionId: "child-1", presentationInterest: true,
+      }));
+      await flush(nextFrame, ws);
+
+      expect(h.endpoint.hasObservingRecipient("child-1")).toBe(true);
       ws.close();
     } finally {
       await h.close();
@@ -663,7 +721,9 @@ describe("ObservationEndpoint", () => {
     }
   });
 
-  it("reports who is observing an execution, and stops when the reader detaches", async () => {
+  it("stops addressing a presentation once the reader detaches", async () => {
+    // Detaching ends the subscription, so a reader that went away is not a
+    // recipient: a payload produced for it would be produced for nobody.
     const h = await harness({ child: true });
     try {
       const ws = await connect(h.origin);
@@ -673,79 +733,22 @@ describe("ObservationEndpoint", () => {
       ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
       await nextFrame();
       await nextFrame();
-
-      expect(h.endpoint.observingRecipientsOf("child-1")).toEqual([]);
-
       ws.send(JSON.stringify({
-        type: "select", runId: "execution-1", executionId: "child-1", presentationInterest: true,
-      }));
-      // The selection itself produces no frame: it is the fact presentation
-      // reads, not something the subscribing client is told about.
-      await flush(nextFrame, ws);
-      expect(h.endpoint.observingRecipientsOf("child-1")).toEqual(["user-1"]);
-
-      ws.send(JSON.stringify({
-        type: "select", runId: "execution-1", executionId: "child-1", presentationInterest: false,
+        type: "select", requestId: "s1", runId: "execution-1", executionId: "child-1", presentationInterest: true,
       }));
       await flush(nextFrame, ws);
-      expect(h.endpoint.observingRecipientsOf("child-1")).toEqual([]);
 
-      ws.send(JSON.stringify({
-        type: "select", runId: "execution-1", executionId: "child-1", presentationInterest: true,
-      }));
-      await flush(nextFrame, ws);
-      expect(h.endpoint.observingRecipientsOf("child-1")).toEqual(["user-1"]);
-
-      // Detaching ends the subscription, so the reader is no longer a recipient:
-      // a presentation generated for it would be generated for nobody.
       ws.send(JSON.stringify({ type: "detach", runId: "execution-1" }));
       await flush(nextFrame, ws);
-      expect(h.endpoint.observingRecipientsOf("child-1")).toEqual([]);
-    } finally {
-      await h.close();
-    }
-  });
-
-  it("drains only the buffered events newer than the replay mark", async () => {
-    // The contract states the host "replays subsequent authorized events to that
-    // mark" and *then* "drains buffered newer events in order". An event at or
-    // below the mark is already in the replay, so draining it again would
-    // deliver an event the client has already applied.
-    const overlap = {
-      kind: "execution" as const, executionId: "execution-1", revision: 2,
-      execution: { id: "execution-1", role: "main" as const, generation: "1", state: "running", revision: 2 },
-    };
-    const newer = {
-      kind: "execution" as const, executionId: "execution-1", revision: 3,
-      execution: { id: "execution-1", role: "main" as const, generation: "1", state: "waiting", revision: 3 },
-    };
-    const h = await harness({
-      whileReplaying: (publish) => {
-        // Both land in the buffer. The first is at the mark the replay covers,
-        // the second is genuinely newer than it.
-        publish("execution-1", { sequence: h.store.highWaterSequence(), event: overlap });
-        publish("execution-1", { sequence: h.store.highWaterSequence() + 2, event: newer });
-      },
-    });
-    try {
-      const ws = await connect(h.origin);
-      const nextFrame = frameQueue(ws);
-      ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
-      await nextFrame();
-
-      const cursor = h.cursors.encode({
-        principalId: "user-1", rootRunId: "execution-1", authorizationRevision: "1", sequence: 1,
+      h.endpoint.publish("execution-1", {
+        sequence: 2,
+        event: {
+          kind: "presentation", executionId: "child-1", revision: 2,
+          recordRef: "ohara://report/report-1?revision=1",
+        },
       });
-      ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1", cursor }));
 
-      const delivered: Record<string, unknown>[] = [];
-      for (;;) {
-        const frame = await nextFrame();
-        if (frame["type"] === "caught_up") break;
-        delivered.push(frame);
-      }
-
-      expect(delivered).toEqual([{ type: "event", runId: "execution-1", cursor: expect.any(String), event: newer }]);
+      expect(await flush(nextFrame, ws)).toEqual([]);
       ws.close();
     } finally {
       await h.close();

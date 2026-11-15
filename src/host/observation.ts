@@ -357,40 +357,24 @@ export class ObservationEndpoint {
     connection.observingSelection = presentationInterest;
   }
 
-  /**
-   * The principals whose reader is focused on one execution.
-   *
-   * Presentation reads this to decide whether a request has a recipient: a
-   * request with none returns `recipient_unavailable` and generates nothing.
-   * It reports connected, attached readers only, so a viewer that has gone away
-   * cannot receive a payload produced for it.
-   */
+  /** Whether this connection is currently an observing recipient for an execution. */
   #observes(connection: Connection, executionId: string): boolean {
     return connection.selectedExecutionId === executionId && connection.observingSelection === true;
   }
 
-  observingRecipientsOf(executionId: string): string[] {
-    const recipients = new Set<string>();
-    for (const connection of this.#connections.values()) {
-      if (!connection.attached || connection.principalId === undefined) continue;
-      if (!this.#observes(connection, executionId)) continue;
-      recipients.add(connection.principalId);
-    }
-    return [...recipients].sort();
-  }
-
   /**
-   * The execution a principal's reader is focused on, if any.
+   * Whether any reader is currently observing an execution.
    *
-   * Selection is not interest: this answers what the reader is reading, and it
-   * stays true after the reader withdraws from presentation.
+   * Presentation asks this before it generates: a request with no observing
+   * recipient has nowhere to go. It answers about the connections that exist
+   * now, so a viewer that has gone away cannot receive a payload produced for it.
    */
-  selectionOf(principalId: string): string | undefined {
+  hasObservingRecipient(executionId: string): boolean {
     for (const connection of this.#connections.values()) {
-      if (!connection.attached || connection.principalId !== principalId) continue;
-      if (connection.selectedExecutionId !== undefined) return connection.selectedExecutionId;
+      if (!connection.attached) continue;
+      if (this.#observes(connection, executionId)) return true;
     }
-    return undefined;
+    return false;
   }
 
   #onAttach(ws: WebSocket, connection: Connection, frame: Record<string, unknown>): void {
