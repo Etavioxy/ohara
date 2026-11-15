@@ -335,20 +335,21 @@ function activeWindow(snapshot: WorkspaceSnapshot): WindowLayout {
  * The saved layout is untouched: only the region's active view changes, so a
  * user switching tabs does not find their arrangement reordered afterwards.
  */
+/**
+ * Shows an existing view without changing where it sits.
+ *
+ * The saved layout is untouched: only the region's active view changes, so a
+ * user switching tabs does not find their arrangement reordered afterwards.
+ */
 function activatePage(snapshot: WorkspaceSnapshot, viewId: string, context: IntentContext): IntentResult {
   if (!snapshot.views.some((view) => view.viewId === viewId)) throw new Error("unknown_page");
-  const windows = snapshot.windows.map((window) => {
-    const group = groupsOf(window.root).find((candidate) => candidate.viewIds.includes(viewId));
-    if (group === undefined) return window;
-    const root = replaceNode(window.root, group.id, { ...group, activeViewId: viewId });
-    return { ...window, root, focusedGroupId: group.id };
-  });
   return {
-    snapshot: { ...snapshot, revision: snapshot.revision + 1, windows },
+    snapshot: activate(snapshot, viewId),
     operation: operation(context, "selection_change", viewId),
   };
 }
 
+/** The arrangement with `viewId` showing in its region; the caller records why. */
 function activate(snapshot: WorkspaceSnapshot, viewId: string): WorkspaceSnapshot {
   const windows = snapshot.windows.map((window) => {
     const group = groupsOf(window.root).find((candidate) => candidate.viewIds.includes(viewId));
@@ -448,12 +449,15 @@ function groupIdOf(node: LayoutNode, preferred: string): string {
  * which corrupts the saved layout. The allocator therefore skips taken ids
  * rather than assuming the count is the next free number.
  */
-function nextGroupId(node: LayoutNode): string {
-  const taken = new Set(groupsOf(node).map((group) => group.id));
+function nextId(prefix: string, taken: ReadonlySet<string>): string {
   for (let suffix = taken.size + 1; ; suffix += 1) {
-    const candidate = `group-${suffix}`;
+    const candidate = `${prefix}-${suffix}`;
     if (!taken.has(candidate)) return candidate;
   }
+}
+
+function nextGroupId(node: LayoutNode): string {
+  return nextId("group", new Set(groupsOf(node).map((group) => group.id)));
 }
 
 function nextSplitId(node: LayoutNode): string {
@@ -466,8 +470,5 @@ function nextSplitId(node: LayoutNode): string {
     }
   };
   walk(node);
-  for (let suffix = taken.size + 1; ; suffix += 1) {
-    const candidate = `split-${suffix}`;
-    if (!taken.has(candidate)) return candidate;
-  }
+  return nextId("split", taken);
 }

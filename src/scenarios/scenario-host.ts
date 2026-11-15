@@ -62,27 +62,33 @@ export class ScenarioHost {
   static async open(options: ScenarioHostOptions): Promise<ScenarioHost> {
     const ownsRoot = options.root === undefined;
     const root = options.root ?? await mkdtemp(join(tmpdir(), "ohara-scenario-host-"));
-    let kernel: ScenarioKernel | undefined;
     let server: HostServer | undefined;
     let observation: ObservationEndpoint | undefined;
+    let host: ScenarioHost | undefined;
     try {
-      kernel = await ScenarioKernel.open({ root, packId: options.packId, seed: options.seed });
+      const kernel = await ScenarioKernel.open({ root, packId: options.packId, seed: options.seed });
       const pairing = new InMemoryPairingTokens();
-      // The options are read per request, so loading another pack swaps the
-      // kernel behind the same origin instead of leaving stale references.
+      // Every option reads through the host's current kernel rather than
+      // capturing the one that existed at open time. A replacement closes the
+      // previous kernel, so a captured reference would answer every later
+      // request from a closed database.
+      const current = (): ScenarioKernel => {
+        if (host === undefined) throw new ScenarioError("scenario_closed");
+        return host.kernel;
+      };
       const hostOptions: HostServerOptions = {
         port: options.port,
         pairing,
         ...(options.assetsDirectory === undefined ? {} : { assetsDirectory: options.assetsDirectory }),
-        get control() { return kernel!.control; },
-        get store() { return kernel!.store; },
+        get control() { return current().control; },
+        get store() { return current().store; },
         get development() {
           return {
-            describe: () => kernel!.describe(),
-            execute: (command: ScenarioDevelopmentCommand) => ScenarioHost.#execute(host, command),
+            describe: () => current().describe(),
+            execute: (command: ScenarioDevelopmentCommand) => ScenarioHost.#execute(host!, command),
           };
         },
-        readRecord: (principal, id, revision) => kernel!.readRecord(principal, id, revision),
+        readRecord: (principal, id, revision) => current().readRecord(principal, id, revision),
       };
       server = new HostServer(hostOptions);
       const published = await server.listen();
@@ -92,36 +98,43 @@ export class ScenarioHost {
         cursors,
         origin: published.origin,
         authenticate: (token) => (token === server!.credential ? "host-user" : undefined),
-        authorize: (principal, runId) => kernel!.authorizeExecution(principal, runId),
-        authorizationRevisionOf: () => kernel!.authorizationRevision,
-        readSnapshot: (principal) => kernel!.snapshot(principal),
-        get store() { return kernel!.store; },
+        authorize: (principal, runId) => current().authorizeExecution(principal, runId),
+        authorizationRevisionOf: () => current().authorizationRevision,
+        readSnapshot: (principal) => current().snapshot(principal),
+        get store() { return current().store; },
       };
       observation = new ObservationEndpoint(observationOptions);
-      // The scenario host serves the same observation surface as an ordinary
-      // host, so it publishes through the same projection. Without this the
-      // socket accepts attachments and never sends an event frame, and the
-      // scripted decisions would only be visible through the development
-      // controller rather than through the application's own data link.
-      kernel.store.onEvent((event, seq) => {
-        const projected = workspaceEventOf(event, seq, {
-          executionOf: (id) => kernel!.store.readExecution(id),
-          nativeEntryOf: (sessionId, entryId) => kernel!.store.readNativeEntry(sessionId, entryId),
-        });
-        if (projected !== undefined) observation!.publish(event.rootRunId, projected);
-      });
-      const host: ScenarioHost = new ScenarioHost({
+      host = new ScenarioHost({
         root, ownsRoot, server, observation, kernel, origin: published.origin,
         packId: options.packId, seed: options.seed, pairing,
       });
+      // The event wiring belongs to the kernel that is serving, so it is
+      // installed per kernel rather than once for the host.
+      host.#wireEvents(kernel);
       return host;
     } catch (error) {
       await observation?.close().catch(() => undefined);
       await server?.close().catch(() => undefined);
-      await kernel?.close().catch(() => undefined);
+      await host?.kernel.close().catch(() => undefined);
       if (ownsRoot) await rm(root, { recursive: true, force: true });
       throw error;
     }
+  }
+
+  /**
+   * Publishes one kernel's events over the host's socket.
+   *
+   * A replacement kernel is a different store, so it needs its own wiring; the
+   * previous kernel's listener dies with it.
+   */
+  #wireEvents(kernel: ScenarioKernel): void {
+    kernel.store.onEvent((event, seq) => {
+      const projected = workspaceEventOf(event, seq, {
+        executionOf: (id) => kernel.store.readExecution(id),
+        nativeEntryOf: (sessionId, entryId) => kernel.store.readNativeEntry(sessionId, entryId),
+      });
+      if (projected !== undefined) this.#observation.publish(event.rootRunId, projected);
+    });
   }
 
   static async #execute(host: ScenarioHost, command: ScenarioDevelopmentCommand): Promise<unknown> {
@@ -155,8 +168,10 @@ export class ScenarioHost {
       // The previous kernel is already closed; reopen it so the host keeps
       // serving something rather than failing every later request.
       this.#kernel = await ScenarioKernel.open({ root: this.#root, packId: this.#packId, seed: this.#seed });
+      this.#wireEvents(this.#kernel);
       throw error;
     }
+    this.#wireEvents(this.#kernel);
     this.#packId = packId;
     this.#seed = seed;
   }

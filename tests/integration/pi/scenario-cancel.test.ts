@@ -1,10 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ScenarioKernel } from "../../../src/scenarios/scenario-kernel.js";
 
 const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
 
 async function root(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "ohara-cancel-"));
@@ -43,12 +47,14 @@ describe("cancelling a designed sequence", () => {
       await kernel.runUntil("inspect-waiting");
       const runId = kernel.runId;
 
+      // The failure is asserted by its code, not by its message: a caller
+      // distinguishes a stale revision from any other refusal by the code.
       expect(() => kernel.control.submit({
         requestId: "cancel-stale",
         actor: { principalId: "host-user" },
         action: { kind: "stop", executionId: runId },
         expectedRevision: 0,
-      })).toThrow(/revision/);
+      })).toThrow(expect.objectContaining({ code: "revision_conflict" }));
       // A refused action changes nothing.
       expect(kernel.control.stateOf(runId)).not.toBe("stopping");
     } finally {

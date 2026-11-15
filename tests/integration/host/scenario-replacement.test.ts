@@ -1,0 +1,111 @@
+import { describe, expect, it } from "vitest";
+import { ScenarioHost } from "../../../src/scenarios/scenario-host.js";
+
+async function enroll(host: ScenarioHost): Promise<Record<string, string>> {
+  const enrollment = new URL(host.workspaceUrl());
+  const pairingToken = new URLSearchParams(enrollment.hash.slice(1)).get("pair");
+  const paired = await fetch(`${host.origin}/auth/exchange`, {
+    method: "POST",
+    headers: { origin: host.origin, "content-type": "application/json" },
+    body: JSON.stringify({ token: pairingToken }),
+  });
+  const session = (await paired.json()) as { token: string };
+  return { authorization: `Bearer ${session.token}`, origin: host.origin, "content-type": "application/json" };
+}
+
+async function command(host: ScenarioHost, headers: Record<string, string>, body: unknown): Promise<{ status: number; body: unknown }> {
+  const response = await fetch(`${host.origin}/api/development/scenario`, {
+    method: "POST", headers, body: JSON.stringify(body),
+  });
+  return { status: response.status, body: await response.json() };
+}
+
+describe("the surface after the dataset is replaced", () => {
+  it("serves the replacement, not the closed previous kernel", async () => {
+    // The host's options are closures. If they capture the kernel that existed
+    // when the host opened, every request after a load reads a closed kernel:
+    // the surface answers, but with the dataset it was told to replace.
+    const host = await ScenarioHost.open({ packId: "recursive-work", seed: "fixed", port: 0 });
+    try {
+      const headers = await enroll(host);
+      await command(host, headers, { kind: "step" });
+
+      const loaded = await command(host, headers, { kind: "load", packId: "daily-and-fork", seed: "other" });
+      expect(loaded.status).toBe(200);
+
+      const state = await fetch(`${host.origin}/api/development/scenario`, { headers });
+      expect(await state.json()).toMatchObject({ scenarioId: "daily-and-fork", seed: "other", position: 0 });
+    } finally {
+      await host.close();
+    }
+  }, 15_000);
+
+  it("keeps stepping the replacement after a reset", async () => {
+    const host = await ScenarioHost.open({ packId: "recursive-work", seed: "fixed", port: 0 });
+    try {
+      const headers = await enroll(host);
+      await command(host, headers, { kind: "step" });
+      await command(host, headers, { kind: "reset" });
+
+      const stepped = await command(host, headers, { kind: "step" });
+
+      expect(stepped.status).toBe(200);
+      expect(stepped.body).toMatchObject({ scenarioId: "recursive-work", position: 1 });
+    } finally {
+      await host.close();
+    }
+  }, 15_000);
+
+  it("publishes the replacement's events over the socket", async () => {
+    // The event wiring is installed per kernel. A replacement whose events are
+    // never wired leaves the socket attached to a run that no longer advances.
+    const host = await ScenarioHost.open({ packId: "recursive-work", seed: "fixed", port: 0 });
+    try {
+      const headers = await enroll(host);
+      await command(host, headers, { kind: "load", packId: "daily-and-fork", seed: "other" });
+
+      const { WebSocket } = await import("ws");
+      const url = new URL("/api/observe", host.origin);
+      url.protocol = "ws:";
+      const ws = new WebSocket(url, { origin: host.origin });
+      // Frames are read in order from a queue, so the test waits for the frame
+      // it needs rather than for a duration.
+      const queue: Record<string, unknown>[] = [];
+      const waiting: ((frame: Record<string, unknown>) => void)[] = [];
+      ws.on("message", (raw) => {
+        const frame = JSON.parse(String(raw)) as Record<string, unknown>;
+        const resolve = waiting.shift();
+        if (resolve === undefined) queue.push(frame);
+        else resolve(frame);
+      });
+      const nextFrame = (): Promise<Record<string, unknown>> => {
+        const frame = queue.shift();
+        if (frame !== undefined) return Promise.resolve(frame);
+        return new Promise((resolve) => waiting.push(resolve));
+      };
+      await new Promise<void>((resolve, reject) => {
+        ws.once("open", () => resolve());
+        ws.once("error", reject);
+      });
+
+      const token = headers["authorization"]!.slice("Bearer ".length);
+      ws.send(JSON.stringify({ type: "authenticate", token }));
+      expect((await nextFrame())["type"]).toBe("authenticated");
+      ws.send(JSON.stringify({ type: "attach", requestId: "a", runId: host.kernel.runId }));
+      expect((await nextFrame())["type"]).toBe("snapshot");
+      expect((await nextFrame())["type"]).toBe("caught_up");
+
+      // The pack opens on a gate, so the first step records a blocked position
+      // rather than an event. Releasing it and stepping twice lets the run
+      // record a native entry, which is what the socket publishes.
+      await command(host, headers, { kind: "release", gate: "start-daily" });
+      await command(host, headers, { kind: "step" });
+      await command(host, headers, { kind: "step" });
+
+      expect((await nextFrame())["type"]).toBe("event");
+      ws.close();
+    } finally {
+      await host.close();
+    }
+  }, 15_000);
+});
