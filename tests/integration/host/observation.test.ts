@@ -523,6 +523,8 @@ describe("ObservationEndpoint", () => {
   });
 
   it("closes a socket that does not authenticate within the heartbeat window", async () => {
+    // The window is short so the check finishes quickly, but what is asserted is
+    // the host's decision at the deadline, not how fast this machine reaches it.
     const h = await harness({ heartbeatMs: 60 });
     try {
       const ws = await connect(h.origin);
@@ -825,7 +827,10 @@ describe("ObservationEndpoint", () => {
     const h = await harness({
       denyFirstSnapshotOnly: true,
       // One event fits; two do not, so only a carried-over count can trip it.
-      maxBacklogBytes: JSON.stringify(event(1)).length + 10,
+      // The ceiling is a round number rather than the test recomputing the byte
+      // count the host charges: measuring the frame here would let the check
+      // agree with the code by sharing its mistake.
+      maxBacklogBytes: 700,
       whileReadingSnapshot: (publish) => {
         attaches += 1;
         publish("execution-1", { sequence: attaches, event: event(attaches) });

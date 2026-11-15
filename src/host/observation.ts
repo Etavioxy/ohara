@@ -160,8 +160,12 @@ export class ObservationEndpoint {
         // A connection that has not finished attaching holds its events here.
         // The same ceiling bounds it, so a viewer that never completes its
         // attach cannot grow the host's memory without limit.
+        // The bytes charged are the bytes this connection would have had in
+        // flight had it finished attaching: the same frame, measured the same
+        // way the live path measures its backlog. Charging only the event would
+        // make one ceiling mean two different sizes.
         connection.buffer.push(sequenced);
-        connection.bufferedBytes += Buffer.byteLength(JSON.stringify(sequenced.event));
+        connection.bufferedBytes += Buffer.byteLength(JSON.stringify(this.#eventFrame(connection, sequenced)));
         if (exceedsBacklogLimit(connection.bufferedBytes, this.#options.limits)) {
           this.#releaseBuffer(connection);
           ws.close();
@@ -193,8 +197,18 @@ export class ObservationEndpoint {
   }
 
   #sendEvent(ws: WebSocket, connection: Connection, sequenced: SequencedWorkspaceEvent): void {
+    ws.send(JSON.stringify(this.#eventFrame(connection, sequenced)));
+  }
+
+  /**
+   * The frame one event becomes for one connection.
+   *
+   * Stated once because two callers need the same bytes: sending it, and
+   * charging it against the backlog ceiling before the connection is attached.
+   */
+  #eventFrame(connection: Connection, sequenced: SequencedWorkspaceEvent): Record<string, unknown> {
     const rootRunId = connection.runId!;
-    ws.send(JSON.stringify({
+    return {
       type: "event",
       runId: rootRunId,
       cursor: this.#options.cursors.encode({
@@ -204,7 +218,7 @@ export class ObservationEndpoint {
         sequence: sequenced.sequence,
       }),
       event: sequenced.event,
-    }));
+    };
   }
 
   #acceptUpgrade(request: IncomingMessage): boolean {
