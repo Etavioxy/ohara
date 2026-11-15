@@ -57,13 +57,14 @@
 
   <!--
     Acceptance is not completion. An action the host accepted is shown as
-    pending until the host reports what became of it. The row is keyed by the
-    entry itself: the pair is host and request, and joining them into one string
-    to key by would let two different pairs spell the same key.
+    pending until the host reports what became of it. The list is a status line,
+    so it is not keyed: the pair that identifies a row is the store's business,
+    and a key here would either be half a pair or an object identity that changes
+    whenever the answer does.
   -->
   {#if pending.length > 0}
     <span role="status" style="color: var(--color-text-muted)">
-      {#each pending as entry, index (entry)}
+      {#each pending as entry, index}
         {#if index > 0}, {/if}{entry.acceptedState} (accepted)
       {/each}
     </span>

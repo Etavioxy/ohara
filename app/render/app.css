@@ -130,16 +130,6 @@
 :root[data-theme="deep-charcoal"] { color-scheme: dark; }
 :root[data-density="compact"] { --density: 0.85; --control-target: 1.5rem; }
 
-/*
- * The narrow-window composition is expressed where the column is declared, as
- * the `max-lg:` variant on the secondary column: the breakpoint is Tailwind's
- * own `--breakpoint-lg` token, so the rule carries no size literal of its own.
- * `docs/app-experience.md` §Default composition makes it the right column that
- * collapses rather than whichever column holds focus — narrowing must not hide
- * the execution the reader is working on — and the saved arrangement keeps both
- * regions, so widening the window brings the column back.
- */
-
 html, body {
   min-height: 100%;
   margin: 0;

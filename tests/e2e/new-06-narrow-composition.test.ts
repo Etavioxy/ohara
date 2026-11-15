@@ -16,6 +16,9 @@ import { builtAssets, openBrowserLane, type BrowserLane } from "./browser-lane.j
  * inside a region, so narrowing the window must leave it alone — an arrangement
  * the reader asked for is not one the shell may take away.
  */
+/** A saved arrangement's region, whether or not it holds a view. */
+const REGION_SELECTOR = 'section[aria-label^="Region with"], section[aria-label="Empty region"]';
+
 describe("scenario 06: the narrow-window composition", () => {
   const hosts: ScenarioHost[] = [];
   const lanes: BrowserLane[] = [];
@@ -34,7 +37,10 @@ describe("scenario 06: the narrow-window composition", () => {
       url: host.workspaceUrl(), directory: "new-06-narrow-composition", viewport: { width: 1280, height: 800 },
     });
     lanes.push(lane);
-    await lane.page.waitForSelector("section[aria-label]", { timeout: 10_000 });
+    // Wait for what the checks count, not for any labelled section: the session
+    // surface and the trajectory dialog carry labels too, and they are not
+    // regions of the saved arrangement.
+    await lane.page.waitForSelector(REGION_SELECTOR, { timeout: 10_000 });
     return lane;
   }
 
@@ -47,7 +53,7 @@ describe("scenario 06: the narrow-window composition", () => {
    * would also count the session surface and the trajectory dialog.
    */
   function visibleRegions(lane: BrowserLane): Promise<number> {
-    return lane.page.locator('section[aria-label^="Region with"], section[aria-label="Empty region"]:visible').evaluateAll(
+    return lane.page.locator(REGION_SELECTOR).evaluateAll(
       (sections) => sections.filter((section) => section.checkVisibility()).length,
     );
   }
