@@ -104,7 +104,7 @@ const dependencies: CliDependencies = {
     const { PolicyStore } = await import("../storage/policies.js");
     const { CursorCodec } = await import("../storage/cursor.js");
     const { buildHostObservationReader } = await import("../host/host-observation-reader.js");
-    const { defaultConnectionLimits } = await import("../host/connection-limits.js");
+    const { connectionLimitsFrom } = await import("../host/connection-limits.js");
     const { readInputFor, seedInputs } = await import("../host/inputs.js");
     const { InMemoryPairingTokens } = await import("../host/pairing.js");
 
@@ -466,9 +466,10 @@ const dependencies: CliDependencies = {
       // has to be matched against the run that child belongs to. Without this a
       // child attachment receives its snapshot and then no events at all.
       rootRunOf: (runId) => rootRunOf(store, runId),
-      // The limits a viewer is held to. The heartbeat window doubles as the
-      // authentication deadline, so an unidentified socket cannot outlive it.
-      limits: defaultConnectionLimits,
+      // The limits a viewer is held to, read from the host's environment. The
+      // heartbeat window doubles as the authentication deadline, so an
+      // unidentified socket cannot outlive it.
+      limits: connectionLimitsFrom(process.env),
     });
     // An appended event is what the endpoint publishes. Without this the socket
     // accepts attachments but never sends an event frame. The projection reads
