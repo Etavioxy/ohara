@@ -52,6 +52,14 @@
     {simulated.scenarioId} · seed {simulated.seed} · step {simulated.position}
   </span>
 
+  <!--
+    A halt is shown where the controls are. An unsupported step stops the
+    program, and without this the click would look like it did nothing.
+  -->
+  {#if simulated.blockedOn}
+    <span role="status" style="color: var(--color-warning)">{simulated.blockedOn}</span>
+  {/if}
+
   <button type="button" class={buttonClass} style={buttonStyle} onclick={() => onStep?.()}>Step</button>
 
   <label class="flex items-center gap-1">

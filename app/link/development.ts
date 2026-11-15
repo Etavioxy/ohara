@@ -40,6 +40,13 @@ export interface DevelopmentState {
   position: number;
   /** The barriers this program can be run to. */
   gates: string[];
+  /**
+   * What the program is waiting on, when it is not simply at a barrier.
+   *
+   * An unsupported step halts the program; without this the halt is
+   * indistinguishable from a click that did nothing.
+   */
+  blockedOn?: string;
   packs: ScenarioPackSummary[];
 }
 
@@ -98,7 +105,11 @@ function parseState(value: unknown): DevelopmentState | undefined {
   if (typeof position !== "number" || !Number.isSafeInteger(position) || position < 0) return undefined;
   const gates = Array.isArray(body["gates"]) ? body["gates"].filter((gate): gate is string => typeof gate === "string") : [];
   const packs = Array.isArray(body["packs"]) ? body["packs"].flatMap(parsePack) : [];
-  return { source: "scripted-session", scenarioId, seed, position, gates, packs };
+  const blockedOn = typeof body["blockedOn"] === "string" ? body["blockedOn"] : undefined;
+  return {
+    source: "scripted-session", scenarioId, seed, position, gates, packs,
+    ...(blockedOn === undefined ? {} : { blockedOn }),
+  };
 }
 
 function parsePack(value: unknown): ScenarioPackSummary[] {

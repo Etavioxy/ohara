@@ -92,7 +92,10 @@ describe("deriveViewModel", () => {
     expect(view.executions.filter((execution) => execution.role === "child")).toHaveLength(1);
   });
 
-  it("reports the trajectory as available only when a child execution has recorded structure", () => {
+  it("reports the trajectory as available once the selected execution has recorded structure", () => {
+    // The inspector opens for the selected execution's own structure. Requiring
+    // another execution's entries would deny the modal to a run that never
+    // recursed, which is most of them.
     const store = seeded();
     expect(deriveViewModel(store.state()).trajectoryAvailable).toBe(false);
 
@@ -100,7 +103,7 @@ describe("deriveViewModel", () => {
       type: "event",
       runId: "execution-1",
       cursor: "c2",
-      event: { kind: "native_entry", executionId: "execution-2", revision: 2, recordRef: "entry-child" },
+      event: { kind: "native_entry", executionId: "execution-1", revision: 4, recordRef: "entry-main" },
     });
 
     expect(deriveViewModel(store.state()).trajectoryAvailable).toBe(true);

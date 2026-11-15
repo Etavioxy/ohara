@@ -1,5 +1,6 @@
 import type { ExecutionStore, ExecutionRole } from "../storage/execution-store.js";
 import type { ExecutionState } from "../run/control.js";
+import { parseReference } from "../storage/reference.js";
 
 export interface RunSnapshot {
   executions: {
@@ -63,16 +64,22 @@ export class RunObservationReader {
     // Checkpoints are read from the store rather than reported as an empty list:
     // an empty list is a claim that none exist, and it would leave resume and
     // fork permanently disabled for an execution that has one.
+    //
+    // A checkpoint is resumable when its state record is still addressable and
+    // the reader may see it. The record's own policy decides that, not the
+    // reference string: a reference is not a policy, and passing one where a
+    // policy is expected would always deny.
     const checkpoints = rows.flatMap((row) =>
-      store.readCheckpoints(row.id).map((checkpoint) => ({
-        id: checkpoint.checkpointId,
-        executionId: checkpoint.executionId,
-        // A checkpoint whose state record is still addressable can be resumed;
-        // one whose record is gone cannot, and saying so is not the same as
-        // omitting it.
-        resumable: authorizeRecord(principalId, checkpoint.stateRef),
-        positionRef: checkpoint.stateRef,
-      })));
+      store.readCheckpoints(row.id).map((checkpoint) => {
+        const reference = parseReference(checkpoint.stateRef);
+        const record = store.readRecord(reference.id, reference.revision, (policy) => authorizeRecord(principalId, policy));
+        return {
+          id: checkpoint.checkpointId,
+          executionId: checkpoint.executionId,
+          resumable: record !== undefined,
+          positionRef: checkpoint.stateRef,
+        };
+      }));
 
     // A presentation is a published record the run produced; the snapshot names
     // the references so a client can open one without a second query.

@@ -96,6 +96,8 @@ export interface SimulatedSource {
   position: number;
   gates: string[];
   packs: { id: string; title: string; description: string }[];
+  /** What the program is waiting on when it is not simply at a barrier. */
+  blockedOn?: string;
 }
 
 export interface ViewViewModel {
@@ -233,14 +235,21 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
 
   // The main display names what the workspace shows. A report entry becomes the
   // display; otherwise the workspace is showing progress, or nothing yet.
-  const reportEntry = entries.find((entry) => entry.kind === "control" && entry.entryRef.includes("report"));
+  // The main display names what the workspace shows. The projection records
+  // native entries, so a report is recognised by the record kind its reference
+  // names rather than by an entry kind the projection never writes. A run still
+  // working shows progress; one with nothing recorded shows nothing.
+  const reportEntry = entries.find((entry) => entry.entryRef.startsWith("ohara://report/"));
   const mainDisplay: MainDisplay = reportEntry === undefined
     ? session.length === 0
       ? { kind: "empty" }
       : { kind: "progress" }
     : { kind: "report", recordRef: reportEntry.entryRef };
 
-  const trajectoryAvailable = selected !== undefined && entries.some((entry) => entry.sessionId !== selected.id);
+  // The inspector opens for the selected execution whenever it has recorded
+  // structure of its own; requiring another execution's entries would deny the
+  // modal to a run that never recursed.
+  const trajectoryAvailable = selected !== undefined && entries.some((entry) => entry.sessionId === selected.id);
 
   const checkpoints = [...state.checkpoints.values()]
     .sort((left, right) => left.id.localeCompare(right.id))
@@ -269,13 +278,12 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
     trajectory,
     checkpoints,
     controls: {
-      // Every mutating control is gated by the same condition: an offline view
-      // or a terminal execution must not offer a mutation, whatever the
-      // checkpoints say. A resumable checkpoint on a stopped execution is a
-      // reason resume *could* work, not a reason the control is live now.
+      // Stop applies to work that is still running; resume and fork apply to
+      // work that has stopped, which is what a checkpoint is for. Gating all
+      // three on the same condition would make resume and fork unreachable.
       stop: canControl,
-      resume: canControl && checkpoints.some((checkpoint) => checkpoint.resumable),
-      fork: canControl && checkpoints.some((checkpoint) => checkpoint.resumable),
+      resume: online && selected !== undefined && checkpoints.some((checkpoint) => checkpoint.resumable),
+      fork: online && selected !== undefined && checkpoints.some((checkpoint) => checkpoint.resumable),
     },
     ...(inputs.simulated === undefined ? {} : { simulated: inputs.simulated }),
     ...layoutOf(inputs.workspace),
