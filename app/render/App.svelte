@@ -258,9 +258,21 @@
               {trajectoryOpen}
             />
           {:else if view?.kind === "presentation"}
-            <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
-              A report was published for this run. Its body is not read yet.
-            </p>
+            {#if view.unavailable}
+              <!--
+                A target that could not be resolved is shown as unavailable,
+                not as content that merely has not been read: the two are
+                different facts, and claiming a report was published would
+                assert one the view cannot establish.
+              -->
+              <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+                This report is unavailable ({view.unavailable}).
+              </p>
+            {:else}
+              <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+                A report was published for this run. Its body is not read yet.
+              </p>
+            {/if}
           {:else}
             <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
               {view?.title ?? "Home"} has no content module in this build.

@@ -121,6 +121,7 @@ const dependencies: CliDependencies = {
     // generation with nothing behind it.
     const records = new RecordService(store, new ContentObjectStore(join(dataRoot(), "objects")));
     const policies = new PolicyStore(store);
+    const { ensureExecutionPolicy, executionOfPolicy } = await import("../host/execution-policy.js");
     // A managed document belongs to a collection and carries its own policy; the
     // effective access is the intersection of both with the execution scope. The
     // registry is the store, so a caller cannot name the policies it wants
@@ -150,7 +151,15 @@ const dependencies: CliDependencies = {
       authorize: (documentId, revision) =>
         policies.authorizes("memory-policy", "host-user", documentId, revision === undefined ? "write" : "read"),
     });
-    const checkpoints = new CheckpointService({ store, records });
+    const checkpoints = new CheckpointService({
+      store,
+      records,
+      // A checkpoint carries the execution's continuation state, so it is
+      // governed by the policy that governs that execution rather than by a
+      // literal. Without this the checkpoint is published under a policy no
+      // reader can resolve, and every checkpoint reports itself non-resumable.
+      policyOfExecution: (executionId) => ensureExecutionPolicy(policies, executionId),
+    });
     // The archive service moves inactive payloads into bundles and records where
     // they went; its authorization and policy both come from the store.
     const { buildArchiveService } = await import("../storage/archive-services.js");
@@ -415,7 +424,13 @@ const dependencies: CliDependencies = {
         // the reader's filter is existence rather than a second authorization
         // that would only restate the first.
         authorizeExecution: (_principal, id) => store.readExecution(id) !== undefined,
-        authorizeRecord: (who, policy) => policies.authorizes(policy, who, runId, "read"),
+        // A record's policy names the execution that owns it, so the resource is
+        // resolved from the policy rather than assumed to be the run: a policy
+        // granted on one execution does not authorize another's records.
+        authorizeRecord: (who, policy) => {
+          const owner = executionOfPolicy(policy);
+          return owner !== undefined && policies.authorizes(policy, who, owner, "read");
+        },
         activeEntryIdsOf: (sessionId) => store.readNativeEntries(sessionId).map((entry) => entry.entryId),
       }).snapshot(principal, runId),
     });
