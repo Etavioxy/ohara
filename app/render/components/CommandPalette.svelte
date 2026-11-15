@@ -11,7 +11,7 @@
    * shortcut calls, so the two paths are one implementation.
    */
   import type { ShellCommand } from "../../link/view-model.ts";
-  import { dialogFocusReturn } from "../dialog-focus.ts";
+  import { dialogFocusReturn, syncModal } from "../dialog-focus.ts";
 
   interface Props {
     commands: ShellCommand[];
@@ -33,12 +33,8 @@
   );
 
   $effect(() => {
-    if (dialog === undefined) return;
-    if (open && !dialog.open) {
-      focus.open(dialog, document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      query = "";
-    }
-    if (!open && dialog.open) dialog.close();
+    syncModal(focus, dialog, open, document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    if (open && query !== "") query = "";
   });
 
   /**

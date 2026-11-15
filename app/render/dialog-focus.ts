@@ -20,7 +20,9 @@ export interface Focusable {
 
 /** The part of a dialog this rule needs. */
 export interface ModalDialog {
+  readonly open: boolean;
   showModal(): void;
+  close(): void;
 }
 
 export interface DialogFocusReturn {
@@ -55,4 +57,24 @@ export function dialogFocusReturn(): DialogFocusReturn {
       previous?.focus();
     },
   };
+}
+
+/**
+ * Opens and closes a modal as its visibility changes, returning focus afterwards.
+ *
+ * Both dialogs repeat the same three steps — call `showModal` on the way in, call
+ * `close` on the way out, and let the dialog's own `close` event give focus back —
+ * and a copy per dialog is a place for one of them to forget the third. This
+ * holds the two calls; the component still owns its markup and its own reaction
+ * to being closed.
+ */
+export function syncModal(
+  focus: DialogFocusReturn,
+  dialog: ModalDialog | undefined,
+  open: boolean,
+  hadFocus: Focusable | null,
+): void {
+  if (dialog === undefined) return;
+  if (open && !dialog.open) focus.open(dialog, hadFocus);
+  if (!open && dialog.open) dialog.close();
 }

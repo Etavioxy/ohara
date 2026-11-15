@@ -7,7 +7,7 @@
    * workspace, so inspecting structure never replaces what the user was reading.
    */
   import type { WorkspaceViewModel } from "../../link/view-model.ts";
-  import { dialogFocusReturn } from "../dialog-focus.ts";
+  import { dialogFocusReturn, syncModal } from "../dialog-focus.ts";
   import TrajectoryList from "./TrajectoryList.svelte";
 
   interface Props {
@@ -41,11 +41,7 @@
   const focus = dialogFocusReturn();
 
   $effect(() => {
-    if (dialog === undefined) return;
-    if (trajectoryOpen && !dialog.open) {
-      focus.open(dialog, document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    }
-    if (!trajectoryOpen && dialog.open) dialog.close();
+    syncModal(focus, dialog, trajectoryOpen, document.activeElement instanceof HTMLElement ? document.activeElement : null);
   });
 
   /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dialogFocusReturn, type ModalDialog } from "../../../app/render/dialog-focus.js";
+import { dialogFocusReturn, syncModal, type ModalDialog } from "../../../app/render/dialog-focus.js";
 
 /**
  * `docs/app-design-system.md` §Accessibility: "Focus is never trapped outside a
@@ -12,9 +12,14 @@ import { dialogFocusReturn, type ModalDialog } from "../../../app/render/dialog-
  */
 function dialog(): ModalDialog & { opened: number } {
   const element = {
+    open: false,
     opened: 0,
     showModal() {
+      element.open = true;
       element.opened += 1;
+    },
+    close() {
+      element.open = false;
     },
   };
   return element;
@@ -76,5 +81,63 @@ describe("focus return for a modal", () => {
     rule.restore();
 
     expect(focused).toEqual(["second"]);
+  });
+});
+
+/**
+ * The three steps every modal repeats: open it when it becomes visible, close it
+ * when it stops being visible, and let the dialog's own `close` event return the
+ * focus. The third step is the one a second copy forgets, so the first two are
+ * stated once and the third is a single call at the one place that hears the
+ * event.
+ */
+describe("keeping a modal in step with its visibility", () => {
+  function tracked(): ModalDialog & { open: boolean; opened: number; closed: number } {
+    const element = {
+      open: false,
+      opened: 0,
+      closed: 0,
+      showModal() {
+        element.open = true;
+        element.opened += 1;
+      },
+      close() {
+        element.open = false;
+        element.closed += 1;
+      },
+    };
+    return element;
+  }
+
+  it("opens the dialog when it becomes visible and closes it when it stops", () => {
+    const rule = dialogFocusReturn();
+    const modal = tracked();
+
+    syncModal(rule, modal, true, { focus: () => undefined });
+    syncModal(rule, modal, false, null);
+
+    expect(modal.opened).toBe(1);
+    expect(modal.closed).toBe(1);
+  });
+
+  it("does nothing when the dialog is already in the state asked for", () => {
+    // The effect runs on every reactive read, so a call that re-opened an open
+    // dialog would stack modal layers.
+    const rule = dialogFocusReturn();
+    const modal = tracked();
+
+    syncModal(rule, modal, true, { focus: () => undefined });
+    syncModal(rule, modal, true, { focus: () => undefined });
+    syncModal(rule, modal, false, null);
+    syncModal(rule, modal, false, null);
+
+    expect(modal.opened).toBe(1);
+    expect(modal.closed).toBe(1);
+  });
+
+  it("tolerates a dialog that has not mounted yet", () => {
+    const rule = dialogFocusReturn();
+
+    expect(() => syncModal(rule, undefined, true, null)).not.toThrow();
   });
 });
