@@ -698,6 +698,73 @@ describe("ObservationEndpoint", () => {
     }
   });
 
+  it("identifies each observing reader separately even under one principal", async () => {
+    // A recipient is a session, not a principal. Two readers of the same
+    // principal are two recipients observing independently, so the identity a
+    // presentation is requested for names one connection: a principal-level
+    // answer would have to merge the two, and merging would have to choose which
+    // of them a payload is for.
+    const h = await harness({ child: true });
+    try {
+      const first = await connect(h.origin);
+      const firstFrame = frameQueue(first);
+      first.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await firstFrame();
+      first.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+      await firstFrame();
+      await firstFrame();
+      first.send(JSON.stringify({
+        type: "select", requestId: "s1", runId: "execution-1", executionId: "child-1", presentationInterest: true,
+      }));
+      await flush(firstFrame, first);
+
+      const second = await connect(h.origin);
+      const secondFrame = frameQueue(second);
+      second.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await secondFrame();
+      second.send(JSON.stringify({ type: "attach", requestId: "r2", runId: "execution-1" }));
+      await secondFrame();
+      await secondFrame();
+      second.send(JSON.stringify({
+        type: "select", requestId: "s2", runId: "execution-1", executionId: "execution-1", presentationInterest: true,
+      }));
+      await flush(secondFrame, second);
+
+      // The two readers are on different executions, so each execution has one
+      // recipient and the identities differ.
+      const childRecipients = h.endpoint.observingRecipientsOf("child-1");
+      const mainRecipients = h.endpoint.observingRecipientsOf("execution-1");
+      expect(childRecipients).toHaveLength(1);
+      expect(mainRecipients).toHaveLength(1);
+      expect(childRecipients[0]).not.toBe(mainRecipients[0]);
+      // Neither identity is the principal both connections authenticated as:
+      // the principal names who the reader is, the recipient names which reader.
+      expect(childRecipients[0]).not.toBe("user-1");
+      expect(mainRecipients[0]).not.toBe("user-1");
+
+      // A reader that withdrew its interest is no longer a recipient, while the
+      // reader that kept it is: the identity names the connection, so ending one
+      // reader's interest does not end the other's.
+      first.send(JSON.stringify({
+        type: "select", requestId: "s3", runId: "execution-1", executionId: "child-1", presentationInterest: false,
+      }));
+      await flush(firstFrame, first);
+      expect(h.endpoint.observingRecipientsOf("child-1")).toEqual([]);
+
+      // One reader leaving does not withdraw the other, because the identity
+      // that ended was the connection's rather than the principal's. The detach
+      // is flushed before the question is asked, so the answer is not read
+      // against a frame the host has yet to handle.
+      first.send(JSON.stringify({ type: "detach", runId: "execution-1" }));
+      await flush(firstFrame, first);
+      expect(h.endpoint.observingRecipientsOf("execution-1")).toEqual(mainRecipients);
+
+      second.close();
+    } finally {
+      await h.close();
+    }
+  });
+
   it("forgets the selection when the connection moves to another run", async () => {
     // A selection names an execution inside one run. Attaching to a different
     // run leaves that name behind: it is a reading position inside a run the

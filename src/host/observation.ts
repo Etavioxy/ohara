@@ -13,6 +13,7 @@
 
 import type { IncomingMessage } from "node:http";
 import type { Server } from "node:http";
+import { randomUUID } from "node:crypto";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { CursorCodec } from "../storage/cursor.js";
@@ -75,6 +76,14 @@ export interface ObservationEndpointOptions {
 }
 
 interface Connection {
+  /**
+   * The identity the host issued for this session.
+   *
+   * A recipient is a session, not a principal, so this is what names one
+   * reader. Two connections of one principal hold two identities, which is why
+   * a caller cannot substitute a principal for one.
+   */
+  connectionId: string;
   principalId?: string;
   /**
    * The run this connection observes.
@@ -180,6 +189,26 @@ export class ObservationEndpoint {
   }
 
   /**
+   * The reader identities observing one execution.
+   *
+   * A recipient is a session, so these are connection identities rather than
+   * principals: two readers of one principal are two recipients, and merging
+   * them would have to choose which of the two a presentation is for. Only
+   * attached readers are reported, so every identity this issues names a
+   * connection that was alive when it was asked for.
+   *
+   * Reported in the order the connections were made, which is the order a
+   * caller can rely on without the identities having to be comparable.
+   */
+  observingRecipientsOf(executionId: string): string[] {
+    return [...this.#connections.values()]
+      .filter((connection) => connection.attached
+        && connection.selectedExecutionId === executionId
+        && connection.observingSelection === true)
+      .map((connection) => connection.connectionId);
+  }
+
+  /**
    * Discards what an attachment has buffered, and the byte count that summarizes
    * it.
    *
@@ -240,7 +269,15 @@ export class ObservationEndpoint {
   }
 
   #onConnection(ws: WebSocket): void {
-    const connection: Connection = { buffer: [], bufferedBytes: 0, attached: false };
+    const connection: Connection = {
+      // Random rather than sequential: an identity a caller may have kept is
+      // never handed to a later session, so a draft published after a host
+      // restart cannot name a reader that shares a number with the original.
+      connectionId: randomUUID(),
+      buffer: [],
+      bufferedBytes: 0,
+      attached: false,
+    };
     this.#connections.set(ws, connection);
 
     // A socket that never authenticates is closed on the liveness window: it is
