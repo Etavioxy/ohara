@@ -485,6 +485,51 @@ describe("ObservationEndpoint", () => {
     await h.close();
   });
 
+  it("does not replay a presentation to a reader that has not stated its selection", async () => {
+    // Addressing holds on both paths. A client catching up from a cursor states
+    // its selection after the attachment lands, so during replay the host knows
+    // nothing about what it observes; delivering the run's presentations then
+    // would hand it one the live stream would have withheld.
+    const h = await harness({ child: true });
+    try {
+      const first = await connect(h.origin);
+      const firstFrame = frameQueue(first);
+      first.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await firstFrame();
+      first.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+      await firstFrame();
+      const cursor = (await firstFrame())["cursor"] as string;
+      first.close();
+
+      for (const [index, executionId] of ["child-1", "execution-1"].entries()) {
+        h.store.appendEvent({
+          rootRunId: "execution-1", executionId, generation: "1", kind: "presentation",
+          payloadRef: `ohara://report/report-${index + 1}?revision=1`,
+          sourceKey: `presentation-${index}`, policyRef: "policy-1",
+          recordedAt: "2026-01-02T09:00:00.000Z",
+        });
+      }
+
+      const second = await connect(h.origin);
+      const secondFrame = frameQueue(second);
+      second.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await secondFrame();
+      second.send(JSON.stringify({ type: "attach", requestId: "r2", runId: "execution-1", cursor }));
+
+      const replayed: Record<string, unknown>[] = [];
+      for (;;) {
+        const frame = await secondFrame();
+        if (frame["type"] === "caught_up") break;
+        replayed.push(frame);
+      }
+
+      expect(replayed.filter((frame) => frame["type"] === "event")).toEqual([]);
+      second.close();
+    } finally {
+      await h.close();
+    }
+  });
+
   it("delivers the same event fact live and when replayed from a cursor", async () => {
     // One event must read the same either way: a client that reconnects and
     // catches up from its cursor must land on the frame it would have received
@@ -534,6 +579,7 @@ describe("ObservationEndpoint", () => {
     // host's decision at the window, not how fast this machine reaches it.
     const h = await harness({ heartbeatMs: 60 });
     try {
+      vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval"] });
       const ws = await connect(h.origin);
       const frames: Record<string, unknown>[] = [];
       ws.on("message", (raw) => frames.push(JSON.parse(String(raw)) as Record<string, unknown>));
@@ -541,11 +587,10 @@ describe("ObservationEndpoint", () => {
 
       // Nothing is sent. The host closes the socket on its own window rather than
       // holding a connection that may never identify itself.
-      vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval"] });
       await vi.advanceTimersByTimeAsync(60);
-      vi.useRealTimers();
 
       const close = await closed;
+      vi.useRealTimers();
 
       expect(close.code).toBe(1005);
       expect(frames.filter((frame) => frame["type"] === "authenticated")).toHaveLength(0);
@@ -583,23 +628,28 @@ describe("ObservationEndpoint", () => {
       // A client that opens and identifies itself but never answers a ping is
       // the substitute for a dead link; the automatic pong is the one behaviour
       // replaced, and the host's decision is what this check observes.
+      // The clock is installed before the connection exists, because the host
+      // schedules its heartbeat when the socket is opened: a virtual clock
+      // installed afterwards cannot reach a timer the real one already holds.
+      vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval"] });
       const ws = await connect(h.origin, { autoPong: false });
       const nextFrame = frameQueue(ws);
       ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
       await nextFrame();
       const closed = closureOf(ws);
 
-      // The windows are advanced rather than waited for: the host closes on the
-      // second one, and reaching it must not depend on how fast this machine
-      // runs the interval.
-      vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval"] });
+      // The host closes on the second window: the first ping is sent and the
+      // next one finds it unanswered. The state is read before awaiting the
+      // close event so a host that kept the link says so immediately instead of
+      // leaving the check to expire.
       await vi.advanceTimersByTimeAsync(100);
-      vi.useRealTimers();
+      expect(ws.readyState).not.toBe(WebSocket.OPEN);
 
       // 1006 is an abnormal closure, which is what a terminated transport
       // reports: the host stopped waiting and dropped the link rather than
       // closing it politely.
       expect((await closed).code).toBe(1006);
+      vi.useRealTimers();
     } finally {
       await h.close();
     }
