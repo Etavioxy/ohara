@@ -16,6 +16,7 @@ import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentCommand } from "./link/development.ts";
 import { ControlClient, type ControlOutcome } from "./link/control.ts";
+import { applyAppearance, readAppearance, writeAppearance, type Appearance } from "./link/appearance.ts";
 import {
   applyIntent, emptyWorkspace, openView,
   type OpenPlacement, type WorkspaceIntent, type WorkspaceSnapshot,
@@ -34,6 +35,10 @@ let operationCount = 0;
 let simulated: DevelopmentState | undefined;
 /** Submissions whose outcome the host has not yet reported. */
 const pendingRequests = new Map<string, { executionId: string; acceptedState: string }>();
+
+/** The device-local appearance, applied before the first render. */
+let appearance: Appearance = readAppearance();
+applyAppearance(appearance);
 let scenarioError: string | undefined;
 
 const socket = new ObservationSocket({
@@ -406,6 +411,13 @@ const app = mount(App, {
     onStop: () => void submitControl("stop"),
     onResume: () => void submitControl("resume"),
     onFork: (question: string) => void submitControl("fork", question),
+    get appearance() { return appearance; },
+    onAppearance: (next: Appearance) => {
+      appearance = next;
+      writeAppearance(next);
+      applyAppearance(next);
+      refresh();
+    },
     onScenarioStep: () => void runScenario({ kind: "step" }),
     onScenarioRunUntil: (gate: string) => void runScenario({ kind: "run_until", gate }),
     onScenarioRelease: (gate: string) => void runScenario({ kind: "release", gate }),

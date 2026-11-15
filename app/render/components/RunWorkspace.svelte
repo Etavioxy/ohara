@@ -70,9 +70,20 @@
           Nothing has been produced yet.
         </p>
       {:else if mainDisplay.kind === "report"}
+        <!--
+          The reference is a diagnostic, not the report. It is named and
+          collapsed rather than printed as the body, which would show an
+          internal identifier where the content belongs.
+        -->
         <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
-          Report {mainDisplay.recordRef} is read from its record revision.
+          A report was published for this run.
         </p>
+        <details class="mt-1">
+          <summary class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+            Reference
+          </summary>
+          <code class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">{mainDisplay.recordRef}</code>
+        </details>
       {:else if executionState === "failed" || executionState === "stopped" || executionState === "interrupted"}
         {#if stopReason}
           <p class="text-[length:var(--text-sm)]" style="color: var(--color-danger)">{stopReason}</p>

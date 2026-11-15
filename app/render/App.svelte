@@ -6,7 +6,7 @@
    * no projection, no socket and no cursor: everything it shows arrives as a
    * view model, and everything it does is an intent the caller handles.
    */
-  import type { WorkspaceViewModel } from "../link/view-model.ts";
+  import type { Appearance, WorkspaceViewModel } from "../link/view-model.ts";
   import ExecutionList from "./components/ExecutionList.svelte";
   import RunWorkspace from "./components/RunWorkspace.svelte";
   import ConnectionBadge from "./components/ConnectionBadge.svelte";
@@ -40,6 +40,8 @@
     onScenarioReset?: () => void;
     onScenarioLoad?: (packId: string) => void;
     scenarioError?: string;
+    appearance?: Appearance;
+    onAppearance?: (next: Appearance) => void;
   }
 
   let {
@@ -47,7 +49,7 @@
     onSelectView, onCloseView, onSplit, onFocusGroup, onSelectExecution,
     onOpenTrajectory, onCloseTrajectory, trajectoryOpen,
     onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
-    scenarioError,
+    scenarioError, appearance, onAppearance,
   }: Props = $props();
   const current = $derived(view());
   /** The execution the workspace is showing, which the display describes. */
@@ -66,15 +68,120 @@
       ? "No execution selected."
       : `Execution ${selectedExecution.label} is ${selectedExecution.state}.`),
   );
+
+  /** The region the keyboard acts on: the focused one, or the first. */
+  function focusedRegion(): Extract<WorkspaceViewModel["layout"], { kind: "tabs" }> | undefined {
+    const find = (node: WorkspaceViewModel["layout"]): Extract<WorkspaceViewModel["layout"], { kind: "tabs" }> | undefined =>
+      node.kind === "tabs" ? (node.focused ? node : undefined) : find(node.first) ?? find(node.second);
+    return find(current.layout);
+  }
+
+  /**
+   * The keyboard map the design system declares.
+   *
+   * Every shortcut forwards the same intent the pointer action does, so the two
+   * paths cannot diverge: a shortcut that did something else would be a second
+   * implementation of the same action.
+   */
+  function onKeydown(event: KeyboardEvent): void {
+    const region = focusedRegion();
+    const active = region?.activeViewId ?? region?.views[0]?.viewId;
+    const mod = event.metaKey || event.ctrlKey;
+
+    if (mod && event.key === "w") {
+      if (active === undefined) return;
+      event.preventDefault();
+      onCloseView?.(active);
+      return;
+    }
+    if (mod && event.key === "\\") {
+      if (active === undefined) return;
+      event.preventDefault();
+      onSplit?.(active, "split-right");
+      return;
+    }
+    if (mod && (event.key === "]" || event.key === "[")) {
+      event.preventDefault();
+      const groups = regionsOf(current.layout);
+      if (groups.length < 2) return;
+      const index = groups.findIndex((group) => group.focused);
+      const next = event.key === "]" ? (index + 1) % groups.length : (index - 1 + groups.length) % groups.length;
+      onFocusGroup?.(groups[next]!.id);
+      return;
+    }
+    if (mod && /^[1-9]$/.test(event.key)) {
+      const view = region?.views[Number(event.key) - 1];
+      if (view === undefined) return;
+      event.preventDefault();
+      onSelectView?.(view.viewId);
+      return;
+    }
+    if (event.key === "Escape") {
+      if (trajectoryOpen) {
+        event.preventDefault();
+        onCloseTrajectory?.();
+      }
+    }
+  }
+
+  // The shortcut map is global: it applies wherever focus is in the shell, so
+  // it is bound to the document rather than to one element.
+  $effect(() => {
+    document.addEventListener("keydown", onKeydown);
+    return () => document.removeEventListener("keydown", onKeydown);
+  });
+
+  /** Every tab region in the arrangement, in visual order. */
+  function regionsOf(node: WorkspaceViewModel["layout"]): Extract<WorkspaceViewModel["layout"], { kind: "tabs" }>[] {
+    return node.kind === "tabs" ? [node] : [...regionsOf(node.first), ...regionsOf(node.second)];
+  }
 </script>
 
-<main class="flex h-screen flex-col" style="background: var(--color-canvas); color: var(--color-text)">
+<div class="flex h-screen flex-col" style="background: var(--color-canvas); color: var(--color-text)">
   <header
     class="flex items-center justify-between border-b px-4 py-2"
     style="border-color: var(--color-border)"
   >
     <h1 class="text-[length:var(--text-lg)] font-medium tracking-wide">O'Hara</h1>
-    <ConnectionBadge connection={current.connection} />
+    <div class="flex items-center gap-2">
+      <!--
+        Theme and density are device-local preferences. The control is here
+        because the stylesheet declares the selectors; without a setter they
+        would be unreachable.
+      -->
+      <label class="flex items-center gap-1 text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+        Theme
+        <select
+          class="rounded border px-1 py-0.5 text-[length:var(--text-sm)]"
+          style="border-color: var(--color-border); background: var(--color-surface); color: var(--color-text)"
+          value={appearance?.theme ?? "system"}
+          onchange={(event) => onAppearance?.({
+            theme: (event.currentTarget as HTMLSelectElement).value as Appearance["theme"],
+            density: appearance?.density ?? "comfortable",
+          })}
+        >
+          <option value="system">System</option>
+          <option value="warm-paper">Warm paper</option>
+          <option value="deep-charcoal">Deep charcoal</option>
+        </select>
+      </label>
+      <label class="flex items-center gap-1 text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+        Density
+        <select
+          class="rounded border px-1 py-0.5 text-[length:var(--text-sm)]"
+          style="border-color: var(--color-border); background: var(--color-surface); color: var(--color-text)"
+          value={appearance?.density ?? "comfortable"}
+          onchange={(event) => onAppearance?.({
+            theme: appearance?.theme ?? "system",
+            density: (event.currentTarget as HTMLSelectElement).value as Appearance["density"],
+          })}
+        >
+          <option value="comfortable">Comfortable</option>
+          <option value="compact">Compact</option>
+        </select>
+      </label>
+      <ConnectionBadge connection={current.connection} />
+    </div>
   </header>
 
   <!--
@@ -159,4 +266,4 @@
   <footer class="border-t px-4 py-2" style="border-color: var(--color-border)">
     <ControlBar controls={current.controls} {onStop} {onResume} {onFork} />
   </footer>
-</main>
+</div>

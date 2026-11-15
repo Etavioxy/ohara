@@ -29,5 +29,11 @@
 >
   <span aria-hidden="true" style={`color: ${tokens[connection.state]}`}>●</span>
   <span>{labels[connection.state]}</span>
-  <span style="color: var(--color-text-muted)">rev {connection.lastConfirmedRevision}</span>
+  <!--
+    The confirmed position is a diagnostic, not something a reader needs by
+    default; it is named rather than shown as a bare number.
+  -->
+  <span style="color: var(--color-text-muted)" title="Last confirmed position">
+    {connection.lastConfirmedRevision} confirmed
+  </span>
 </span>

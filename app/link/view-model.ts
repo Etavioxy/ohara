@@ -97,6 +97,19 @@ export interface WorkspaceViewModel {
   simulated?: SimulatedSource;
 }
 
+/**
+ * The device-local appearance preference.
+ *
+ * Declared here because the render layer may import only this module from the
+ * data link; the storage and application live in `appearance.ts`.
+ */
+export type ThemeSelection = "system" | "warm-paper" | "deep-charcoal";
+export type DensitySelection = "comfortable" | "compact";
+export interface Appearance {
+  theme: ThemeSelection;
+  density: DensitySelection;
+}
+
 export interface SimulatedSource {
   scenarioId: string;
   seed: string;

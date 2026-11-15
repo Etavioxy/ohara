@@ -42,7 +42,8 @@
       class:border-[var(--color-focus)]={node.focused}
       class:border-[var(--color-border)]={!node.focused}
       style="background: var(--color-surface)"
-      aria-label={`Region ${node.id}`}
+      // The label names what the region shows, not its internal identifier.
+      aria-label={node.views.length === 0 ? "Empty region" : `Region with ${node.views.length} views`}
       onfocusin={() => onFocusGroup?.(node.id)}
     >
       <div class="flex items-center gap-1 border-b px-2 py-1" style="border-color: var(--color-border)">
