@@ -135,15 +135,29 @@ export class InMemoryProjectionStore implements ProjectionStore {
 
     const state = frame["state"] as
       | {
-          executions?: ExecutionRow[];
+          executions?: (ExecutionRow & { activeEntryRefs?: string[] })[];
           checkpoints?: CheckpointRow[];
-          activeEntryRefs?: string[];
         }
       | undefined;
     if (state === undefined) return { kind: "ignored", reason: "unknown_run" };
 
     const executions = new Map<string, ExecutionRow>();
-    for (const row of state.executions ?? []) executions.set(row.id, row);
+    const entries = new Map<string, NativeEntryRow>();
+    for (const row of state.executions ?? []) {
+      executions.set(row.id, row);
+      // The snapshot's active entries are the history a client attaches into.
+      // Without them an attach would show an empty session until the next live
+      // event, which reads as an execution that has produced nothing.
+      //
+      // The snapshot carries references, not positions: the array is the
+      // branch order the owner enumerated, so the index is that order made
+      // explicit. A later `native_entry` event replaces this placement with the
+      // recorded position.
+      (row.activeEntryRefs ?? []).forEach((entryRef, position) => {
+        if (entries.has(entryRef)) return;
+        entries.set(entryRef, { entryRef, sessionId: row.id, position, kind: "message" });
+      });
+    }
     const checkpoints = new Map<string, CheckpointRow>();
     for (const row of state.checkpoints ?? []) checkpoints.set(row.id, row);
 
@@ -153,7 +167,7 @@ export class InMemoryProjectionStore implements ProjectionStore {
       ...(typeof frame["cursor"] === "string" ? { cursor: frame["cursor"] } : {}),
       executions,
       checkpoints,
-      entries: new Map(),
+      entries,
       deltas: new Map(),
       confirmedRevision: 0,
     });

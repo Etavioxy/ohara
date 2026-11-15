@@ -31,6 +31,33 @@ describe("ProjectionStore", () => {
     expect(store.state().executions.size).toBe(2);
   });
 
+  it("restores the active native entries carried by a snapshot", () => {
+    const store = new InMemoryProjectionStore();
+
+    store.apply({
+      type: "snapshot",
+      runId: "execution-1",
+      cursor: "cursor-1",
+      state: {
+        executions: [{
+          id: "execution-1", role: "main", generation: "1", state: "running", revision: 3,
+          activeEntryRefs: ["ohara://session_entry/entry-1?revision=1", "ohara://session_entry/entry-2?revision=1"],
+        }],
+        checkpoints: [],
+        presentationRefs: [],
+      },
+    });
+
+    expect([...store.state().entries.values()]).toEqual([
+      {
+        entryRef: "ohara://session_entry/entry-1?revision=1", sessionId: "execution-1", position: 0, kind: "message",
+      },
+      {
+        entryRef: "ohara://session_entry/entry-2?revision=1", sessionId: "execution-1", position: 1, kind: "message",
+      },
+    ]);
+  });
+
   it("does not throw on any well-formed frame", () => {
     const store = new InMemoryProjectionStore();
     const frames: ServerFrame[] = [
