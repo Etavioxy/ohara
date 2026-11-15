@@ -172,6 +172,12 @@ const dependencies: CliDependencies = {
           if (parsed.kind === "configuration") {
             return store.readConfiguration(parsed.id, parsed.revision)?.payloadRef;
           }
+          // The record has to be the kind the reference names. Resolving by id
+          // and revision alone would let `ohara://context/X` be satisfied by any
+          // record `X@1`, so a checkpoint would claim a continuation it does not
+          // have. The locator is read only after the kind matches.
+          const record = store.readRecord(parsed.id, parsed.revision, () => true);
+          if (record === undefined || record.kind !== parsed.kind) return undefined;
           return store.readRecordLocator(parsed.id, parsed.revision);
         } catch {
           return undefined;

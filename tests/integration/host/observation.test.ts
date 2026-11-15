@@ -34,7 +34,7 @@ interface Harness {
   close(): Promise<void>;
 }
 
-async function harness(options: { snapshotDenied?: boolean } = {}): Promise<Harness> {
+async function harness(options: { snapshotDenied?: boolean; child?: boolean } = {}): Promise<Harness> {
   const dir = await root();
   const store = await ExecutionStore.open(dir);
   store.recordExecution({
@@ -45,6 +45,12 @@ async function harness(options: { snapshotDenied?: boolean } = {}): Promise<Harn
     state: "running",
     revision: 1,
   });
+  if (options.child === true) {
+    store.recordExecution({
+      id: "child-1", rootRunId: "execution-1", parentId: "execution-1", role: "child",
+      activeGeneration: "1", state: "running", revision: 1,
+    });
+  }
 
   const control = new ControlService({ readInput: () => "input" });
   const server = new HostServer({ port: 0, control });
@@ -60,9 +66,14 @@ async function harness(options: { snapshotDenied?: boolean } = {}): Promise<Harn
     cursors,
     origin: published.origin,
     authenticate: (token) => (token === "good-token" ? "user-1" : undefined),
-    authorize: (principalId, runId) => principalId === "user-1" && runId === "execution-1",
+    authorize: (principalId, runId) => principalId === "user-1"
+      && (runId === "execution-1" || (options.child === true && runId === "child-1")),
     authorizationRevisionOf: () => "1",
     readSnapshot: (principal, runId) => reader.snapshot(principal, runId),
+    // The run an execution belongs to, read from the row rather than assumed:
+    // a child belongs to its root, and an attachment to the child has to be
+    // matched against events published under that root.
+    rootRunOf: (runId) => store.readExecution(runId)?.rootRunId ?? runId,
   });
 
   return {
@@ -268,6 +279,31 @@ describe("ObservationEndpoint", () => {
     const event = await nextFrame();
 
     expect(event["type"]).toBe("event");
+    ws.close();
+    await h.close();
+  });
+
+  it("delivers a run's event to a connection attached to one of its children", async () => {
+    // Events are published under the run, so a connection attached to a child
+    // has to be matched against that run. Keying it by the child would deliver
+    // the snapshot and then nothing, which is invisible until someone attaches
+    // to a child rather than to the root.
+    const h = await harness({ child: true });
+    const ws = await connect(h.origin);
+    const nextFrame = frameQueue(ws);
+    ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+    await nextFrame();
+    ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "child-1" }));
+    await nextFrame();
+    await nextFrame();
+
+    h.endpoint.publish("execution-1", { kind: "execution", executionId: "child-1", revision: 2, recordRef: "r" });
+    const event = await nextFrame();
+
+    expect(event["type"]).toBe("event");
+    // The frame names the identity the client attached to, which is what its
+    // snapshot named; a frame naming the run would be dropped by the projection.
+    expect(event["runId"]).toBe("child-1");
     ws.close();
     await h.close();
   });

@@ -42,14 +42,13 @@ export interface ObservationEndpointOptions {
   /**
    * The run an attached execution belongs to.
    *
-   * The run is the unit of observation, so a client may attach to any execution
-   * in it. Events are published under the run, not under the execution, so the
-   * connection has to know which run to match them against; without this an
-   * attachment to a child would receive a snapshot and then no events at all.
-   * Defaults to the attached identity, which is correct for a host whose runs
-   * are their own roots.
+   * Required for the same reason `readSnapshot` is: the run is the unit of
+   * observation, so a client may attach to any execution in it, while events
+   * are published under the run. A host that omitted this would key the
+   * connection by the execution and deliver a snapshot followed by silence —
+   * an omission that is invisible until someone attaches to a child.
    */
-  rootRunOf?(runId: string): string;
+  rootRunOf(runId: string): string;
 }
 
 interface Connection {
@@ -203,7 +202,7 @@ export class ObservationEndpoint {
     // A cursor is bound to the run, not to the execution that was attached to,
     // so a client that attached to a child and later to its root keeps one
     // cursor rather than being told to reset.
-    const rootRunId = this.#options.rootRunOf?.(runId) ?? runId;
+    const rootRunId = this.#options.rootRunOf(runId);
 
     if (typeof cursor === "string") {
       try {

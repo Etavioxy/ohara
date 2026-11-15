@@ -47,6 +47,7 @@ describe("ObservationEndpoint construction", () => {
       authorize: () => true,
       authorizationRevisionOf: () => "1",
       readSnapshot: () => ({ executions: [], checkpoints: [], presentationRefs: [] }),
+      rootRunOf: (runId) => runId,
     });
 
     // The endpoint is what makes the host serve the observation socket; without
