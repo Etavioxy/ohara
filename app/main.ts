@@ -17,6 +17,7 @@ import {
   type RunObservationAttachmentEffect,
 } from "./link/observation-interests.ts";
 import { deriveViewModel, type ViewInputs } from "./link/view-model.ts";
+import { PendingRequests } from "./link/pending-requests.ts";
 import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentCommand } from "./link/development.ts";
@@ -32,14 +33,26 @@ const store = new InMemoryProjectionStore();
 const bodies = new Map<string, string>();
 /** Entries whose read failed, so the row says so rather than reading as empty. */
 const unreadable = new Set<string>();
+
+/**
+ * The host this client is enrolled with.
+ *
+ * A submission is recorded against the host that accepted it, and the pending
+ * table is keyed by that pair, so the host is named once rather than repeated at
+ * every call site.
+ */
+function hostId(): string {
+  return window.location.origin;
+}
+
 let workspace: WorkspaceSnapshot = emptyWorkspace("local-profile");
 let trajectoryOpen = false;
 let paletteOpen = false;
 let sessionToken: string | undefined;
 let operationCount = 0;
 let simulated: DevelopmentState | undefined;
-/** Submissions whose outcome the host has not yet reported. */
-const pendingRequests = new Map<string, { executionId: string; acceptedState: string }>();
+/** Submissions whose outcome the host has not yet reported, keyed by host and request. */
+const pendingRequests = new PendingRequests();
 
 /** The device-local appearance, applied before the first render. */
 let appearance: Appearance = readAppearance();
@@ -154,7 +167,7 @@ function viewInputs(): ViewInputs {
     workspace,
     selectedExecutionId: readerSelection.selected(),
     simulated,
-    pending: [...pendingRequests].map(([requestId, entry]) => ({ requestId, ...entry })),
+    pending: pendingRequests.entries(),
     overlay: paletteOpen ? "palette" : trajectoryOpen ? "trajectory" : undefined,
   };
 }
@@ -426,10 +439,12 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
     // snapshot and nothing more. Storing it there rather than only in a map
     // beside the snapshot is what makes adding persistence a change of storage
     // rather than a change of what is retained.
-    dispatch({ kind: "request_submitted", hostId: window.location.origin, requestId: outcome.requestId });
-    pendingRequests.set(outcome.requestId, { executionId: id, acceptedState: outcome.state });
+    dispatch({ kind: "request_submitted", hostId: hostId(), requestId: outcome.requestId });
+    pendingRequests.submit({
+      hostId: hostId(), requestId: outcome.requestId, executionId: id, acceptedState: outcome.state,
+    });
     scenarioError = undefined;
-    void reconcile(outcome.requestId);
+    void reconcile(hostId(), outcome.requestId);
   } catch (error) {
     scenarioError = error instanceof Error ? error.message : "control_failed";
   }
@@ -442,23 +457,20 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
  * The host records the request before it acts, so a submission whose response
  * was lost is reconciled by the identity the client chose. The action is never
  * resubmitted: a second submission would be a second action.
+ *
+ * The host is part of the question, not context around it: a request id belongs
+ * to the host that issued it, and asking the wrong host about it would read
+ * another host's answer as this one's.
  */
-async function reconcile(requestId: string): Promise<void> {
+async function reconcile(hostId: string, requestId: string): Promise<void> {
   try {
     const outcome = await controls.reconcile(requestId);
-    // The outcome names the request, not the execution it acts on, so the
-    // execution recorded at submission is kept. Writing the request id into
-    // that field would report a pending action against an execution that does
-    // not exist.
-    const submitted = pendingRequests.get(requestId);
-    if (submitted !== undefined) {
-      pendingRequests.set(requestId, { executionId: submitted.executionId, acceptedState: outcome.state });
-    }
+    pendingRequests.accept({ hostId, requestId }, outcome.state);
     if (outcome.state === "stopped" || outcome.state === "completed" || outcome.state === "failed") {
-      pendingRequests.delete(requestId);
+      pendingRequests.settle({ hostId, requestId });
       // The snapshot's copy is dropped by the same answer, so an action that has
       // settled is not presented as outstanding.
-      dispatch({ kind: "request_settled", hostId: window.location.origin, requestId });
+      dispatch({ kind: "request_settled", hostId, requestId });
     }
   } catch {
     // The request stays pending; a later read reconciles it.
