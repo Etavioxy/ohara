@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
 import { deriveViewModel } from "../../../app/link/view-model.js";
 import { viewInputs } from "../../support/view-inputs.js";
@@ -71,13 +73,38 @@ describe("execution state as a token, a label and a shape", () => {
     }
   });
 
-  it("does not name a colour token the stylesheet does not declare", () => {
+  it("names a colour token the stylesheet actually declares", () => {
     // A token name that is not declared resolves to nothing, which reads as the
-    // inherited colour: the row would claim a state it cannot show.
+    // inherited colour: the row would claim a state it cannot show. The check
+    // reads the stylesheet rather than a literal beside it, because a literal
+    // compared with itself proves nothing about what the browser resolves.
     const view = deriveViewModel(storeOf({ root: "running", "child-1": "failed" }).state(), viewInputs());
 
     for (const row of view.executions) {
-      expect(EXECUTION_TOKENS, `${row.state} names an undeclared token`).toHaveProperty([row.state]);
+      expect(declaredTokens.has(row.stateToken), `${row.stateToken} is not declared in app.css`).toBe(true);
+    }
+  });
+
+  it("gives each state a token the palette declares, not one it invents", () => {
+    // Every state the projection can hold, including the ones the design system's
+    // table does not name, has to resolve to a declared token.
+    const states = ["ready", "running", "waiting", "stopping", "stopped", "completed", "failed", "interrupted"] as const;
+    const view = deriveViewModel(
+      storeOf({ root: "running", ...Object.fromEntries(states.map((state, index) => [`child-${index}`, state])) }).state(),
+      viewInputs(),
+    );
+
+    for (const row of view.executions) {
+      expect(declaredTokens.has(row.stateToken), `${row.state} names ${row.stateToken}, which app.css does not declare`)
+        .toBe(true);
     }
   });
 });
+
+/** The custom properties `app/render/app.css` declares. */
+const declaredTokens: ReadonlySet<string> = await readDeclaredTokens();
+
+async function readDeclaredTokens(): Promise<ReadonlySet<string>> {
+  const source = await readFile(fileURLToPath(new URL("../../../app/render/app.css", import.meta.url)), "utf8");
+  return new Set([...source.matchAll(/^\s*(--[a-z0-9-]+):/gm)].map((match) => `var(${match[1]})`));
+}
