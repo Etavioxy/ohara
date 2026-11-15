@@ -280,18 +280,13 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
       });
   });
 
-  // The main display names what the workspace shows. A report entry becomes the
-  // display; otherwise the workspace is showing progress, or nothing yet.
-  // The main display names what the workspace shows. The projection records
-  // native entries, so a report is recognised by the record kind its reference
-  // names rather than by an entry kind the projection never writes. A run still
-  // working shows progress; one with nothing recorded shows nothing.
-  // The snapshot names the published presentations, so the display can show one
-  // without a second query. A presentation event also lands as an entry, and the
-  // two are the same reference: the newest recorded one is what the display
-  // shows, and an entry takes precedence because it arrived with its revision.
-  const presentationRef = entries.find((entry) => entry.entryRef.startsWith("ohara://report/"))?.entryRef
-    ?? state.presentationRefs.at(-1);
+  // The main display names what the workspace shows. The snapshot names the
+  // published presentations so the display can show one without a second query,
+  // and the newest is what the run is showing now. A presentation event carries
+  // a reference but no entry, because the projection's entries are native session
+  // entries; a run still working shows progress, and one with nothing recorded
+  // shows nothing.
+  const presentationRef = state.presentationRefs.at(-1);
   const mainDisplay: MainDisplay = presentationRef === undefined
     ? session.length === 0
       ? { kind: "empty" }

@@ -181,6 +181,14 @@ async function flush(
   }
 }
 
+
+/** The close the host chose: its code is what distinguishes one rule from another. */
+function closureOf(ws: WebSocket): Promise<{ code: number; reason: string }> {
+  return new Promise((resolve) => {
+    ws.once("close", (code, reason) => resolve({ code, reason: String(reason) }));
+  });
+}
+
 describe("ObservationEndpoint", () => {
   it.each(["denied", "corrupt"])("refuses the attachment when its reader is %s", async (failure) => {
     const h = await harness({ snapshotDenied: failure === "denied" });
@@ -252,16 +260,15 @@ describe("ObservationEndpoint", () => {
   it("closes the connection when authentication fails", async () => {
     const h = await harness();
     const ws = await connect(h.origin);
-    const nextFrame = frameQueue(ws);
+    const frames: Record<string, unknown>[] = [];
+    ws.on("message", (raw) => frames.push(JSON.parse(String(raw)) as Record<string, unknown>));
 
     ws.send(JSON.stringify({ type: "authenticate", token: "bad-token" }));
 
-    const closed = await new Promise<boolean>((resolve) => {
-      ws.once("close", () => resolve(true));
-      setTimeout(() => resolve(false), 2_000);
-    });
-
-    expect(closed).toBe(true);
+    // A rejected token ends the connection and never reports a principal, so the
+    // only frame this socket can receive is the close itself.
+    expect((await closureOf(ws)).code).toBe(1005);
+    expect(frames.filter((frame) => frame["type"] === "authenticated")).toHaveLength(0);
     await h.close();
   });
 
@@ -464,18 +471,17 @@ describe("ObservationEndpoint", () => {
     const h = await harness({ heartbeatMs: 60 });
     try {
       const ws = await connect(h.origin);
-      // The socket is opened and left unauthenticated: the host closes it rather
-      // than holding a connection that may never identify itself. The bound below
-      // only fails the check early; the decision belongs to the host's timer.
-      const closed = await new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => resolve(false), 2_000);
-        ws.once("close", () => {
-          clearTimeout(timer);
-          resolve(true);
-        });
-      });
+      const frames: Record<string, unknown>[] = [];
+      ws.on("message", (raw) => frames.push(JSON.parse(String(raw)) as Record<string, unknown>));
+      const closed = closureOf(ws);
 
-      expect(closed).toBe(true);
+      // The socket is opened and left unauthenticated. The host closes it on its
+      // own window rather than holding a connection that may never identify
+      // itself, and it never reports that connection as authenticated.
+      const close = await closed;
+
+      expect(close.code).toBe(1005);
+      expect(frames.filter((frame) => frame["type"] === "authenticated")).toHaveLength(0);
     } finally {
       await h.close();
     }
@@ -485,17 +491,20 @@ describe("ObservationEndpoint", () => {
     const h = await harness({ maxFrameBytes: 128 });
     try {
       const ws = await connect(h.origin);
-      const closed = new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => resolve(false), 2_000);
-        ws.once("close", () => {
-          clearTimeout(timer);
-          resolve(true);
-        });
-      });
+      const frames: Record<string, unknown>[] = [];
+      ws.on("message", (raw) => frames.push(JSON.parse(String(raw)) as Record<string, unknown>));
+      const closed = closureOf(ws);
 
       ws.send(JSON.stringify({ type: "authenticate", token: "good-token", padding: "x".repeat(512) }));
 
-      expect(await closed).toBe(true);
+      // 1009 is the transport's own "message too big", which is the rule that
+      // fired; a socket closed for another reason would report a different code.
+      const close = await closed;
+
+      expect(close.code).toBe(1009);
+      // The oversized frame never reaches the application: it is refused before
+      // its payload is read, so no frame of any kind is answered.
+      expect(frames.filter((frame) => frame["type"] !== "connection")).toHaveLength(0);
     } finally {
       await h.close();
     }
@@ -512,15 +521,10 @@ describe("ObservationEndpoint", () => {
       ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
       await nextFrame();
 
-      const closed = await new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => resolve(false), 2_000);
-        ws.once("close", () => {
-          clearTimeout(timer);
-          resolve(true);
-        });
-      });
-
-      expect(closed).toBe(true);
+      // 1006 is an abnormal closure, which is what a terminated transport
+      // reports: the host stopped waiting and dropped the link rather than
+      // closing it politely.
+      expect((await closureOf(ws)).code).toBe(1006);
     } finally {
       await h.close();
     }

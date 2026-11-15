@@ -56,6 +56,22 @@ describe("deriveViewModel", () => {
     });
   });
 
+  it("shows the newest published presentation, not the first", () => {
+    const store = new InMemoryProjectionStore();
+    store.apply({
+      type: "snapshot", runId: "execution-1", cursor: "cursor-1",
+      state: {
+        executions: [{ id: "execution-1", role: "main", generation: "1", state: "running", revision: 1 }],
+        checkpoints: [],
+        presentationRefs: ["ohara://report/report-1?revision=1", "ohara://report/report-2?revision=1"],
+      },
+    } satisfies ServerFrame);
+
+    expect(deriveViewModel(store.state(), viewInputs()).mainDisplay).toEqual({
+      kind: "report", recordRef: "ohara://report/report-2?revision=1",
+    });
+  });
+
   it("shows a published presentation as the main display", () => {
     const store = new InMemoryProjectionStore();
     store.apply({
