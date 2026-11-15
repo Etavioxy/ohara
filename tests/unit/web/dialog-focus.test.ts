@@ -10,16 +10,19 @@ import { dialogFocusReturn, syncModal, type ModalDialog } from "../../../app/ren
  * the page. The rule is stated once and read by every dialog, because a copy per
  * dialog is a place for one of them to forget it.
  */
-function dialog(): ModalDialog & { opened: number } {
+/** One modal double: a dialog records how often it was opened and closed. */
+function createModal(): ModalDialog & { opened: number; closed: number } {
   const element = {
     open: false,
     opened: 0,
+    closed: 0,
     showModal() {
       element.open = true;
       element.opened += 1;
     },
     close() {
       element.open = false;
+      element.closed += 1;
     },
   };
   return element;
@@ -29,10 +32,10 @@ describe("focus return for a modal", () => {
   it("gives focus back to the element that opened it", () => {
     const focused: string[] = [];
     const rule = dialogFocusReturn();
-    const modal = dialog();
+    const dialog = createModal();
 
-    rule.open(modal, { focus: () => focused.push("opener") });
-    expect(modal.opened, "the dialog was not opened").toBe(1);
+    rule.open(dialog, { focus: () => focused.push("opener") });
+    expect(dialog.opened, "the dialog was not opened").toBe(1);
 
     rule.restore();
 
@@ -46,13 +49,13 @@ describe("focus return for a modal", () => {
     // swallows the next real opener.
     const focused: string[] = [];
     const rule = dialogFocusReturn();
-    const first = dialog();
+    const first = createModal();
     rule.open(first, null);
 
     expect(first.opened, "the dialog did not open").toBe(1);
 
     rule.restore();
-    rule.open(dialog(), { focus: () => focused.push("second") });
+    rule.open(createModal(), { focus: () => focused.push("second") });
     rule.restore();
 
     expect(focused).toEqual(["second"]);
@@ -64,7 +67,7 @@ describe("focus return for a modal", () => {
     // since moved away from.
     const focused: string[] = [];
     const rule = dialogFocusReturn();
-    rule.open(dialog(), { focus: () => focused.push("opener") });
+    rule.open(createModal(), { focus: () => focused.push("opener") });
 
     rule.restore();
     rule.restore();
@@ -76,8 +79,8 @@ describe("focus return for a modal", () => {
     const focused: string[] = [];
     const rule = dialogFocusReturn();
 
-    rule.open(dialog(), { focus: () => focused.push("first") });
-    rule.open(dialog(), { focus: () => focused.push("second") });
+    rule.open(createModal(), { focus: () => focused.push("first") });
+    rule.open(createModal(), { focus: () => focused.push("second") });
     rule.restore();
 
     expect(focused).toEqual(["second"]);
@@ -92,47 +95,30 @@ describe("focus return for a modal", () => {
  * event.
  */
 describe("keeping a modal in step with its visibility", () => {
-  function tracked(): ModalDialog & { open: boolean; opened: number; closed: number } {
-    const element = {
-      open: false,
-      opened: 0,
-      closed: 0,
-      showModal() {
-        element.open = true;
-        element.opened += 1;
-      },
-      close() {
-        element.open = false;
-        element.closed += 1;
-      },
-    };
-    return element;
-  }
-
   it("opens the dialog when it becomes visible and closes it when it stops", () => {
     const rule = dialogFocusReturn();
-    const modal = tracked();
+    const dialog = createModal();
 
-    syncModal(rule, modal, true, { focus: () => undefined });
-    syncModal(rule, modal, false, null);
+    syncModal(rule, dialog, true, { focus: () => undefined });
+    syncModal(rule, dialog, false, null);
 
-    expect(modal.opened).toBe(1);
-    expect(modal.closed).toBe(1);
+    expect(dialog.opened).toBe(1);
+    expect(dialog.closed).toBe(1);
   });
 
   it("does nothing when the dialog is already in the state asked for", () => {
     // The effect runs on every reactive read, so a call that re-opened an open
     // dialog would stack modal layers.
     const rule = dialogFocusReturn();
-    const modal = tracked();
+    const dialog = createModal();
 
-    syncModal(rule, modal, true, { focus: () => undefined });
-    syncModal(rule, modal, true, { focus: () => undefined });
-    syncModal(rule, modal, false, null);
-    syncModal(rule, modal, false, null);
+    syncModal(rule, dialog, true, { focus: () => undefined });
+    syncModal(rule, dialog, true, { focus: () => undefined });
+    syncModal(rule, dialog, false, null);
+    syncModal(rule, dialog, false, null);
 
-    expect(modal.opened).toBe(1);
-    expect(modal.closed).toBe(1);
+    expect(dialog.opened).toBe(1);
+    expect(dialog.closed).toBe(1);
   });
 
   it("does nothing while the dialog has not mounted, and opens it once it has", () => {
@@ -141,12 +127,13 @@ describe("keeping a modal in step with its visibility", () => {
     // never opening is the failure this rules out: the same rule opens the dialog
     // as soon as the element arrives.
     const rule = dialogFocusReturn();
-    const modal = tracked();
+    const dialog = createModal();
 
+    // Nothing was passed, so nothing can have been opened; the claim is about
+    // what the same rule does with the element once it exists.
     syncModal(rule, undefined, true, null);
-    expect(modal.opened, "a dialog that had not mounted was opened").toBe(0);
 
-    syncModal(rule, modal, true, null);
-    expect(modal.opened, "the dialog did not open once it mounted").toBe(1);
+    syncModal(rule, dialog, true, null);
+    expect(dialog.opened, "the dialog did not open once it mounted").toBe(1);
   });
 });
