@@ -191,20 +191,22 @@ function dispatch(intent: WorkspaceIntent): void {
     at: new Date().toISOString(),
     operationId: `op-${operationCount}`,
   });
-  const openedViewId = result.operation?.kind === "page_open" ? result.operation.viewId : undefined;
-  const previousRunId = observedRunIdOfView(workspace.views.find((view) => view.viewId === openedViewId));
+  // Attachment follows the view an operation names, not the intent that named
+  // it: opening, moving a view to another run, restoring a closed one and
+  // closing a view all change which run a view reads, and one rule reads the
+  // answer off the operation the reducer wrote. Deciding per intent would let a
+  // newly added intent change a view's run without touching the attachment.
+  const namedViewId = result.operation?.viewId;
+  const previousRunId = observedRunIdOfView(workspace.views.find((view) => view.viewId === namedViewId));
   workspace = result.snapshot;
-  if (openedViewId !== undefined) {
-    const nextRunId = observedRunIdOfView(workspace.views.find((view) => view.viewId === openedViewId));
+  if (namedViewId !== undefined) {
+    const nextRunId = observedRunIdOfView(workspace.views.find((view) => view.viewId === namedViewId));
     if (previousRunId !== nextRunId) {
-      applyObservationEffects(observationInterests.release(openedViewId));
+      applyObservationEffects(observationInterests.release(namedViewId));
       if (nextRunId !== undefined) {
-        applyObservationEffects(observationInterests.retain(openedViewId, nextRunId));
+        applyObservationEffects(observationInterests.retain(namedViewId, nextRunId));
       }
     }
-  }
-  if (intent.kind === "close") {
-    applyObservationEffects(observationInterests.release(intent.viewId));
   }
   if (result.unsupported !== undefined) {
     console.warn(`unsupported workspace capability: ${result.unsupported}`);
@@ -470,17 +472,14 @@ async function runScenario(command: ScenarioDevelopmentCommand): Promise<void> {
       // The reader now reads a different run, so the selection it stated
       // against the old one does not apply: the next snapshot claims again.
       readerSelection.forget();
-      const replacedViews = workspace.views.filter((view) => observedRunIdOfView(view) === previousRunId);
-      for (const view of replacedViews) {
-        applyObservationEffects(observationInterests.release(view.viewId));
-      }
       // The views keep their identity and reading state; only the resource they
       // read moved. Going through the reducer keeps that operation in the record
-      // the workspace already keeps, rather than rewriting the snapshot here.
+      // the workspace already keeps, rather than rewriting the snapshot here,
+      // and the attachment follows from the operation like every other move.
+      const replacedViews = workspace.views.filter((view) => observedRunIdOfView(view) === previousRunId);
       const replacementRunId = simulated.runId;
       for (const view of replacedViews) {
         dispatch({ kind: "retarget", viewId: view.viewId, recordRef: `ohara://execution/${replacementRunId}` });
-        applyObservationEffects(observationInterests.retain(view.viewId, replacementRunId));
       }
     }
   } catch (error) {
