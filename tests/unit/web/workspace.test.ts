@@ -81,7 +81,7 @@ describe("workspace layout", () => {
     }, { at: "2026-01-02T09:02:00.000Z", operationId: "op-3" });
 
     expect(regionsOf(snapshot)).toHaveLength(before + 1);
-    expect(pageIdsOf(snapshot.windows[0]!.root)).toContain("view-report");
+    expect(pageIdsOf(snapshot)).toContain("view-report");
   });
 
   it("collapses the empty split branch its last tab closed", () => {
@@ -99,7 +99,7 @@ describe("workspace layout", () => {
     const { snapshot } = applyIntent(split, { kind: "close", viewId: "view-report" }, { at: "2026-01-02T09:03:00.000Z", operationId: "op-4" });
 
     expect(regionsOf(snapshot)).toHaveLength(before);
-    expect(pageIdsOf(snapshot.windows[0]!.root)).not.toContain("view-report");
+    expect(pageIdsOf(snapshot)).not.toContain("view-report");
     expect(snapshot.views.map((view) => view.viewId)).toEqual(["view-home", "view-run"]);
     expect(snapshot.closedViews.map((view) => view.viewId)).toContain("view-report");
   });
@@ -158,7 +158,7 @@ describe("workspace layout", () => {
       kind: "open", viewId: "view-run", view: runPage, placement: "split-right", duplicateView: true,
     }, { at: "2026-01-02T09:02:00.000Z", operationId: "op-3" });
 
-    const ids = pageIdsOf(snapshot.windows[0]!.root);
+    const ids = pageIdsOf(snapshot);
     expect(new Set(ids).size).toBe(ids.length);
   });
 

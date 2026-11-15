@@ -18,13 +18,25 @@ export function savedRegions(node: LayoutNode): Extract<LayoutNode, { kind: "tab
   return node.kind === "tabs" ? [node] : [...savedRegions(node.first), ...savedRegions(node.second)];
 }
 
-/** The regions of the snapshot's only window. */
-export function regionsOf(workspace: WorkspaceSnapshot): Extract<LayoutNode, { kind: "tabs" }>[] {
+/** The root of the snapshot's only window, or nothing when it has none. */
+function rootOf(workspace: WorkspaceSnapshot): LayoutNode | undefined {
   const window: WindowLayout | undefined = workspace.windows[0];
-  return window === undefined ? [] : savedRegions(window.root);
+  return window?.root;
 }
 
-/** Every view identity in a saved layout, in visual order. */
-export function pageIdsOf(node: LayoutNode): string[] {
-  return node.kind === "tabs" ? node.viewIds : [...pageIdsOf(node.first), ...pageIdsOf(node.second)];
+/** The regions of the snapshot's only window. */
+export function regionsOf(workspace: WorkspaceSnapshot): Extract<LayoutNode, { kind: "tabs" }>[] {
+  const root = rootOf(workspace);
+  return root === undefined ? [] : savedRegions(root);
+}
+
+/** Every view identity in the snapshot's only window, in visual order. */
+export function pageIdsOf(workspace: WorkspaceSnapshot): string[] {
+  return savedPageIds(rootOf(workspace));
+}
+
+/** Every view identity in a saved layout node, in visual order. */
+export function savedPageIds(node: LayoutNode | undefined): string[] {
+  if (node === undefined) return [];
+  return node.kind === "tabs" ? node.viewIds : [...savedPageIds(node.first), ...savedPageIds(node.second)];
 }
