@@ -48,6 +48,14 @@ export class ObservationSocket {
   #token: string | undefined;
   #runId: string | undefined;
   #cursor: string | undefined;
+  /**
+   * The selection the reader last stated.
+   *
+   * Interest is live state: the host forgets it when the connection ends, so a
+   * reattached socket restates it rather than leaving the reader reading an
+   * execution it is no longer a recipient for.
+   */
+  #selection: { executionId: string; presentationInterest: boolean } | undefined;
   #state: ConnectionState = "offline";
   #listeners = new Set<(frame: ServerFrame) => void>();
   #closed = false;
@@ -85,8 +93,19 @@ export class ObservationSocket {
   select(runId: string, executionId: string, presentationInterest: boolean): void {
     // The request identity is what lets the host's answer stay attached to this
     // selection instead of reading as a refusal of the run.
+    this.#selection = { executionId, presentationInterest };
+    this.#sendSelection(runId);
+  }
+
+  #sendSelection(runId: string): void {
+    const selection = this.#selection;
+    if (selection === undefined) return;
     this.#transport?.send({
-      type: "select", requestId: `select-${executionId}`, runId, executionId, presentationInterest,
+      type: "select",
+      requestId: `select-${selection.executionId}`,
+      runId,
+      executionId: selection.executionId,
+      presentationInterest: selection.presentationInterest,
     });
   }
 
@@ -165,6 +184,9 @@ export class ObservationSocket {
             runId: this.#runId,
             ...(this.#cursor === undefined ? {} : { cursor: this.#cursor }),
           });
+          // The subscription is restated first; the selection belongs to it, and
+          // the host refuses a selection that names an unattached run.
+          this.#sendSelection(this.#runId);
         }
       }
       for (const listener of this.#listeners) listener(frame);

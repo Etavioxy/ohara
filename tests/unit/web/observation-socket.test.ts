@@ -64,6 +64,39 @@ describe("ObservationSocket reconnection", () => {
     socket.close();
   });
 
+  it("re-states the reader's selection after reconnecting", async () => {
+    // Interest is live state that ends with the connection. A socket that
+    // reauthenticates and reattaches but never restates its selection would leave
+    // the reader reading an execution it is no longer a recipient for.
+    vi.useFakeTimers();
+    const transports: ScriptedObservationTransport[] = [];
+    const socket = new ObservationSocket({
+      open: () => {
+        const transport = new ScriptedObservationTransport();
+        transports.push(transport);
+        return transport;
+      },
+      reconnectDelayMs: 1_000,
+    });
+    socket.connect("http://host.test", "token");
+    const first = transports[0]!;
+    first.receive({ type: "authenticated", principalId: "user-1" });
+    socket.attach("run-1");
+    socket.select("run-1", "child-1", true);
+    first.receive({ type: "snapshot", runId: "run-1", cursor: "cursor-1", state: {} });
+
+    first.disconnect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const second = transports[1]!;
+    second.receive({ type: "authenticated", principalId: "user-1" });
+    socket.close();
+    vi.useRealTimers();
+
+    expect(second.sent).toContainEqual({
+      type: "select", requestId: "select-child-1", runId: "run-1", executionId: "child-1", presentationInterest: true,
+    });
+  });
+
   it("drops a refused cursor and reattaches to the current run", () => {
     const transport = new ScriptedObservationTransport();
     const socket = new ObservationSocket({
