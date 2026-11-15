@@ -196,6 +196,20 @@ export class ObservationEndpoint {
     connection.bufferedBytes = 0;
   }
 
+  /**
+   * Ends what the reader is reading.
+   *
+   * The two fields describe one reading position and are only meaningful
+   * together: a selection left behind without its interest would name an
+   * execution nobody observes, and an interest left behind without its selection
+   * would address a presentation to nothing. Detach and a move to another run are
+   * the two ways a reading position ends, so they end it the same way.
+   */
+  #clearSelection(connection: Connection): void {
+    connection.selectedExecutionId = undefined;
+    connection.observingSelection = undefined;
+  }
+
   #sendEvent(ws: WebSocket, connection: Connection, sequenced: SequencedWorkspaceEvent): void {
     ws.send(JSON.stringify(this.#eventFrame(connection, sequenced)));
   }
@@ -325,8 +339,7 @@ export class ObservationEndpoint {
         this.#releaseBuffer(connection);
         connection.runId = undefined;
         connection.attached = false;
-        connection.selectedExecutionId = undefined;
-        connection.observingSelection = undefined;
+        this.#clearSelection(connection);
         return;
       case "select":
         this.#onSelect(ws, connection, frame);
@@ -426,8 +439,7 @@ export class ObservationEndpoint {
     // observed, and a presentation addressed to it would reach a reader that
     // left. Re-attaching to the same run keeps the selection the reader made.
     if (connection.runId !== rootRunId) {
-      connection.selectedExecutionId = undefined;
-      connection.observingSelection = undefined;
+      this.#clearSelection(connection);
     }
     connection.runId = rootRunId;
     connection.attached = false;
