@@ -179,6 +179,11 @@ export class ScriptedSessionPort implements SessionPort, ScenarioEffects {
     return session.apply(step, context.logicalTime);
   }
 
+  /** Whether the port has a session for an actor yet. */
+  hasSession(actor: string): boolean {
+    return this.#sessions.has(actor);
+  }
+
   async reset(): Promise<void> {
     for (const session of this.#sessions.values()) {
       await session.abort();

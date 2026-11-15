@@ -83,3 +83,29 @@ describe("cancelling a designed sequence", () => {
     }
   }, 20_000);
 });
+
+describe("a cancelled sequence stops advancing", () => {
+  it("refuses to step after an accepted stop", async () => {
+    // Acceptance is not completion, but a stopped execution must not keep
+    // producing work: the player would otherwise run the whole program after
+    // the user asked it to stop.
+    const kernel = await ScenarioKernel.open({ root: await root(), packId: "recursive-work", seed: "fixed" });
+    try {
+      await kernel.runUntil("inspect-waiting");
+      const runId = kernel.runId;
+      kernel.control.submit({
+        requestId: "cancel-then-step",
+        actor: { principalId: "host-user" },
+        action: { kind: "stop", executionId: runId },
+        expectedRevision: kernel.control.revisionOf(runId)!,
+      });
+      const before = kernel.describe().position;
+
+      await expect(kernel.step()).rejects.toThrow(expect.objectContaining({ code: "scenario_stopped" }));
+
+      expect(kernel.describe().position).toBe(before);
+    } finally {
+      await kernel.close();
+    }
+  }, 20_000);
+});

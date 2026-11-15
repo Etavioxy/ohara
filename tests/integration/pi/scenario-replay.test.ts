@@ -86,3 +86,28 @@ describe("replaying a designed sequence", () => {
     }
   }, 20_000);
 });
+
+describe("a pack with a fork actor", () => {
+  it("launches the fork when the program first addresses it", async () => {
+    // A fork is an independently directed execution, so it starts when the
+    // program first addresses it. Without that the pack's first fork step is
+    // reported as unsupported and the sequence cannot run at all.
+    const kernel = await ScenarioKernel.open({ root: await root(), packId: "daily-and-fork", seed: "fixed" });
+    try {
+      kernel.release("start-daily");
+      await kernel.step();
+      // The second gate is reached before it can be released, so the program is
+      // stepped to it first and only then released.
+      await kernel.step();
+      kernel.release("fork-initial");
+      await kernel.step();
+      const progress = await kernel.step();
+
+      expect(progress.blockedOn).toBeUndefined();
+      const described = kernel.describe() as { executionIds: Record<string, string> };
+      expect(Object.keys(described.executionIds).sort()).toEqual(["conversation", "main"]);
+    } finally {
+      await kernel.close();
+    }
+  }, 20_000);
+});

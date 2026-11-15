@@ -212,6 +212,14 @@ export class ScenarioKernel {
 
   async #advance(): Promise<{ position: number; blockedOn?: string }> {
     if (this.#closed) throw new ScenarioError("scenario_closed");
+    // A stop is accepted before it completes, but an accepted stop must stop the
+    // work: continuing to step would run the whole program after the user asked
+    // it to stop, and the recorded state would disagree with what happened.
+    const stopped = [...this.#executionIds.values()].find((id) => {
+      const state = this.control.stateOf(id);
+      return state === "stopping" || state === "stopped";
+    });
+    if (stopped !== undefined) throw new ScenarioError("scenario_stopped");
     const progress = await this.#player.step();
     await this.#drain();
     return progress;
@@ -330,7 +338,23 @@ export class ScenarioKernel {
     }
   }
 
-  #apply(step: ScriptedStep, context: { logicalTime: string; seed: string }): Promise<ScenarioEffectResult> {
+  async #apply(step: ScriptedStep, context: { logicalTime: string; seed: string }): Promise<ScenarioEffectResult> {
+    // A fork actor is launched by its first step rather than at open: a fork is
+    // an independently directed execution, so it starts when the program first
+    // addresses it, not when the run does.
+    //
+    // The launch is awaited only until the session exists, which is what the
+    // step needs. `#launchActor` resolves when the fork's run settles, so
+    // awaiting it fully would wait for the fork to finish rather than to start.
+    if ("actor" in step && !this.#executionIds.has(step.actor)) {
+      const declaration = this.#pack.program.actors.find((candidate) => candidate.key === step.actor);
+      if (declaration?.role === "fork") {
+        const source = declaration.sourceKey === undefined ? undefined : this.#executionIds.get(declaration.sourceKey);
+        const launched = this.#launchActor(step.actor, `Simulated fork: ${this.#pack.description}`, source, readWriteScope);
+        void launched.catch(() => undefined);
+        await this.#waitForSession(step.actor);
+      }
+    }
     const promise = this.#port.apply(step, context);
     if (step.kind === "call") {
       const job = { promise, ready: false };
@@ -338,6 +362,22 @@ export class ScenarioKernel {
       void promise.then(() => { job.ready = true; }, () => { job.ready = true; });
     }
     return promise;
+  }
+
+  /**
+   * Waits until the port has a session for an actor.
+   *
+   * The session is created while the driver starts, so a step that addresses a
+   * freshly launched actor has to wait for that much and no more. The wait is
+   * bounded by the launch settling: a launch that fails rejects the wait rather
+   * than hanging it.
+   */
+  async #waitForSession(actor: string): Promise<void> {
+    for (let attempt = 0; attempt < 1_000; attempt += 1) {
+      if (this.#port.hasSession(actor)) return;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
+    throw new ScenarioError("scenario_actor_not_launched");
   }
 
   async #launchChild(request: InvocationRequest): Promise<{ childExecutionId: string; probeRecordRefs: string[]; unresolved: string[] }> {
