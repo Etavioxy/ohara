@@ -56,7 +56,7 @@ describe("pending submissions", () => {
     const pending = new PendingRequests();
     pending.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", acceptedState: "stopping" });
 
-    pending.accept({ hostId: "host-a", requestId: "request-1" }, "stopped");
+    pending.recordAnswer({ hostId: "host-a", requestId: "request-1" }, "stopped");
 
     expect(pending.get({ hostId: "host-a", requestId: "request-1" })).toEqual({
       hostId: "host-a", requestId: "request-1", executionId: "execution-a", acceptedState: "stopped",
@@ -68,7 +68,7 @@ describe("pending submissions", () => {
     // settled; recording it again would resurrect a finished action.
     const pending = new PendingRequests();
 
-    pending.accept({ hostId: "host-a", requestId: "request-1" }, "stopped");
+    pending.recordAnswer({ hostId: "host-a", requestId: "request-1" }, "stopped");
 
     expect(pending.entries()).toEqual([]);
   });

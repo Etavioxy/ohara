@@ -50,6 +50,25 @@ describe("reader selection", () => {
     ]);
     expect(reader.selected()).toBe("child-2");
   });
+  it("keeps the held selection a control acts on after the reader withdraws", () => {
+    // `docs/run-observation-attachment.md`: interest qualifies the selection, it
+    // does not replace it. A control is aimed at the execution the reader holds;
+    // reading `selected()` there would silently retarget the run's main execution
+    // the moment the reader pressed Escape.
+    const reader = new ReaderSelection();
+    reader.observe("child-1");
+    reader.withdraw();
+
+    expect(reader.selected()).toBeUndefined();
+    expect(reader.heldSelection()).toBe("child-1");
+  });
+
+  it("holds nothing before the reader has said anything", () => {
+    const reader = new ReaderSelection();
+
+    expect(reader.heldSelection()).toBeUndefined();
+  });
+
   it("withdraws interest in the selection it held without clearing it at the host", () => {
     // `docs/run-observation-attachment.md`: a connection holds one selection and
     // `presentationInterest` qualifies it. There is no frame for "nothing is

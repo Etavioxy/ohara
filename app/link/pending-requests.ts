@@ -1,11 +1,13 @@
 /**
  * Submissions whose outcome the host has not yet reported.
  *
- * A request id is chosen by the host, so an id alone identifies nothing across
- * hosts: two enrolled hosts may issue the same one. Everything here therefore
- * takes the pair, and compares it field by field rather than joining the halves
- * into one string — `("a b", "c")` and `("a", "b c")` are different submissions,
- * and a joined key cannot tell them apart.
+ * `docs/app-workspace.md` records the durable form as
+ * `pendingRequestRefs: { hostId: string; requestId: string }[]` and requires the
+ * lookup by that pair, because a request id is only meaningful against the host
+ * it was submitted to: two enrolled hosts may hold the same one. Everything here
+ * therefore takes the pair, and compares it field by field rather than joining
+ * the halves into one string — `("a b", "c")` and `("a", "b c")` are different
+ * submissions, and a joined key cannot tell them apart.
  *
  * An entry also holds the execution the submission was made against. The answer
  * names the request, not the execution, so the recorded one is the only true
@@ -47,13 +49,14 @@ export class PendingRequests {
   }
 
   /**
-   * Records what the host answered about a submission.
+   * Records what the host answered when the reader asked again.
    *
-   * An answer about a submission this client no longer holds changes nothing: a
-   * reload may have lost the record, and resurrecting it would present a finished
-   * action as outstanding.
+   * This is a reconcile answer, not an acceptance: the submission was already
+   * accepted when it was recorded. An answer about a submission this client no
+   * longer holds changes nothing — a reload may have lost the record, and
+   * resurrecting it would present a finished action as outstanding.
    */
-  accept(key: PendingRequestKey, acceptedState: string): void {
+  recordAnswer(key: PendingRequestKey, acceptedState: string): void {
     const existing = this.get(key);
     if (existing === undefined) return;
     existing.acceptedState = acceptedState;

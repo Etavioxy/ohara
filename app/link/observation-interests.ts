@@ -83,6 +83,19 @@ export class ReaderSelection {
   }
 
   /**
+   * The execution the connection holds, whether or not the reader is watching it.
+   *
+   * `presentationInterest` qualifies the selection; it does not replace it. A
+   * reader that stopped observing still holds the execution it was reading, and
+   * that is what a control acts on: falling back to the run's main execution
+   * after Escape would make stopping the execution the reader was looking at
+   * stop a different one.
+   */
+  heldSelection(): string | undefined {
+    return this.#statement?.executionId;
+  }
+
+  /**
    * Stops observing the selection without clearing it.
    *
    * `presentationInterest` is the flag that says whether this reader is watching

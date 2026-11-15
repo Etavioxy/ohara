@@ -10,13 +10,13 @@
 import { mount } from "svelte";
 import App from "./render/App.svelte";
 import { ObservationSocket, type ServerFrame } from "./link/observation-socket.ts";
-import { InMemoryProjectionStore } from "./link/projection-store.ts";
+import { InMemoryProjectionStore, type ProjectionState } from "./link/projection-store.ts";
 import {
   ReaderSelection,
   RunObservationInterestTracker,
   type RunObservationAttachmentEffect,
 } from "./link/observation-interests.ts";
-import { deriveViewModel, type ViewInputs } from "./link/view-model.ts";
+import { controlledExecutionId, deriveViewModel, type ViewInputs } from "./link/view-model.ts";
 import { PendingRequests } from "./link/pending-requests.ts";
 import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
@@ -400,10 +400,8 @@ function stateSelection(executionId: string, attachedRunId: string): void {
 }
 
 /** The revision the user is looking at, which a control submission must match. */
-function selectedRevision(): number | undefined {
-  const state = store.state();
-  const id = readerSelection.selected() ?? [...state.executions.values()].find((row) => row.role === "main")?.id;
-  return id === undefined ? undefined : state.executions.get(id)?.revision;
+function selectedRevision(id: string): number | undefined {
+  return store.state().executions.get(id)?.revision;
 }
 
 /**
@@ -415,9 +413,10 @@ function selectedRevision(): number | undefined {
  */
 async function submitControl(action: "stop" | "resume" | "fork", question?: string): Promise<void> {
   const state = store.state();
-  const id = readerSelection.selected() ?? [...state.executions.values()].find((row) => row.role === "main")?.id;
-  const revision = selectedRevision();
-  if (id === undefined || revision === undefined) return;
+  const id = controlledExecutionId(state, readerSelection);
+  if (id === undefined) return;
+  const revision = selectedRevision(id);
+  if (revision === undefined) return;
   try {
     let outcome: ControlOutcome;
     if (action === "stop") {
@@ -485,7 +484,7 @@ async function reconcile(hostId: string, requestId: string): Promise<void> {
       pendingRequests.settle({ hostId, requestId });
       dispatch({ kind: "request_settled", hostId, requestId });
     } else {
-      pendingRequests.accept({ hostId, requestId }, outcome.state);
+      pendingRequests.recordAnswer({ hostId, requestId }, outcome.state);
     }
   } catch {
     // The request stays pending; a later read reconciles it.

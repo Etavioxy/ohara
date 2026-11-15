@@ -13,6 +13,7 @@ import type { ExecutionRole, ExecutionRow, ExecutionState, ProjectionState } fro
 import type { DevelopmentState } from "./development.js";
 import type { LayoutNode, ViewDescriptor, WorkspaceSnapshot } from "./workspace.js";
 import type { PendingRequest } from "./pending-requests.js";
+import type { ReaderSelection } from "./observation-interests.js";
 
 export interface TrajectoryRow {
   entryRef: string;
@@ -263,6 +264,23 @@ export interface ViewInputs {
   pending: PendingRequest[];
   /** The overlay the shell is showing, when it is showing one. */
   overlay: Overlay | undefined;
+}
+
+/**
+ * The execution a control acts on.
+ *
+ * `docs/run-observation-attachment.md`: "A reader that stops observing keeps the
+ * selection it holds and states it again with `presentationInterest: false`."
+ * The held selection therefore answers control while `selected()` answers the
+ * display, and a reader that pressed Escape is not asking the next Stop to act on
+ * a different execution.
+ *
+ * Falling back to the main execution is what a reader that never selected gets,
+ * because opening a run is looking at it.
+ */
+export function controlledExecutionId(state: ProjectionState, reader: ReaderSelection): string | undefined {
+  return reader.heldSelection()
+    ?? [...state.executions.values()].find((row) => row.role === "main")?.id;
 }
 
 /**
