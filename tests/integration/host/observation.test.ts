@@ -583,6 +583,38 @@ describe("ObservationEndpoint", () => {
     }
   });
 
+  it("keeps what a reader is looking at separate from what it is observing", async () => {
+    // Two facts, not one: the execution a reader is reading stays known even when
+    // presentation interest is withdrawn, so a later presentation request can be
+    // matched against the reader that is still looking at it.
+    const h = await harness({ child: true });
+    try {
+      const ws = await connect(h.origin);
+      const nextFrame = frameQueue(ws);
+      ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await nextFrame();
+      ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+      await nextFrame();
+      await nextFrame();
+
+      ws.send(JSON.stringify({
+        type: "select", requestId: "s1", runId: "execution-1", executionId: "child-1", presentationInterest: true,
+      }));
+      await flush(nextFrame, ws);
+      ws.send(JSON.stringify({
+        type: "select", requestId: "s2", runId: "execution-1", executionId: "child-1", presentationInterest: false,
+      }));
+      await flush(nextFrame, ws);
+
+      // Interest is gone; the selection is not.
+      expect(h.endpoint.observingRecipientsOf("child-1")).toEqual([]);
+      expect(h.endpoint.selectionOf("user-1")).toBe("child-1");
+      ws.close();
+    } finally {
+      await h.close();
+    }
+  });
+
   it("reports who is observing an execution, and stops when the reader detaches", async () => {
     const h = await harness({ child: true });
     try {

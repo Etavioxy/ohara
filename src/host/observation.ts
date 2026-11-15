@@ -97,6 +97,15 @@ interface Connection {
    * connection because two views of one run select different executions.
    */
   selectedExecutionId?: string;
+  /**
+   * Whether this reader is currently observing its selection.
+   *
+   * Two facts, not one: selection is what the view is reading, interest is
+   * whether a presentation may target it. A reader that stops observing keeps
+   * reading, so withdrawing interest must not erase the selection it withdrew
+   * interest in.
+   */
+  observingSelection?: boolean;
   /** The deadline to identify itself; cleared once it has. */
   authenticationTimer?: ReturnType<typeof setTimeout>;
 }
@@ -294,6 +303,7 @@ export class ObservationEndpoint {
         connection.runId = undefined;
         connection.attached = false;
         connection.selectedExecutionId = undefined;
+        connection.observingSelection = undefined;
         return;
       case "select":
         this.#onSelect(ws, connection, frame);
@@ -333,9 +343,11 @@ export class ObservationEndpoint {
     }
     // Selection belongs to each client view, not to the shared subscription, so
     // it is recorded here and leaves runId, buffer, cursor and attachment alone.
-    // A presentation targets the executions a reader is actually observing,
-    // which is why the interest is kept rather than acknowledged and dropped.
-    connection.selectedExecutionId = presentationInterest ? executionId : undefined;
+    // The two facts are recorded separately: what the reader reads survives its
+    // withdrawal from presentation, and interest alone decides whether a
+    // presentation may target it.
+    connection.selectedExecutionId = executionId;
+    connection.observingSelection = presentationInterest;
   }
 
   /**
@@ -350,9 +362,24 @@ export class ObservationEndpoint {
     const recipients = new Set<string>();
     for (const connection of this.#connections.values()) {
       if (!connection.attached || connection.principalId === undefined) continue;
-      if (connection.selectedExecutionId === executionId) recipients.add(connection.principalId);
+      if (connection.selectedExecutionId !== executionId || connection.observingSelection !== true) continue;
+      recipients.add(connection.principalId);
     }
     return [...recipients].sort();
+  }
+
+  /**
+   * The execution a principal's reader is focused on, if any.
+   *
+   * Selection is not interest: this answers what the reader is reading, and it
+   * stays true after the reader withdraws from presentation.
+   */
+  selectionOf(principalId: string): string | undefined {
+    for (const connection of this.#connections.values()) {
+      if (!connection.attached || connection.principalId !== principalId) continue;
+      if (connection.selectedExecutionId !== undefined) return connection.selectedExecutionId;
+    }
+    return undefined;
   }
 
   #onAttach(ws: WebSocket, connection: Connection, frame: Record<string, unknown>): void {
