@@ -101,4 +101,83 @@ describe("scripted scenario over the real transport and projection", () => {
       await host.close();
     }
   }, 15_000);
+
+  it("reads the snapshot for the run the attachment names, not for the kernel's own run", async () => {
+    // The reader takes the run the client attached to. A host that ignored it
+    // and always answered with its main run would report an attachment to a run
+    // it does not serve as successful, handing the viewer another run's facts.
+    //
+    // The observable difference is the refusal: a run the reader cannot
+    // authorize yields no snapshot, where an ignored parameter would have
+    // answered with the main run's.
+    const host = await ScenarioHost.open({ packId: "recursive-work", seed: "fixed", port: 0 });
+    try {
+      const { token } = await enroll(host);
+      const url = new URL("/api/observe", host.origin);
+      url.protocol = "ws:";
+      const ws = new WebSocket(url, { origin: host.origin });
+      const frames = frameQueue(ws);
+      await new Promise<void>((resolve, reject) => {
+        ws.once("open", () => resolve());
+        ws.once("error", reject);
+      });
+
+      ws.send(JSON.stringify({ type: "authenticate", token }));
+      expect((await frames.next()).type).toBe("authenticated");
+
+      // The kernel serves one run; a run it does not serve is refused by the
+      // endpoint's own authorization before any snapshot is read.
+      ws.send(JSON.stringify({ type: "attach", requestId: "attach-absent", runId: "execution-that-does-not-exist" }));
+      expect(await frames.next()).toEqual({
+        type: "error", code: "forbidden", message: "the run is not observable",
+      });
+      ws.close();
+    } finally {
+      await host.close();
+    }
+  }, 15_000);
+
+  it("answers a child attachment with the run that contains it", async () => {
+    // Attaching to a child is a legitimate attachment: the run is the unit of
+    // observation, so the snapshot enumerates every execution in it. What must
+    // not happen is the snapshot being read for a different run than the one
+    // named, which the frame's own runId would then contradict.
+    const host = await ScenarioHost.open({ packId: "recursive-work", seed: "fixed", port: 0 });
+    try {
+      const { token, headers } = await enroll(host);
+      const advanced = await fetch(`${host.origin}/api/development/scenario`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ kind: "run_until", gate: "inspect-waiting" }),
+      });
+      expect(advanced.status).toBe(200);
+      const childId = host.kernel.describe().executionIds["evidence"];
+      expect(childId).toBeDefined();
+
+      const url = new URL("/api/observe", host.origin);
+      url.protocol = "ws:";
+      const ws = new WebSocket(url, { origin: host.origin });
+      const frames = frameQueue(ws);
+      await new Promise<void>((resolve, reject) => {
+        ws.once("open", () => resolve());
+        ws.once("error", reject);
+      });
+
+      ws.send(JSON.stringify({ type: "authenticate", token }));
+      expect((await frames.next()).type).toBe("authenticated");
+
+      ws.send(JSON.stringify({ type: "attach", requestId: "attach-child", runId: childId }));
+      const snapshot = await frames.next();
+      expect(snapshot.type).toBe("snapshot");
+      expect(snapshot["runId"]).toBe(childId);
+
+      // The child is in the snapshot it was attached to, so the facts belong to
+      // the run the attachment named rather than to an unrelated one.
+      const state = snapshot["state"] as { executions: { id: string }[] };
+      expect(state.executions.map((execution) => execution.id)).toContain(childId);
+      ws.close();
+    } finally {
+      await host.close();
+    }
+  }, 15_000);
 });

@@ -122,7 +122,7 @@ export class ScenarioHost {
         authenticate: (token) => (token === server!.credential ? "host-user" : undefined),
         authorize: (principal, runId) => current().authorizeExecution(principal, runId),
         authorizationRevisionOf: () => current().authorizationRevision,
-        readSnapshot: (principal) => current().snapshot(principal),
+        readSnapshot: (principal, runId) => current().snapshot(principal, runId),
         get store() { return current().store; },
       };
       observation = new ObservationEndpoint(observationOptions);

@@ -266,7 +266,15 @@ export class ScenarioKernel {
     };
   }
 
-  snapshot(principalId: string) { return this.#reader.snapshot(principalId, this.runId); }
+  /**
+   * Reads the snapshot for the run the client attached to.
+   *
+   * The run identity is the caller's, not this kernel's: a client that attached
+   * to another execution must be answered for that execution, or refused. Always
+   * answering with the main run would hand a viewer facts about a run it did not
+   * attach to, and the endpoint would report the attachment as successful.
+   */
+  snapshot(principalId: string, runId: string) { return this.#reader.snapshot(principalId, runId); }
 
   authorizeExecution(principalId: string, executionId: string): boolean {
     return this.#policies.authorizes(this.#policyOf(executionId), principalId, executionId, "read");

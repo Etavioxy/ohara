@@ -61,7 +61,7 @@ describe("isolated scenarios over actual host domain modules", () => {
       kernel.release("open-report");
       await kernel.step();
       await kernel.step();
-      expect(kernel.snapshot("host-user")!.executions.every((execution) => execution.state === "completed")).toBe(true);
+      expect(kernel.snapshot("host-user", kernel.runId)!.executions.every((execution) => execution.state === "completed")).toBe(true);
     } finally {
       await kernel.close();
       if (!root.startsWith(join(tmpdir(), "ohara-scenario-kernel-"))) throw new Error("invalid fixture cleanup path");
@@ -78,7 +78,7 @@ describe("isolated scenarios over actual host domain modules", () => {
       expect(progress).toEqual({ position: 5, blockedOn: "inspect-waiting" });
       const ids = kernel.describe().executionIds;
       expect(Object.keys(ids).sort()).toEqual(["alternatives", "evidence", "main", "verification"]);
-      const executions = kernel.snapshot("host-user")!.executions;
+      const executions = kernel.snapshot("host-user", kernel.runId)!.executions;
       const byId = new Map(executions.map((execution) => [execution.id, execution]));
 
       expect(executions).toHaveLength(4);
@@ -87,7 +87,7 @@ describe("isolated scenarios over actual host domain modules", () => {
       expect(byId.get(ids.alternatives!)).toMatchObject({ role: "child", parentId: ids.main, state: "running" });
       expect(byId.get(ids.verification!)).toMatchObject({ role: "child", parentId: ids.evidence });
       expect(executions.every((execution) => execution.activeEntryRefs.length > 0)).toBe(true);
-      expect(kernel.snapshot("stranger")).toBeUndefined();
+      expect(kernel.snapshot("stranger", kernel.runId)).toBeUndefined();
     } finally {
       await kernel.close();
       if (!root.startsWith(join(tmpdir(), "ohara-scenario-kernel-"))) throw new Error("invalid fixture cleanup path");
