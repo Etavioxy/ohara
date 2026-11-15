@@ -8,6 +8,7 @@
    */
   import type { WorkspaceViewModel } from "../../link/view-model.ts";
   import { dialogFocusReturn, syncModal } from "../dialog-focus.ts";
+  import { focusReturnTarget } from "../focus-target.ts";
   import TrajectoryList from "./TrajectoryList.svelte";
 
   interface Props {
@@ -41,7 +42,7 @@
   const focus = dialogFocusReturn();
 
   $effect(() => {
-    syncModal(focus, dialog, trajectoryOpen, document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    syncModal(focus, dialog, trajectoryOpen, focusReturnTarget());
   });
 
   /**

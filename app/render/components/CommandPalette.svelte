@@ -12,6 +12,7 @@
    */
   import type { ShellCommand } from "../../link/view-model.ts";
   import { dialogFocusReturn, syncModal } from "../dialog-focus.ts";
+  import { focusReturnTarget } from "../focus-target.ts";
 
   interface Props {
     commands: ShellCommand[];
@@ -33,7 +34,7 @@
   );
 
   $effect(() => {
-    syncModal(focus, dialog, open, document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    syncModal(focus, dialog, open, focusReturnTarget());
     if (open && query !== "") query = "";
   });
 

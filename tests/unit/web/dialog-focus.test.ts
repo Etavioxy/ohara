@@ -135,9 +135,18 @@ describe("keeping a modal in step with its visibility", () => {
     expect(modal.closed).toBe(1);
   });
 
-  it("tolerates a dialog that has not mounted yet", () => {
+  it("does nothing while the dialog has not mounted, and opens it once it has", () => {
+    // The effect that calls this runs from the component's first render, which is
+    // before the dialog element is bound. Swallowing that step silently and then
+    // never opening is the failure this rules out: the same rule opens the dialog
+    // as soon as the element arrives.
     const rule = dialogFocusReturn();
+    const modal = tracked();
 
-    expect(() => syncModal(rule, undefined, true, null)).not.toThrow();
+    syncModal(rule, undefined, true, null);
+    expect(modal.opened, "a dialog that had not mounted was opened").toBe(0);
+
+    syncModal(rule, modal, true, null);
+    expect(modal.opened, "the dialog did not open once it mounted").toBe(1);
   });
 });

@@ -78,3 +78,4 @@ export function syncModal(
   if (open && !dialog.open) focus.open(dialog, hadFocus);
   if (!open && dialog.open) dialog.close();
 }
+
