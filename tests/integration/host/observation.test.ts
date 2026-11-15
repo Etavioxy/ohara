@@ -646,9 +646,10 @@ describe("ObservationEndpoint", () => {
       // a terminated transport reports: the host stopped waiting and dropped the
       // link rather than closing it politely.
       //
-      // The window is advanced far enough to cover the ping and its answer
-      // round trip, because both run on the connection the check is driving.
-      await vi.advanceTimersByTimeAsync(150);
+      // Two windows are advanced and no more. This client never answers, so no
+      // round trip is being waited for: the second window is the whole check, and
+      // advancing past it would hide a host that acted later than it promised.
+      await vi.advanceTimersByTimeAsync(2 * 50);
       expect((await closed).code).toBe(1006);
       vi.useRealTimers();
     } finally {
