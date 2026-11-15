@@ -134,14 +134,27 @@ const DEFAULT_RATIO = 0.5;
 const HOME_PAGE_ID = "view-home";
 
 export function emptyWorkspace(profileId: string): WorkspaceSnapshot {
+  // The default composition is three regions: the execution rail holds sessions
+  // and navigation, the focused column holds the run the reader is looking at,
+  // and the third column holds documents and results until it is needed. The
+  // rail lives in the shell rather than the saved layout, so the saved tree is
+  // the two content columns beside it.
+  //
+  // The third column starts empty rather than holding a placeholder view: an
+  // empty region is a valid arrangement, and a placeholder would be a tab the
+  // reader never opened.
   const home: ViewDescriptor = { viewId: HOME_PAGE_ID, hostId: null, kind: "home", target: {}, viewState: {} };
-  const group: TabsNode = { kind: "tabs", id: "group-1", viewIds: [home.viewId], activeViewId: home.viewId };
+  const middle: TabsNode = { kind: "tabs", id: "group-1", viewIds: [home.viewId], activeViewId: home.viewId };
+  const right: TabsNode = { kind: "tabs", id: "group-2", viewIds: [] };
+  const columns: SplitNode = {
+    kind: "split", id: "split-1", axis: "horizontal", ratio: DEFAULT_RATIO, first: middle, second: right,
+  };
   return {
     schemaVersion: SCHEMA_VERSION,
     revision: 0,
     profileId,
     views: [home],
-    windows: [{ windowId: "window-1", root: group, focusedGroupId: group.id }],
+    windows: [{ windowId: "window-1", root: columns, focusedGroupId: middle.id }],
     closedViews: [],
     pendingRequestRefs: [],
   };
@@ -427,6 +440,11 @@ function splitFocusedGroup(windows: WindowLayout[], viewId: string, placement: O
 
 function removeFromLayout(node: LayoutNode, viewId: string): LayoutNode | undefined {
   if (node.kind === "tabs") {
+    // A region that never held this view is not a collapsed branch. The default
+    // composition keeps an empty column for documents and results, and returning
+    // `undefined` here would silently drop it the first time any other view
+    // closed — the reader would lose a region they never touched.
+    if (node.viewIds.length === 0) return node;
     const viewIds = node.viewIds.filter((candidate) => candidate !== viewId);
     if (viewIds.length === 0) return undefined;
     const activeViewId = node.activeViewId === viewId ? viewIds[0] : node.activeViewId;

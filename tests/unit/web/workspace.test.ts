@@ -14,6 +14,10 @@ function pageIdsOf(node: LayoutNode): string[] {
   return node.kind === "tabs" ? node.viewIds : [...pageIdsOf(node.first), ...pageIdsOf(node.second)];
 }
 
+function regionsOf(node: LayoutNode): Extract<LayoutNode, { kind: "tabs" }>[] {
+  return node.kind === "tabs" ? [node] : [...regionsOf(node.first), ...regionsOf(node.second)];
+}
+
 function opened(): WorkspaceSnapshot {
   return openView(emptyWorkspace("profile-1"), {
     kind: "open", viewId: "view-run", view: runPage, placement: "tab",
@@ -21,13 +25,22 @@ function opened(): WorkspaceSnapshot {
 }
 
 describe("workspace layout", () => {
-  it("starts on a home view with one focused group", () => {
+  it("starts on a home view in the focused column of a two-column arrangement", () => {
+    // [app-experience](../docs/app-experience.md) §Default composition puts the
+    // current execution's column beside a documents column. The execution rail
+    // is the shell's, so the saved tree is the two content columns.
     const workspace = emptyWorkspace("profile-1");
 
     expect(workspace.views.map((view) => view.kind)).toEqual(["home"]);
     expect(workspace.windows).toHaveLength(1);
-    expect(workspace.windows[0]?.root.kind).toBe("tabs");
-    expect(workspace.windows[0]?.focusedGroupId).toBe(workspace.windows[0]?.root.id);
+    const root = workspace.windows[0]?.root;
+    expect(root?.kind).toBe("split");
+    if (root?.kind !== "split") throw new Error("expected a split");
+    expect(root.first.kind).toBe("tabs");
+    expect(root.second.kind).toBe("tabs");
+    // The focused column is the one holding the home view, so the first view the
+    // reader opens lands where they are looking.
+    expect(workspace.windows[0]?.focusedGroupId).toBe(root.first.id);
   });
 
   it("opens a view as a tab and records one meaningful operation", () => {
@@ -64,26 +77,27 @@ describe("workspace layout", () => {
     expect(operation).toMatchObject({ kind: "page_open", viewId: "view-run" });
   });
 
-  it("splits to the right and keeps the existing group", () => {
+  it("splits the focused column to the right and keeps the existing group", () => {
+    // The default composition already has two columns, so a split adds a third
+    // region beside the focused one rather than turning one region into two.
     const first = opened();
+    const before = regionsOf(first.windows[0]!.root).length;
     const { snapshot } = openView(first, {
       kind: "open", viewId: "view-report",
       view: { hostId: "host-1", kind: "presentation", target: { recordRef: "ohara://report/r1?revision=1" }, viewState: {} },
       placement: "split-right",
     }, { at: "2026-01-02T09:02:00.000Z", operationId: "op-3" });
 
-    const root = snapshot.windows[0]!.root;
-    expect(root.kind).toBe("split");
-    if (root.kind !== "split") throw new Error("expected a split");
-    expect(root.axis).toBe("horizontal");
-    expect(root.ratio).toBeGreaterThan(0);
-    expect(root.ratio).toBeLessThan(1);
-    expect(root.first.kind).toBe("tabs");
-    expect(root.second.kind).toBe("tabs");
+    expect(regionsOf(snapshot.windows[0]!.root)).toHaveLength(before + 1);
+    expect(pageIdsOf(snapshot.windows[0]!.root)).toContain("view-report");
   });
 
-  it("collapses an empty split branch when its last tab closes", () => {
+  it("collapses the empty split branch its last tab closed", () => {
+    // The default composition's own empty column is not a collapsed branch: it
+    // never held a tab. What collapses is the branch a split created, once its
+    // last tab closes — the region count returns to what it was before the split.
     const first = opened();
+    const before = regionsOf(first.windows[0]!.root).length;
     const split = openView(first, {
       kind: "open", viewId: "view-report",
       view: { hostId: "host-1", kind: "presentation", target: { recordRef: "ohara://report/r1?revision=1" }, viewState: {} },
@@ -92,7 +106,8 @@ describe("workspace layout", () => {
 
     const { snapshot } = applyIntent(split, { kind: "close", viewId: "view-report" }, { at: "2026-01-02T09:03:00.000Z", operationId: "op-4" });
 
-    expect(snapshot.windows[0]?.root.kind).toBe("tabs");
+    expect(regionsOf(snapshot.windows[0]!.root)).toHaveLength(before);
+    expect(pageIdsOf(snapshot.windows[0]!.root)).not.toContain("view-report");
     expect(snapshot.views.map((view) => view.viewId)).toEqual(["view-home", "view-run"]);
     expect(snapshot.closedViews.map((view) => view.viewId)).toContain("view-report");
   });

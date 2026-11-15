@@ -65,7 +65,19 @@ function emptyWindow(): WorkspaceSnapshot {
   };
 }
 
-function enabledIn(workspace: WorkspaceSnapshot, overlay?: "trajectory"): Map<string, boolean> {
+/** A single-region arrangement, which the reader reaches by closing one column. */
+function oneRegion(): WorkspaceSnapshot {
+  return {
+    ...emptyWorkspace("profile-1"),
+    windows: [{
+      windowId: "window-1",
+      root: { kind: "tabs", id: "group-1", viewIds: ["view-home"], activeViewId: "view-home" },
+      focusedGroupId: "group-1",
+    }],
+  };
+}
+
+function enabledIn(workspace: WorkspaceSnapshot, overlay?: "trajectory" | "palette"): Map<string, boolean> {
   const view = deriveViewModel(seededStore().state(), viewInputs({ workspace, overlay }));
   return new Map(view.commands.map((command) => [command.id, command.enabled]));
 }
@@ -87,12 +99,23 @@ describe("the shell's command list", () => {
 
   it("disables the region commands when the arrangement holds one region", () => {
     // Two regions are what focus-next and focus-previous act on. Offering them
-    // in a single-region arrangement presents an action that cannot happen.
-    const enabled = enabledIn(openRun(emptyWorkspace("profile-1")));
+    // in a single-region arrangement presents an action that cannot happen. The
+    // default composition already has two columns, so this arrangement is the
+    // one the reader reaches by closing a column down to a single region.
+    const enabled = enabledIn(oneRegion());
 
     expect(enabled.get("next-region")).toBe(false);
     expect(enabled.get("previous-region")).toBe(false);
     expect(enabled.get("split-right")).toBe(true);
+  });
+
+  it("enables the region commands in the default two-column arrangement", () => {
+    // The default composition is two columns, so focus-next has somewhere to go
+    // without the reader splitting anything first.
+    const enabled = enabledIn(emptyWorkspace("profile-1"));
+
+    expect(enabled.get("next-region")).toBe(true);
+    expect(enabled.get("previous-region")).toBe(true);
   });
 
   it("enables the region commands once a second region exists", () => {
@@ -117,6 +140,7 @@ describe("the shell's command list", () => {
     // An open overlay is dismissed before a selection is cleared, so an overlay
     // alone is enough to make the command act.
     expect(enabledIn(workspace, "trajectory").get("dismiss")).toBe(true);
+    expect(enabledIn(workspace, "palette").get("dismiss")).toBe(true);
   });
 
   it("keeps the palette itself always available", () => {
