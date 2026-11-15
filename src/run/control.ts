@@ -124,21 +124,7 @@ export interface ControlServiceOptions {
   };
 }
 
-/**
- * The states an execution cannot leave.
- *
- * Declared once and exported: a second copy in another module drifts the moment
- * a state is added, and the copy that is not updated silently treats the new
- * state as non-terminal.
- */
-export const TERMINAL_STATES: ReadonlySet<ExecutionState> = new Set(["stopped", "completed", "failed", "interrupted"]);
-
-/** Whether an execution in this state has finished and cannot advance. */
-export function isTerminalState(state: ExecutionState): boolean {
-  return TERMINAL_STATES.has(state);
-}
-
-const TERMINAL = TERMINAL_STATES;
+const TERMINAL: ReadonlySet<ExecutionState> = new Set(["stopped", "completed", "failed", "interrupted"]);
 
 export class ControlService {
   readonly #executions = new Map<string, ExecutionRecord>();

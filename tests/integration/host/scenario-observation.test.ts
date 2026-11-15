@@ -161,7 +161,12 @@ describe("scripted scenario over the real transport and projection", () => {
         body: JSON.stringify({ kind: "run_until", gate: "open-report" }),
       });
       expect(ran.status).toBe(200);
-      expect((await frames.next()).type).toBe("event");
+      const event = await frames.next();
+      expect(event.type).toBe("event");
+      // The frame names the identity the client attached to, which is what the
+      // snapshot named. A frame stamped with the run instead would be delivered
+      // and then dropped by the projection, which keys on the snapshot's id.
+      expect(event["runId"]).toBe(childId);
       ws.close();
     } finally {
       await host.close();

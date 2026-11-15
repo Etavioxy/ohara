@@ -122,6 +122,7 @@ const dependencies: CliDependencies = {
     const records = new RecordService(store, new ContentObjectStore(join(dataRoot(), "objects")));
     const policies = new PolicyStore(store);
     const { ensureExecutionPolicy } = await import("../host/execution-policy.js");
+    const { parseReference } = await import("../storage/reference.js");
     // A managed document belongs to a collection and carries its own policy; the
     // effective access is the intersection of both with the execution scope. The
     // registry is the store, so a caller cannot name the policies it wants
@@ -159,6 +160,27 @@ const dependencies: CliDependencies = {
       // literal. Without this the checkpoint is published under a policy no
       // reader can resolve, and every checkpoint reports itself non-resumable.
       policyOfExecution: (executionId) => ensureExecutionPolicy(policies, executionId),
+      // A reference resolves when the store actually holds what it names. This
+      // host does not yet publish the continuation and configuration records a
+      // checkpoint names, so a checkpoint it captures is genuinely not
+      // resumable; the resolvers are real rather than optimistic, so the answer
+      // becomes true the moment those records exist instead of being asserted
+      // in advance. The gap is recorded in the plan, not papered over here.
+      resolveReference: (reference) => {
+        try {
+          const parsed = parseReference(reference);
+          if (parsed.kind === "configuration") {
+            return store.readConfiguration(parsed.id, parsed.revision)?.payloadRef;
+          }
+          return store.readRecordLocator(parsed.id, parsed.revision);
+        } catch {
+          return undefined;
+        }
+      },
+      // No pending external effect is recorded yet, so there is nothing to
+      // reconcile. An empty set is reconciled by definition; a non-empty one is
+      // not, because nothing here can say what became of it.
+      pendingEffectsReconciled: (references) => references.length === 0,
     });
     // The archive service moves inactive payloads into bundles and records where
     // they went; its authorization and policy both come from the store.
@@ -428,6 +450,10 @@ const dependencies: CliDependencies = {
         // resume control is not offered for a checkpoint it would refuse.
         isResumable: (checkpointId) => checkpoints.isResumable(checkpointId),
       }).snapshot(principal, runId),
+      // Events are published under the run, so a connection attached to a child
+      // has to be matched against the run that child belongs to. Without this a
+      // child attachment receives its snapshot and then no events at all.
+      rootRunOf: (runId) => store.readExecution(runId)?.rootRunId ?? runId,
     });
     // An appended event is what the endpoint publishes. Without this the socket
     // accepts attachments but never sends an event frame. The projection reads

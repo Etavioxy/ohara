@@ -108,7 +108,11 @@ export class ObservationEndpoint {
         connection.buffer.push(event);
         continue;
       }
-      ws.send(JSON.stringify({ type: "event", runId, event }));
+      // The frame is stamped with the identity the client attached to, not with
+      // the run the event was published under. The client keys its projection by
+      // the snapshot's run id and drops an event that names another, so stamping
+      // the run here would deliver the event and have it discarded.
+      ws.send(JSON.stringify({ type: "event", runId: connection.runId, event }));
     }
   }
 
@@ -254,6 +258,8 @@ export class ObservationEndpoint {
 
     connection.attached = true;
 
+    // Buffered events are stamped with the same identity the live path uses, so
+    // a client cannot tell a buffered event from a live one by its frame.
     for (const event of connection.buffer) {
       ws.send(JSON.stringify({ type: "event", runId, event }));
     }
