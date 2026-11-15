@@ -198,6 +198,66 @@ describe("ObservationSocket reconnection", () => {
     socket.close();
   });
 
+  it("adopts the run identity the host normalized the attachment to", async () => {
+    // An attachment may name any execution in a run, and the host answers with
+    // the run it normalized to. Keeping the name the client sent would leave it
+    // resolving every frame against an identity the host never sends.
+    vi.useFakeTimers();
+    const transports: ScriptedObservationTransport[] = [];
+    const socket = new ObservationSocket({
+      open: () => {
+        const transport = new ScriptedObservationTransport();
+        transports.push(transport);
+        return transport;
+      },
+      reconnectDelayMs: 1_000,
+    });
+    socket.connect("http://host.test", "token");
+    const first = transports[0]!;
+    first.receive({ type: "authenticated", principalId: "user-1" });
+    socket.attach("child-1");
+    first.receive({ type: "snapshot", runId: "run-1", cursor: "cursor-1", state: {} });
+    first.receive({ type: "event", runId: "run-1", cursor: "cursor-2", event: {} });
+
+    first.disconnect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const second = transports[1]!;
+    second.receive({ type: "authenticated", principalId: "user-1" });
+
+    // The cursor the frames carried is the one the reattachment resumes from,
+    // which is only true if those frames were matched to this connection.
+    expect(second.sent).toContainEqual({
+      type: "attach", requestId: "attach-run-1", runId: "run-1", cursor: "cursor-2",
+    });
+    socket.close();
+    vi.useRealTimers();
+  });
+
+  it("restates the selection under the run the host named", () => {
+    // A selection names an execution inside a run, and the reader states it
+    // under the run the workspace shows — the one the snapshot named. A socket
+    // still holding the execution it attached to would compare the two and
+    // decide the selection was made elsewhere, restating nothing.
+    const transport = new ScriptedObservationTransport();
+    const socket = new ObservationSocket({ open: () => transport, reconnectDelayMs: 1_000 });
+    socket.connect("http://host.test", "token");
+    transport.receive({ type: "authenticated", principalId: "user-1" });
+    socket.attach("child-1");
+    transport.receive({ type: "snapshot", runId: "run-1", cursor: "cursor-1", state: {} });
+    socket.select("run-1", "execution-2", true);
+    transport.sent.length = 0;
+
+    transport.receive({ type: "reset_required", runId: "run-1" });
+
+    expect(transport.sent.filter((frame) => frame["type"] === "select")).toEqual([
+      {
+        type: "select", requestId: expect.stringMatching(/^select-\d+$/), runId: "run-1",
+        executionId: "execution-2", presentationInterest: true,
+      },
+    ]);
+    socket.close();
+  });
+
   it("reports a transport failure as offline rather than as a closure", async () => {
     // An error is not a closure: the socket says the connection is offline
     // instead of scheduling a reconnect, so a caller can tell a transport that

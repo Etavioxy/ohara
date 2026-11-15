@@ -46,6 +46,14 @@ export class ObservationSocket {
   #transport: ObservationTransport | undefined;
   #origin: string | undefined;
   #token: string | undefined;
+  /**
+   * The run this connection holds.
+   *
+   * Set by the caller's attachment and then replaced by the run the host
+   * normalized it to, so the value is always the one every frame carries. The
+   * selection is compared against this value, which is why adopting it matters
+   * beyond matching frames.
+   */
   #runId: string | undefined;
   #cursor: string | undefined;
   /**
@@ -185,6 +193,14 @@ export class ObservationSocket {
     this.#transport = transport;
 
     transport.onMessage((frame) => {
+      // The attachment may name any execution in a run, and the host answers
+      // with the run it normalized to. The snapshot is that answer, so it is
+      // where this connection adopts the identity every later frame carries:
+      // keeping the name the caller sent would leave every frame to be resolved
+      // against a value the host never sends.
+      if (frame.type === "snapshot" && typeof frame["runId"] === "string") {
+        this.#runId = frame["runId"];
+      }
       if (typeof frame["runId"] === "string" && frame["runId"] === this.#runId) {
         if (
           (frame.type === "snapshot" || frame.type === "event" || frame.type === "caught_up")
