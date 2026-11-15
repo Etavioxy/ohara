@@ -501,7 +501,7 @@ describe("ObservationEndpoint", () => {
     }
   });
 
-  it("reports who is observing an execution, and stops when the connection closes", async () => {
+  it("reports who is observing an execution, and stops when the reader detaches", async () => {
     const h = await harness({ child: true });
     try {
       const ws = await connect(h.origin);
