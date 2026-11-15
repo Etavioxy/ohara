@@ -33,7 +33,6 @@ const bodies = new Map<string, string>();
 /** Entries whose read failed, so the row says so rather than reading as empty. */
 const unreadable = new Set<string>();
 let workspace: WorkspaceSnapshot = emptyWorkspace("local-profile");
-let selectedExecutionId: string | undefined;
 let trajectoryOpen = false;
 let sessionToken: string | undefined;
 let operationCount = 0;
@@ -154,7 +153,7 @@ function viewInputs(): ViewInputs {
     bodies,
     unreadable,
     workspace,
-    selectedExecutionId,
+    selectedExecutionId: readerSelection.selected(),
     simulated,
     pending: [...pendingRequests].map(([requestId, entry]) => ({ requestId, ...entry })),
   };
@@ -374,7 +373,7 @@ const controls = new ControlClient(http);
 /** The revision the user is looking at, which a control submission must match. */
 function selectedRevision(): number | undefined {
   const state = store.state();
-  const id = selectedExecutionId ?? [...state.executions.values()].find((row) => row.role === "main")?.id;
+  const id = readerSelection.selected() ?? [...state.executions.values()].find((row) => row.role === "main")?.id;
   return id === undefined ? undefined : state.executions.get(id)?.revision;
 }
 
@@ -387,7 +386,7 @@ function selectedRevision(): number | undefined {
  */
 async function submitControl(action: "stop" | "resume" | "fork", question?: string): Promise<void> {
   const state = store.state();
-  const id = selectedExecutionId ?? [...state.executions.values()].find((row) => row.role === "main")?.id;
+  const id = readerSelection.selected() ?? [...state.executions.values()].find((row) => row.role === "main")?.id;
   const revision = selectedRevision();
   if (id === undefined || revision === undefined) return;
   try {
@@ -508,15 +507,16 @@ const app = mount(App, {
     },
     get trajectoryOpen() { return trajectoryOpen; },
     onSelectExecution: (executionId: string) => {
-      selectedExecutionId = executionId;
       const attachedRunId = store.state().runId;
       if (attachedRunId !== undefined) {
-        // Moving the selection states the whole transition: the execution left
-        // stops being observed in the same breath as the new one starts.
+        // The reader states one claim, and moving it is the claim itself: a
+        // connection holds one selection, so claiming the new execution is what
+        // ends interest in the old one.
         for (const frame of readerSelection.observe(executionId)) {
           socket.select(attachedRunId, frame.executionId, frame.presentationInterest);
         }
       }
+      selectionClaimed = true;
       refresh();
     },
     onSelectView: (viewId: string) => dispatch({ kind: "activate", viewId }),
