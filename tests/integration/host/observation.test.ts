@@ -256,13 +256,15 @@ describe("ObservationEndpoint", () => {
     const url = new URL("/api/observe", h.origin);
     url.protocol = "ws:";
 
-    const failed = await new Promise<boolean>((resolve) => {
+    const outcome = await new Promise<string>((resolve) => {
       const ws = new WebSocket(url, { origin: "http://evil.example" });
-      ws.once("open", () => resolve(false));
-      ws.once("error", () => resolve(true));
+      ws.once("open", () => resolve("upgraded"));
+      ws.once("error", (error) => resolve(error.message));
     });
 
-    expect(failed).toBe(true);
+    // The upgrade is refused rather than accepted, and the socket never reports
+    // an open connection it could then be attached to.
+    expect(outcome).toContain("403");
     await h.close();
   });
 
