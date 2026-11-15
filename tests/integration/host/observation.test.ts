@@ -768,8 +768,10 @@ describe("ObservationEndpoint", () => {
   it("forgets the selection when the connection moves to another run", async () => {
     // A selection names an execution inside one run. Attaching to a different
     // run leaves that name behind: it is a reading position inside a run the
-    // reader left, and asking the host to target an execution there would be
-    // asking about a run this connection no longer observes.
+    // reader left, so the host must not keep answering for it. The recipient
+    // query is what shows the difference; a refusal of a later `select` would
+    // not, because that request is refused for naming an execution outside the
+    // run it attaches to whether or not the old selection was kept.
     const h = await harness({ child: true, siblingRun: true });
     try {
       const ws = await connect(h.origin);
@@ -783,17 +785,15 @@ describe("ObservationEndpoint", () => {
         type: "select", requestId: "s1", runId: "execution-1", executionId: "child-1", presentationInterest: true,
       }));
       await flush(nextFrame, ws);
+      expect(h.endpoint.observingRecipientsOf("child-1")).toHaveLength(1);
 
       ws.send(JSON.stringify({ type: "attach", requestId: "r2", runId: "execution-2" }));
       await nextFrame();
       await nextFrame();
 
-      // The selection was cleared by the move, so naming the execution it left
-      // behind is refused rather than answered as if the reader still read it.
-      ws.send(JSON.stringify({
-        type: "select", requestId: "s2", runId: "execution-2", executionId: "child-1", presentationInterest: true,
-      }));
-      expect(await nextFrame()).toMatchObject({ type: "error", code: "forbidden" });
+      // The move cleared the selection, so the reader is no longer a recipient
+      // for an execution of the run it left.
+      expect(h.endpoint.observingRecipientsOf("child-1")).toEqual([]);
       ws.close();
     } finally {
       await h.close();
