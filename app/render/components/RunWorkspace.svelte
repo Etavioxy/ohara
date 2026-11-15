@@ -30,15 +30,43 @@
   }: Props = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
+  /**
+   * The control that opened the modal.
+   *
+   * `docs/app-design-system.md` §Accessibility requires a modal to return focus
+   * to its opener. `showModal` moves focus into the dialog and `close` leaves it
+   * on the document body, so the control has to be remembered and re-focused.
+   */
+  let opener: HTMLElement | null = null;
 
   $effect(() => {
     if (dialog === undefined) return;
-    if (trajectoryOpen && !dialog.open) dialog.showModal();
+    if (trajectoryOpen && !dialog.open) {
+      opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      dialog.showModal();
+    }
     if (!trajectoryOpen && dialog.open) dialog.close();
   });
 
   function close(): void {
     onCloseTrajectory?.();
+  }
+
+  /** Returns focus to whatever opened the modal, once it has closed. */
+  function onClosed(): void {
+    opener?.focus();
+    opener = null;
+  }
+
+  /**
+   * Handles the dialog's own close event.
+   *
+   * The dialog closes itself on Escape as well as on the Close button, so the
+   * shell has to be told either way; the focus return belongs to both paths too.
+   */
+  function handleClose(): void {
+    onClosed();
+    close();
   }
 </script>
 
@@ -125,7 +153,7 @@
   bind:this={dialog}
   class="rounded-md border p-0"
   style="border-color: var(--color-border); background: var(--color-canvas); color: var(--color-text); max-block-size: var(--overlay-block-max); inline-size: min(var(--overlay-inline-max), var(--overlay-inline)); z-index: var(--layer-dialog); box-shadow: var(--elevation-overlay)"
-  onclose={close}
+  onclose={handleClose}
   aria-label="Trajectory"
 >
   <div class="flex items-center justify-between border-b px-3 py-2" style="border-color: var(--color-border)">
