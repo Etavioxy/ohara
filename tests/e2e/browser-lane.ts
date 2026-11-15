@@ -56,8 +56,16 @@ export interface BrowserLane {
   page: Page;
   /** Records one step and returns what the caller observed. */
   record(action: string, observed: Record<string, unknown>): void;
-  /** Writes the trace and one screenshot under a fixed viewport and theme. */
-  capture(name: string, options?: { viewport?: { width: number; height: number } }): Promise<string>;
+  /**
+   * Resizes the window, so a responsive rule is observed rather than assumed.
+   *
+   * The narrow composition is a rule about the window's width, so a lane that
+   * never changes the width cannot see it. The caller states the width the
+   * contract's breakpoint is on either side of, and reads the result itself.
+   */
+  resize(viewport: { width: number; height: number }): Promise<void>;
+  /** Writes one screenshot at the viewport currently in force. */
+  capture(name: string): Promise<string>;
   /** Writes the accumulated trace beside the screenshots. */
   flush(): Promise<string>;
   close(): Promise<void>;
@@ -96,6 +104,13 @@ export async function openBrowserLane(options: {
     record(action, observed) {
       step += 1;
       trace.push({ at: `step-${step}`, action, observed });
+    },
+    async resize(viewport) {
+      // The viewport is set on the page rather than on the context so the same
+      // page keeps its projection, selection and scroll while the width changes;
+      // a fresh context would reattach and the comparison would be against a
+      // different run of the application.
+      await page.setViewportSize(viewport);
     },
     async capture(name) {
       const path = join(directory, `${name}.png`);

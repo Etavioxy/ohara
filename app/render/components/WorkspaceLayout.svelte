@@ -24,35 +24,26 @@
   function activeOf(views: ViewViewModel[], activeViewId: string | undefined): ViewViewModel | undefined {
     return views.find((view) => view.viewId === activeViewId) ?? views[0];
   }
-
-  /**
-   * Whether a subtree holds the focused region.
-   *
-   * The narrow-window composition shows one column, and which column that is
-   * follows the reader's focus. The saved arrangement is untouched — the
-   * collapse is a rendering rule, so widening the window brings the other column
-   * back rather than making the reader restore it.
-   */
-  function holdsFocus(node: LayoutViewModel): boolean {
-    return node.kind === "tabs" ? node.focused : holdsFocus(node.first) || holdsFocus(node.second);
-  }
 </script>
 
 {#snippet region(node: LayoutViewModel)}
   {#if node.kind === "split"}
     {#if node.axis === "horizontal"}
       <div class="flex min-h-0 min-w-0 flex-1 gap-2">
-        <div
-          class="workspace-column flex min-h-0 min-w-0"
-          class:hidden-narrow={!holdsFocus(node.first)}
-          style={`flex:${node.ratio} 1 0`}
-        >
+        <div class="flex min-h-0 min-w-0" style={`flex:${node.ratio} 1 0`}>
           {@render region(node.first)}
         </div>
+        <!--
+          The right column is the one that folds away when the window narrows:
+          `docs/app-experience.md` §Default composition makes the documents and
+          results region the one "expanded on demand", and names the side rather
+          than the reader's focus. Focusing the right column therefore does not
+          hide the execution column the contract keeps.
+        -->
         <div
-          class="workspace-column flex min-h-0 min-w-0"
-          class:hidden-narrow={!holdsFocus(node.second)}
+          class="max-lg:hidden flex min-h-0 min-w-0"
           style={`flex:${1 - node.ratio} 1 0`}
+          data-region="secondary"
         >
           {@render region(node.second)}
         </div>
