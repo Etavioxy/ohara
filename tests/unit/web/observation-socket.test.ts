@@ -181,24 +181,32 @@ describe("ObservationSocket reconnection", () => {
     // An error is not a closure: the socket says the connection is offline
     // instead of scheduling a reconnect, so a caller can tell a transport that
     // failed from a link that was merely dropped.
+    //
+    // The frame stream is the gate: a frame is awaited by reading the next one,
+    // so the check states which frame it expects instead of polling until one
+    // appears.
     const transport = new ScriptedObservationTransport();
     const socket = new ObservationSocket({ open: () => transport, reconnectDelayMs: 1_000 });
     socket.connect("http://host.test", "token");
-    const frames: ServerFrame[] = [];
-    const iterator = socket.frames()[Symbol.asyncIterator]();
-    void (async () => {
-      for (;;) {
-        const next = await iterator.next();
-        if (next.done === true) return;
-        frames.push(next.value);
-      }
-    })();
+    const frames = socket.frames()[Symbol.asyncIterator]();
 
     transport.receive({ type: "authenticated", principalId: "user-1" });
     transport.fail();
-    await vi.waitFor(() => {
-      expect(frames).toContainEqual({ type: "connection", state: "offline" });
-    });
+
+    // The stream carries what the socket announced after this reader subscribed,
+    // and the failure is reported as offline rather than as a reconnect.
+    const seen: unknown[] = [];
+    for (;;) {
+      const next = await frames.next();
+      if (next.done === true) break;
+      seen.push(next.value);
+      if ((next.value as ServerFrame)["state"] === "offline") break;
+    }
+    expect(seen).toEqual([
+      { type: "connection", state: "live" },
+      { type: "authenticated", principalId: "user-1" },
+      { type: "connection", state: "offline" },
+    ]);
     socket.close();
   });
 });
