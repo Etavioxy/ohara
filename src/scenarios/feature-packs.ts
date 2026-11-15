@@ -23,6 +23,14 @@ export interface ScenarioPack {
   description: string;
   program: AgentScenario;
   claims: ScenarioClaim[];
+  /**
+   * The claims this build cannot evaluate, with the contract each needs.
+   *
+   * A claim whose assertion no module can observe is not coverage. Reporting
+   * the pack as applied would say the feature works when nothing checked it,
+   * so the pack names what it cannot establish and the surface reports it.
+   */
+  unsupported: { feature: string; needs: string }[];
 }
 
 type Actor = AgentScenario["actors"][number];
@@ -227,6 +235,23 @@ export function listScenarioPacks(): { id: string; title: string; description: s
 }
 
 /** Descriptions are designed checks, never evidence that a product feature passed. */
+/**
+ * The contract a claim's assertion needs in order to be evaluated.
+ *
+ * An assertion the kernel can observe — an execution's state, an invocation's
+ * parent — is checked against the recorded facts. Everything else needs a
+ * module this build does not have, so the pack reports it as unsupported
+ * rather than letting the claim pass unexamined.
+ */
+const CONTRACT_OF_ASSERTION: Partial<Record<ScenarioAssertion["kind"], string>> = {
+  probe: "docs/probe-retrieval.md",
+  memory: "docs/memory.md",
+  workspace: "docs/app-workspace.md",
+  transport: "docs/host-connection-protocol.md",
+  search: "docs/views/global-search.md",
+  timeline: "docs/views/execution-inspector.md",
+};
+
 export function loadScenarioPack(id: string, options: { seed: string }): ScenarioPack {
   const template = templates.find((candidate) => candidate.id === id);
   if (template === undefined) throw new ScenarioError("scenario_unknown_pack");
@@ -238,6 +263,10 @@ export function loadScenarioPack(id: string, options: { seed: string }): Scenari
       actors, initialDataRef: `fixture://${id}`, steps, covers: [...requiredFeatures[id]!],
     },
     claims,
+    unsupported: claims.flatMap((claim) => {
+      const needs = CONTRACT_OF_ASSERTION[claim.assertion.kind];
+      return needs === undefined ? [] : [{ feature: claim.feature, needs }];
+    }),
   };
   validateScenarioPack(pack);
   return pack;

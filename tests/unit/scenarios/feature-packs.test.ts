@@ -67,3 +67,32 @@ describe("designed scenario feature packs", () => {
     }
   });
 });
+
+describe("claims this build cannot evaluate", () => {
+  it("names the contract each unsupported claim needs", () => {
+    // A claim whose assertion no module can observe is not coverage. The pack
+    // reports it rather than letting it pass unexamined.
+    const pack = loadScenarioPack("probe-reuse", { seed: "fixed" });
+
+    expect(pack.unsupported.length).toBeGreaterThan(0);
+    expect(pack.unsupported.every((entry) => entry.needs.startsWith("docs/"))).toBe(true);
+    expect(pack.unsupported.map((entry) => entry.feature)).toEqual(
+      expect.arrayContaining(["read-is-not-adoption", "explicit-adoption"]),
+    );
+  });
+
+  it("reports nothing unsupported for a pack whose claims the kernel can observe", () => {
+    // `daily-and-fork` claims only execution facts, which the kernel records.
+    const pack = loadScenarioPack("daily-and-fork", { seed: "fixed" });
+
+    expect(pack.unsupported).toEqual([]);
+  });
+
+  it("keeps every required feature claimed even when it is unsupported", () => {
+    // Reporting a feature as unsupported must not remove the obligation: the
+    // required list is independent of what this build can check.
+    const pack = loadScenarioPack("probe-reuse", { seed: "fixed" });
+
+    expect(pack.program.covers).toEqual(pack.claims.map((claim) => claim.feature));
+  });
+});

@@ -186,6 +186,9 @@ export class ScenarioKernel {
       actors: structuredClone(this.#pack.program.actors),
       steps: structuredClone(this.#pack.program.steps),
       claims: structuredClone(this.#pack.claims),
+      // What this build cannot establish. A pack whose claims need a module
+      // that does not exist reports them here rather than passing silently.
+      unsupported: structuredClone(this.#pack.unsupported),
       recordRefs: [...this.#domainReferences],
       trace: this.#player.trace(),
     };
