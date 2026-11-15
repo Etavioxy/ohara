@@ -707,8 +707,23 @@ function findFocused(layout: LayoutViewModel): Extract<LayoutViewModel, { kind: 
  * The tab regions of the rendered arrangement, in visual order.
  *
  * Read off the resolved layout because the command list answers questions about
- * what the shell shows, and the shell renders the resolved layout.
+ * what the shell shows, and the shell renders the resolved layout. Exported
+ * because the shell walks the same tree to find the region a command acts on; a
+ * second walker in the render layer would be a second answer to the same
+ * question, and the two could disagree about which region "next" means.
  */
-function tabRegions(layout: LayoutViewModel): Extract<LayoutViewModel, { kind: "tabs" }>[] {
+export function tabRegions(layout: LayoutViewModel): Extract<LayoutViewModel, { kind: "tabs" }>[] {
   return layout.kind === "tabs" ? [layout] : [...tabRegions(layout.first), ...tabRegions(layout.second)];
+}
+
+/**
+ * The region a command acts on.
+ *
+ * The focused region when there is one, and the first otherwise: a workspace
+ * whose focus has not landed anywhere still has a region a reader can see, and
+ * reporting no region would disable actions that would work.
+ */
+export function focusedRegion(layout: LayoutViewModel): Extract<LayoutViewModel, { kind: "tabs" }> | undefined {
+  const groups = tabRegions(layout);
+  return groups.find((group) => group.focused) ?? groups[0];
 }

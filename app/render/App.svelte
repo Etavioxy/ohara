@@ -8,6 +8,10 @@
    */
   import type { Appearance, WorkspaceViewModel } from "../link/view-model.ts";
   import { matchShellCommand } from "../link/view-model.ts";
+  // The two arrangement questions the shell asks are answered where the command
+  // list asks them too: one walker, so the keys and the enabled state cannot
+  // disagree about which region is current.
+  import { focusedRegion as focusedRegionOf, tabRegions as tabRegionsOf } from "../link/view-model.ts";
   import ExecutionList from "./components/ExecutionList.svelte";
   import RunWorkspace from "./components/RunWorkspace.svelte";
   import ConnectionBadge from "./components/ConnectionBadge.svelte";
@@ -77,12 +81,13 @@
       : `Execution ${selectedExecution.label} is ${selectedExecution.state}.`),
   );
 
-  /** The region the keyboard acts on: the focused one, or the first. */
-  function focusedRegion(): Extract<WorkspaceViewModel["layout"], { kind: "tabs" }> | undefined {
-    const find = (node: WorkspaceViewModel["layout"]): Extract<WorkspaceViewModel["layout"], { kind: "tabs" }> | undefined =>
-      node.kind === "tabs" ? (node.focused ? node : undefined) : find(node.first) ?? find(node.second);
-    return find(current.layout);
-  }
+  /**
+   * The region the keyboard acts on.
+   *
+   * The view model answers this, because its command list decides which commands
+   * are enabled and the two must not disagree about which region is current.
+   */
+  const focusedRegion = $derived(focusedRegionOf(current.layout));
 
   /**
    * The keyboard map the design system declares.
@@ -110,7 +115,7 @@
    * reason: the pointer offers the action, so a key has to reach it.
    */
   function runCommand(commandId: string): void {
-    const region = focusedRegion();
+    const region = focusedRegion;
     const active = region?.activeViewId ?? region?.views[0]?.viewId;
 
     switch (commandId) {
@@ -139,7 +144,7 @@
         return;
       case "next-region":
       case "previous-region": {
-        const groups = regionsOf(current.layout);
+        const groups = tabRegionsOf(current.layout);
         const index = groups.findIndex((group) => group.focused);
         const step = commandId === "next-region" ? 1 : -1;
         const next = (index + step + groups.length) % groups.length;
@@ -174,11 +179,6 @@
     document.addEventListener("keydown", onKeydown);
     return () => document.removeEventListener("keydown", onKeydown);
   });
-
-  /** Every tab region in the arrangement, in visual order. */
-  function regionsOf(node: WorkspaceViewModel["layout"]): Extract<WorkspaceViewModel["layout"], { kind: "tabs" }>[] {
-    return node.kind === "tabs" ? [node] : [...regionsOf(node.first), ...regionsOf(node.second)];
-  }
 </script>
 
 <div class="flex flex-col" style="block-size: var(--viewport-block); background: var(--color-canvas); color: var(--color-text)">
