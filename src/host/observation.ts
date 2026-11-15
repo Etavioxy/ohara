@@ -155,10 +155,7 @@ export class ObservationEndpoint {
       // A presentation is addressed to a recipient rather than to the run: it
       // reaches the readers observing that execution, so one viewer's report is
       // not delivered to another's. Every other event kind belongs to the run.
-      if (
-        sequenced.event.kind === "presentation"
-        && !this.#observes(connection, sequenced.event.executionId)
-      ) continue;
+      if (!this.#addressedTo(connection, sequenced)) continue;
       if (!connection.attached) {
         // A connection that has not finished attaching holds its events here.
         // The same ceiling bounds it, so a viewer that never completes its
@@ -357,6 +354,17 @@ export class ObservationEndpoint {
     connection.observingSelection = presentationInterest;
   }
 
+  /**
+   * Whether one event is addressed to this connection.
+   *
+   * Live delivery and cursor replay ask the same question, so catching up cannot
+   * hand a reader a presentation the live stream would have withheld from it.
+   */
+  #addressedTo(connection: Connection, sequenced: SequencedWorkspaceEvent): boolean {
+    if (sequenced.event.kind !== "presentation") return true;
+    return this.#observes(connection, sequenced.event.executionId);
+  }
+
   /** Whether this connection is currently an observing recipient for an execution. */
   #observes(connection: Connection, executionId: string): boolean {
     return connection.selectedExecutionId === executionId && connection.observingSelection === true;
@@ -426,7 +434,9 @@ export class ObservationEndpoint {
         ws.send(JSON.stringify({ type: "error", code: "observation_unavailable", message: "The run observation is unavailable." }));
         return;
       }
-      for (const sequenced of replay) this.#sendEvent(ws, connection, sequenced);
+      for (const sequenced of replay) {
+        if (this.#addressedTo(connection, sequenced)) this.#sendEvent(ws, connection, sequenced);
+      }
     } else {
       // The snapshot is sent before the connection counts as attached. While it
       // is not attached, `publish` buffers events that belong after it.
@@ -464,7 +474,9 @@ export class ObservationEndpoint {
     // order. Delivering the overlap again would repeat an event the client has.
     let delivered = highWater;
     for (const sequenced of connection.buffer) {
-      if (sequenced.sequence > highWater) this.#sendEvent(ws, connection, sequenced);
+      if (sequenced.sequence > highWater && this.#addressedTo(connection, sequenced)) {
+        this.#sendEvent(ws, connection, sequenced);
+      }
       delivered = Math.max(delivered, sequenced.sequence);
     }
     this.#releaseBuffer(connection);
