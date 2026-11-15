@@ -254,13 +254,12 @@ const CONTRACT_OF_ASSERTION: Partial<Record<ScenarioAssertion["kind"], string>> 
 };
 
 /**
- * The execution and invocation facts this build records.
+ * Loads one pack and reports what this build cannot establish.
  *
- * The set is not restated here: the pack asks the evaluator's own table, so a
- * claim reported unsupported at load is the same claim the evaluator answers
- * unsupported for. Two lists would let one claim be reported both ways.
+ * The observable-fact set is not restated here: the pack asks the evaluator's own
+ * table, so a claim reported unsupported at load is the same claim the evaluator
+ * answers unsupported for. Two lists would let one claim be reported both ways.
  */
-
 export function loadScenarioPack(id: string, options: { seed: string }): ScenarioPack {
   const template = templates.find((candidate) => candidate.id === id);
   if (template === undefined) throw new ScenarioError("scenario_unknown_pack");

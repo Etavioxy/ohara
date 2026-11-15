@@ -84,11 +84,11 @@ export interface WorkspaceViewModel {
     /** The state as words, for a reader who cannot use the colour. */
     stateLabel: string;
     /**
-     * The state as a glyph.
+     * The state as a shape.
      *
-     * A short ASCII mark rather than an icon font: it survives a missing font, a
-     * screen reader announcing it and a copy-paste, and it keeps the second
-     * carrier independent of the first.
+     * A single geometric glyph rather than an icon font: it needs no asset, it
+     * reads at the same size as the label beside it, and it is hidden from a
+     * screen reader because the label already says the state in words.
      */
     stateShape: string;
   }[];
@@ -496,7 +496,21 @@ function matchesShortcut(shortcut: string, event: ShellKeyEvent): boolean {
  * and the palette renders it, so a shortcut the table does not name has no
  * handler rather than one written somewhere else.
  */
-const SHORTCUTS: readonly { id: string; label: string; shortcut: string }[] = [
+/**
+ * The commands the shell declares that are not the tab-position family.
+ *
+ * Spelled as a union rather than left as `string` so the enabled-state table below
+ * can be a `Record` over it: adding a command to the table without saying when it
+ * is enabled is then a compile error, not a silently disabled entry.
+ */
+type FixedCommandId =
+  | "command-palette" | "new-tab" | "close-view"
+  | "split-right" | "split-down" | "next-region" | "previous-region" | "dismiss";
+
+/** A tab-position command, `Mod+1` through `Mod+9`. */
+type SelectTabId = `select-tab-${number}`;
+
+const SHORTCUTS: readonly { id: FixedCommandId | SelectTabId; label: string; shortcut: string }[] = [
   { id: "command-palette", label: "Open command palette", shortcut: "Mod+K" },
   { id: "new-tab", label: "New tab", shortcut: "Mod+T" },
   { id: "close-view", label: "Close tab", shortcut: "Mod+W" },
@@ -504,7 +518,7 @@ const SHORTCUTS: readonly { id: string; label: string; shortcut: string }[] = [
   { id: "split-down", label: "Split region downward", shortcut: "Mod+Shift+\\" },
   { id: "next-region", label: "Focus next region", shortcut: "Mod+]" },
   { id: "previous-region", label: "Focus previous region", shortcut: "Mod+[" },
-  ...Array.from({ length: 9 }, (_, index) => ({
+  ...Array.from({ length: 9 }, (_, index): { id: SelectTabId; label: string; shortcut: string } => ({
     id: `select-tab-${index + 1}`,
     label: `Select tab ${index + 1}`,
     shortcut: `Mod+${index + 1}`,
@@ -538,7 +552,7 @@ function shellCommands(
   const hasActiveView = focused !== undefined && (focused.activeViewId ?? focused.views[0]?.viewId) !== undefined;
   const tabCount = focused?.views.length ?? 0;
 
-  const enabled: Record<string, boolean> = {
+  const enabled: Record<FixedCommandId, boolean> = {
     // The palette is how the other shortcuts are discovered, so it stays
     // available even when the arrangement has no active view to act on.
     "command-palette": true,
@@ -550,8 +564,21 @@ function shellCommands(
     "previous-region": groups.length > 1,
     dismiss: overlay !== undefined || hasSelection,
   };
-  for (let position = 1; position <= 9; position += 1) enabled[`select-tab-${position}`] = tabCount >= position;
-  return SHORTCUTS.map((command) => ({ ...command, enabled: enabled[command.id] === true }));
+
+  /** A position shortcut acts on a tab the focused region actually holds. */
+  const enabledPosition = (id: string): boolean => {
+    const position = /^select-tab-([1-9])$/.exec(id);
+    return position !== null && tabCount >= Number(position[1]);
+  };
+
+  return SHORTCUTS.map((command) => ({
+    ...command,
+    enabled: isFixedCommandId(command.id) ? enabled[command.id] : enabledPosition(command.id),
+  }));
+}
+
+function isFixedCommandId(id: FixedCommandId | SelectTabId): id is FixedCommandId {
+  return !id.startsWith("select-tab-");
 }
 
 /**
