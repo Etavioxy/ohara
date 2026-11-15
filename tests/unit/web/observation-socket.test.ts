@@ -52,7 +52,6 @@ describe("ObservationSocket reconnection", () => {
     const socket = new ObservationSocket({
       open: () => transport,
       reconnectDelayMs: 1_000,
-      heartbeatMs: 15_000,
     });
     socket.connect("http://host.test", "token");
 
@@ -70,7 +69,6 @@ describe("ObservationSocket reconnection", () => {
     const socket = new ObservationSocket({
       open: () => transport,
       reconnectDelayMs: 1_000,
-      heartbeatMs: 15_000,
     });
     socket.connect("http://host.test", "token");
     transport.receive({ type: "authenticated", principalId: "user-1" });
@@ -95,7 +93,6 @@ describe("ObservationSocket reconnection", () => {
         return transport;
       },
       reconnectDelayMs: 1_000,
-      heartbeatMs: 15_000,
     });
     socket.connect("http://host.test", "token");
     const first = transports[0]!;

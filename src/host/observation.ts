@@ -19,6 +19,7 @@ import type { CursorCodec } from "../storage/cursor.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
 import type { RunSnapshot } from "./run-observation-reader.js";
 import type { WorkspaceEvent } from "./observation-events.js";
+import { exceedsBacklogLimit, type ConnectionLimits } from "./connection-limits.js";
 
 export interface SequencedWorkspaceEvent {
   sequence: number;
@@ -63,6 +64,14 @@ export interface ObservationEndpointOptions {
    * by silence, which is invisible until someone attaches to a child.
    */
   rootRunOf(executionOrRunId: string): string;
+  /**
+   * The limits this endpoint holds a connection to.
+   *
+   * Required rather than defaulted: an omitted ceiling is the unbounded one, so
+   * a host that forgot it would accept unidentified sockets, unbounded frames
+   * and an unbounded attach buffer without ever deciding to.
+   */
+  limits: ConnectionLimits;
 }
 
 interface Connection {
@@ -77,7 +86,11 @@ interface Connection {
    */
   runId?: string;
   buffer: SequencedWorkspaceEvent[];
+  /** Bytes the buffered events will occupy once they are sent. */
+  bufferedBytes: number;
   attached: boolean;
+  /** The deadline to identify itself; cleared once it has. */
+  authenticationTimer?: ReturnType<typeof setTimeout>;
 }
 
 export class ObservationEndpoint {
@@ -88,7 +101,7 @@ export class ObservationEndpoint {
 
   constructor(options: ObservationEndpointOptions) {
     this.#options = options;
-    this.#server = new WebSocketServer({ noServer: true });
+    this.#server = new WebSocketServer({ noServer: true, maxPayload: options.limits.maxFrameBytes });
     this.#onUpgrade = (request, socket, head) => {
       if (!this.#acceptUpgrade(request)) {
         socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
@@ -123,7 +136,23 @@ export class ObservationEndpoint {
       // was normalized to this value at attach, so there is nothing to resolve.
       if (connection.runId !== runId) continue;
       if (!connection.attached) {
+        // A connection that has not finished attaching holds its events here.
+        // The same ceiling bounds it, so a viewer that never completes its
+        // attach cannot grow the host's memory without limit.
         connection.buffer.push(sequenced);
+        connection.bufferedBytes += JSON.stringify(sequenced.event).length;
+        if (exceedsBacklogLimit(connection.bufferedBytes, this.#options.limits)) {
+          connection.buffer = [];
+          connection.bufferedBytes = 0;
+          ws.close();
+        }
+        continue;
+      }
+      // A viewer that stopped draining is not allowed to grow the host's memory
+      // without bound. Past the ceiling the socket closes and the viewer catches
+      // up from its cursor, so the agent never waits for it.
+      if (exceedsBacklogLimit(ws.bufferedAmount, this.#options.limits)) {
+        ws.close();
         continue;
       }
       this.#sendEvent(ws, connection, sequenced);
@@ -154,8 +183,16 @@ export class ObservationEndpoint {
   }
 
   #onConnection(ws: WebSocket): void {
-    const connection: Connection = { buffer: [], attached: false };
+    const connection: Connection = { buffer: [], bufferedBytes: 0, attached: false };
     this.#connections.set(ws, connection);
+
+    // A socket that never authenticates is closed on the liveness window: it is
+    // the same interval a live connection has to answer within, so an
+    // unidentified socket cannot outlive the proof a live one must give.
+    connection.authenticationTimer = setTimeout(() => {
+      if (connection.principalId === undefined) ws.close();
+    }, this.#options.limits.heartbeatMs);
+    connection.authenticationTimer.unref();
 
     ws.on("message", (raw) => {
       let parsed: unknown;
@@ -175,8 +212,35 @@ export class ObservationEndpoint {
       this.#onFrame(ws, connection, parsed as Record<string, unknown>);
     });
 
+    // A live connection proves itself by answering the host's ping within the
+    // window. A transport that stops answering is closed rather than held: the
+    // agent keeps running, and the viewer catches up from its cursor.
+    let alive = true;
+    const heartbeat = setInterval(() => {
+      if (!alive) {
+        ws.terminate();
+        return;
+      }
+      alive = false;
+      ws.ping();
+    }, this.#options.limits.heartbeatMs);
+    heartbeat.unref();
+    ws.on("pong", () => {
+      alive = true;
+    });
+
     ws.on("close", () => {
+      if (connection.authenticationTimer !== undefined) clearTimeout(connection.authenticationTimer);
+      clearInterval(heartbeat);
       this.#connections.delete(ws);
+    });
+
+    // An oversized frame is rejected by the transport, which reports the failure
+    // as an error on the socket. Without a listener that event reaches the
+    // process as an uncaught exception, so it is handled where it is caused: the
+    // frame was refused, and the connection it arrived on ends.
+    ws.on("error", () => {
+      ws.close();
     });
   }
 
@@ -189,6 +253,8 @@ export class ObservationEndpoint {
         return;
       }
       connection.principalId = principalId;
+      if (connection.authenticationTimer !== undefined) clearTimeout(connection.authenticationTimer);
+      connection.authenticationTimer = undefined;
       ws.send(JSON.stringify({ type: "authenticated", principalId }));
       return;
     }

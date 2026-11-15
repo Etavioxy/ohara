@@ -49,6 +49,7 @@ describe("ObservationEndpoint construction", () => {
       readSnapshot: () => ({ executions: [], checkpoints: [], presentationRefs: [] }),
       readEvents: () => [],
       rootRunOf: (runId) => runId,
+      limits: { heartbeatMs: 15_000, maxFrameBytes: 1_048_576, maxBacklogBytes: 8_388_608 },
     });
 
     // The endpoint is what makes the host serve the observation socket; without

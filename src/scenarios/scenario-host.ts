@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { HostServer, type HostServerOptions } from "../host/server.js";
 import { ObservationEndpoint, type ObservationEndpointOptions } from "../host/observation.js";
+import { defaultConnectionLimits } from "../host/connection-limits.js";
 import { InMemoryPairingTokens } from "../host/pairing.js";
 import { CursorCodec } from "../storage/cursor.js";
 import { ScenarioKernel } from "./scenario-kernel.js";
@@ -128,6 +129,7 @@ export class ScenarioHost {
         // Events are published under the run, so a connection attached to a
         // child has to match them against the run that child belongs to.
         rootRunOf: (runId) => current().rootRunOf(runId),
+        limits: defaultConnectionLimits,
         get store() { return current().store; },
       };
       observation = new ObservationEndpoint(observationOptions);

@@ -34,7 +34,13 @@ interface Harness {
   close(): Promise<void>;
 }
 
-async function harness(options: { snapshotDenied?: boolean; child?: boolean } = {}): Promise<Harness> {
+async function harness(options: {
+  snapshotDenied?: boolean;
+  child?: boolean;
+  heartbeatMs?: number;
+  maxBacklogBytes?: number;
+  maxFrameBytes?: number;
+} = {}): Promise<Harness> {
   const dir = await root();
   const store = await ExecutionStore.open(dir);
   store.recordExecution({
@@ -65,6 +71,11 @@ async function harness(options: { snapshotDenied?: boolean; child?: boolean } = 
     store,
     cursors,
     origin: published.origin,
+    limits: {
+      heartbeatMs: options.heartbeatMs ?? 15_000,
+      maxFrameBytes: options.maxFrameBytes ?? 1_048_576,
+      maxBacklogBytes: options.maxBacklogBytes ?? 8_388_608,
+    },
     authenticate: (token) => (token === "good-token" ? "user-1" : undefined),
     authorize: (principalId, runId) => principalId === "user-1"
       && (runId === "execution-1" || (options.child === true && runId === "child-1")),
@@ -91,11 +102,13 @@ async function harness(options: { snapshotDenied?: boolean; child?: boolean } = 
   };
 }
 
-function connect(origin: string): Promise<WebSocket> {
+function connect(origin: string, options: { autoPong?: boolean } = {}): Promise<WebSocket> {
   const url = new URL("/api/observe", origin);
   url.protocol = "ws:";
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url, { origin });
+    const ws = new WebSocket(url, options.autoPong === undefined
+      ? { origin }
+      : { origin, autoPong: options.autoPong });
     ws.once("open", () => resolve(ws));
     ws.once("error", reject);
   });
@@ -397,6 +410,72 @@ describe("ObservationEndpoint", () => {
 
     second.close();
     await h.close();
+  });
+
+  it("closes a socket that does not authenticate within the heartbeat window", async () => {
+    const h = await harness({ heartbeatMs: 60 });
+    try {
+      const ws = await connect(h.origin);
+      // The socket is opened and left unauthenticated: the host closes it rather
+      // than holding a connection that may never identify itself. The bound below
+      // only fails the check early; the decision belongs to the host's timer.
+      const closed = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), 2_000);
+        ws.once("close", () => {
+          clearTimeout(timer);
+          resolve(true);
+        });
+      });
+
+      expect(closed).toBe(true);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("rejects a frame above the configured ceiling", async () => {
+    const h = await harness({ maxFrameBytes: 128 });
+    try {
+      const ws = await connect(h.origin);
+      const closed = new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), 2_000);
+        ws.once("close", () => {
+          clearTimeout(timer);
+          resolve(true);
+        });
+      });
+
+      ws.send(JSON.stringify({ type: "authenticate", token: "good-token", padding: "x".repeat(512) }));
+
+      expect(await closed).toBe(true);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("closes a live connection that stops answering the heartbeat", async () => {
+    const h = await harness({ heartbeatMs: 50 });
+    try {
+      // A client that opens and identifies itself but never answers a ping is
+      // the substitute for a dead link; the automatic pong is the one behaviour
+      // replaced, and the host's decision is what this check observes.
+      const ws = await connect(h.origin, { autoPong: false });
+      const nextFrame = frameQueue(ws);
+      ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await nextFrame();
+
+      const closed = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => resolve(false), 2_000);
+        ws.once("close", () => {
+          clearTimeout(timer);
+          resolve(true);
+        });
+      });
+
+      expect(closed).toBe(true);
+    } finally {
+      await h.close();
+    }
   });
 
   it("does not deliver an event to a connection that has not attached", async () => {

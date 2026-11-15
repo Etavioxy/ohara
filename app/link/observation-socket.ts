@@ -30,8 +30,6 @@ export interface ObservationSocketOptions {
   open(origin: string, token: string): ObservationTransport;
   /** Reconnect delay in milliseconds, taken from connection configuration. */
   reconnectDelayMs: number;
-  /** Heartbeat interval in milliseconds, taken from connection configuration. */
-  heartbeatMs: number;
 }
 
 /** The minimal transport surface the socket needs. */

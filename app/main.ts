@@ -85,7 +85,6 @@ const socket = new ObservationSocket({
     };
   },
   reconnectDelayMs: 1_000,
-  heartbeatMs: 15_000,
 });
 
 /** The run this workspace is attached to, from the view's own query string. */
