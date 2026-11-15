@@ -2,8 +2,11 @@
  * Tracks which workspace views read each run.
  *
  * The workspace owns view lifetimes; this module turns changes to those
- * lifetimes into attachment effects. A run has one attachment while at least
- * one view reads it, and closing a duplicate never detaches its siblings.
+ * lifetimes into attachment effects. A connection names one run, so the runs
+ * with readers form a stack: the attachment belongs to the run at its top, and
+ * closing the view that put it there returns the connection to the run beneath.
+ * A run with several readers is a single attachment, and closing a duplicate
+ * never detaches its siblings.
  */
 
 export type RunObservationAttachmentEffect =
@@ -81,6 +84,14 @@ export function selectionFrames(
 export class RunObservationInterestTracker {
   readonly #runByView = new Map<string, string>();
   readonly #viewsByRun = new Map<string, Set<string>>();
+  /**
+   * Runs with readers, oldest first.
+   *
+   * A connection names one run, so the most recently read run is the one it
+   * holds. Keeping the order is what makes closing the view that moved the
+   * connection restore the run its siblings still read.
+   */
+  readonly #readingOrder: string[] = [];
 
   /** Retains a view's interest, returning only transitions the transport must apply. */
   retain(viewId: string, runId: string): RunObservationAttachmentEffect[] {
@@ -91,10 +102,10 @@ export class RunObservationInterestTracker {
     if (views === undefined) {
       views = new Set();
       this.#viewsByRun.set(runId, views);
-      effects.push({ kind: "attach", runId });
     }
     views.add(viewId);
     this.#runByView.set(viewId, runId);
+    effects.push(...this.#moveTo(runId));
     return effects;
   }
 
@@ -106,10 +117,32 @@ export class RunObservationInterestTracker {
     this.#runByView.delete(viewId);
     const views = this.#viewsByRun.get(runId)!;
     views.delete(viewId);
-    if (views.size === 0) {
-      this.#viewsByRun.delete(runId);
-      return [{ kind: "detach", runId }];
-    }
-    return [];
+    if (views.size > 0) return [];
+    this.#viewsByRun.delete(runId);
+    // The run this view was reading left the stack, so the connection belongs to
+    // whatever is beneath it. Detaching outright would close a subscription a
+    // sibling view is still reading.
+    const held = this.#readingOrder.at(-1) === runId;
+    this.#readingOrder.splice(this.#readingOrder.indexOf(runId), 1);
+    const beneath = this.#readingOrder.at(-1);
+    if (beneath === undefined) return [{ kind: "detach", runId }];
+    return held
+      ? [{ kind: "detach", runId }, { kind: "attach", runId: beneath }]
+      : [];
+  }
+
+  /** Makes `runId` the run the connection holds, moving it only when it holds another. */
+  #moveTo(runId: string): RunObservationAttachmentEffect[] {
+    const previous = this.#readingOrder.at(-1);
+    if (previous === runId) return [];
+    // A run read for the first time has no position to remove. Splicing an index
+    // that is not there would drop the last element instead, so the check is
+    // stated rather than left to `splice`'s handling of -1.
+    const existing = this.#readingOrder.indexOf(runId);
+    if (existing !== -1) this.#readingOrder.splice(existing, 1);
+    this.#readingOrder.push(runId);
+    return previous === undefined
+      ? [{ kind: "attach", runId }]
+      : [{ kind: "detach", runId: previous }, { kind: "attach", runId }];
   }
 }

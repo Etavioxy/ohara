@@ -57,4 +57,31 @@ describe("run observation interests", () => {
     expect(interests.release("view-a")).toEqual([]);
     expect(interests.release("view-b")).toEqual([{ kind: "detach", runId: "run-1" }]);
   });
+
+  it("moves the one attachment when a view starts reading another run", () => {
+    // One connection names one run, so a second run cannot be attached beside
+    // the first: the transport would keep the earlier subscription and every
+    // frame of the later one would arrive under the wrong identity. The effect
+    // is a move — detach what is held, then attach what is read.
+    const interests = new RunObservationInterestTracker();
+    interests.retain("view-a", "run-1");
+
+    expect(interests.retain("view-b", "run-2")).toEqual([
+      { kind: "detach", runId: "run-1" },
+      { kind: "attach", runId: "run-2" },
+    ]);
+  });
+
+  it("restores the run a remaining view still reads when the other view closes", () => {
+    // The move above is not a race between views: run-1 still has a reader, so
+    // closing the view that took the connection to run-2 has to bring it back.
+    const interests = new RunObservationInterestTracker();
+    interests.retain("view-a", "run-1");
+    interests.retain("view-b", "run-2");
+
+    expect(interests.release("view-b")).toEqual([
+      { kind: "detach", runId: "run-2" },
+      { kind: "attach", runId: "run-1" },
+    ]);
+  });
 });
