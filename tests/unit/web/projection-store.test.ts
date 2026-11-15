@@ -20,6 +20,51 @@ function snapshotFrame(): ServerFrame {
   };
 }
 
+describe("published presentations", () => {
+  it("records a presentation the run publishes after the attachment", () => {
+    // The snapshot is where an attachment starts, not the last word on what the
+    // run has published. A presentation that arrives live is the run showing
+    // something now, so dropping it would leave the display stuck on whatever
+    // was published before this client connected.
+    const store = new InMemoryProjectionStore();
+    store.apply(snapshotFrame());
+
+    store.apply({
+      type: "event",
+      runId: "execution-1",
+      cursor: "cursor-2",
+      event: {
+        kind: "presentation", executionId: "execution-1", revision: 4,
+        recordRef: "ohara://report/report-9?revision=1",
+      },
+    });
+
+    expect(store.state().presentationRefs).toEqual(["ohara://report/report-9?revision=1"]);
+    expect(deriveViewModel(store.state(), viewInputs()).mainDisplay).toEqual({
+      kind: "report", recordRef: "ohara://report/report-9?revision=1",
+    });
+  });
+
+  it("keeps one reference per presentation, however often it is announced", () => {
+    const store = new InMemoryProjectionStore();
+    store.apply(snapshotFrame());
+    const announced = {
+      type: "event",
+      runId: "execution-1",
+      cursor: "cursor-2",
+      event: {
+        kind: "presentation", executionId: "execution-1", revision: 4,
+        recordRef: "ohara://report/report-9?revision=1",
+      },
+    } satisfies ServerFrame;
+
+    store.apply(announced);
+    store.apply({ ...announced, cursor: "cursor-3" });
+
+    expect(store.state().presentationRefs).toEqual(["ohara://report/report-9?revision=1"]);
+  });
+});
+
 describe("ProjectionStore", () => {
   it("applies a snapshot and records the cursor", () => {
     const store = new InMemoryProjectionStore();

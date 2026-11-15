@@ -264,11 +264,23 @@ export class InMemoryProjectionStore implements ProjectionStore {
       });
     }
 
+    // A presentation event is the run showing something after this client
+    // attached. It carries no entry: the display reads it from the published
+    // references, and the snapshot is where the list starts, not where it ends.
+    // A reference already listed is the same presentation announced again, so
+    // the list records it once.
+    const presentationRefs = event.kind === "presentation"
+      && event.recordRef !== undefined
+      && !this.#state.presentationRefs.includes(event.recordRef)
+      ? [...this.#state.presentationRefs, event.recordRef]
+      : this.#state.presentationRefs;
+
     this.#commit({
       ...this.#state,
       ...(typeof frame["cursor"] === "string" ? { cursor: frame["cursor"] } : {}),
       executions,
       entries,
+      presentationRefs,
       confirmedRevision: Math.max(this.#state.confirmedRevision, event.revision),
     });
     return { kind: "applied", advanced: true };
