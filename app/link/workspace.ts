@@ -99,8 +99,10 @@ export type ViewIntent =
    *
    * The reference is the identity the host answered with, so a lost response is
    * reconciled by reading it again rather than by submitting a second action.
-   * It is recorded in the snapshot before the interface may say the submission is
-   * safely retained: a ref kept only in memory is gone on the next reload.
+   * It is recorded in the snapshot — the structure a device profile persists —
+   * rather than in a map beside it, so retaining it survives whatever stores the
+   * snapshot. This build stores no snapshot yet; that gap is recorded rather than
+   * papered over here.
    */
   | { kind: "request_submitted"; hostId: string; requestId: string }
   /**
@@ -121,7 +123,7 @@ export type WorkspaceIntent = ViewIntent | LayoutIntent;
 export type WorkspaceOperationKind =
   | "page_open" | "page_close" | "page_move" | "navigate"
   | "layout_change" | "filter_change" | "selection_change" | "retarget"
-  | "draft_saved" | "request_submitted";
+  | "draft_saved" | "request_submitted" | "request_settled";
 
 export interface WorkspaceOperation {
   operationId: string;
@@ -398,7 +400,9 @@ function settleRequest(
   }
   return {
     snapshot: { ...snapshot, revision: snapshot.revision + 1, pendingRequestRefs },
-    operation: { ...operation(context, "request_submitted"), requestId },
+    // A settlement is named for itself. Journalling it as a submission would
+    // make replaying the journal present the host's answer as a new action.
+    operation: { ...operation(context, "request_settled"), requestId },
   };
 }
 

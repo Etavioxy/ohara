@@ -34,34 +34,24 @@ async function get(host: HostProcess, path: string): Promise<Response> {
 
 describe("scenario 02: a checkpoint resume keeps later history", () => {
   it.skip("stops an execution and reports it stopped rather than completed", async () => {
-    // Blocked: the scripted provider answers in under 50ms, so the execution is
-    // already `completed` before a stop can arrive. `fauxProvider`'s
-    // `tokensPerSecond` and `tokenSize` do not pace the response, so a scenario
-    // cannot manufacture the running window this step needs.
-    //
-    // The step is not wrong; the harness cannot produce the state it observes.
-    // Unblocking it needs either a provider that can be held open, or a tool the
-    // scripted response calls that blocks — and application tools are not wired
-    // into the host yet.
-    //
-    // Measured since: the diagnosis above names the wrong cause. `fauxProvider`
-    // does pace by `tokensPerSecond` — `scheduleChunk` waits
-    // `estimateTokens(chunk) / tokensPerSecond` per chunk, and a stream driven
-    // directly emits its first six chunks over 3.5s. What fails is that the
-    // scripted provider never reaches the session. `stubProvider` puts
+    // Blocked: the scripted provider never reaches the session, so the execution
+    // is `completed` before a stop can arrive. `stubProvider` puts
     // `streamSimple` in the configuration object that becomes an environment
-    // variable, and a function does not survive `JSON.stringify`: the key is
-    // gone before the host parses it. The remaining `api` is a random id owned by
-    // the one provider instance, so nothing is registered under it. The session
+    // variable, and a function does not survive `JSON.stringify`: the key is gone
+    // before the host parses it. The remaining `api` is a random id owned by the
+    // one provider instance, so nothing is registered under it. The session
     // records the refusal it then receives, verbatim:
     //
     //   stopReason: "error"
     //   errorMessage: "No API provider registered for api: faux:<timestamp>:<id>"
     //
     // An error settles the execution in under 50ms as `completed`, because a
-    // session that never called a model is not an abort. So the state this step
-    // looks for is missing for a reason that has nothing to do with speed, and
-    // no scenario in this suite exercises the scripted model at all: scenario 01
+    // session that never called a model is not an abort. Pacing is not the
+    // problem: `fauxProvider` does pace by `tokensPerSecond` — `scheduleChunk`
+    // waits `estimateTokens(chunk) / tokensPerSecond` per chunk — so the missing
+    // state is a wiring failure, not a speed one.
+    //
+    // No scenario in this suite exercises the scripted model at all; scenario 01
     // only asserts that a start is accepted. Recorded as topic 3 in the design
     // repo's tickets; this check unblocks when that topic lands.
     const stub = stubProvider({
