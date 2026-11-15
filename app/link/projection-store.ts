@@ -70,6 +70,14 @@ export interface ProjectionState {
   unavailable?: ObservationRefusal;
   executions: ReadonlyMap<string, ExecutionRow>;
   checkpoints: ReadonlyMap<string, CheckpointRow>;
+  /**
+   * The published presentations the run produced, newest last.
+   *
+   * The snapshot names them so a client can open one without a second query;
+   * dropping them would leave the reference the reader needs behind an extra
+   * round trip the contract does not require.
+   */
+  presentationRefs: readonly string[];
   entries: ReadonlyMap<string, NativeEntryRow>;
   deltas: ReadonlyMap<string, string>;
   confirmedRevision: number;
@@ -94,6 +102,7 @@ export function emptyProjectionState(): ProjectionState {
     checkpoints: new Map(),
     entries: new Map(),
     deltas: new Map(),
+    presentationRefs: [],
     confirmedRevision: 0,
   };
 }
@@ -152,6 +161,7 @@ export class InMemoryProjectionStore implements ProjectionStore {
       | {
           executions?: (ExecutionRow & { activeEntryRefs?: string[] })[];
           checkpoints?: CheckpointRow[];
+          presentationRefs?: string[];
         }
       | undefined;
     if (state === undefined) return { kind: "ignored", reason: "unknown_run" };
@@ -184,6 +194,7 @@ export class InMemoryProjectionStore implements ProjectionStore {
       checkpoints,
       entries,
       deltas: new Map(),
+      presentationRefs: (state.presentationRefs ?? []).filter((reference) => typeof reference === "string"),
       confirmedRevision: 0,
       // An accepted attachment is the opposite of a refusal: a run that was
       // reported unavailable and now answers is available again.

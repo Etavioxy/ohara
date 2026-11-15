@@ -56,6 +56,24 @@ describe("deriveViewModel", () => {
     });
   });
 
+  it("shows a published presentation as the main display", () => {
+    const store = new InMemoryProjectionStore();
+    store.apply({
+      type: "snapshot",
+      runId: "execution-1",
+      cursor: "cursor-1",
+      state: {
+        executions: [{ id: "execution-1", role: "main", generation: "1", state: "running", revision: 1 }],
+        checkpoints: [],
+        presentationRefs: ["ohara://report/report-1?revision=2"],
+      },
+    } satisfies ServerFrame);
+
+    expect(deriveViewModel(store.state(), viewInputs()).mainDisplay).toEqual({
+      kind: "report", recordRef: "ohara://report/report-1?revision=2",
+    });
+  });
+
   it("reports a refused run as unavailable instead of as an empty one", () => {
     const store = new InMemoryProjectionStore();
     store.apply({ type: "error", code: "forbidden", message: "the run is not observable" });

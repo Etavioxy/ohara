@@ -286,12 +286,17 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
   // native entries, so a report is recognised by the record kind its reference
   // names rather than by an entry kind the projection never writes. A run still
   // working shows progress; one with nothing recorded shows nothing.
-  const reportEntry = entries.find((entry) => entry.entryRef.startsWith("ohara://report/"));
-  const mainDisplay: MainDisplay = reportEntry === undefined
+  // The snapshot names the published presentations, so the display can show one
+  // without a second query. A presentation event also lands as an entry, and the
+  // two are the same reference: the newest recorded one is what the display
+  // shows, and an entry takes precedence because it arrived with its revision.
+  const presentationRef = entries.find((entry) => entry.entryRef.startsWith("ohara://report/"))?.entryRef
+    ?? state.presentationRefs.at(-1);
+  const mainDisplay: MainDisplay = presentationRef === undefined
     ? session.length === 0
       ? { kind: "empty" }
       : { kind: "progress" }
-    : { kind: "report", recordRef: reportEntry.entryRef };
+    : { kind: "report", recordRef: presentationRef };
 
   // The inspector opens for the selected execution whenever it has recorded
   // structure of its own; requiring another execution's entries would deny the
