@@ -7,6 +7,7 @@
    * workspace, so inspecting structure never replaces what the user was reading.
    */
   import type { WorkspaceViewModel } from "../../link/view-model.ts";
+  import { dialogFocusReturn } from "../dialog-focus.ts";
   import TrajectoryList from "./TrajectoryList.svelte";
 
   interface Props {
@@ -31,32 +32,21 @@
 
   let dialog: HTMLDialogElement | undefined = $state();
   /**
-   * The control that opened the modal.
+   * The focus return the modal owes the control that opened it.
    *
-   * `docs/app-design-system.md` §Accessibility requires a modal to return focus
-   * to its opener. `showModal` moves focus into the dialog and `close` leaves it
-   * on the document body, so the control has to be remembered and re-focused.
+   * The rule is shared rather than written per dialog: `showModal` moves focus
+   * into the dialog and the platform's `close` leaves it on the document body, so
+   * every modal in this shell has to remember its opener and give focus back.
    */
-  let opener: HTMLElement | null = null;
+  const focus = dialogFocusReturn();
 
   $effect(() => {
     if (dialog === undefined) return;
     if (trajectoryOpen && !dialog.open) {
-      opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      dialog.showModal();
+      focus.open(dialog, document.activeElement instanceof HTMLElement ? document.activeElement : null);
     }
     if (!trajectoryOpen && dialog.open) dialog.close();
   });
-
-  function close(): void {
-    onCloseTrajectory?.();
-  }
-
-  /** Returns focus to whatever opened the modal, once it has closed. */
-  function onClosed(): void {
-    opener?.focus();
-    opener = null;
-  }
 
   /**
    * Handles the dialog's own close event.
@@ -65,8 +55,8 @@
    * shell has to be told either way; the focus return belongs to both paths too.
    */
   function handleClose(): void {
-    onClosed();
-    close();
+    focus.restore();
+    onCloseTrajectory?.();
   }
 </script>
 

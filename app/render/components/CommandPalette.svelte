@@ -11,6 +11,7 @@
    * shortcut calls, so the two paths are one implementation.
    */
   import type { ShellCommand } from "../../link/view-model.ts";
+  import { dialogFocusReturn } from "../dialog-focus.ts";
 
   interface Props {
     commands: ShellCommand[];
@@ -22,7 +23,7 @@
   let { commands, open, onClose, onRun }: Props = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
-  let opener: HTMLElement | null = null;
+  const focus = dialogFocusReturn();
   let query: string = $state("");
 
   const listed = $derived(
@@ -34,22 +35,20 @@
   $effect(() => {
     if (dialog === undefined) return;
     if (open && !dialog.open) {
-      opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      dialog.showModal();
+      focus.open(dialog, document.activeElement instanceof HTMLElement ? document.activeElement : null);
       query = "";
     }
     if (!open && dialog.open) dialog.close();
   });
 
   /**
-   * Returns focus to whatever opened the palette.
+   * Handles the dialog's own close event.
    *
-   * A dialog that closes without this leaves focus on `body`, so the next Tab
-   * starts from the top of the document instead of where the reader was.
+   * The dialog closes itself on Escape as well as on a programmatic close, so the
+   * shell is told either way and the focus return happens on both paths.
    */
   function onClosed(): void {
-    opener?.focus();
-    opener = null;
+    focus.restore();
     onClose?.();
   }
 </script>
