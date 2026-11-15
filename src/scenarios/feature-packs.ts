@@ -1,4 +1,5 @@
 import { ScenarioError } from "./scenario-error.js";
+import { isObservable } from "./claim-evaluation.js";
 import type { AgentScenario, ScriptedStep } from "./scenario-controller.js";
 
 export type ScenarioAssertion =
@@ -255,15 +256,10 @@ const CONTRACT_OF_ASSERTION: Partial<Record<ScenarioAssertion["kind"], string>> 
 /**
  * The execution and invocation facts this build records.
  *
- * A claim naming a fact outside these sets is unsupported even though its
- * assertion kind is one the kernel can partly observe: `direction` and
- * `source_unchanged` are asserted by the daily pack, and no module records
- * either.
+ * The set is not restated here: the pack asks the evaluator's own table, so a
+ * claim reported unsupported at load is the same claim the evaluator answers
+ * unsupported for. Two lists would let one claim be reported both ways.
  */
-const OBSERVABLE_FACTS: Readonly<Record<string, ReadonlySet<string>>> = {
-  execution: new Set(["state"]),
-  invocation: new Set(["parent", "outcome"]),
-};
 
 export function loadScenarioPack(id: string, options: { seed: string }): ScenarioPack {
   const template = templates.find((candidate) => candidate.id === id);
@@ -282,13 +278,8 @@ export function loadScenarioPack(id: string, options: { seed: string }): Scenari
       if (needs !== undefined) return [{ feature: claim.feature, needs }];
       // An assertion kind the kernel can partly observe still names a fact it
       // may not record; a claim about such a fact is unsupported, not coverage.
-      const observable = OBSERVABLE_FACTS[assertion.kind];
-      if (observable === undefined) return [{ feature: claim.feature, needs: claim.contract }];
-      const fact = "fact" in assertion ? assertion.fact : undefined;
-      if (fact !== undefined && !observable.has(fact)) {
-        return [{ feature: claim.feature, needs: claim.contract }];
-      }
-      return [];
+      if (isObservable(assertion)) return [];
+      return [{ feature: claim.feature, needs: claim.contract }];
     }),
   };
   validateScenarioPack(pack);
