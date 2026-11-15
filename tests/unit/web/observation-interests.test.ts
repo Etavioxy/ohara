@@ -27,13 +27,17 @@ describe("reader selection", () => {
     // Claiming the new execution therefore ends interest in the old one; naming
     // the old one to withdraw would instead declare the reader still reads it,
     // and that claim would outlive the withdrawal it was sent with.
-    expect(selectionFrames("execution-1", "child-2")).toEqual([
-      { executionId: "child-2", presentationInterest: true },
-    ]);
+    expect(selectionFrames(
+      { executionId: "execution-1", observing: true },
+      { executionId: "child-2", observing: true },
+    )).toEqual([{ executionId: "child-2", presentationInterest: true }]);
   });
 
   it("sends nothing when the reader selects the execution it already observes", () => {
-    expect(selectionFrames("child-1", "child-1")).toEqual([]);
+    expect(selectionFrames(
+      { executionId: "child-1", observing: true },
+      { executionId: "child-1", observing: true },
+    )).toEqual([]);
   });
 
   it("withdraws only once per move, so a repeated claim is not sent again", () => {

@@ -19,18 +19,31 @@ export interface SelectionFrame {
   presentationInterest: boolean;
 }
 
+/**
+ * What one connection has told the host about what it reads.
+ *
+ * `docs/run-observation-attachment.md`: "A connection holds one selection and
+ * the interest qualifies it." The selection and the interest are therefore two
+ * parts of one statement, not two independent facts: the connection still holds
+ * a selection after the reader stops watching it, and reporting "nothing" is not
+ * a frame the protocol has.
+ */
+export interface SelectionStatement {
+  executionId: string;
+  observing: boolean;
+}
+
 /** Tracks one reader's claim so a move can withdraw what it left behind. */
 export class ReaderSelection {
-  #selectedExecutionId: string | undefined;
   /**
-   * Whether the reader withdrew interest in its selection.
+   * What the connection last told the host.
    *
-   * A withdrawal is not the absence of a selection, even though neither names an
-   * execution to observe: the reader that withdrew has said something, and a
-   * snapshot arriving must not silently overrule it by claiming the default
-   * again. Only the reader's own next claim clears this.
+   * Kept as one value rather than a selection plus a flag, because the two are
+   * always stated together and a reader that withdrew still holds a selection:
+   * `selected()` reports nothing to read, while the statement keeps naming the
+   * execution the host has this reader's interest against.
    */
-  #withdrawn = false;
+  #statement: SelectionStatement | undefined;
 
   /**
    * Records that the reader now reads `executionId`, returning the frames that
@@ -41,9 +54,8 @@ export class ReaderSelection {
    * that interest.
    */
   observe(executionId: string): SelectionFrame[] {
-    const frames = selectionFrames(this.#selectedExecutionId, executionId);
-    this.#selectedExecutionId = executionId;
-    this.#withdrawn = false;
+    const frames = selectionFrames(this.#statement, { executionId, observing: true });
+    this.#statement = { executionId, observing: true };
     return frames;
   }
 
@@ -55,64 +67,78 @@ export class ReaderSelection {
    * observing something. Without this claim no presentation would have a
    * recipient until the reader happened to select.
    *
-   * A reader that already said what it reads keeps that answer: an attachment
-   * landing is not a reason to move the reader off the execution it chose, and a
-   * reader that withdrew is in the middle of saying it is not watching — a
-   * reattach is not a reason to put it back either.
+   * A connection that has already stated a selection keeps it. That covers both
+   * directions: an attachment landing is not a reason to move the reader off the
+   * execution it chose, and a reader that withdrew has said something too, so a
+   * reattach is not a reason to put it back.
    */
   observeDefault(executionId: string): SelectionFrame[] {
-    if (this.#selectedExecutionId !== undefined || this.#withdrawn) return [];
+    if (this.#statement !== undefined) return [];
     return this.observe(executionId);
   }
 
-  /** The execution this reader is reading, if it has said. */
+  /** The execution this reader is reading, if it is reading one. */
   selected(): string | undefined {
-    return this.#selectedExecutionId;
+    return this.#statement?.observing === true ? this.#statement.executionId : undefined;
   }
 
   /**
-   * Stops observing the selection without moving off it.
+   * Stops observing the selection without clearing it.
    *
-   * The connection holds one selection, and interest is the flag that qualifies
-   * it, so ending interest is not the same as clearing the selection: there is no
-   * frame that says "no selection", but there is one that says the reader holds
-   * this selection and is not watching it. Sending nothing would leave the host
-   * still addressing presentations to a reader that stopped reading, which is the
-   * one thing the flag exists to prevent.
+   * `presentationInterest` is the flag that says whether this reader is watching
+   * what it holds. Ending interest is therefore not the same as clearing the
+   * selection: there is no frame that states "no selection", and the execution
+   * the reader was reading stays the connection's selection, qualified as not
+   * observed. Sending nothing would leave the host addressing presentations to a
+   * reader that stopped reading, which is the one thing the flag exists to
+   * prevent.
    *
-   * Returns no frame when the reader had said nothing: there is no interest to
-   * withdraw, and naming an execution it never claimed would be a claim.
+   * Returns no frame when the reader was not observing anything: there is no
+   * interest to withdraw, and restating an execution it never claimed would be a
+   * claim.
    */
   withdraw(): SelectionFrame[] {
-    const selected = this.#selectedExecutionId;
-    this.#selectedExecutionId = undefined;
-    if (selected === undefined) return [];
-    this.#withdrawn = true;
-    return [{ executionId: selected, presentationInterest: false }];
+    const statement = this.#statement;
+    if (statement === undefined || !statement.observing) return [];
+    const withdrawn: SelectionStatement = { executionId: statement.executionId, observing: false };
+    const frames = selectionFrames(statement, withdrawn);
+    this.#statement = withdrawn;
+    return frames;
   }
 
-  /** Forgets the selection, so a later claim does not withdraw an interest it does not hold. */
+  /**
+   * Forgets the statement, as a replaced dataset requires.
+   *
+   * The selection was stated against a run that no longer exists, so nothing
+   * about it applies — including a withdrawal. The next snapshot is a new claim.
+   */
   forget(): void {
-    this.#selectedExecutionId = undefined;
-    this.#withdrawn = false;
+    this.#statement = undefined;
   }
 }
 
 /**
- * The frames a reader must send when it starts reading another execution.
+ * The frames a reader must send when its statement changes.
  *
- * A connection holds one selection, and interest qualifies that selection rather
- * than standing on its own: claiming the new execution is what ends interest in
- * the old one. Naming the old execution to withdraw would do the opposite — a
- * `select` says what the reader is reading — so the reader would end up recorded
- * as reading the execution it just left.
+ * `docs/run-observation-attachment.md`: a connection holds one selection and the
+ * interest qualifies it, so naming a different execution is what ends interest
+ * in the previous one. Naming the *old* execution with `false` to withdraw would
+ * do the opposite — a `select` says what the reader is reading — so a move is
+ * stated by naming where the reader went.
+ *
+ * A change of interest on the same execution is the other case, and that one is
+ * stated by naming that execution again with the new value.
  */
 export function selectionFrames(
-  previouslySelected: string | undefined,
-  selected: string,
+  previous: SelectionStatement | undefined,
+  next: SelectionStatement,
 ): SelectionFrame[] {
-  if (previouslySelected === selected) return [];
-  return [{ executionId: selected, presentationInterest: true }];
+  if (previous !== undefined
+    && previous.executionId === next.executionId
+    && previous.observing === next.observing) {
+    return [];
+  }
+  return [{ executionId: next.executionId, presentationInterest: next.observing }];
 }
 
 export class RunObservationInterestTracker {
