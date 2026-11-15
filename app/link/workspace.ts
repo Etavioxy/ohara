@@ -271,8 +271,11 @@ function retargetView(
 ): IntentResult {
   if (!snapshot.views.some((view) => view.viewId === intent.viewId)) throw new Error("unknown_page");
 
+  // The target is replaced, not merged: a reference from the replaced resource
+  // names a revision and an anchor that the new resource does not have, and
+  // keeping them would point a reader into content that is not there.
   const views = snapshot.views.map((view) => view.viewId === intent.viewId
-    ? { ...view, target: { ...view.target, recordRef: intent.recordRef } }
+    ? { ...view, target: { recordRef: intent.recordRef } }
     : view);
   return {
     snapshot: { ...snapshot, revision: snapshot.revision + 1, views },

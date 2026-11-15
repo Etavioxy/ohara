@@ -158,7 +158,17 @@ describe("workspace layout", () => {
   it("re-points a view at a new resource while keeping its identity and placement", () => {
     // A dataset replacement gives the run a new identity. The views reading it
     // must follow, but they are the same views: the user did not open a new one.
-    const first = opened();
+    const first = openView(emptyWorkspace("profile-1"), {
+      kind: "open",
+      viewId: "view-run",
+      view: {
+        hostId: "host-1",
+        kind: "run",
+        target: { recordRef: "ohara://execution/run-1?revision=1", revision: "1", anchor: "finding-2" },
+        viewState: {},
+      },
+      placement: "tab",
+    }, { at: "2026-01-02T09:00:00.000Z", operationId: "op-1" }).snapshot;
     const { snapshot, operation } = applyIntent(
       first,
       { kind: "retarget", viewId: "view-run", recordRef: "ohara://execution/run-2" },
@@ -167,6 +177,10 @@ describe("workspace layout", () => {
 
     const view = snapshot.views.find((candidate) => candidate.viewId === "view-run");
     expect(view?.target.recordRef).toBe("ohara://execution/run-2");
+    // The replaced resource's revision and anchor are not carried over: they name
+    // content in the dataset that is gone.
+    expect(view?.target.revision).toBeUndefined();
+    expect(view?.target.anchor).toBeUndefined();
     expect(view?.viewState).toEqual({});
     expect(snapshot.views.map((candidate) => candidate.viewId)).toEqual(["view-home", "view-run"]);
     expect(operation).toMatchObject({ kind: "retarget", viewId: "view-run" });
