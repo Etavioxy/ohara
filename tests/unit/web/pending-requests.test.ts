@@ -9,10 +9,11 @@ const AT: IntentContext = { at: "2026-01-02T09:00:00.000Z", operationId: "op-1" 
  * `docs/app-workspace.md` §State and meaningful operations: "A durable request
  * reference is stored before presenting its submission as safely retained."
  *
- * The two halves of that sentence are one rule: the ref goes into the snapshot
- * the device keeps, and only then may the interface say the submission is safe.
- * A ref held only in memory is gone on reload, so the interface would have
- * claimed retention it did not have.
+ * The reference belongs in the snapshot, which is the structure a device profile
+ * persists. This build has no local persistence yet — that is recorded as a gap —
+ * so these checks establish the reducer's half: a submission is recorded in the
+ * snapshot rather than in a map beside it, and it stays there until the answer
+ * that settles it arrives.
  */
 describe("pending request references", () => {
   it("records the reference in the snapshot, not only beside it", () => {
@@ -46,9 +47,9 @@ describe("pending request references", () => {
       kind: "request_submitted", hostId: "host-1", requestId: "request-1",
     }, AT).snapshot;
 
-    const { snapshot } = applyIntent(submitted, { kind: "request_settled", requestId: "request-1" }, {
-      at: "2026-01-02T09:02:00.000Z", operationId: "op-2",
-    });
+    const { snapshot } = applyIntent(submitted, {
+      kind: "request_settled", hostId: "host-1", requestId: "request-1",
+    }, { at: "2026-01-02T09:02:00.000Z", operationId: "op-2" });
 
     expect(snapshot.pendingRequestRefs).toEqual([]);
   });
@@ -58,11 +59,28 @@ describe("pending request references", () => {
       kind: "request_submitted", hostId: "host-1", requestId: "request-1",
     }, AT).snapshot;
 
-    const { snapshot } = applyIntent(submitted, { kind: "request_settled", requestId: "request-2" }, {
-      at: "2026-01-02T09:02:00.000Z", operationId: "op-2",
-    });
+    const { snapshot } = applyIntent(submitted, {
+      kind: "request_settled", hostId: "host-1", requestId: "request-2",
+    }, { at: "2026-01-02T09:02:00.000Z", operationId: "op-2" });
 
     expect(snapshot.pendingRequestRefs.map((ref) => ref.requestId)).toEqual(["request-1"]);
+  });
+
+  it("settles only the host whose request the outcome names", () => {
+    // Request identity is `(hostId, requestId)`, so an outcome from one host
+    // says nothing about another host's request that happens to share the id.
+    // Settling by id alone would drop a reference this host never answered.
+    const both = applyIntent(
+      applyIntent(emptyWorkspace("profile-1"), { kind: "request_submitted", hostId: "host-1", requestId: "request-1" }, AT).snapshot,
+      { kind: "request_submitted", hostId: "host-2", requestId: "request-1" },
+      { at: "2026-01-02T09:01:00.000Z", operationId: "op-2" },
+    ).snapshot;
+
+    const { snapshot } = applyIntent(both, {
+      kind: "request_settled", hostId: "host-1", requestId: "request-1",
+    }, { at: "2026-01-02T09:02:00.000Z", operationId: "op-3" });
+
+    expect(snapshot.pendingRequestRefs).toEqual([{ hostId: "host-2", requestId: "request-1" }]);
   });
 
   it("does not record the same reference twice", () => {

@@ -103,8 +103,14 @@ export type ViewIntent =
    * safely retained: a ref kept only in memory is gone on the next reload.
    */
   | { kind: "request_submitted"; hostId: string; requestId: string }
-  /** The host reported what became of a submission. */
-  | { kind: "request_settled"; requestId: string }
+  /**
+   * The host reported what became of a submission.
+   *
+   * The host is named as well as the request, because request identity is the
+   * pair: two hosts may issue the same id, and an outcome from one says nothing
+   * about the other's request.
+   */
+  | { kind: "request_settled"; hostId: string; requestId: string }
   | { kind: "navigate"; viewId: string; direction: "back" | "forward" };
 
 /** A layout intent changes arrangement, not which view is showing. */
@@ -234,7 +240,7 @@ export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent
     case "request_submitted":
       return recordRequest(snapshot, intent.hostId, intent.requestId, context);
     case "request_settled":
-      return settleRequest(snapshot, intent.requestId, context);
+      return settleRequest(snapshot, intent.hostId, intent.requestId, context);
     case "resize":
       return resize(snapshot, intent, context);
     case "navigate":
@@ -374,13 +380,19 @@ function recordRequest(
 /**
  * Drops the reference the host has answered.
  *
- * The reference is cleared by its request id, which is the identity the host
- * reports the outcome under. Clearing it any earlier would present an
- * outstanding action as settled; clearing it any later would leave the reader
- * reconciling something that is finished.
+ * The reference is cleared by the pair that identifies it. Clearing by request
+ * id alone would let one host's outcome drop another host's request that happens
+ * to share the id; clearing it any earlier would present an outstanding action as
+ * settled, and any later would leave the reader reconciling something finished.
  */
-function settleRequest(snapshot: WorkspaceSnapshot, requestId: string, context: IntentContext): IntentResult {
-  const pendingRequestRefs = snapshot.pendingRequestRefs.filter((ref) => ref.requestId !== requestId);
+function settleRequest(
+  snapshot: WorkspaceSnapshot,
+  hostId: string,
+  requestId: string,
+  context: IntentContext,
+): IntentResult {
+  const pendingRequestRefs = snapshot.pendingRequestRefs
+    .filter((ref) => ref.hostId !== hostId || ref.requestId !== requestId);
   if (pendingRequestRefs.length === snapshot.pendingRequestRefs.length) {
     return { snapshot, unsupported: "unknown_request" };
   }

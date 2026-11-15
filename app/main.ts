@@ -420,10 +420,12 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
       }
     }
     // Acceptance is not completion, so the request identity is kept until the
-    // host reports what became of it. Recording it in the workspace snapshot is
-    // what makes it survive a reload: the interface may only present the
-    // submission as safely retained once the reference is in what the device
-    // actually keeps.
+    // host reports what became of it. The reducer records it in the workspace
+    // snapshot, which is the structure a device profile persists; this build has
+    // no local persistence yet, so within one session the reference is in the
+    // snapshot and nothing more. Storing it there rather than only in a map
+    // beside the snapshot is what makes adding persistence a change of storage
+    // rather than a change of what is retained.
     dispatch({ kind: "request_submitted", hostId: window.location.origin, requestId: outcome.requestId });
     pendingRequests.set(outcome.requestId, { executionId: id, acceptedState: outcome.state });
     scenarioError = undefined;
@@ -454,9 +456,9 @@ async function reconcile(requestId: string): Promise<void> {
     }
     if (outcome.state === "stopped" || outcome.state === "completed" || outcome.state === "failed") {
       pendingRequests.delete(requestId);
-      // The snapshot's copy is dropped by the same answer, so a reload after a
-      // settled action does not present it as outstanding.
-      dispatch({ kind: "request_settled", requestId });
+      // The snapshot's copy is dropped by the same answer, so an action that has
+      // settled is not presented as outstanding.
+      dispatch({ kind: "request_settled", hostId: window.location.origin, requestId });
     }
   } catch {
     // The request stays pending; a later read reconciles it.
