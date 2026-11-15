@@ -15,6 +15,7 @@ import {
   ReaderSelection,
   RunObservationInterestTracker,
   type RunObservationAttachmentEffect,
+  type SelectionFrame,
 } from "./link/observation-interests.ts";
 import { controlledExecutionId, deriveViewModel, type ViewInputs } from "./link/view-model.ts";
 import { PendingRequests, type PendingRequestKey } from "./link/pending-requests.ts";
@@ -338,9 +339,7 @@ void (async () => {
       const main = [...store.state().executions.values()].find((row) => row.role === "main");
       const attachedRunId = store.state().runId;
       if (main !== undefined && attachedRunId !== undefined) {
-        for (const claim of readerSelection.observeDefault(main.id)) {
-          socket.select(attachedRunId, claim.executionId, claim.presentationInterest);
-        }
+        sendSelectionFrames(readerSelection.observeDefault(main.id), attachedRunId);
       }
       // A snapshot is the one moment this client learns that a reattach has
       // succeeded, so it is where an unanswered submission is read again: the
@@ -395,9 +394,18 @@ const controls = new ControlClient(http);
  * reads.
  */
 function stateSelection(executionId: string, attachedRunId: string): void {
-  for (const frame of readerSelection.observe(executionId)) {
-    socket.select(attachedRunId, frame.executionId, frame.presentationInterest);
-  }
+  sendSelectionFrames(readerSelection.observe(executionId), attachedRunId);
+}
+
+/**
+ * Sends the frames one statement produced.
+ *
+ * The frames are always sent together and always to the connection's current run,
+ * so the loop is stated once: three copies is how one of them ends up sending a
+ * frame against the run it was attached to yesterday.
+ */
+function sendSelectionFrames(frames: SelectionFrame[], attachedRunId: string): void {
+  for (const frame of frames) socket.select(attachedRunId, frame.executionId, frame.presentationInterest);
 }
 
 /** The revision the user is looking at, which a control submission must match. */
@@ -561,10 +569,7 @@ const app = mount(App, {
       // selection the reader held. Sending nothing would leave the host
       // addressing presentations to a reader that stopped reading.
       const attachedRunId = store.state().runId;
-      const withdrawn = readerSelection.withdraw();
-      if (attachedRunId !== undefined) {
-        for (const frame of withdrawn) socket.select(attachedRunId, frame.executionId, frame.presentationInterest);
-      }
+      if (attachedRunId !== undefined) sendSelectionFrames(readerSelection.withdraw(), attachedRunId);
       refresh();
     },
     onSelectExecution: (executionId: string) => {

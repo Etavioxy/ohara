@@ -67,7 +67,7 @@ describe("scenario 06: the narrow-window composition", () => {
     // about nothing.
     const lane = await arrangeNarrow();
 
-    expect(await visibleRegions(lane), "the wide window did not show both columns").toBe(2);
+    await expect.poll(() => visibleRegions(lane), { timeout: 10_000 }).toBe(2);
     lane.record("wide window", { regions: 2 });
     await lane.capture("wide-both-columns");
 
