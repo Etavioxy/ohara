@@ -108,6 +108,19 @@ export class ScenarioPlayer {
     return this.#entries.map((entry) => ({ ...entry }));
   }
 
+  /**
+   * Whether the program has passed the step a claim names.
+   *
+   * A claim about a step the program has not reached is unevaluated, not false:
+   * the same facts are missing whether the design is broken or the program is
+   * simply early. A gate counts as reached once it has been released, because
+   * that is what the claim's action asks a reader to do.
+   */
+  reached(action: { kind: "step"; position: number } | { kind: "gate"; gate: string; command: string }): boolean {
+    if (action.kind === "step") return this.#position > action.position;
+    return this.#released.has(action.gate);
+  }
+
   release(gate: string): void {
     this.#requireGate(gate);
     this.#released.add(gate);

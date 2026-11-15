@@ -29,6 +29,11 @@ const profileRef = "fixture://profile/scripted";
 const readOnlyScope = "fixture://scope/read-only";
 const readWriteScope = "fixture://scope/read-write";
 
+/** Names the action a claim waits on, so an unevaluated verdict says what it needs. */
+function describeAction(action: { kind: "step"; position: number } | { kind: "gate"; gate: string; command: string }): string {
+  return action.kind === "step" ? `step ${String(action.position)}` : `gate ${action.gate}`;
+}
+
 
 /** Development composition: the session decision source is replaced, not RLM or storage. */
 export class ScenarioKernel {
@@ -230,13 +235,28 @@ export class ScenarioKernel {
           ...(record.result === undefined ? {} : { outcome: record.result.outcome }),
         };
       },
+      // A claim is only judgeable once the program has passed the step that
+      // would establish it; before that the same missing fact means "not yet",
+      // not "wrong".
+      reached: (claim: { action: { kind: "step"; position: number } | { kind: "gate"; gate: string; command: string } }) =>
+        this.#player.reached(claim.action),
     };
     return this.#pack.claims.map((claim) => {
       const verdict = evaluateClaim(claim, facts);
+      // The detail names what answered the claim: a failing verdict says what it
+      // read, an unsupported one names the contract it needs, and an unevaluated
+      // one says where the program has to get before it can be judged.
+      const detail = verdict.status === "fails"
+        ? verdict.detail
+        : verdict.status === "unsupported"
+          ? verdict.needs
+          : verdict.status === "unknown"
+            ? `not reached: ${describeAction(claim.action)}`
+            : undefined;
       return {
         feature: claim.feature,
         status: verdict.status,
-        ...(verdict.status === "holds" ? {} : { detail: verdict.status === "fails" ? verdict.detail : verdict.needs }),
+        ...(detail === undefined ? {} : { detail }),
       };
     });
   }

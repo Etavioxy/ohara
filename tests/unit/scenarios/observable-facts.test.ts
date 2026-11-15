@@ -14,6 +14,7 @@ import { evaluateClaim, observableFactsOf, type ClaimFacts } from "../../../src/
 const FACTS: ClaimFacts = {
   executionOf: (actor) => (actor === "main" ? { state: "running" } : undefined),
   invocationOf: (actor) => (actor === "child" ? { parentActor: "main", outcome: "completed" } : undefined),
+  reached: () => true,
 };
 
 describe("observable facts", () => {

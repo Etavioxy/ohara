@@ -6,6 +6,9 @@ function facts(overrides: Partial<ClaimFacts> = {}): ClaimFacts {
   return {
     executionOf: (actor) => (actor === "main" ? { state: "running" } : undefined),
     invocationOf: (actor) => (actor === "child" ? { parentActor: "main", outcome: "completed", attempts: 1 } : undefined),
+    // These checks are about a program that has reached every claim, so an
+    // absent fact is a defect here rather than an earlier position.
+    reached: () => true,
     ...overrides,
   };
 }

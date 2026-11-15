@@ -21,11 +21,22 @@ export interface ClaimFacts {
   executionOf(actor: string): { state: string; parentId?: string } | undefined;
   /** The invocation a child actor ran under, if it ran under one. */
   invocationOf(actor: string): { parentActor?: string; outcome?: string } | undefined;
+  /**
+   * Whether the program has passed the step this claim names.
+   *
+   * The distinction decides between two answers that look alike: a claim whose
+   * actor has not been launched yet is unevaluated, while one whose actor should
+   * have been launched and was not is a defect. Without this, a run stopped at
+   * its first barrier reports every later claim as failing.
+   */
+  reached(claim: ScenarioClaim): boolean;
 }
 
 export type ClaimVerdict =
   | { status: "holds" }
   | { status: "fails"; detail: string }
+  /** The fact is recordable, and the program has not reached this claim yet. */
+  | { status: "unknown" }
   /** The fact the claim names is not recorded by this build. */
   | { status: "unsupported"; needs: string };
 
@@ -65,9 +76,9 @@ export function evaluateClaim(claim: ScenarioClaim, facts: ClaimFacts): ClaimVer
   const assertion = claim.assertion;
   switch (assertion.kind) {
     case "execution":
-      return evaluateExecution(assertion, facts);
+      return evaluateExecution(claim, assertion, facts);
     case "invocation":
-      return evaluateInvocation(assertion, facts);
+      return evaluateInvocation(claim, assertion, facts);
     default:
       // Every other kind needs a module this build does not have; the pack
       // names the contract it needs.
@@ -76,6 +87,7 @@ export function evaluateClaim(claim: ScenarioClaim, facts: ClaimFacts): ClaimVer
 }
 
 function evaluateExecution(
+  claim: ScenarioClaim,
   assertion: Extract<ScenarioAssertion, { kind: "execution" }>,
   facts: ClaimFacts,
 ): ClaimVerdict {
@@ -83,8 +95,13 @@ function evaluateExecution(
     return { status: "unsupported", needs: `execution.${assertion.fact}` };
   }
   const execution = facts.executionOf(assertion.actor);
+  // An actor the program has not launched yet is unevaluated, not absent. The
+  // two cases read the same from this function, so the caller's position is what
+  // tells them apart.
   if (execution === undefined) {
-    return { status: "fails", detail: `${assertion.actor} was never launched` };
+    return facts.reached(claim)
+      ? { status: "fails", detail: `${assertion.actor} was never launched` }
+      : { status: "unknown" };
   }
   if (execution.state !== assertion.equals) {
     return { status: "fails", detail: `${assertion.actor} is ${execution.state}, not ${String(assertion.equals)}` };
@@ -93,6 +110,7 @@ function evaluateExecution(
 }
 
 function evaluateInvocation(
+  claim: ScenarioClaim,
   assertion: Extract<ScenarioAssertion, { kind: "invocation" }>,
   facts: ClaimFacts,
 ): ClaimVerdict {
@@ -101,7 +119,9 @@ function evaluateInvocation(
   }
   const invocation = facts.invocationOf(assertion.actor);
   if (invocation === undefined) {
-    return { status: "fails", detail: `${assertion.actor} ran under no invocation` };
+    return facts.reached(claim)
+      ? { status: "fails", detail: `${assertion.actor} ran under no invocation` }
+      : { status: "unknown" };
   }
   // Only the facts above reach here, so the comparison is exhaustive over them:
   // a fact the table does not record was answered unsupported before this point.
