@@ -62,7 +62,16 @@
               style="color: var(--color-text-muted)"
               aria-label={`Close ${view.title}`}
               onclick={() => onCloseView?.(view.viewId)}
-            >×</button>
+            >
+              <!--
+                Drawn rather than written: a `×` set as text takes the body font's
+                weight and baseline, so the control's size and alignment shift with
+                the reader's font settings. The stroke is the icon.
+              -->
+              <svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                <path d="M4 4l8 8M12 4l-8 8" />
+              </svg>
+            </button>
           </div>
         {/each}
         <span class="ml-auto flex gap-1">
@@ -72,14 +81,24 @@
             style="color: var(--color-text-muted)"
             aria-label="Split region to the right"
             onclick={() => onSplit?.(node.activeViewId ?? node.views[0]?.viewId ?? "", "split-right")}
-          >⇥</button>
+          >
+            <svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <rect x="2" y="3" width="12" height="10" rx="1" />
+              <path d="M9 3v10" />
+            </svg>
+          </button>
           <button
             type="button"
             class="px-1 text-[length:var(--text-sm)]"
             style="color: var(--color-text-muted)"
             aria-label="Split region downward"
             onclick={() => onSplit?.(node.activeViewId ?? node.views[0]?.viewId ?? "", "split-down")}
-          >⇩</button>
+          >
+            <svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <rect x="2" y="3" width="12" height="10" rx="1" />
+              <path d="M2 9h12" />
+            </svg>
+          </button>
         </span>
       </div>
       <div class="min-h-0 flex-1 overflow-auto p-3">

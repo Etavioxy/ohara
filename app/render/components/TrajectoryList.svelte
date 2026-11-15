@@ -38,7 +38,15 @@
           <span class="ml-2 text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">streaming</span>
         {/if}
         {#if row.body}
-          <p class="whitespace-pre-wrap" style="max-width: var(--measure-reading)">{row.body}</p>
+          <!--
+            A body is long-form prose, so it is set in the reading stack at the
+            reading measure: the UI stack at that width is a wall of small type,
+            which is what the two tokens exist to prevent.
+          -->
+          <p
+            class="whitespace-pre-wrap"
+            style="max-width: var(--measure-reading); font-family: var(--font-reading)"
+          >{row.body}</p>
         {:else if "unavailable" in row && row.unavailable}
           <!--
             An unread body is not an empty one. Saying which it is keeps the
