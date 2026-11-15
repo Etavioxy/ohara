@@ -154,7 +154,7 @@
       type="button"
       class="rounded border px-2 py-1 text-[length:var(--text-sm)]"
       style="border-color: var(--color-border); color: var(--color-text)"
-      onclick={close}
+      onclick={() => dialog?.close()}
     >
       Close
     </button>

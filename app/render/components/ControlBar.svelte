@@ -57,13 +57,13 @@
 
   <!--
     Acceptance is not completion. An action the host accepted is shown as
-    pending until the host reports what became of it. The key names the host as
-    well as the request: a request id belongs to the host that issued it, so two
-    hosts reporting the same id are two pending actions, not one.
+    pending until the host reports what became of it. The row is keyed by the
+    entry itself: the pair is host and request, and joining them into one string
+    to key by would let two different pairs spell the same key.
   -->
   {#if pending.length > 0}
     <span role="status" style="color: var(--color-text-muted)">
-      {#each pending as entry, index (`${entry.hostId} ${entry.requestId}`)}
+      {#each pending as entry, index (entry)}
         {#if index > 0}, {/if}{entry.acceptedState} (accepted)
       {/each}
     </span>

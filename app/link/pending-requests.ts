@@ -1,19 +1,19 @@
 /**
  * Submissions whose outcome the host has not yet reported.
  *
- * `docs/app-workspace.md` §State and meaningful operations: "Pending requests are
- * looked up by the `(hostId, requestId)` pair, because request identity is the
- * host's and two hosts may issue the same id." The pair is not a convenience: a
- * request id is chosen by the host, so a single key would let one host's answer
- * settle another host's submission.
+ * A request id is chosen by the host, so an id alone identifies nothing across
+ * hosts: two enrolled hosts may issue the same one. Everything here therefore
+ * takes the pair, and compares it field by field rather than joining the halves
+ * into one string — `("a b", "c")` and `("a", "b c")` are different submissions,
+ * and a joined key cannot tell them apart.
  *
- * An entry holds the execution the submission was made against, because the
- * answer names the request rather than the execution; writing the request id into
- * that field would report a pending action against an execution that does not
- * exist.
+ * An entry also holds the execution the submission was made against. The answer
+ * names the request, not the execution, so the recorded one is the only true
+ * account of what the action was against.
  */
 
 export interface PendingRequest {
+  /** The enrolled host that accepted the submission. */
   hostId: string;
   requestId: string;
   executionId: string;
@@ -27,50 +27,55 @@ export interface PendingRequestKey {
   requestId: string;
 }
 
-/** The pair as one comparable string, so a map key cannot be half a pair. */
-export function pendingRequestKey(key: PendingRequestKey): string {
-  return `${key.hostId}\u0000${key.requestId}`;
+/** Whether two references name the same submission. */
+export function sameRequest(left: PendingRequestKey, right: PendingRequestKey): boolean {
+  return left.hostId === right.hostId && left.requestId === right.requestId;
 }
 
-/** The pending submissions of one workspace, keyed by host and request. */
+/** The pending submissions of one workspace, in the order they were recorded. */
 export class PendingRequests {
-  readonly #entries = new Map<string, PendingRequest>();
+  readonly #entries: PendingRequest[] = [];
 
   /** Records a submission the host accepted. */
   submit(entry: PendingRequest): void {
-    this.#entries.set(pendingRequestKey(entry), entry);
+    this.#entries.push(entry);
   }
 
   /** The recorded submission for a pair, if the host has not settled it. */
   get(key: PendingRequestKey): PendingRequest | undefined {
-    return this.#entries.get(pendingRequestKey(key));
+    return this.#entries.find((entry) => sameRequest(entry, key));
   }
 
   /**
    * Records what the host answered about a submission.
    *
-   * The execution is kept from submission: the answer names the request, not the
-   * execution, so the recorded one is the only true account of what the action
-   * was against.
+   * An answer about a submission this client no longer holds changes nothing: a
+   * reload may have lost the record, and resurrecting it would present a finished
+   * action as outstanding.
    */
   accept(key: PendingRequestKey, acceptedState: string): void {
     const existing = this.get(key);
     if (existing === undefined) return;
-    this.#entries.set(pendingRequestKey(key), { ...existing, acceptedState });
+    existing.acceptedState = acceptedState;
   }
 
-  /** Drops a submission the host reported finished, returning whether it held one. */
+  /**
+   * Drops a submission the host reported finished.
+   *
+   * Reports whether this client held it. The caller uses the answer to decide
+   * whether the workspace journal may drop its own reference: a settlement of
+   * something this client never recorded is not evidence that the journal's
+   * reference is spent.
+   */
   settle(key: PendingRequestKey): boolean {
-    return this.#entries.delete(pendingRequestKey(key));
+    const index = this.#entries.findIndex((entry) => sameRequest(entry, key));
+    if (index < 0) return false;
+    this.#entries.splice(index, 1);
+    return true;
   }
 
-  /** Every pending submission, in the order they were recorded. */
+  /** Every pending submission, in the order it was recorded. */
   entries(): PendingRequest[] {
-    return [...this.#entries.values()];
-  }
-
-  /** The submissions one host has not settled, for a per-host view. */
-  entriesForHost(hostId: string): PendingRequest[] {
-    return this.entries().filter((entry) => entry.hostId === hostId);
+    return [...this.#entries];
   }
 }

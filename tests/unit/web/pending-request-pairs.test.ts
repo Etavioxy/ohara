@@ -1,16 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { PendingRequests, pendingRequestKey } from "../../../app/link/pending-requests.js";
+import { PendingRequests, sameRequest } from "../../../app/link/pending-requests.js";
 
 /**
- * `docs/app-workspace.md` §State and meaningful operations: "Pending requests are
- * looked up by the `(hostId, requestId)` pair, because request identity is the
- * host's and two hosts may issue the same id; missing outcomes remain unknown
- * until reconciliation or explicit user action. A submission is recorded before
- * its acceptance is presented, and its reference is dropped by the answer that
- * settles it."
+ * `docs/app-workspace.md` §State and meaningful operations: the durable record is
+ * `pendingRequestRefs: { hostId: string; requestId: string }[]`, looked up by the
+ * pair "because request identity is the host's and two hosts may issue the same
+ * id", recorded "before presenting its submission as safely retained" and
+ * dropped "by the answer that settles it".
  *
  * The pair is the whole point of this module. A request id alone is not unique —
- * it is the host that chooses it — so a map keyed by id lets one host's answer
+ * it is the host that chooses it — so a lookup by id lets one host's answer
  * settle another host's submission, and the reader is told an action finished
  * that never started.
  */
@@ -72,18 +71,18 @@ describe("pending submissions", () => {
     expect(pending.entries()).toEqual([]);
   });
 
-  it("separates the submissions of one host from another", () => {
+  it("does not confuse one host and request for another", () => {
+    // A host id and a request id are each arbitrary text, so a key that joins
+    // them cannot tell `("a b", "c")` from `("a", "b c")`. The pair is compared
+    // field by field for that reason.
+    expect(sameRequest({ hostId: "a b", requestId: "c" }, { hostId: "a", requestId: "b c" })).toBe(false);
+
     const pending = new PendingRequests();
-    pending.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", acceptedState: "stopping" });
-    pending.submit({ hostId: "host-b", requestId: "request-2", executionId: "execution-b", acceptedState: "stopping" });
+    pending.submit({ hostId: "a b", requestId: "c", executionId: "execution-a", acceptedState: "stopping" });
+    pending.submit({ hostId: "a", requestId: "b c", executionId: "execution-b", acceptedState: "stopping" });
 
-    expect(pending.entriesForHost("host-a").map((entry) => entry.requestId)).toEqual(["request-1"]);
-  });
-
-  it("cannot be keyed by half a pair", () => {
-    // Two different pairs must not produce the same key, which a separator that
-    // can occur in a host or request id would allow.
-    expect(pendingRequestKey({ hostId: "host-a", requestId: "b" }))
-      .not.toBe(pendingRequestKey({ hostId: "host-a-b", requestId: "" }));
+    expect(pending.get({ hostId: "a", requestId: "b c" })?.executionId).toBe("execution-b");
+    expect(pending.settle({ hostId: "a", requestId: "b c" })).toBe(true);
+    expect(pending.entries().map((entry) => entry.executionId)).toEqual(["execution-a"]);
   });
 });

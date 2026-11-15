@@ -35,13 +35,17 @@ const bodies = new Map<string, string>();
 const unreadable = new Set<string>();
 
 /**
- * The host this client is enrolled with.
+ * The host this document was loaded from.
  *
- * A submission is recorded against the host that accepted it, and the pending
- * table is keyed by that pair, so the host is named once rather than repeated at
- * every call site.
+ * The enrollment identity is not carried by this build: the workspace snapshot's
+ * `hostId` is an enrolled identity per
+ * [app-workspace](../../docs/app-workspace.md), and no enrollment record exists
+ * yet. The origin is what the socket, the pairing exchange and the record reads
+ * are all addressed to, so it is the identity this client can actually state —
+ * and it is named once here rather than repeated, so the day an enrollment
+ * identity arrives there is one place to change.
  */
-function hostId(): string {
+function servingHost(): string {
   return window.location.origin;
 }
 
@@ -178,7 +182,7 @@ function refresh(): void {
 }
 
 function observedRunIdOfView(view: ViewDescriptor | undefined): string | undefined {
-  if (view === undefined || (view.kind !== "run" && view.kind !== "fork") || view.hostId !== window.location.origin) {
+  if (view === undefined || (view.kind !== "run" && view.kind !== "fork") || view.hostId !== servingHost()) {
     return undefined;
   }
   const reference = view.target.recordRef;
@@ -237,7 +241,7 @@ function openRunView(placement: OpenPlacement = "tab"): void {
     // The target names the execution, not a record revision: a run view follows
     // the execution's current state, so pinning a revision here would freeze it
     // at a position the client never confirmed.
-    view: { hostId: window.location.origin, kind: "run", target: { recordRef: `ohara://execution/${runId}` }, viewState: {} },
+    view: { hostId: servingHost(), kind: "run", target: { recordRef: `ohara://execution/${runId}` }, viewState: {} },
     placement,
   });
 }
@@ -257,7 +261,7 @@ async function loadBodies(): Promise<void> {
     if (revision === undefined) continue;
     try {
       bodies.set(entry.entryRef, await records.read({
-        hostId: window.location.origin,
+        hostId: servingHost(),
         recordRef: entry.entryRef,
         revision,
         // The authority the read is made under. The host binds a cursor to the
@@ -306,7 +310,7 @@ function revisionOf(recordRef: string): string | undefined {
  * would serve text the client can no longer justify.
  */
 function forgetReadBodies(): void {
-  records.clearHost(window.location.origin);
+  records.clearHost(servingHost());
   bodies.clear();
   unreadable.clear();
 }
@@ -439,12 +443,12 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
     // snapshot and nothing more. Storing it there rather than only in a map
     // beside the snapshot is what makes adding persistence a change of storage
     // rather than a change of what is retained.
-    dispatch({ kind: "request_submitted", hostId: hostId(), requestId: outcome.requestId });
+    dispatch({ kind: "request_submitted", hostId: servingHost(), requestId: outcome.requestId });
     pendingRequests.submit({
-      hostId: hostId(), requestId: outcome.requestId, executionId: id, acceptedState: outcome.state,
+      hostId: servingHost(), requestId: outcome.requestId, executionId: id, acceptedState: outcome.state,
     });
     scenarioError = undefined;
-    void reconcile(hostId(), outcome.requestId);
+    void reconcile(servingHost(), outcome.requestId);
   } catch (error) {
     scenarioError = error instanceof Error ? error.message : "control_failed";
   }
@@ -465,12 +469,17 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
 async function reconcile(hostId: string, requestId: string): Promise<void> {
   try {
     const outcome = await controls.reconcile(requestId);
-    pendingRequests.accept({ hostId, requestId }, outcome.state);
     if (outcome.state === "stopped" || outcome.state === "completed" || outcome.state === "failed") {
-      pendingRequests.settle({ hostId, requestId });
       // The snapshot's copy is dropped by the same answer, so an action that has
-      // settled is not presented as outstanding.
-      dispatch({ kind: "request_settled", hostId, requestId });
+      // settled is not presented as outstanding. The drop is driven by what this
+      // client actually held: a settlement it did not record — a reload lost it,
+      // or the answer arrived twice — must not rewrite the workspace journal for
+      // a reference the journal may still need.
+      if (pendingRequests.settle({ hostId, requestId })) {
+        dispatch({ kind: "request_settled", hostId, requestId });
+      }
+    } else {
+      pendingRequests.accept({ hostId, requestId }, outcome.state);
     }
   } catch {
     // The request stays pending; a later read reconciles it.
@@ -606,7 +615,7 @@ void (async () => {
   const token = await exchangePairingToken();
   if (token === undefined) return;
   sessionToken = token;
-  socket.connect(window.location.origin, token);
+  socket.connect(servingHost(), token);
   if (runId !== undefined) openRunView("tab");
   // The development surface is read after authentication: it uses the same
   // bearer token as every other host call, so an unauthenticated read would
