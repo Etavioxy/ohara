@@ -39,7 +39,7 @@
   const listed = $derived(filterCommands(commands, query));
 
   $effect(() => {
-    syncModal(focus, dialog, open, focusReturnTarget());
+    syncModal(focus, dialog, { open, hadFocus: focusReturnTarget() });
     query = queryOnOpenChange(wasOpen, open, query);
     wasOpen = open;
   });

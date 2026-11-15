@@ -99,8 +99,8 @@ describe("keeping a modal in step with its visibility", () => {
     const rule = dialogFocusReturn();
     const dialog = createModal();
 
-    syncModal(rule, dialog, true, { focus: () => undefined });
-    syncModal(rule, dialog, false, null);
+    syncModal(rule, dialog, { open: true, hadFocus: { focus: () => undefined } });
+    syncModal(rule, dialog, { open: false, hadFocus: null });
 
     expect(dialog.opened).toBe(1);
     expect(dialog.closed).toBe(1);
@@ -112,10 +112,10 @@ describe("keeping a modal in step with its visibility", () => {
     const rule = dialogFocusReturn();
     const dialog = createModal();
 
-    syncModal(rule, dialog, true, { focus: () => undefined });
-    syncModal(rule, dialog, true, { focus: () => undefined });
-    syncModal(rule, dialog, false, null);
-    syncModal(rule, dialog, false, null);
+    syncModal(rule, dialog, { open: true, hadFocus: { focus: () => undefined } });
+    syncModal(rule, dialog, { open: true, hadFocus: { focus: () => undefined } });
+    syncModal(rule, dialog, { open: false, hadFocus: null });
+    syncModal(rule, dialog, { open: false, hadFocus: null });
 
     expect(dialog.opened).toBe(1);
     expect(dialog.closed).toBe(1);
@@ -131,9 +131,9 @@ describe("keeping a modal in step with its visibility", () => {
 
     // Nothing was passed, so nothing can have been opened; the claim is about
     // what the same rule does with the element once it exists.
-    syncModal(rule, undefined, true, null);
+    syncModal(rule, undefined, { open: true, hadFocus: null });
 
-    syncModal(rule, dialog, true, null);
+    syncModal(rule, dialog, { open: true, hadFocus: null });
     expect(dialog.opened, "the dialog did not open once it mounted").toBe(1);
   });
 });

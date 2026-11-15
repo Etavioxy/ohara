@@ -42,7 +42,7 @@
   const focus = dialogFocusReturn();
 
   $effect(() => {
-    syncModal(focus, dialog, trajectoryOpen, focusReturnTarget());
+    syncModal(focus, dialog, { open: trajectoryOpen, hadFocus: focusReturnTarget() });
   });
 
   /**

@@ -71,11 +71,10 @@ export function dialogFocusReturn(): DialogFocusReturn {
 export function syncModal(
   focus: DialogFocusReturn,
   dialog: ModalDialog | undefined,
-  open: boolean,
-  hadFocus: Focusable | null,
+  visibility: { open: boolean; hadFocus: Focusable | null },
 ): void {
   if (dialog === undefined) return;
-  if (open && !dialog.open) focus.open(dialog, hadFocus);
-  if (!open && dialog.open) dialog.close();
+  if (visibility.open && !dialog.open) focus.open(dialog, visibility.hadFocus);
+  if (!visibility.open && dialog.open) dialog.close();
 }
 
