@@ -113,9 +113,11 @@ export interface WorkspaceViewModel {
    * Actions the host accepted but has not reported finished.
    *
    * Acceptance is not completion: a stop the host accepted is shown as pending
-   * until the host reports what became of it.
+   * until the host reports what became of it. The host is part of the identity,
+   * because a request id is chosen by the host and two hosts may issue the same
+   * one.
    */
-  pending: { requestId: string; executionId: string; acceptedState: string }[];
+  pending: { hostId: string; requestId: string; executionId: string; acceptedState: string }[];
   /**
    * The last request the host refused, until the projection moves on.
    *
@@ -257,7 +259,7 @@ export interface ViewInputs {
   /** The development surface's state, when the host exposes one. */
   simulated: SimulatedSource | undefined;
   /** Actions the host accepted but has not reported finished. */
-  pending: { requestId: string; executionId: string; acceptedState: string }[];
+  pending: { hostId: string; requestId: string; executionId: string; acceptedState: string }[];
   /** The overlay the shell is showing, when it is showing one. */
   overlay: Overlay | undefined;
 }
