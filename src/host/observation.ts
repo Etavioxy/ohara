@@ -89,6 +89,14 @@ interface Connection {
   /** Bytes the buffered events will occupy once they are sent. */
   bufferedBytes: number;
   attached: boolean;
+  /**
+   * The execution this connection's reader is focused on, if it said so.
+   *
+   * Selection does not change the subscription: it records which execution the
+   * view is reading, which is what a presentation targets. It is kept per
+   * connection because two views of one run select different executions.
+   */
+  selectedExecutionId?: string;
   /** The deadline to identify itself; cleared once it has. */
   authenticationTimer?: ReturnType<typeof setTimeout>;
 }
@@ -272,6 +280,7 @@ export class ObservationEndpoint {
       case "detach":
         connection.runId = undefined;
         connection.attached = false;
+        connection.selectedExecutionId = undefined;
         connection.buffer = [];
         return;
       case "select":
@@ -302,9 +311,30 @@ export class ObservationEndpoint {
       ws.send(JSON.stringify({
         type: "error", code: "forbidden", message: "the execution is not observable in the attached run",
       }));
+      return;
     }
-    // Selection belongs to each client view, not to the shared subscription.
-    // A valid frame therefore leaves runId, buffer, cursor and attachment alone.
+    // Selection belongs to each client view, not to the shared subscription, so
+    // it is recorded here and leaves runId, buffer, cursor and attachment alone.
+    // A presentation targets the executions a reader is actually observing,
+    // which is why the interest is kept rather than acknowledged and dropped.
+    connection.selectedExecutionId = presentationInterest ? executionId : undefined;
+  }
+
+  /**
+   * The principals whose reader is focused on one execution.
+   *
+   * Presentation reads this to decide whether a request has a recipient: a
+   * request with none returns `recipient_unavailable` and generates nothing.
+   * It reports connected, attached readers only, so a viewer that has gone away
+   * cannot receive a payload produced for it.
+   */
+  observingRecipientsOf(executionId: string): string[] {
+    const recipients = new Set<string>();
+    for (const connection of this.#connections.values()) {
+      if (!connection.attached || connection.principalId === undefined) continue;
+      if (connection.selectedExecutionId === executionId) recipients.add(connection.principalId);
+    }
+    return [...recipients].sort();
   }
 
   #onAttach(ws: WebSocket, connection: Connection, frame: Record<string, unknown>): void {

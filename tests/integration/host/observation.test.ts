@@ -136,6 +136,27 @@ function frameQueue(ws: WebSocket): () => Promise<Record<string, unknown>> {
   };
 }
 
+/**
+ * Waits until the host has handled every frame sent before this call.
+ *
+ * The socket delivers frames in order, so the answer to an unknown frame proves
+ * the frames before it were already handled. Nothing is added to the protocol
+ * for this: an unknown frame is answered the same way whether a check or a
+ * stale client sent it.
+ */
+async function flush(
+  nextFrame: () => Promise<Record<string, unknown>>,
+  ws: WebSocket,
+): Promise<Record<string, unknown>[]> {
+  ws.send(JSON.stringify({ type: "flush_probe" }));
+  const answered: Record<string, unknown>[] = [];
+  for (;;) {
+    const frame = await nextFrame();
+    if (frame["code"] === "unknown_frame") return answered;
+    answered.push(frame);
+  }
+}
+
 describe("ObservationEndpoint", () => {
   it.each(["denied", "corrupt"])("refuses the attachment when its reader is %s", async (failure) => {
     const h = await harness({ snapshotDenied: failure === "denied" });
@@ -351,9 +372,11 @@ describe("ObservationEndpoint", () => {
     ws.send(JSON.stringify({
       type: "select", runId: "execution-1", executionId: "execution-other", presentationInterest: true,
     }));
-    ws.send(JSON.stringify({ type: "selection_barrier" }));
-    expect(await nextFrame()).toMatchObject({ type: "error", code: "forbidden" });
-    expect(await nextFrame()).toMatchObject({ type: "error", code: "unknown_frame" });
+    // The refused selection is answered before the probe, so everything that
+    // arrives first is what the check is about.
+    const answered = await flush(nextFrame, ws);
+    expect(answered).toHaveLength(1);
+    expect(answered[0]).toMatchObject({ type: "error", code: "forbidden" });
 
     h.endpoint.publish("execution-1", {
       sequence: 2,
@@ -473,6 +496,49 @@ describe("ObservationEndpoint", () => {
       });
 
       expect(closed).toBe(true);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("reports who is observing an execution, and stops when the connection closes", async () => {
+    const h = await harness({ child: true });
+    try {
+      const ws = await connect(h.origin);
+      const nextFrame = frameQueue(ws);
+      ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await nextFrame();
+      ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+      await nextFrame();
+      await nextFrame();
+
+      expect(h.endpoint.observingRecipientsOf("child-1")).toEqual([]);
+
+      ws.send(JSON.stringify({
+        type: "select", runId: "execution-1", executionId: "child-1", presentationInterest: true,
+      }));
+      // The selection itself produces no frame: it is the fact presentation
+      // reads, not something the subscribing client is told about.
+      await flush(nextFrame, ws);
+      expect(h.endpoint.observingRecipientsOf("child-1")).toEqual(["user-1"]);
+
+      ws.send(JSON.stringify({
+        type: "select", runId: "execution-1", executionId: "child-1", presentationInterest: false,
+      }));
+      await flush(nextFrame, ws);
+      expect(h.endpoint.observingRecipientsOf("child-1")).toEqual([]);
+
+      ws.send(JSON.stringify({
+        type: "select", runId: "execution-1", executionId: "child-1", presentationInterest: true,
+      }));
+      await flush(nextFrame, ws);
+      expect(h.endpoint.observingRecipientsOf("child-1")).toEqual(["user-1"]);
+
+      // Detaching ends the subscription, so the reader is no longer a recipient:
+      // a presentation generated for it would be generated for nobody.
+      ws.send(JSON.stringify({ type: "detach", runId: "execution-1" }));
+      await flush(nextFrame, ws);
+      expect(h.endpoint.observingRecipientsOf("child-1")).toEqual([]);
     } finally {
       await h.close();
     }
