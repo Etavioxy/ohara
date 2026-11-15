@@ -216,11 +216,10 @@ const TERMINAL: ReadonlySet<ExecutionState> = new Set(["stopped", "completed", "
  * How one execution state is carried.
  *
  * `docs/app-design-system.md` §Status colours names five of them and requires a
- * label and a shape beside the colour. The four it does not name are states the
- * store can still record — `ready` before a launch, `stopping` during a stop, and
- * the two terminal outcomes the table folds into `stopped` and `completed` — so
- * they are given a carrier too rather than rendered as an unknown state whose
- * text is empty.
+ * label and a shape beside the colour. It does not name the other three the store
+ * can record — `ready` before a launch, `stopping` during a stop, and
+ * `interrupted` when a generation was replaced — so they are given a carrier too
+ * rather than rendered as an unknown state whose text is empty.
  */
 const STATE_CARRIER: Readonly<Record<ExecutionState, { token: string; label: string; shape: string }>> = {
   ready: { token: "var(--color-exec-stopped)", label: "ready", shape: "○" },

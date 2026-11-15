@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { emptyWorkspace, applyIntent, openView, type LayoutNode } from "../../../app/link/workspace.js";
+import { emptyWorkspace, applyIntent, openView } from "../../../app/link/workspace.js";
 import { deriveViewModel } from "../../../app/link/view-model.js";
 import { viewInputs } from "../../support/view-inputs.js";
+import { regionsOf } from "../../support/layout.js";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
 
 /**
@@ -13,13 +14,10 @@ import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
  *
  * The left rail is the execution list, which is part of the shell rather than a
  * view; the three regions are therefore the rail plus two saved layout regions.
+ * What collapses is checked where it happens — the browser lane resizes the
+ * window and reads the result — because the saved tree keeps both columns by
+ * design and a unit check of the derivation can only see that.
  */
-function regionsOf(node: LayoutNode): { id: string; viewIds: string[] }[] {
-  return node.kind === "tabs"
-    ? [{ id: node.id, viewIds: node.viewIds }]
-    : [...regionsOf(node.first), ...regionsOf(node.second)];
-}
-
 function store(): InMemoryProjectionStore {
   const projection = new InMemoryProjectionStore();
   projection.apply({
@@ -34,14 +32,14 @@ describe("the default workspace composition", () => {
     const workspace = emptyWorkspace("profile-1");
 
     expect(workspace.windows).toHaveLength(1);
-    expect(regionsOf(workspace.windows[0]!.root)).toHaveLength(2);
+    expect(regionsOf(workspace)).toHaveLength(2);
   });
 
   it("starts on the home view in the focused column and leaves the right column empty", () => {
     // The right column is "expanded on demand", so it starts with nothing in it.
     // An empty region is a valid arrangement, so this is not an error state.
     const workspace = emptyWorkspace("profile-1");
-    const [middle, right] = regionsOf(workspace.windows[0]!.root);
+    const [middle, right] = regionsOf(workspace);
 
     expect(middle?.viewIds).toEqual(["view-home"]);
     expect(right?.viewIds).toEqual([]);
@@ -53,9 +51,8 @@ describe("the default workspace composition", () => {
     // opened from the rail belongs there rather than in a column the reader did
     // not choose.
     const workspace = emptyWorkspace("profile-1");
-    const regions = regionsOf(workspace.windows[0]!.root);
 
-    expect(workspace.windows[0]!.focusedGroupId).toBe(regions[0]?.id);
+    expect(workspace.windows[0]!.focusedGroupId).toBe(regionsOf(workspace)[0]?.id);
   });
 
   it("renders both regions, so the right one is reachable before a view opens", () => {
@@ -64,20 +61,6 @@ describe("the default workspace composition", () => {
     expect(view.layout.kind).toBe("split");
     const columns = view.layout.kind === "split" ? [view.layout.first, view.layout.second] : [];
     expect(columns.every((column) => column.kind === "tabs")).toBe(true);
-  });
-
-  it("leaves the narrow-window collapse to the rendering lane", () => {
-    // `docs/app-experience.md` §Default composition makes the collapse a
-    // rendering decision: the saved arrangement keeps both regions, and the
-    // shell shows one column while the window is narrow. A unit check of the
-    // derived layout cannot see it — both regions are still there by design —
-    // so this states what the derivation guarantees and the browser lane checks
-    // the collapse itself.
-    const workspace = emptyWorkspace("profile-1");
-    const view = deriveViewModel(store().state(), viewInputs({ workspace }));
-
-    expect(regionsOf(workspace.windows[0]!.root)).toHaveLength(2);
-    expect(view.layout.kind).toBe("split");
   });
 
   it("keeps the third column when a tab closes in another column", () => {
@@ -95,6 +78,6 @@ describe("the default workspace composition", () => {
       at: "2026-01-02T09:01:00.000Z", operationId: "op-2",
     }).snapshot;
 
-    expect(regionsOf(closed.windows[0]!.root)).toHaveLength(2);
+    expect(regionsOf(closed)).toHaveLength(2);
   });
 });

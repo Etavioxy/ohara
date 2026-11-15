@@ -4,19 +4,11 @@ import {
   emptyWorkspace,
   openView,
   type ViewIntent,
-  type LayoutNode,
   type WorkspaceSnapshot,
 } from "../../../app/link/workspace.js";
+import { pageIdsOf, regionsOf } from "../../support/layout.js";
 
 const runPage = { hostId: "host-1", kind: "run" as const, target: { recordRef: "ohara://execution/run-1?revision=1" }, viewState: {} };
-
-function pageIdsOf(node: LayoutNode): string[] {
-  return node.kind === "tabs" ? node.viewIds : [...pageIdsOf(node.first), ...pageIdsOf(node.second)];
-}
-
-function regionsOf(node: LayoutNode): Extract<LayoutNode, { kind: "tabs" }>[] {
-  return node.kind === "tabs" ? [node] : [...regionsOf(node.first), ...regionsOf(node.second)];
-}
 
 function opened(): WorkspaceSnapshot {
   return openView(emptyWorkspace("profile-1"), {
@@ -81,14 +73,14 @@ describe("workspace layout", () => {
     // The default composition already has two columns, so a split adds a third
     // region beside the focused one rather than turning one region into two.
     const first = opened();
-    const before = regionsOf(first.windows[0]!.root).length;
+    const before = regionsOf(first).length;
     const { snapshot } = openView(first, {
       kind: "open", viewId: "view-report",
       view: { hostId: "host-1", kind: "presentation", target: { recordRef: "ohara://report/r1?revision=1" }, viewState: {} },
       placement: "split-right",
     }, { at: "2026-01-02T09:02:00.000Z", operationId: "op-3" });
 
-    expect(regionsOf(snapshot.windows[0]!.root)).toHaveLength(before + 1);
+    expect(regionsOf(snapshot)).toHaveLength(before + 1);
     expect(pageIdsOf(snapshot.windows[0]!.root)).toContain("view-report");
   });
 
@@ -97,7 +89,7 @@ describe("workspace layout", () => {
     // never held a tab. What collapses is the branch a split created, once its
     // last tab closes — the region count returns to what it was before the split.
     const first = opened();
-    const before = regionsOf(first.windows[0]!.root).length;
+    const before = regionsOf(first).length;
     const split = openView(first, {
       kind: "open", viewId: "view-report",
       view: { hostId: "host-1", kind: "presentation", target: { recordRef: "ohara://report/r1?revision=1" }, viewState: {} },
@@ -106,7 +98,7 @@ describe("workspace layout", () => {
 
     const { snapshot } = applyIntent(split, { kind: "close", viewId: "view-report" }, { at: "2026-01-02T09:03:00.000Z", operationId: "op-4" });
 
-    expect(regionsOf(snapshot.windows[0]!.root)).toHaveLength(before);
+    expect(regionsOf(snapshot)).toHaveLength(before);
     expect(pageIdsOf(snapshot.windows[0]!.root)).not.toContain("view-report");
     expect(snapshot.views.map((view) => view.viewId)).toEqual(["view-home", "view-run"]);
     expect(snapshot.closedViews.map((view) => view.viewId)).toContain("view-report");
