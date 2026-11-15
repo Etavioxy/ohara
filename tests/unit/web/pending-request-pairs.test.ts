@@ -32,19 +32,21 @@ describe("pending submissions", () => {
     pending.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", acceptedState: "stopping" });
     pending.submit({ hostId: "host-b", requestId: "request-1", executionId: "execution-b", acceptedState: "stopping" });
 
-    expect(pending.settle({ hostId: "host-a", requestId: "request-1" })).toBe(true);
+    pending.settle({ hostId: "host-a", requestId: "request-1" });
 
     expect(pending.get({ hostId: "host-a", requestId: "request-1" })).toBeUndefined();
     expect(pending.get({ hostId: "host-b", requestId: "request-1" })?.executionId).toBe("execution-b");
   });
 
-  it("reports settling a submission it does not hold", () => {
-    // The shell only tells the workspace snapshot to drop a reference when this
-    // answer is true; claiming a settlement it did not make would delete a
-    // reference the snapshot still needs.
+  it("does not invent a record for a submission it does not hold", () => {
+    // The answer still settles the workspace journal's reference — the journal
+    // outlives this table — but nothing is remembered here that was never
+    // recorded, so a later settle has nothing to drop.
     const pending = new PendingRequests();
 
-    expect(pending.settle({ hostId: "host-a", requestId: "request-1" })).toBe(false);
+    pending.settle({ hostId: "host-a", requestId: "request-1" });
+
+    expect(pending.entries()).toEqual([]);
   });
 
   it("keeps the execution the action was against when the answer arrives", () => {
@@ -82,7 +84,7 @@ describe("pending submissions", () => {
     pending.submit({ hostId: "a", requestId: "b c", executionId: "execution-b", acceptedState: "stopping" });
 
     expect(pending.get({ hostId: "a", requestId: "b c" })?.executionId).toBe("execution-b");
-    expect(pending.settle({ hostId: "a", requestId: "b c" })).toBe(true);
+    pending.settle({ hostId: "a", requestId: "b c" });
     expect(pending.entries().map((entry) => entry.executionId)).toEqual(["execution-a"]);
   });
 });

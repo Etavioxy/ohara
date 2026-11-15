@@ -62,16 +62,16 @@ export class PendingRequests {
   /**
    * Drops a submission the host reported finished.
    *
-   * Reports whether this client held it. The caller uses the answer to decide
-   * whether the workspace journal may drop its own reference: a settlement of
-   * something this client never recorded is not evidence that the journal's
-   * reference is spent.
+   * Dropping one this client does not hold is not an error: the record is a
+   * session's memory of what it is waiting for, and that memory is lost on a
+   * reload while the workspace journal keeps the reference. What the journal
+   * needs is the answer, not this table's opinion of it, so the two are not
+   * gated on each other.
    */
-  settle(key: PendingRequestKey): boolean {
+  settle(key: PendingRequestKey): void {
     const index = this.#entries.findIndex((entry) => sameRequest(entry, key));
-    if (index < 0) return false;
+    if (index < 0) return;
     this.#entries.splice(index, 1);
-    return true;
   }
 
   /** Every pending submission, in the order it was recorded. */

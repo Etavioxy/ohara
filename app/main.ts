@@ -341,6 +341,12 @@ void (async () => {
           socket.select(attachedRunId, claim.executionId, claim.presentationInterest);
         }
       }
+      // A snapshot is the one moment this client learns that a reattach has
+      // succeeded, so it is where an unanswered submission is read again: the
+      // host kept the answer while the link was down, and the reader is still
+      // owed it. Asking on the same tick would repeat a question already
+      // answered; asking nowhere would leave the action pending forever.
+      void reconcileOutstanding();
     }
     // Every applied frame publishes a new view model; without this the shell
     // would keep rendering the state it saw at mount.
@@ -470,14 +476,14 @@ async function reconcile(hostId: string, requestId: string): Promise<void> {
   try {
     const outcome = await controls.reconcile(requestId);
     if (outcome.state === "stopped" || outcome.state === "completed" || outcome.state === "failed") {
-      // The snapshot's copy is dropped by the same answer, so an action that has
-      // settled is not presented as outstanding. The drop is driven by what this
-      // client actually held: a settlement it did not record — a reload lost it,
-      // or the answer arrived twice — must not rewrite the workspace journal for
-      // a reference the journal may still need.
-      if (pendingRequests.settle({ hostId, requestId })) {
-        dispatch({ kind: "request_settled", hostId, requestId });
-      }
+      // The journal's copy is dropped by the same answer, so an action that has
+      // settled is not presented as outstanding. It is dropped whether or not
+      // this session still remembers the submission: the journal outlives the
+      // session, and an answer that arrived after a reload is exactly the answer
+      // it is waiting for. The reducer reports an unknown reference rather than
+      // inventing one.
+      pendingRequests.settle({ hostId, requestId });
+      dispatch({ kind: "request_settled", hostId, requestId });
     } else {
       pendingRequests.accept({ hostId, requestId }, outcome.state);
     }
@@ -485,6 +491,26 @@ async function reconcile(hostId: string, requestId: string): Promise<void> {
     // The request stays pending; a later read reconciles it.
   }
   refresh();
+}
+
+/**
+ * Reads every submission this client still holds an answer for.
+ *
+ * `docs/views/run-workspace.md` §Controls and view forms: "A control is visibly
+ * pending until durable acceptance; after network loss it reconciles by request
+ * ID." The loss is what makes this a sweep rather than a follow-up: the answer
+ * that was lost is exactly the one no local callback will ever see, so nothing
+ * else asks again.
+ *
+ * The client only knows about the submissions it recorded. A reference the
+ * snapshot kept but this session never saw — a reload — is not read here,
+ * because there is no execution to report it against; the workspace journal
+ * keeps it, which is what makes it durable rather than remembered.
+ */
+async function reconcileOutstanding(): Promise<void> {
+  for (const entry of pendingRequests.entries()) {
+    await reconcile(entry.hostId, entry.requestId);
+  }
 }
 
 /** Runs one development command and republishes what it produced. */
