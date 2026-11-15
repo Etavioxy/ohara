@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
 import { deriveViewModel } from "../../../app/link/view-model.js";
-import { viewInputs } from "./view-inputs.js";
+import { viewInputs } from "../../support/view-inputs.js";
 import type { ServerFrame } from "../../../app/link/observation-socket.js";
 import { emptyWorkspace, openView } from "../../../app/link/workspace.js";
 
@@ -24,11 +24,44 @@ function seeded(): InMemoryProjectionStore {
 }
 
 describe("deriveViewModel", () => {
-  it("is pure: the same state yields the same view model", () => {
+  it("derives the view model the contract describes", () => {
     const store = seeded();
-    const state = store.state();
 
-    expect(deriveViewModel(state, viewInputs())).toEqual(deriveViewModel(state, viewInputs()));
+    // The expected value is a worked example, not a second call: comparing the
+    // function to itself with the same input can never disagree, so it would
+    // pass even if the derivation read a clock or mutated its input.
+    expect(deriveViewModel(store.state(), viewInputs())).toEqual({
+      connection: { state: "connecting", lastConfirmedRevision: 0 },
+      executions: [
+        { id: "execution-1", role: "main", state: "running", selected: true, label: "main", depth: 0 },
+        {
+          id: "execution-2", role: "child", state: "running", selected: false,
+          label: "child 1", depth: 1, parentId: "execution-1",
+        },
+      ],
+      session: [],
+      mainDisplay: { kind: "empty" },
+      trajectoryAvailable: false,
+      trajectory: [],
+      checkpoints: [{ id: "checkpoint-1", executionId: "execution-1", resumable: true }],
+      // Nothing is controllable while the connection has not confirmed a live
+      // position, so a stop is not offered on a view that cannot submit one.
+      controls: { stop: false, resume: false, fork: false },
+      pending: [],
+      layout: {
+        kind: "tabs", id: "group-1", focused: true, activeViewId: "view-home",
+        views: [{ viewId: "view-home", kind: "home", title: "Home" }],
+      },
+      activeView: { viewId: "view-home", kind: "home", title: "Home" },
+    });
+  });
+
+  it("is pure: two independently built stores holding the same state derive the same view", () => {
+    // Two stores, not two calls on one: the point is that the derivation
+    // depends on the state alone, so a second store built the same way must
+    // produce the same view.
+    expect(deriveViewModel(seeded().state(), viewInputs()))
+      .toEqual(deriveViewModel(seeded().state(), viewInputs()));
   });
 
   it("does not read the clock", () => {

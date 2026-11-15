@@ -101,6 +101,13 @@ export class ScenarioHost {
           // Attaching a handler here marks it handled; the awaiter still sees
           // the failure, because it awaits the original promise.
           void pending.catch(() => undefined);
+          // The entry is dropped once the settlement finishes: a host that kept
+          // every settlement it ever ran would grow without bound, and the
+          // settled state is already readable from the control service.
+          const forget = (): void => {
+            if (host!.#settlements.get(executionId) === pending) host!.#settlements.delete(executionId);
+          };
+          void pending.then(forget, forget);
           host!.#settlements.set(executionId, pending);
           return pending;
         },
@@ -202,14 +209,21 @@ export class ScenarioHost {
   /**
    * Waits for the settlement of a stop the host accepted.
    *
-   * A settlement that was never started is not a settlement that finished:
-   * awaiting an absent promise would resolve immediately and let a caller
-   * conclude the stop had settled when nothing had run.
+   * The in-flight promise is the only thing this map holds; once it finishes the
+   * settled state is read from the control service rather than kept here, so
+   * the host does not grow a second ledger of what it already reports. A stop
+   * that was never accepted is an error: awaiting nothing would resolve
+   * immediately and let a caller conclude the stop had settled when it had not.
    */
   async settled(executionId: string): Promise<void> {
     const pending = this.#settlements.get(executionId);
-    if (pending === undefined) throw new ScenarioError("scenario_stop_not_accepted");
-    await pending;
+    if (pending !== undefined) {
+      await pending;
+      return;
+    }
+    const state = this.#kernel.control.stateOf(executionId);
+    if (state === "stopped" || state === "completed" || state === "failed" || state === "interrupted") return;
+    throw new ScenarioError("scenario_stop_not_accepted");
   }
 
   get origin(): string { return this.#origin; }

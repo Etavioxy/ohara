@@ -3,7 +3,7 @@ import WebSocket from "ws";
 import { ScenarioHost } from "../../../src/scenarios/scenario-host.js";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
 import { deriveViewModel } from "../../../app/link/view-model.js";
-import { viewInputs } from "../../unit/web/view-inputs.js";
+import { viewInputs } from "../../support/view-inputs.js";
 import type { ServerFrame } from "../../../app/link/observation-socket.js";
 
 /**

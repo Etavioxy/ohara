@@ -85,13 +85,23 @@
   --space-8: calc(4rem * var(--density));
   --spacing: var(--space-1);
   --control-target: 2.75rem;
+  /*
+   * Measures are the widths a region is allowed to take, named for the region
+   * rather than for a number: a component that hardcodes one is a defect.
+   */
   --measure-control: 18rem;
   --measure-reading: 68ch;
-  --measure-overlay: 72rem;
-  --measure-overlay-block: 80vh;
-  --measure-overlay-body: 70vh;
   --measure-rail: 16rem;
   --measure-session: 20rem;
+  /*
+   * Overlay caps are viewport fractions, not measures: they bound how much of
+   * the window a dialog may cover, and they are named for the overlay rather
+   * than for the measure scale.
+   */
+  --overlay-inline-max: 90vw;
+  --overlay-inline: 72rem;
+  --overlay-block-max: 80vh;
+  --overlay-body-block-max: 70vh;
   --motion-fast: 120ms;
   --motion-base: 180ms;
   --motion-ease: cubic-bezier(0.2, 0, 0, 1);

@@ -11,7 +11,7 @@ import { mount } from "svelte";
 import App from "./render/App.svelte";
 import { ObservationSocket, type ServerFrame } from "./link/observation-socket.ts";
 import { InMemoryProjectionStore } from "./link/projection-store.ts";
-import { deriveViewModel } from "./link/view-model.ts";
+import { deriveViewModel, type ViewInputs } from "./link/view-model.ts";
 import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentCommand } from "./link/development.ts";
@@ -132,16 +132,28 @@ async function exchangePairingToken(): Promise<string | undefined> {
   return body.token;
 }
 
-/** Re-derives the view model and publishes it to the reactive cell. */
-function refresh(): void {
-  publishViewState(deriveViewModel(store.state(), {
+/**
+ * The inputs the view derivation needs, assembled once.
+ *
+ * Both the published cell and the shell's fallback read the same inputs, so
+ * building the literal twice would let one of them drift: a field added to one
+ * call site and not the other is exactly the omission the required fields are
+ * meant to catch.
+ */
+function viewInputs(): ViewInputs {
+  return {
     bodies,
     unreadable,
     workspace,
     selectedExecutionId,
     simulated,
     pending: [...pendingRequests].map(([requestId, entry]) => ({ requestId, ...entry })),
-  }));
+  };
+}
+
+/** Re-derives the view model and publishes it to the reactive cell. */
+function refresh(): void {
+  publishViewState(deriveViewModel(store.state(), viewInputs()));
 }
 
 /** Applies one workspace intent and re-renders through the projection change. */
@@ -385,14 +397,7 @@ const app = mount(App, {
     // The shell reads the reactive cell, so publishing a newly derived view model
     // is what re-renders it. Reading the projection directly here would be
     // invisible to Svelte: `store.state()` is a plain function, not a signal.
-    view: () => viewState() ?? deriveViewModel(store.state(), {
-      bodies,
-      unreadable,
-      workspace,
-      selectedExecutionId,
-      simulated,
-      pending: [...pendingRequests].map(([requestId, entry]) => ({ requestId, ...entry })),
-    }),
+    view: () => viewState() ?? deriveViewModel(store.state(), viewInputs()),
     onOpenTrajectory: () => {
       trajectoryOpen = true;
       refresh();

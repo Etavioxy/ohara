@@ -409,8 +409,13 @@ const dependencies: CliDependencies = {
       // viewer to executions it may not observe.
       readSnapshot: (principal, runId) => new RunObservationReader({
         store,
-        authorizeExecution: (who, id) => who === principal && store.readExecution(id) !== undefined,
-        authorizeRecord: (who, policy) => who === principal && policies.authorizes(policy, who, runId, "read"),
+        // This host authorizes by run, not per execution: the endpoint has
+        // already checked that the principal may observe the run, and the host
+        // user owns every execution in it. No per-execution policy is kept, so
+        // the reader's filter is existence rather than a second authorization
+        // that would only restate the first.
+        authorizeExecution: (_principal, id) => store.readExecution(id) !== undefined,
+        authorizeRecord: (who, policy) => policies.authorizes(policy, who, runId, "read"),
         activeEntryIdsOf: (sessionId) => store.readNativeEntries(sessionId).map((entry) => entry.entryId),
       }).snapshot(principal, runId),
     });

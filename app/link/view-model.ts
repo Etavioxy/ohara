@@ -10,6 +10,7 @@
  */
 
 import type { ExecutionRole, ExecutionRow, ExecutionState, ProjectionState } from "./projection-store.js";
+import type { DevelopmentState } from "./development.js";
 import type { LayoutNode, ViewDescriptor, WorkspaceSnapshot } from "./workspace.js";
 
 export interface TrajectoryRow {
@@ -117,19 +118,17 @@ export interface Appearance {
   density: DensitySelection;
 }
 
-export interface SimulatedSource {
-  scenarioId: string;
-  seed: string;
-  position: number;
-  gates: string[];
-  packs: { id: string; title: string; description: string }[];
-  /** What the program is waiting on when it is not simply at a barrier. */
-  blockedOn?: string;
-  /** The claims this build cannot establish, with the contract each needs. */
-  unsupported: { feature: string; needs: string }[];
-  /** What each claim came to. */
-  verdicts: { feature: string; status: string; detail?: string }[];
-}
+/**
+ * The development surface as the render layer sees it.
+ *
+ * Derived from the client's own state rather than restated, so a field added
+ * there cannot silently fail to reach the view model. The two fields left out
+ * are the ones the renderer must not act on: `source` is the client's check
+ * that the data is simulated, and `runId` is what the composition root uses to
+ * reattach the socket. A component that read either would be reaching past the
+ * view model into the data link.
+ */
+export type SimulatedSource = Omit<DevelopmentState, "source" | "runId">;
 
 export interface ViewViewModel {
   viewId: string;
@@ -244,7 +243,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
   const sessionEntries = entries.filter((entry) => entry.sessionId === selected?.id);
   const session: SessionTurn[] = sessionEntries
     .map((entry) => {
-      const turn = turnOf(inputs.bodies?.get(entry.entryRef), inputs.unreadable?.has(entry.entryRef) === true);
+      const turn = turnOf(inputs.bodies.get(entry.entryRef), inputs.unreadable.has(entry.entryRef));
       return {
         entryRef: entry.entryRef,
         role: turn.role,
@@ -262,7 +261,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
     const own = entries.filter((entry) => entry.sessionId === execution.id);
     return own
       .map((entry) => {
-        const turn = turnOf(inputs.bodies?.get(entry.entryRef), inputs.unreadable?.has(entry.entryRef) === true);
+        const turn = turnOf(inputs.bodies.get(entry.entryRef), inputs.unreadable.has(entry.entryRef));
         return {
           entryRef: entry.entryRef,
           kind: entry.kind,
@@ -305,6 +304,13 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
   const online = state.connection === "live";
   const canControl = online && selected !== undefined && !TERMINAL.has(selected.state);
 
+  // A checkpoint belongs to the execution it was captured from, so resume and
+  // fork are available only when the selected execution has a resumable one.
+  // A resumable checkpoint on another execution would enable a control that
+  // then finds nothing to resume and silently does nothing.
+  const resumableHere = online && selected !== undefined
+    && checkpoints.some((checkpoint) => checkpoint.resumable && checkpoint.executionId === selected.id);
+
   return {
     connection: { state: state.connection, lastConfirmedRevision: state.confirmedRevision },
     executions: ordered.map((execution) => ({
@@ -327,11 +333,8 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
       // work that has stopped, which is what a checkpoint is for. Gating all
       // three on the same condition would make resume and fork unreachable.
       stop: canControl,
-      // The checkpoint must belong to the selected execution: a resumable
-      // checkpoint on another execution would enable a control that then
-      // finds nothing to resume and silently does nothing.
-      resume: online && selected !== undefined && checkpoints.some((checkpoint) => checkpoint.resumable && checkpoint.executionId === selected.id),
-      fork: online && selected !== undefined && checkpoints.some((checkpoint) => checkpoint.resumable && checkpoint.executionId === selected.id),
+      resume: resumableHere,
+      fork: resumableHere,
     },
     ...(inputs.simulated === undefined ? {} : { simulated: inputs.simulated }),
     pending: inputs.pending,
@@ -385,7 +388,7 @@ function labelOf(execution: ExecutionRow, ordered: readonly ExecutionRow[]): str
  * spoke. A body that is absent, unparseable or carries no text yields a turn
  * that says so, rather than one that claims a speaker it never read.
  */
-function turnOf(body: string | undefined, failed = false): {
+function turnOf(body: string | undefined, failed: boolean): {
   role: SessionTurn["role"];
   label: string;
   body: string;

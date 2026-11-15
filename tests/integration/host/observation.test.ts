@@ -11,7 +11,7 @@ import { ControlService } from "../../../src/run/control.js";
 import { RunObservationReader } from "../../../src/host/run-observation-reader.js";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
 import { deriveViewModel } from "../../../app/link/view-model.js";
-import { viewInputs } from "../../unit/web/view-inputs.js";
+import { viewInputs } from "../../support/view-inputs.js";
 import type { ServerFrame } from "../../../app/link/observation-socket.js";
 
 const roots: string[] = [];
@@ -34,7 +34,7 @@ interface Harness {
   close(): Promise<void>;
 }
 
-async function harness(options: { snapshotReader?: boolean; snapshotDenied?: boolean } = {}): Promise<Harness> {
+async function harness(options: { snapshotDenied?: boolean } = {}): Promise<Harness> {
   const dir = await root();
   const store = await ExecutionStore.open(dir);
   store.recordExecution({
@@ -111,8 +111,8 @@ function frameQueue(ws: WebSocket): () => Promise<Record<string, unknown>> {
 }
 
 describe("ObservationEndpoint", () => {
-  it.each(["denied", "corrupt"])("does not fall back to unfiltered root metadata when its reader is %s", async (failure) => {
-    const h = await harness({ snapshotReader: true, snapshotDenied: failure === "denied" });
+  it.each(["denied", "corrupt"])("refuses the attachment when its reader is %s", async (failure) => {
+    const h = await harness({ snapshotDenied: failure === "denied" });
     try {
       if (failure === "corrupt") h.store.recordExecution({
         id: "execution-1", rootRunId: "execution-1", role: "main", activeGeneration: "1", state: "invalid", revision: 1,
@@ -133,7 +133,7 @@ describe("ObservationEndpoint", () => {
   }, 5_000);
 
   it("carries actual authorized child facts through WebSocket and the normal client projection", async () => {
-    const h = await harness({ snapshotReader: true });
+    const h = await harness();
     try {
       h.store.recordExecution({
         id: "child-1", rootRunId: "execution-1", parentId: "execution-1", role: "child",

@@ -124,7 +124,7 @@
 <dialog
   bind:this={dialog}
   class="rounded-md border p-0"
-  style="border-color: var(--color-border); background: var(--color-canvas); color: var(--color-text); max-block-size: var(--measure-overlay-block); inline-size: min(90vw, var(--measure-overlay)); z-index: var(--layer-dialog); box-shadow: var(--elevation-overlay)"
+  style="border-color: var(--color-border); background: var(--color-canvas); color: var(--color-text); max-block-size: var(--overlay-block-max); inline-size: min(var(--overlay-inline-max), var(--overlay-inline)); z-index: var(--layer-dialog); box-shadow: var(--elevation-overlay)"
   onclose={close}
   aria-label="Trajectory"
 >
@@ -141,7 +141,7 @@
       Close
     </button>
   </div>
-  <div class="overflow-auto p-3" style="max-block-size: var(--measure-overlay-body)">
+  <div class="overflow-auto p-3" style="max-block-size: var(--overlay-body-block-max)">
     <TrajectoryList rows={trajectory()} />
   </div>
 </dialog>

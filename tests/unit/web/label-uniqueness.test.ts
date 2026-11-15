@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
 import { deriveViewModel } from "../../../app/link/view-model.js";
-import { viewInputs } from "./view-inputs.js";
+import { viewInputs } from "../../support/view-inputs.js";
 import type { ServerFrame } from "../../../app/link/observation-socket.js";
 
 function tree(executions: { id: string; parentId?: string }[]): InMemoryProjectionStore {
