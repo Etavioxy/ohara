@@ -22,6 +22,15 @@ export interface SelectionFrame {
 /** Tracks one reader's claim so a move can withdraw what it left behind. */
 export class ReaderSelection {
   #selectedExecutionId: string | undefined;
+  /**
+   * Whether the reader withdrew interest in its selection.
+   *
+   * A withdrawal is not the absence of a selection, even though neither names an
+   * execution to observe: the reader that withdrew has said something, and a
+   * snapshot arriving must not silently overrule it by claiming the default
+   * again. Only the reader's own next claim clears this.
+   */
+  #withdrawn = false;
 
   /**
    * Records that the reader now reads `executionId`, returning the frames that
@@ -34,6 +43,7 @@ export class ReaderSelection {
   observe(executionId: string): SelectionFrame[] {
     const frames = selectionFrames(this.#selectedExecutionId, executionId);
     this.#selectedExecutionId = executionId;
+    this.#withdrawn = false;
     return frames;
   }
 
@@ -46,10 +56,12 @@ export class ReaderSelection {
    * recipient until the reader happened to select.
    *
    * A reader that already said what it reads keeps that answer: an attachment
-   * landing is not a reason to move the reader off the execution it chose.
+   * landing is not a reason to move the reader off the execution it chose, and a
+   * reader that withdrew is in the middle of saying it is not watching — a
+   * reattach is not a reason to put it back either.
    */
   observeDefault(executionId: string): SelectionFrame[] {
-    if (this.#selectedExecutionId !== undefined) return [];
+    if (this.#selectedExecutionId !== undefined || this.#withdrawn) return [];
     return this.observe(executionId);
   }
 
@@ -75,12 +87,14 @@ export class ReaderSelection {
     const selected = this.#selectedExecutionId;
     this.#selectedExecutionId = undefined;
     if (selected === undefined) return [];
+    this.#withdrawn = true;
     return [{ executionId: selected, presentationInterest: false }];
   }
 
   /** Forgets the selection, so a later claim does not withdraw an interest it does not hold. */
   forget(): void {
     this.#selectedExecutionId = undefined;
+    this.#withdrawn = false;
   }
 }
 

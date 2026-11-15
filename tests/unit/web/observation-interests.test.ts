@@ -73,6 +73,39 @@ describe("reader selection", () => {
 
     expect(reader.withdraw()).toEqual([]);
   });
+
+  it("does not put the reader back on the default when a snapshot arrives after a withdrawal", () => {
+    // A snapshot arrives on every reattach and on a reset. If a withdrawal
+    // cleared the selection and nothing recorded that the reader had spoken, the
+    // default claim would fire again and the host would be told this reader is
+    // observing an execution it just said it was not watching.
+    const reader = new ReaderSelection();
+    reader.observeDefault("execution-1");
+    reader.withdraw();
+
+    expect(reader.observeDefault("execution-1")).toEqual([]);
+    expect(reader.selected()).toBeUndefined();
+  });
+
+  it("lets the reader claim again after withdrawing", () => {
+    const reader = new ReaderSelection();
+    reader.observeDefault("execution-1");
+    reader.withdraw();
+
+    expect(reader.observe("execution-1")).toEqual([{ executionId: "execution-1", presentationInterest: true }]);
+    expect(reader.observeDefault("execution-1")).toEqual([]);
+  });
+
+  it("claims the default again after a reset forgets the selection", () => {
+    // A reset replaces the run, so the selection stated against the old one does
+    // not apply — including a withdrawal. The next snapshot is a new claim.
+    const reader = new ReaderSelection();
+    reader.observeDefault("execution-1");
+    reader.withdraw();
+    reader.forget();
+
+    expect(reader.observeDefault("execution-2")).toEqual([{ executionId: "execution-2", presentationInterest: true }]);
+  });
 });
 
 describe("run observation interests", () => {
