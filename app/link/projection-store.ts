@@ -67,6 +67,15 @@ export interface ProjectionState {
   cursor?: string;
   /** The refusal the host reported, cleared by a later accepted attachment. */
   unavailable?: ObservationRefusal;
+  /**
+   * The last request the host refused, until the projection moves on.
+   *
+   * A refusal is a result: the reader asked for one thing and the host answered
+   * that it will not happen. Reporting it as a connection fact would misdescribe
+   * it, and dropping it would leave the reader's action looking as though it had
+   * taken effect.
+   */
+  refusedRequest?: ObservationRefusal & { requestId: string };
   executions: ReadonlyMap<string, ExecutionRow>;
   checkpoints: ReadonlyMap<string, CheckpointRow>;
   /**
@@ -206,8 +215,10 @@ export class InMemoryProjectionStore implements ProjectionStore {
       presentationRefs: (state.presentationRefs ?? []).filter((reference) => typeof reference === "string"),
       confirmedRevision: 0,
       // An accepted attachment is the opposite of a refusal: a run that was
-      // reported unavailable and now answers is available again.
+      // reported unavailable and now answers is available again, and a refusal
+      // reported against an earlier request no longer describes anything.
       unavailable: undefined,
+      refusedRequest: undefined,
     });
     return { kind: "applied", advanced: true };
   }
@@ -281,6 +292,9 @@ export class InMemoryProjectionStore implements ProjectionStore {
       executions,
       entries,
       presentationRefs,
+      // An accepted event means the projection moved on, so a refusal reported
+      // against an earlier request no longer describes what the reader is shown.
+      refusedRequest: undefined,
       confirmedRevision: Math.max(this.#state.confirmedRevision, event.revision),
     });
     return { kind: "applied", advanced: true };
@@ -336,7 +350,19 @@ export class InMemoryProjectionStore implements ProjectionStore {
     // A request the host refused is answered against that request. The
     // subscription it was sent over is untouched, because a selection that was
     // refused must leave the run the client is reading exactly as it was.
-    if (typeof frame["requestId"] === "string") return { kind: "request_refused", code };
+    if (typeof frame["requestId"] === "string") {
+      // The refusal names the request it answers, so it is kept against that
+      // request: the reader asked for one thing, and this is the result.
+      this.#commit({
+        ...this.#state,
+        refusedRequest: {
+          requestId: frame["requestId"],
+          code,
+          message: typeof frame["message"] === "string" ? frame["message"] : code,
+        },
+      });
+      return { kind: "request_refused", code };
+    }
 
     // Only the refusals the observation contract names make a run unavailable.
     // `malformed_frame` and `unknown_frame` describe the client's own frame, and

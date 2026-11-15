@@ -102,6 +102,25 @@ describe("deriveViewModel", () => {
     expect(view.controls).toEqual({ stop: false, resume: false, fork: false });
   });
 
+  it("reports a refused request without reporting the run unavailable", () => {
+    // A refused selection answers one request. The run is still observable, so
+    // the workspace shows why the action did not happen instead of declaring the
+    // run gone.
+    const store = seeded();
+    store.apply({
+      type: "error", requestId: "select-child-9", code: "forbidden",
+      message: "the execution is not observable in the attached run",
+    });
+
+    const view = deriveViewModel(store.state(), viewInputs());
+
+    expect(view.refusedRequest).toEqual({
+      requestId: "select-child-9", code: "forbidden",
+      message: "the execution is not observable in the attached run",
+    });
+    expect(view.unavailable).toBeUndefined();
+  });
+
   it("is pure: two independently built stores holding the same state derive the same view", () => {
     // Two stores, not two calls on one: the point is that the derivation
     // depends on the state alone, so a second store built the same way must

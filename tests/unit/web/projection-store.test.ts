@@ -123,6 +123,42 @@ describe("ProjectionStore", () => {
     expect(store.state().unavailable).toBeUndefined();
   });
 
+  it("keeps the refusal of one request so the reader can be told about it", () => {
+    // A refused selection is a result the host reported. Dropping it would make
+    // the reader's action look like it worked, and the projection would show the
+    // execution it asked for as if it had been selected.
+    const store = new InMemoryProjectionStore();
+    store.apply(snapshotFrame());
+
+    store.apply({
+      type: "error", requestId: "select-child-9", code: "forbidden",
+      message: "the execution is not observable in the attached run",
+    });
+
+    expect(store.state().refusedRequest).toEqual({
+      requestId: "select-child-9", code: "forbidden",
+      message: "the execution is not observable in the attached run",
+    });
+  });
+
+  it("forgets a request refusal once the host answers with something else", () => {
+    // The refusal describes one request. Keeping it after the next accepted
+    // frame would report a stale failure against work that has moved on.
+    const store = new InMemoryProjectionStore();
+    store.apply(snapshotFrame());
+    store.apply({ type: "error", requestId: "select-child-9", code: "forbidden", message: "no" });
+
+    store.apply({
+      type: "event", runId: "execution-1", cursor: "cursor-2",
+      event: {
+        kind: "execution", executionId: "execution-1", revision: 4,
+        execution: { id: "execution-1", role: "main", generation: "1", state: "running", revision: 4 },
+      },
+    });
+
+    expect(store.state().refusedRequest).toBeUndefined();
+  });
+
   it("does not report the run unavailable for a frame the client sent badly", () => {
     const store = new InMemoryProjectionStore();
     store.apply(snapshotFrame());

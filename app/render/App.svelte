@@ -216,13 +216,28 @@
     <!--
       A refusal is a result the host reported, not a connection failure: the run
       is unavailable to this principal, so it is said here rather than left as an
-      empty workspace that reads as an execution that produced nothing.
+      empty workspace that reads as an execution that produced nothing. The host's
+      own wording is shown beside the code, because the code alone does not say
+      which identity was refused or why.
     -->
     <p
       role="alert"
       class="border-b px-4 py-1 text-[length:var(--text-sm)]"
       style="border-color: var(--color-border); color: var(--color-danger)"
-    >This run is unavailable ({current.unavailable.code}).</p>
+    >This run is unavailable ({current.unavailable.code}): {current.unavailable.message}</p>
+  {/if}
+
+  {#if current.refusedRequest}
+    <!--
+      A refused request answers one action, not the attachment: the run is still
+      observable, so this is reported as the action's result rather than as the
+      run going away.
+    -->
+    <p
+      role="alert"
+      class="border-b px-4 py-1 text-[length:var(--text-sm)]"
+      style="border-color: var(--color-border); color: var(--color-danger)"
+    >Request {current.refusedRequest.requestId} was refused ({current.refusedRequest.code}): {current.refusedRequest.message}</p>
   {/if}
 
   <!--

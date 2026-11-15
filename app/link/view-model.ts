@@ -97,6 +97,14 @@ export interface WorkspaceViewModel {
    * until the host reports what became of it.
    */
   pending: { requestId: string; executionId: string; acceptedState: string }[];
+  /**
+   * The last request the host refused, until the projection moves on.
+   *
+   * A refusal is a result: the reader asked for one thing and the host answered
+   * that it will not happen. It is reported here rather than as an unavailable
+   * run, because the run itself is still observable.
+   */
+  refusedRequest?: { requestId: string; code: string; message: string };
   /** The view arrangement, already resolved to what a region renders. */
   layout: LayoutViewModel;
   /** The view the focused region is showing, when it has one. */
@@ -347,19 +355,11 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
     },
     ...(inputs.simulated === undefined ? {} : { simulated: inputs.simulated }),
     pending: inputs.pending,
+    ...(state.refusedRequest === undefined ? {} : { refusedRequest: state.refusedRequest }),
     ...layoutOf(inputs.workspace),
   };
 }
 
-/**
- * Names one execution among its siblings.
- *
- * The main execution is the run, so its role is its name. A child or fork is
- * named by its position among the siblings that share its parent: three children
- * of one parent would otherwise all read "child", and a reader could not say
- * which one is waiting or which one a selection would open. The ordinal is
- * derived from the recorded order, so it is stable across reads.
- */
 /**
  * Names one execution so no two rows read the same.
  *
