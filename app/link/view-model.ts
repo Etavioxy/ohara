@@ -107,6 +107,13 @@ export interface WorkspaceViewModel {
   refusedRequest?: { requestId: string; code: string; message: string };
   /** The view arrangement, already resolved to what a region renders. */
   layout: LayoutViewModel;
+  /**
+   * The command list the shell handles and the palette lists.
+   *
+   * Enabled state is derived from the arrangement, so the palette never offers
+   * an action the shell would refuse.
+   */
+  commands: ShellCommand[];
   /** The view the focused region is showing, when it has one. */
   activeView?: ViewViewModel;
   /**
@@ -152,6 +159,28 @@ export interface ViewViewModel {
   unavailable?: string;
 }
 
+/** An overlay the shell is showing over the arrangement. */
+export type Overlay = "trajectory" | "palette";
+
+/**
+ * One entry in the shell's command list.
+ *
+ * `docs/app-design-system.md` §Keyboard declares the shortcuts and requires every
+ * one of them to be discoverable in the command palette, so the list is derived
+ * here rather than written into the shell: a shortcut that the derivation does
+ * not produce cannot be handled, and one it produces without a label could not be
+ * shown.
+ */
+export interface ShellCommand {
+  id: string;
+  /** The shortest text that names what the command does. */
+  label: string;
+  /** The shortcut as the design system spells it, e.g. `Mod+T`. */
+  shortcut: string;
+  /** Whether the command can act on the current arrangement. */
+  enabled: boolean;
+}
+
 export type LayoutViewModel =
   | { kind: "tabs"; id: string; views: ViewViewModel[]; activeViewId?: string; focused: boolean }
   | { kind: "split"; id: string; axis: "horizontal" | "vertical"; ratio: number; first: LayoutViewModel; second: LayoutViewModel };
@@ -190,6 +219,8 @@ export interface ViewInputs {
   simulated: SimulatedSource | undefined;
   /** Actions the host accepted but has not reported finished. */
   pending: { requestId: string; executionId: string; acceptedState: string }[];
+  /** The overlay the shell is showing, when it is showing one. */
+  overlay: Overlay | undefined;
 }
 
 /**
@@ -312,6 +343,10 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
       resumable: checkpoint.resumable,
     }));
 
+  // Derived once: the arrangement is both part of the view model and what the
+  // command list reads to decide which commands can act.
+  const layout = layoutOf(inputs.workspace);
+
   // Offline means the last confirmed position is all we have: mutating controls
   // are disabled, and the execution state is not implied to have changed.
   const online = state.connection === "live";
@@ -356,8 +391,113 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
     ...(inputs.simulated === undefined ? {} : { simulated: inputs.simulated }),
     pending: inputs.pending,
     ...(state.refusedRequest === undefined ? {} : { refusedRequest: state.refusedRequest }),
-    ...layoutOf(inputs.workspace),
+    ...layout,
+    commands: shellCommands(layout.layout, inputs.overlay),
   };
+}
+
+/**
+ * The keyboard facts a shortcut is matched against.
+ *
+ * Declared structurally so the matcher does not depend on a DOM type: the shell
+ * passes the event, and a unit check passes the same shape.
+ */
+export interface ShellKeyEvent {
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+}
+
+/**
+ * Finds the command a key event invokes, if any.
+ *
+ * One matcher for the whole map: the shell dispatches through it and the palette
+ * renders the list it reads, so a shortcut cannot be handled by one and listed by
+ * the other. Spelling is the design system's — `Mod` is either platform modifier,
+ * and the comparison is case-insensitive because a held shift reports a capital
+ * letter.
+ */
+export function matchShellCommand(commands: readonly ShellCommand[], event: ShellKeyEvent): ShellCommand | undefined {
+  return commands.find((command) => matchesShortcut(command.shortcut, event));
+}
+
+function matchesShortcut(shortcut: string, event: ShellKeyEvent): boolean {
+  const parts = shortcut.split("+");
+  const key = parts.pop();
+  if (key === undefined || key.length === 0) return false;
+  const wants = new Set(parts);
+  if (wants.has("Mod") && !(event.metaKey || event.ctrlKey)) return false;
+  if (!wants.has("Mod") && (event.metaKey || event.ctrlKey)) return false;
+  if (wants.has("Alt") !== event.altKey) return false;
+
+  // A letter shortcut is about the letter, not about shift: holding shift is
+  // what makes the browser report a capital, so gating on it would make
+  // `Mod+K` fire only in the state where the reader is not pressing it. No
+  // declared shortcut is a shift-plus-letter combination, so nothing is lost by
+  // folding shift into the letter's case here.
+  if (key.length === 1 && /[a-z]/i.test(key)) return event.key.toLowerCase() === key.toLowerCase();
+
+  if (wants.has("Shift") !== event.shiftKey) return false;
+  return event.key === key;
+}
+
+/**
+ * The shortcuts `docs/app-design-system.md` §Keyboard declares, in the order it
+ * lists them.
+ *
+ * The table is the one home for the mapping: the shell dispatches from this list
+ * and the palette renders it, so a shortcut the table does not name has no
+ * handler rather than one written somewhere else.
+ */
+const SHORTCUTS: readonly { id: string; label: string; shortcut: string }[] = [
+  { id: "command-palette", label: "Open command palette", shortcut: "Mod+K" },
+  { id: "new-tab", label: "New tab", shortcut: "Mod+T" },
+  { id: "close-view", label: "Close tab", shortcut: "Mod+W" },
+  { id: "split-right", label: "Split region to the right", shortcut: "Mod+\\" },
+  { id: "next-region", label: "Focus next region", shortcut: "Mod+]" },
+  { id: "previous-region", label: "Focus previous region", shortcut: "Mod+[" },
+  ...Array.from({ length: 9 }, (_, index) => ({
+    id: `select-tab-${index + 1}`,
+    label: `Select tab ${index + 1}`,
+    shortcut: `Mod+${index + 1}`,
+  })),
+  { id: "dismiss", label: "Dismiss overlay, then clear selection", shortcut: "Escape" },
+];
+
+/**
+ * Derives the command list against the arrangement the shell renders.
+ *
+ * Enabled state follows the same facts the handler would find: the commands that
+ * act on the focused region need a view there, the region commands need two
+ * regions to move between, and dismissing needs something to dismiss. Leaving
+ * them all enabled would offer actions that silently do nothing.
+ *
+ * The arrangement is the resolved one, not the saved snapshot, because that is
+ * what the shell shows: a workspace with no saved state still renders a home
+ * view, and a command list read off the empty snapshot would disable an action
+ * the reader can see.
+ */
+function shellCommands(layout: LayoutViewModel, overlay: Overlay | undefined): ShellCommand[] {
+  const groups = tabRegions(layout);
+  const focused = groups.find((group) => group.focused) ?? groups[0];
+  const hasActiveView = focused !== undefined && (focused.activeViewId ?? focused.views[0]?.viewId) !== undefined;
+  const tabCount = focused?.views.length ?? 0;
+
+  const enabled: Record<string, boolean> = {
+    // The palette is how the other shortcuts are discovered, so it stays
+    // available even when the arrangement has no active view to act on.
+    "command-palette": true,
+    "new-tab": true,
+    "close-view": hasActiveView,
+    "split-right": hasActiveView,
+    "next-region": groups.length > 1,
+    "previous-region": groups.length > 1,
+    dismiss: overlay !== undefined,
+  };
+  for (let position = 1; position <= 9; position += 1) enabled[`select-tab-${position}`] = tabCount >= position;
+  return SHORTCUTS.map((command) => ({ ...command, enabled: enabled[command.id] === true }));
 }
 
 /**
@@ -480,4 +620,14 @@ function layoutOf(workspace: WorkspaceSnapshot | undefined): { layout: LayoutVie
 function findFocused(layout: LayoutViewModel): Extract<LayoutViewModel, { kind: "tabs" }> | undefined {
   if (layout.kind === "tabs") return layout.focused ? layout : undefined;
   return findFocused(layout.first) ?? findFocused(layout.second);
+}
+
+/**
+ * The tab regions of the rendered arrangement, in visual order.
+ *
+ * Read off the resolved layout because the command list answers questions about
+ * what the shell shows, and the shell renders the resolved layout.
+ */
+function tabRegions(layout: LayoutViewModel): Extract<LayoutViewModel, { kind: "tabs" }>[] {
+  return layout.kind === "tabs" ? [layout] : [...tabRegions(layout.first), ...tabRegions(layout.second)];
 }

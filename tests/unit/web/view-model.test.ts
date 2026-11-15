@@ -53,6 +53,24 @@ describe("deriveViewModel", () => {
         views: [{ viewId: "view-home", kind: "home", title: "Home" }],
       },
       activeView: { viewId: "view-home", kind: "home", title: "Home" },
+      commands: [
+        { id: "command-palette", label: "Open command palette", shortcut: "Mod+K", enabled: true },
+        { id: "new-tab", label: "New tab", shortcut: "Mod+T", enabled: true },
+        { id: "close-view", label: "Close tab", shortcut: "Mod+W", enabled: true },
+        { id: "split-right", label: "Split region to the right", shortcut: "Mod+\\", enabled: true },
+        { id: "next-region", label: "Focus next region", shortcut: "Mod+]", enabled: false },
+        { id: "previous-region", label: "Focus previous region", shortcut: "Mod+[", enabled: false },
+        { id: "select-tab-1", label: "Select tab 1", shortcut: "Mod+1", enabled: true },
+        { id: "select-tab-2", label: "Select tab 2", shortcut: "Mod+2", enabled: false },
+        { id: "select-tab-3", label: "Select tab 3", shortcut: "Mod+3", enabled: false },
+        { id: "select-tab-4", label: "Select tab 4", shortcut: "Mod+4", enabled: false },
+        { id: "select-tab-5", label: "Select tab 5", shortcut: "Mod+5", enabled: false },
+        { id: "select-tab-6", label: "Select tab 6", shortcut: "Mod+6", enabled: false },
+        { id: "select-tab-7", label: "Select tab 7", shortcut: "Mod+7", enabled: false },
+        { id: "select-tab-8", label: "Select tab 8", shortcut: "Mod+8", enabled: false },
+        { id: "select-tab-9", label: "Select tab 9", shortcut: "Mod+9", enabled: false },
+        { id: "dismiss", label: "Dismiss overlay, then clear selection", shortcut: "Escape", enabled: false },
+      ],
     });
   });
 

@@ -7,12 +7,14 @@
    * view model, and everything it does is an intent the caller handles.
    */
   import type { Appearance, WorkspaceViewModel } from "../link/view-model.ts";
+  import { matchShellCommand } from "../link/view-model.ts";
   import ExecutionList from "./components/ExecutionList.svelte";
   import RunWorkspace from "./components/RunWorkspace.svelte";
   import ConnectionBadge from "./components/ConnectionBadge.svelte";
   import ControlBar from "./components/ControlBar.svelte";
   import WorkspaceLayout from "./components/WorkspaceLayout.svelte";
   import SimulatedSourceBar from "./components/SimulatedSourceBar.svelte";
+  import CommandPalette from "./components/CommandPalette.svelte";
 
   interface Props {
     /**
@@ -35,6 +37,10 @@
     onOpenTrajectory?: () => void;
     onCloseTrajectory?: () => void;
     trajectoryOpen?: boolean;
+    onOpenPalette?: () => void;
+    onClosePalette?: () => void;
+    paletteOpen?: boolean;
+    onClearSelection?: () => void;
     onScenarioStep?: () => void;
     onScenarioRunUntil?: (gate: string) => void;
     onScenarioRelease?: (gate: string) => void;
@@ -49,6 +55,7 @@
     view, onStop, onResume, onFork,
     onSelectView, onCloseView, onSplit, onFocusGroup, onSelectExecution, onNewTab,
     onOpenTrajectory, onCloseTrajectory, trajectoryOpen,
+    onOpenPalette, onClosePalette, paletteOpen, onClearSelection,
     onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
     scenarioError, appearance, onAppearance,
   }: Props = $props();
@@ -80,54 +87,74 @@
   /**
    * The keyboard map the design system declares.
    *
-   * Every shortcut forwards the same intent the pointer action does, so the two
-   * paths cannot diverge: a shortcut that did something else would be a second
-   * implementation of the same action.
+   * The map is not written here: the view model derives the command list, and
+   * this handler dispatches through it. A shortcut the list does not name has no
+   * handler, and one the list names is listed in the palette by the same entry,
+   * so the two cannot disagree about which keys exist.
    */
   function onKeydown(event: KeyboardEvent): void {
+    const matched = matchShellCommand(current.commands, event);
+    if (matched === undefined || !matched.enabled) return;
+    runCommand(matched.id);
+    event.preventDefault();
+  }
+
+  /**
+   * Runs one command by identity.
+   *
+   * The keyboard and the palette both call this, so an action reachable one way
+   * is the same action reachable the other. A command the list disables is still
+   * runnable here: the arrest happens at dispatch, and the palette does not offer
+   * a disabled entry in the first place.
+   */
+  function runCommand(commandId: string): void {
     const region = focusedRegion();
     const active = region?.activeViewId ?? region?.views[0]?.viewId;
-    const mod = event.metaKey || event.ctrlKey;
 
-    if (mod && event.key === "t") {
-      // A new tab opens the home view in the focused region, which is what the
-      // pointer action does when no target is named.
-      event.preventDefault();
-      onNewTab?.();
-      return;
-    }
-    if (mod && event.key === "w") {
-      if (active === undefined) return;
-      event.preventDefault();
-      onCloseView?.(active);
-      return;
-    }
-    if (mod && event.key === "\\") {
-      if (active === undefined) return;
-      event.preventDefault();
-      onSplit?.(active, "split-right");
-      return;
-    }
-    if (mod && (event.key === "]" || event.key === "[")) {
-      event.preventDefault();
-      const groups = regionsOf(current.layout);
-      if (groups.length < 2) return;
-      const index = groups.findIndex((group) => group.focused);
-      const next = event.key === "]" ? (index + 1) % groups.length : (index - 1 + groups.length) % groups.length;
-      onFocusGroup?.(groups[next]!.id);
-      return;
-    }
-    if (mod && /^[1-9]$/.test(event.key)) {
-      const view = region?.views[Number(event.key) - 1];
-      if (view === undefined) return;
-      event.preventDefault();
-      onSelectView?.(view.viewId);
-      return;
-    }
-    if (event.key === "Escape") {
-      if (trajectoryOpen) {
-        event.preventDefault();
-        onCloseTrajectory?.();
+    switch (commandId) {
+      case "command-palette":
+        onOpenPalette?.();
+        return;
+      case "new-tab":
+        // A new tab opens the home view in the focused region, which is what the
+        // pointer action does when no target is named.
+        onNewTab?.();
+        return;
+      case "close-view":
+        if (active === undefined) return;
+        onCloseView?.(active);
+        return;
+      case "split-right":
+        if (active === undefined) return;
+        onSplit?.(active, "split-right");
+        return;
+      case "next-region":
+      case "previous-region": {
+        const groups = regionsOf(current.layout);
+        const index = groups.findIndex((group) => group.focused);
+        const step = commandId === "next-region" ? 1 : -1;
+        const next = (index + step + groups.length) % groups.length;
+        onFocusGroup?.(groups[next]!.id);
+        return;
+      }
+      case "dismiss":
+        // An overlay is dismissed before a selection is cleared: closing the
+        // modal the reader is looking at is the smaller action, and clearing the
+        // selection underneath it would act on what it is covering.
+        if (paletteOpen) onClosePalette?.();
+        else if (trajectoryOpen) onCloseTrajectory?.();
+        else onClearSelection?.();
+        return;
+      default: {
+        // `Mod+1` … `Mod+9` select a tab by position. The command list enables
+        // only the positions the focused region holds, so reaching a missing
+        // position here means the list and the handler disagree.
+        const position = /^select-tab-([1-9])$/.exec(commandId);
+        if (position === null) return;
+        const view = region?.views[Number(position[1]) - 1];
+        if (view === undefined) return;
+        onSelectView?.(view.viewId);
+        return;
       }
     }
   }
@@ -309,3 +336,15 @@
     <ControlBar controls={current.controls} pending={current.pending} {onStop} {onResume} {onFork} />
   </footer>
 </div>
+
+<!--
+  The palette is mounted once for the whole shell. It lists the same command
+  entries the key handler dispatches from, so a shortcut cannot be listed
+  without being handled or handled without being discoverable.
+-->
+<CommandPalette
+  commands={current.commands}
+  open={paletteOpen ?? false}
+  onClose={onClosePalette}
+  onRun={(commandId) => runCommand(commandId)}
+/>

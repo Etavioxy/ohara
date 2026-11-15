@@ -34,6 +34,7 @@ const bodies = new Map<string, string>();
 const unreadable = new Set<string>();
 let workspace: WorkspaceSnapshot = emptyWorkspace("local-profile");
 let trajectoryOpen = false;
+let paletteOpen = false;
 let sessionToken: string | undefined;
 let operationCount = 0;
 let simulated: DevelopmentState | undefined;
@@ -154,6 +155,7 @@ function viewInputs(): ViewInputs {
     selectedExecutionId: readerSelection.selected(),
     simulated,
     pending: [...pendingRequests].map(([requestId, entry]) => ({ requestId, ...entry })),
+    overlay: paletteOpen ? "palette" : trajectoryOpen ? "trajectory" : undefined,
   };
 }
 
@@ -506,6 +508,25 @@ const app = mount(App, {
       refresh();
     },
     get trajectoryOpen() { return trajectoryOpen; },
+    onOpenPalette: () => {
+      paletteOpen = true;
+      refresh();
+    },
+    onClosePalette: () => {
+      paletteOpen = false;
+      refresh();
+    },
+    get paletteOpen() { return paletteOpen; },
+    onClearSelection: () => {
+      // The reader stops reading the execution it chose, so the workspace falls
+      // back to the run's main execution. The selection is not withdrawn at the
+      // host: [run-observation-attachment](../../docs/run-observation-attachment.md)
+      // has no frame that states "no selection" — interest ends by naming
+      // another execution — so the recorded interest stays until the reader
+      // selects something else or the connection ends.
+      readerSelection.forget();
+      refresh();
+    },
     onSelectExecution: (executionId: string) => {
       const attachedRunId = store.state().runId;
       // Stating one claim is what ends interest in the previous one: a

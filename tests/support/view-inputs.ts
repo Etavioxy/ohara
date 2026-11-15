@@ -20,6 +20,7 @@ export function viewInputs(overrides: Partial<ViewInputs> = {}): ViewInputs {
     workspace: undefined,
     simulated: undefined,
     pending: [],
+    overlay: undefined,
     ...overrides,
   };
 }
