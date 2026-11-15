@@ -47,7 +47,6 @@ export interface NativeEntryRow {
   sessionId: string;
   parentEntryRef?: string;
   position: number;
-  kind: "message" | "tool_call" | "tool_result" | "control";
 }
 
 /**
@@ -190,7 +189,7 @@ export class InMemoryProjectionStore implements ProjectionStore {
       // recorded position.
       (row.activeEntryRefs ?? []).forEach((entryRef, position) => {
         if (entries.has(entryRef)) return;
-        entries.set(entryRef, { entryRef, sessionId: row.id, position, kind: "message" });
+        entries.set(entryRef, { entryRef, sessionId: row.id, position });
       });
     }
     const checkpoints = new Map<string, CheckpointRow>();
@@ -261,7 +260,6 @@ export class InMemoryProjectionStore implements ProjectionStore {
         entryRef: event.recordRef,
         sessionId: event.executionId,
         position: typeof event.position === "number" ? event.position : entries.size,
-        kind: "message",
         ...(event.parentEntryRef === undefined ? {} : { parentEntryRef: event.parentEntryRef }),
       });
     }

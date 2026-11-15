@@ -200,9 +200,9 @@ describe("deriveViewModel", () => {
     const state = {
       ...store.state(),
       entries: new Map([
-        ["b", { entryRef: "b", sessionId: "execution-1", position: 2, kind: "message" as const }],
-        ["a", { entryRef: "a", sessionId: "execution-1", position: 1, kind: "message" as const }],
-        ["c", { entryRef: "c", sessionId: "execution-1", position: 2, kind: "message" as const }],
+        ["b", { entryRef: "b", sessionId: "execution-1", position: 2 }],
+        ["a", { entryRef: "a", sessionId: "execution-1", position: 1 }],
+        ["c", { entryRef: "c", sessionId: "execution-1", position: 2 }],
       ]),
     };
 
@@ -217,7 +217,7 @@ describe("deriveViewModel", () => {
     const state = {
       ...store.state(),
       entries: new Map([
-        ["e1", { entryRef: "e1", sessionId: "execution-1", position: 1, kind: "message" as const }],
+        ["e1", { entryRef: "e1", sessionId: "execution-1", position: 1 }],
       ]),
     };
 

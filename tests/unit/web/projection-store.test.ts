@@ -32,6 +32,9 @@ describe("ProjectionStore", () => {
   });
 
   it("restores the active native entries carried by a snapshot", () => {
+    // The snapshot names references and their branch order, not the kind or the
+    // recorded position of each entry: a restore states what it was told and
+    // leaves the rest to the `native_entry` event that carries it.
     const store = new InMemoryProjectionStore();
 
     store.apply({
@@ -50,10 +53,10 @@ describe("ProjectionStore", () => {
 
     expect([...store.state().entries.values()]).toEqual([
       {
-        entryRef: "ohara://session_entry/entry-1?revision=1", sessionId: "execution-1", position: 0, kind: "message",
+        entryRef: "ohara://session_entry/entry-1?revision=1", sessionId: "execution-1", position: 0,
       },
       {
-        entryRef: "ohara://session_entry/entry-2?revision=1", sessionId: "execution-1", position: 1, kind: "message",
+        entryRef: "ohara://session_entry/entry-2?revision=1", sessionId: "execution-1", position: 1,
       },
     ]);
   });

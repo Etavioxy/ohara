@@ -15,7 +15,6 @@ import type { LayoutNode, ViewDescriptor, WorkspaceSnapshot } from "./workspace.
 
 export interface TrajectoryRow {
   entryRef: string;
-  kind: "message" | "tool_call" | "tool_result" | "control";
   depth: number;
   label: string;
   body: string;
@@ -271,7 +270,6 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
         const turn = turnOf(inputs.bodies.get(entry.entryRef), inputs.unreadable.has(entry.entryRef));
         return {
           entryRef: entry.entryRef,
-          kind: entry.kind,
           depth,
           label: `${labelOf(execution, ordered)} · ${turn.label}`,
           body: turn.body,
