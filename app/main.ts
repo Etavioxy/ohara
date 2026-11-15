@@ -12,6 +12,7 @@ import App from "./render/App.svelte";
 import { ObservationSocket, type ServerFrame } from "./link/observation-socket.ts";
 import { InMemoryProjectionStore } from "./link/projection-store.ts";
 import {
+  ReaderSelection,
   RunObservationInterestTracker,
   type RunObservationAttachmentEffect,
 } from "./link/observation-interests.ts";
@@ -46,6 +47,8 @@ applyAppearance(appearance);
 let scenarioError: string | undefined;
 
 const observationInterests = new RunObservationInterestTracker();
+/** What this reader is observing, so moving it withdraws the interest it leaves. */
+const readerSelection = new ReaderSelection();
 const socket = new ObservationSocket({
   open(origin, token) {
     const url = new URL("/api/observe", origin);
@@ -300,8 +303,11 @@ void (async () => {
     if (outcome.kind === "reset_required") {
       // The socket reattaches its current run without a cursor. The cursor was
       // bound to the authority the reads were made under, so every body read
-      // under that authority is dropped rather than revalidated.
+      // under that authority is dropped rather than revalidated, and the
+      // selection is re-stated against the projection that replaces it.
       forgetReadBodies();
+      readerSelection.forget();
+      selectedExecutionId = undefined;
     }
     // Every applied frame publishes a new view model; without this the shell
     // would keep rendering the state it saw at mount.
@@ -475,7 +481,13 @@ const app = mount(App, {
     onSelectExecution: (executionId: string) => {
       selectedExecutionId = executionId;
       const attachedRunId = store.state().runId;
-      if (attachedRunId !== undefined) socket.select(attachedRunId, executionId, true);
+      if (attachedRunId !== undefined) {
+        // Moving the selection states the whole transition: the execution left
+        // stops being observed in the same breath as the new one starts.
+        for (const frame of readerSelection.observe(executionId)) {
+          socket.select(attachedRunId, frame.executionId, frame.presentationInterest);
+        }
+      }
       refresh();
     },
     onSelectView: (viewId: string) => dispatch({ kind: "activate", viewId }),

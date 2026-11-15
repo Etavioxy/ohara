@@ -10,6 +10,63 @@ export type RunObservationAttachmentEffect =
   | { kind: "attach"; runId: string }
   | { kind: "detach"; runId: string };
 
+/** One reader's claim on an execution: whether it is observing it. */
+export interface SelectionFrame {
+  executionId: string;
+  presentationInterest: boolean;
+}
+
+/** Tracks one reader's claim so a move can withdraw what it left behind. */
+export class ReaderSelection {
+  #selectedExecutionId: string | undefined;
+
+  /**
+   * Records that the reader now reads `executionId`, returning the frames that
+   * state the move.
+   *
+   * The frames are the whole transition, not just the new claim: a reader that
+   * moved left an execution it was observing, and nothing else would withdraw
+   * that interest.
+   */
+  observe(executionId: string): SelectionFrame[] {
+    const frames = selectionFrames(this.#selectedExecutionId, executionId);
+    this.#selectedExecutionId = executionId;
+    return frames;
+  }
+
+  /** The execution this reader is reading, if it has said. */
+  selected(): string | undefined {
+    return this.#selectedExecutionId;
+  }
+
+  /** Forgets the selection, so a later claim does not withdraw an interest it does not hold. */
+  forget(): void {
+    this.#selectedExecutionId = undefined;
+  }
+}
+
+/**
+ * The frames a reader must send when it starts reading another execution.
+ *
+ * Selection is what the reader reads; presentation interest is whether it may
+ * be targeted there. Moving the selection therefore withdraws interest from the
+ * execution being left and claims it on the one being read. Sending only the
+ * claim would leave the old execution looking observed by a reader that has
+ * moved on, and a presentation generated for it would target nobody.
+ */
+export function selectionFrames(
+  previouslySelected: string | undefined,
+  selected: string,
+): SelectionFrame[] {
+  if (previouslySelected === selected) return [];
+  return [
+    ...(previouslySelected === undefined
+      ? []
+      : [{ executionId: previouslySelected, presentationInterest: false }]),
+    { executionId: selected, presentationInterest: true },
+  ];
+}
+
 export class RunObservationInterestTracker {
   readonly #runByView = new Map<string, string>();
   readonly #viewsByRun = new Map<string, Set<string>>();
