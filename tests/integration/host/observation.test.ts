@@ -692,6 +692,38 @@ describe("ObservationEndpoint", () => {
     }
   });
 
+  it("ignores a detach that names a run the connection is not observing", async () => {
+    // One connection holds one subscription. A view closing a run this socket is
+    // not attached to must not end the subscription it does hold: that would
+    // detach a sibling view from a run nobody asked to leave.
+    const h = await harness({ child: true });
+    try {
+      const ws = await connect(h.origin);
+      const nextFrame = frameQueue(ws);
+      ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await nextFrame();
+      ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+      await nextFrame();
+      await nextFrame();
+
+      ws.send(JSON.stringify({ type: "detach", runId: "execution-other" }));
+      await flush(nextFrame, ws);
+
+      // Still subscribed to the run it attached to.
+      h.endpoint.publish("execution-1", {
+        sequence: 2,
+        event: {
+          kind: "execution", executionId: "execution-1", revision: 2,
+          execution: { id: "execution-1", role: "main", generation: "1", state: "running", revision: 2 },
+        },
+      });
+      expect((await nextFrame())["type"]).toBe("event");
+      ws.close();
+    } finally {
+      await h.close();
+    }
+  });
+
   it("stops addressing a presentation once the reader detaches", async () => {
     // Detaching ends the subscription, so a reader that went away is not a
     // recipient: a payload produced for it would be produced for nobody.

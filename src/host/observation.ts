@@ -317,6 +317,11 @@ export class ObservationEndpoint {
         this.#onAttach(ws, connection, frame);
         return;
       case "detach":
+        // A detach names the run it ends, and one connection holds one
+        // subscription. A view closing a run this socket is not attached to must
+        // not end the subscription it does hold, or the sibling view reading that
+        // run loses an attachment nobody asked to leave.
+        if (frame["runId"] !== connection.runId) return;
         this.#releaseBuffer(connection);
         connection.runId = undefined;
         connection.attached = false;
