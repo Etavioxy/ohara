@@ -3,6 +3,7 @@
 > - **Document scope** — Defines presentation declarations, validated payloads and interactions; heatmap views belong to [probe-workspace](views/probe-workspace.md), page hosting to [app-workspace](app-workspace.md).
 > - **Trusted renderers** — Agents select trusted renderers and provide data, not executable browser programs.
 > - **Recipient binding** — Interactive presentation is requested for an authorized observing recipient, not produced at every checkpoint.
+> - **A recipient is a session** — The identity names one observing connection, so it expires with that connection and is rechecked at publication; it is never a durable principal identity.
 
 Terminology follows [concepts.md §Presentation Harness and §Reuse Heatmap](../concepts.md). Payload/action validation and Agent-facing JSON Schema use the same declarations. Renderers use the workspace's component and styling system rather than a separate frontend runtime.
 
@@ -62,7 +63,9 @@ Authorized recipient → Agent presentation request
 
 A presentation targets a recipient that is currently observing the execution. The host issues the recipient identity; a model cannot invent it. Main-agent presentation is enabled by default. Fork presentation requires an explicit grant; child execution inherits only a delegated grant for the relevant recipient.
 
-Before generation, the host checks recipient availability and capability access. When no recipient is available, the call returns `recipient_unavailable` and no generation starts. At publication it rechecks recipient and source access. If the recipient disappeared while generation was in flight, a completed validated payload can be retained as an unpublished draft, but no replacement generation is scheduled. A later explicit request can publish that draft after revalidation.
+The recipient identity names one observing connection, not one principal. Observation is session state: it belongs to the connection that carries it and ends when that connection does, so two readers of the same principal are two recipients observing independently, and closing one of them leaves the other untouched. `presentationRecipientIds` and `messageRecipientIds` are therefore separate lists over different subjects — the first names observing connections, the second names principals — and neither may be substituted for the other or compared with it.
+
+That lifetime is why availability is asked twice. Before generation, the host checks recipient availability and capability access; when no recipient is available, the call returns `recipient_unavailable` and no generation starts. At publication it rechecks recipient and source access, because the connection that carried the identity may have ended while generation ran. A completed validated payload for a recipient that disappeared can be retained as an unpublished draft, but no replacement generation is scheduled; a later explicit request can publish that draft after revalidation. The recheck is not defensive redundancy: an identity the host issued is a statement about a session, and a session is exactly what may not survive the work it requested.
 
 A presentation has a stable ID, monotonically increasing revision, execution identity, source revisions and status `draft`, `published`, `superseded` or `withdrawn`. The current revision is published atomically. Invalid payloads return field-level validation errors and leave the previous published revision intact. Source revocation withdraws affected projections; cached client content is cleared on authorization reset.
 
