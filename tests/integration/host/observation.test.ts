@@ -615,6 +615,52 @@ describe("ObservationEndpoint", () => {
     }
   });
 
+  it("delivers a presentation only to a reader observing its execution", async () => {
+    // A presentation is addressed to a recipient, so it reaches the connections
+    // that are observing that execution and no others. Broadcasting it to every
+    // reader of the run would hand one viewer's report to another.
+    const h = await harness({ child: true });
+    try {
+      const observer = await connect(h.origin);
+      const observerFrame = frameQueue(observer);
+      observer.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await observerFrame();
+      observer.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+      await observerFrame();
+      await observerFrame();
+      observer.send(JSON.stringify({
+        type: "select", requestId: "s1", runId: "execution-1", executionId: "child-1", presentationInterest: true,
+      }));
+      await flush(observerFrame, observer);
+
+      const bystander = await connect(h.origin);
+      const bystanderFrame = frameQueue(bystander);
+      bystander.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await bystanderFrame();
+      bystander.send(JSON.stringify({ type: "attach", requestId: "r2", runId: "execution-1" }));
+      await bystanderFrame();
+      await bystanderFrame();
+
+      h.endpoint.publish("execution-1", {
+        sequence: 3,
+        event: {
+          kind: "presentation", executionId: "child-1", revision: 3,
+          recordRef: "ohara://report/report-1?revision=1",
+        },
+      });
+
+      expect((await observerFrame())["type"]).toBe("event");
+      // The bystander observes the run but not that execution, so the report is
+      // not addressed to it.
+      expect(await flush(bystanderFrame, bystander)).toEqual([]);
+
+      observer.close();
+      bystander.close();
+    } finally {
+      await h.close();
+    }
+  });
+
   it("reports who is observing an execution, and stops when the reader detaches", async () => {
     const h = await harness({ child: true });
     try {

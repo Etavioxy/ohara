@@ -152,6 +152,13 @@ export class ObservationEndpoint {
       // A connection is matched by the run it observes. The identity it named
       // was normalized to this value at attach, so there is nothing to resolve.
       if (connection.runId !== runId) continue;
+      // A presentation is addressed to a recipient rather than to the run: it
+      // reaches the readers observing that execution, so one viewer's report is
+      // not delivered to another's. Every other event kind belongs to the run.
+      if (
+        sequenced.event.kind === "presentation"
+        && !this.#observes(connection, sequenced.event.executionId)
+      ) continue;
       if (!connection.attached) {
         // A connection that has not finished attaching holds its events here.
         // The same ceiling bounds it, so a viewer that never completes its
@@ -358,11 +365,15 @@ export class ObservationEndpoint {
    * It reports connected, attached readers only, so a viewer that has gone away
    * cannot receive a payload produced for it.
    */
+  #observes(connection: Connection, executionId: string): boolean {
+    return connection.selectedExecutionId === executionId && connection.observingSelection === true;
+  }
+
   observingRecipientsOf(executionId: string): string[] {
     const recipients = new Set<string>();
     for (const connection of this.#connections.values()) {
       if (!connection.attached || connection.principalId === undefined) continue;
-      if (connection.selectedExecutionId !== executionId || connection.observingSelection !== true) continue;
+      if (!this.#observes(connection, executionId)) continue;
       recipients.add(connection.principalId);
     }
     return [...recipients].sort();
