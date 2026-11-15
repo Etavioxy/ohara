@@ -420,8 +420,11 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
       }
     }
     // Acceptance is not completion, so the request identity is kept until the
-    // host reports what became of it. A lost response is reconciled by that
-    // identity rather than by submitting the action again.
+    // host reports what became of it. Recording it in the workspace snapshot is
+    // what makes it survive a reload: the interface may only present the
+    // submission as safely retained once the reference is in what the device
+    // actually keeps.
+    dispatch({ kind: "request_submitted", hostId: window.location.origin, requestId: outcome.requestId });
     pendingRequests.set(outcome.requestId, { executionId: id, acceptedState: outcome.state });
     scenarioError = undefined;
     void reconcile(outcome.requestId);
@@ -451,6 +454,9 @@ async function reconcile(requestId: string): Promise<void> {
     }
     if (outcome.state === "stopped" || outcome.state === "completed" || outcome.state === "failed") {
       pendingRequests.delete(requestId);
+      // The snapshot's copy is dropped by the same answer, so a reload after a
+      // settled action does not present it as outstanding.
+      dispatch({ kind: "request_settled", requestId });
     }
   } catch {
     // The request stays pending; a later read reconciles it.

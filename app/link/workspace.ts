@@ -94,6 +94,17 @@ export type ViewIntent =
   | { kind: "retarget"; viewId: string; recordRef: string }
   | { kind: "close"; viewId: string }
   | { kind: "restore_closed" }
+  /**
+   * A submission the host has accepted but not yet settled.
+   *
+   * The reference is the identity the host answered with, so a lost response is
+   * reconciled by reading it again rather than by submitting a second action.
+   * It is recorded in the snapshot before the interface may say the submission is
+   * safely retained: a ref kept only in memory is gone on the next reload.
+   */
+  | { kind: "request_submitted"; hostId: string; requestId: string }
+  /** The host reported what became of a submission. */
+  | { kind: "request_settled"; requestId: string }
   | { kind: "navigate"; viewId: string; direction: "back" | "forward" };
 
 /** A layout intent changes arrangement, not which view is showing. */
@@ -220,6 +231,10 @@ export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent
       return retargetView(snapshot, intent, context);
     case "restore_closed":
       return restoreClosed(snapshot, context);
+    case "request_submitted":
+      return recordRequest(snapshot, intent.hostId, intent.requestId, context);
+    case "request_settled":
+      return settleRequest(snapshot, intent.requestId, context);
     case "resize":
       return resize(snapshot, intent, context);
     case "navigate":
@@ -329,6 +344,49 @@ function restoreClosed(snapshot: WorkspaceSnapshot, context: IntentContext): Int
       closedViews: snapshot.closedViews.slice(0, -1),
     },
     operation: operation(context, "page_open", view.viewId),
+  };
+}
+
+/**
+ * Records a submission the host has accepted but not yet settled.
+ *
+ * The reference goes into the snapshot, which is what the device keeps, so a
+ * reload still knows the action is outstanding. Recording it twice is recording
+ * one action twice: reconciliation reads the same identity again, so the second
+ * reference is the same one and is dropped rather than kept beside it.
+ */
+function recordRequest(
+  snapshot: WorkspaceSnapshot,
+  hostId: string,
+  requestId: string,
+  context: IntentContext,
+): IntentResult {
+  const held = snapshot.pendingRequestRefs.some((ref) => ref.hostId === hostId && ref.requestId === requestId);
+  const pendingRequestRefs = held
+    ? snapshot.pendingRequestRefs
+    : [...snapshot.pendingRequestRefs, { hostId, requestId }];
+  return {
+    snapshot: { ...snapshot, revision: snapshot.revision + 1, pendingRequestRefs },
+    operation: { ...operation(context, "request_submitted"), requestId },
+  };
+}
+
+/**
+ * Drops the reference the host has answered.
+ *
+ * The reference is cleared by its request id, which is the identity the host
+ * reports the outcome under. Clearing it any earlier would present an
+ * outstanding action as settled; clearing it any later would leave the reader
+ * reconciling something that is finished.
+ */
+function settleRequest(snapshot: WorkspaceSnapshot, requestId: string, context: IntentContext): IntentResult {
+  const pendingRequestRefs = snapshot.pendingRequestRefs.filter((ref) => ref.requestId !== requestId);
+  if (pendingRequestRefs.length === snapshot.pendingRequestRefs.length) {
+    return { snapshot, unsupported: "unknown_request" };
+  }
+  return {
+    snapshot: { ...snapshot, revision: snapshot.revision + 1, pendingRequestRefs },
+    operation: { ...operation(context, "request_submitted"), requestId },
   };
 }
 
