@@ -56,6 +56,8 @@ export class ObservationSocket {
    * execution it is no longer a recipient for.
    */
   #selection: { executionId: string; presentationInterest: boolean } | undefined;
+  /** How many selections this socket has stated, so each request has its own identity. */
+  #selectRequests = 0;
   #state: ConnectionState = "offline";
   #listeners = new Set<(frame: ServerFrame) => void>();
   #closed = false;
@@ -116,9 +118,13 @@ export class ObservationSocket {
   #sendSelection(runId: string): void {
     const selection = this.#selection;
     if (selection === undefined) return;
+    this.#selectRequests += 1;
     this.#transport?.send({
       type: "select",
-      requestId: `select-${selection.executionId}`,
+      // One identity per request, not one per execution: claiming and later
+      // withdrawing the same execution are two requests, and an answer that
+      // named the execution could not say which of them it refused.
+      requestId: `select-${this.#selectRequests}`,
       runId,
       executionId: selection.executionId,
       presentationInterest: selection.presentationInterest,

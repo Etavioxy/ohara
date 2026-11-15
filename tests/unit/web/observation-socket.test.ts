@@ -92,9 +92,15 @@ describe("ObservationSocket reconnection", () => {
     socket.close();
     vi.useRealTimers();
 
+    // The restated selection is a new request, so it carries its own identity
+    // rather than reusing the one the first connection used: an answer naming a
+    // request the host no longer holds would answer nothing.
     expect(second.sent).toContainEqual({
-      type: "select", requestId: "select-child-1", runId: "run-1", executionId: "child-1", presentationInterest: true,
+      type: "select", requestId: expect.stringMatching(/^select-\d+$/), runId: "run-1",
+      executionId: "child-1", presentationInterest: true,
     });
+    expect(second.sent.find((frame) => frame["type"] === "select")?.["requestId"])
+      .not.toBe(first.sent.find((frame) => frame["type"] === "select")?.["requestId"]);
   });
 
   it("restates the selection when the host requires a reset", () => {
@@ -115,7 +121,7 @@ describe("ObservationSocket reconnection", () => {
     expect(transport.sent).toEqual([
       { type: "attach", requestId: "attach-run-1", runId: "run-1" },
       {
-        type: "select", requestId: "select-child-1", runId: "run-1",
+        type: "select", requestId: expect.stringMatching(/^select-\d+$/), runId: "run-1",
         executionId: "child-1", presentationInterest: true,
       },
     ]);
