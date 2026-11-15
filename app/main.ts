@@ -48,8 +48,6 @@ let scenarioError: string | undefined;
 const observationInterests = new RunObservationInterestTracker();
 /** What this reader is observing, so moving it withdraws the interest it leaves. */
 const readerSelection = new ReaderSelection();
-/** Whether the landed attachment has claimed what the reader is looking at. */
-let selectionClaimed = false;
 const socket = new ObservationSocket({
   open(origin, token) {
     const url = new URL("/api/observe", origin);
@@ -186,22 +184,6 @@ function applyObservationEffects(effects: RunObservationAttachmentEffect[]): voi
   }
 }
 
-/**
- * Claims the main execution of the attached run, if the reader has not chosen.
- *
- * The workspace displays the run, so opening it is looking at its main
- * execution. Claiming it is what gives a presentation a recipient before the
- * reader has clicked anything.
- */
-function claimDefaultSelection(): void {
-  const state = store.state();
-  const attachedRunId = state.runId;
-  if (attachedRunId === undefined) return;
-  for (const frame of readerSelection.observeDefault(attachedRunId)) {
-    socket.select(attachedRunId, frame.executionId, frame.presentationInterest);
-  }
-}
-
 /** Applies one workspace intent and re-renders through the projection change. */
 function dispatch(intent: WorkspaceIntent): void {
   operationCount += 1;
@@ -325,13 +307,19 @@ void (async () => {
       // socket restates it with the subscription it renews.
       forgetReadBodies();
     }
-    if (frame.type === "snapshot" && !selectionClaimed) {
-      // The attachment landed, so the reader is looking at the run's main
-      // execution until it chooses another. A presentation addressed to this
-      // reader resolves against that claim, and without it the host has no
-      // recipient to address.
-      selectionClaimed = true;
-      claimDefaultSelection();
+    if (frame.type === "snapshot") {
+      // Opening a run is looking at it: the workspace displays the run's main
+      // execution, so a reader that has clicked nothing is already reading one.
+      // The claim names that execution rather than the run, because the run
+      // identity is not an execution identity — a child or fork link displays an
+      // execution of its own.
+      const main = [...store.state().executions.values()].find((row) => row.role === "main");
+      const attachedRunId = store.state().runId;
+      if (main !== undefined && attachedRunId !== undefined) {
+        for (const claim of readerSelection.observeDefault(main.id)) {
+          socket.select(attachedRunId, claim.executionId, claim.presentationInterest);
+        }
+      }
     }
     // Every applied frame publishes a new view model; without this the shell
     // would keep rendering the state it saw at mount.
@@ -369,6 +357,20 @@ const http: { request(path: string, init: { method: string; body?: string }): Pr
 
 const development = new DevelopmentClient(http);
 const controls = new ControlClient(http);
+
+/**
+ * States what this reader is reading, to the tracker and to the host.
+ *
+ * One function because both halves are one fact: the tracker decides which
+ * frames the move produces, and the socket is the only thing that can send them.
+ * Stating it in two places would let the two disagree about what the reader
+ * reads.
+ */
+function stateSelection(executionId: string, attachedRunId: string): void {
+  for (const frame of readerSelection.observe(executionId)) {
+    socket.select(attachedRunId, frame.executionId, frame.presentationInterest);
+  }
+}
 
 /** The revision the user is looking at, which a control submission must match. */
 function selectedRevision(): number | undefined {
@@ -465,9 +467,8 @@ async function runScenario(command: ScenarioDevelopmentCommand): Promise<void> {
     // from the replaced run does not name content in the new one.
     if (simulated.runId !== previousRunId) {
       forgetReadBodies();
-      // The reader now reads a different run, so the claim it made against the
-      // old one does not apply: the next attachment claims again.
-      selectionClaimed = false;
+      // The reader now reads a different run, so the selection it stated
+      // against the old one does not apply: the next snapshot claims again.
       readerSelection.forget();
       const replacedViews = workspace.views.filter((view) => observedRunIdOfView(view) === previousRunId);
       for (const view of replacedViews) {
@@ -508,15 +509,9 @@ const app = mount(App, {
     get trajectoryOpen() { return trajectoryOpen; },
     onSelectExecution: (executionId: string) => {
       const attachedRunId = store.state().runId;
-      if (attachedRunId !== undefined) {
-        // The reader states one claim, and moving it is the claim itself: a
-        // connection holds one selection, so claiming the new execution is what
-        // ends interest in the old one.
-        for (const frame of readerSelection.observe(executionId)) {
-          socket.select(attachedRunId, frame.executionId, frame.presentationInterest);
-        }
-      }
-      selectionClaimed = true;
+      // Stating one claim is what ends interest in the previous one: a
+      // connection holds one selection, so naming the new execution moves it.
+      if (attachedRunId !== undefined) stateSelection(executionId, attachedRunId);
       refresh();
     },
     onSelectView: (viewId: string) => dispatch({ kind: "activate", viewId }),
