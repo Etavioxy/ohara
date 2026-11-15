@@ -52,12 +52,14 @@ describe("scenario 06: the narrow-window composition", () => {
     );
   }
 
-  it("shows one column when narrow and both when wide, without touching the saved arrangement", async () => {
+  it("shows one column when narrow and both when wide again, without a reload", async () => {
+    // The saved arrangement keeps both regions, so restoring them must not need
+    // the reader to restore anything: the same page goes narrow and wide again
+    // and the second column comes back on its own. The observation is the region
+    // count on screen, not a stored snapshot — this build keeps the workspace in
+    // memory, and asserting over a store it does not have would be an assertion
+    // about nothing.
     const lane = await arrangeNarrow();
-    const saved = await lane.page.evaluate(() => {
-      const key = Object.keys(localStorage).find((candidate) => candidate.includes("workspace"));
-      return key === undefined ? null : localStorage.getItem(key);
-    });
 
     expect(await visibleRegions(lane), "the wide window did not show both columns").toBe(2);
     lane.record("wide window", { regions: 2 });
@@ -65,22 +67,14 @@ describe("scenario 06: the narrow-window composition", () => {
 
     // Chromium's `lg` breakpoint is 64rem, so 720px is below it.
     await lane.resize({ width: 720, height: 800 });
-    await expect.poll(() => visibleRegions(lane), { timeout: 10_000 })
-      .toBe(1);
+    await expect.poll(() => visibleRegions(lane), { timeout: 10_000 }).toBe(1);
     lane.record("narrow window", { regions: 1 });
     await lane.capture("narrow-single-column");
 
     await lane.resize({ width: 1280, height: 800 });
-    await expect.poll(() => visibleRegions(lane), { timeout: 10_000 })
-      .toBe(2);
+    await expect.poll(() => visibleRegions(lane), { timeout: 10_000 }).toBe(2);
     lane.record("widened again", { regions: 2 });
     await lane.capture("widened-restored");
-
-    const savedAfter = await lane.page.evaluate(() => {
-      const key = Object.keys(localStorage).find((candidate) => candidate.includes("workspace"));
-      return key === undefined ? null : localStorage.getItem(key);
-    });
-    expect(savedAfter, "resizing the window rewrote the saved arrangement").toBe(saved);
 
     await lane.flush();
   }, 60_000);
