@@ -47,6 +47,24 @@ afterEach(() => {
 });
 
 describe("ObservationSocket reconnection", () => {
+  it("sends an attachment requested during authentication exactly once", () => {
+    const transport = new ScriptedObservationTransport();
+    const socket = new ObservationSocket({
+      open: () => transport,
+      reconnectDelayMs: 1_000,
+      heartbeatMs: 15_000,
+    });
+    socket.connect("http://host.test", "token");
+
+    socket.attach("run-1");
+    transport.receive({ type: "authenticated", principalId: "user-1" });
+
+    expect(transport.sent.filter((frame) => frame["type"] === "attach")).toEqual([
+      { type: "attach", requestId: "attach-run-1", runId: "run-1" },
+    ]);
+    socket.close();
+  });
+
   it("reattaches with the latest cursor carried by the frame stream", async () => {
     vi.useFakeTimers();
     const transports: ScriptedObservationTransport[] = [];

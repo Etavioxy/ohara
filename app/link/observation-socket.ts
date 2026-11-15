@@ -71,7 +71,9 @@ export class ObservationSocket {
   attach(runId: string, cursor?: string): void {
     this.#runId = runId;
     this.#cursor = cursor;
-    this.#transport?.send({ type: "attach", requestId: `attach-${runId}`, runId, ...(cursor === undefined ? {} : { cursor }) });
+    if (this.#state === "live") {
+      this.#transport?.send({ type: "attach", requestId: `attach-${runId}`, runId, ...(cursor === undefined ? {} : { cursor }) });
+    }
   }
 
   detach(runId: string): void {
