@@ -1,0 +1,80 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  ObservationSocket,
+  type ObservationTransport,
+  type ServerFrame,
+} from "../../../app/link/observation-socket.js";
+
+class ScriptedObservationTransport implements ObservationTransport {
+  readonly sent: Record<string, unknown>[] = [];
+  #message: ((frame: ServerFrame) => void) | undefined;
+  #close: (() => void) | undefined;
+  #error: ((error: Error) => void) | undefined;
+
+  send(frame: Record<string, unknown>): void {
+    this.sent.push(frame);
+  }
+
+  close(): void {}
+
+  onMessage(listener: (frame: ServerFrame) => void): void {
+    this.#message = listener;
+  }
+
+  onClose(listener: () => void): void {
+    this.#close = listener;
+  }
+
+  onError(listener: (error: Error) => void): void {
+    this.#error = listener;
+  }
+
+  receive(frame: ServerFrame): void {
+    this.#message?.(frame);
+  }
+
+  disconnect(): void {
+    this.#close?.();
+  }
+
+  fail(): void {
+    this.#error?.(new Error("scripted transport failure"));
+  }
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("ObservationSocket reconnection", () => {
+  it("reattaches with the latest cursor carried by the frame stream", async () => {
+    vi.useFakeTimers();
+    const transports: ScriptedObservationTransport[] = [];
+    const socket = new ObservationSocket({
+      open: () => {
+        const transport = new ScriptedObservationTransport();
+        transports.push(transport);
+        return transport;
+      },
+      reconnectDelayMs: 1_000,
+      heartbeatMs: 15_000,
+    });
+    socket.connect("http://host.test", "token");
+    const first = transports[0]!;
+    first.receive({ type: "authenticated", principalId: "user-1" });
+    socket.attach("run-1");
+    first.receive({ type: "snapshot", runId: "run-1", cursor: "cursor-1", state: {} });
+    first.receive({ type: "event", runId: "run-1", cursor: "cursor-2", event: {} });
+    first.receive({ type: "caught_up", runId: "run-1", cursor: "cursor-3" });
+
+    first.disconnect();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const second = transports[1]!;
+    second.receive({ type: "authenticated", principalId: "user-1" });
+
+    expect(second.sent).toContainEqual({
+      type: "attach", requestId: "attach-run-1", runId: "run-1", cursor: "cursor-3",
+    });
+    socket.close();
+  });
+});
