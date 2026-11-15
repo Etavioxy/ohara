@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import WebSocket from "ws";
 import { ExecutionStore } from "../../../src/storage/execution-store.js";
 import { CursorCodec } from "../../../src/storage/cursor.js";
@@ -529,9 +529,9 @@ describe("ObservationEndpoint", () => {
     }
   });
 
-  it("closes a socket that does not authenticate within the heartbeat window", async () => {
-    // The window is short so the check finishes quickly, but what is asserted is
-    // the host's decision at the deadline, not how fast this machine reaches it.
+  it("closes a socket that does not authenticate before its window elapses", async () => {
+    // The deadline is advanced rather than waited for: what is asserted is the
+    // host's decision at the window, not how fast this machine reaches it.
     const h = await harness({ heartbeatMs: 60 });
     try {
       const ws = await connect(h.origin);
@@ -539,9 +539,12 @@ describe("ObservationEndpoint", () => {
       ws.on("message", (raw) => frames.push(JSON.parse(String(raw)) as Record<string, unknown>));
       const closed = closureOf(ws);
 
-      // The socket is opened and left unauthenticated. The host closes it on its
-      // own window rather than holding a connection that may never identify
-      // itself, and it never reports that connection as authenticated.
+      // Nothing is sent. The host closes the socket on its own window rather than
+      // holding a connection that may never identify itself.
+      vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval"] });
+      await vi.advanceTimersByTimeAsync(60);
+      vi.useRealTimers();
+
       const close = await closed;
 
       expect(close.code).toBe(1005);
@@ -584,11 +587,19 @@ describe("ObservationEndpoint", () => {
       const nextFrame = frameQueue(ws);
       ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
       await nextFrame();
+      const closed = closureOf(ws);
+
+      // The windows are advanced rather than waited for: the host closes on the
+      // second one, and reaching it must not depend on how fast this machine
+      // runs the interval.
+      vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval"] });
+      await vi.advanceTimersByTimeAsync(100);
+      vi.useRealTimers();
 
       // 1006 is an abnormal closure, which is what a terminated transport
       // reports: the host stopped waiting and dropped the link rather than
       // closing it politely.
-      expect((await closureOf(ws)).code).toBe(1006);
+      expect((await closed).code).toBe(1006);
     } finally {
       await h.close();
     }
