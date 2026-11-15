@@ -47,6 +47,14 @@ export interface DevelopmentState {
    * indistinguishable from a click that did nothing.
    */
   blockedOn?: string;
+  /**
+   * The claims this build cannot establish, with the contract each needs.
+   *
+   * A feature that is not implemented is a visible gap, not a silent pass.
+   */
+  unsupported: { feature: string; needs: string }[];
+  /** What each claim came to, so a claim that was never checked is visible. */
+  verdicts: { feature: string; status: string; detail?: string }[];
   packs: ScenarioPackSummary[];
 }
 
@@ -109,7 +117,36 @@ function parseState(value: unknown): DevelopmentState | undefined {
   return {
     source: "scripted-session", scenarioId, seed, position, gates, packs,
     ...(blockedOn === undefined ? {} : { blockedOn }),
+    unsupported: parseUnsupported(body["unsupported"]),
+    verdicts: parseVerdicts(body["verdicts"]),
   };
+}
+
+/** Reads the claims a host reports it cannot establish. */
+function parseUnsupported(value: unknown): { feature: string; needs: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const record = entry as Record<string, unknown>;
+    const feature = record["feature"];
+    const needs = record["needs"];
+    if (typeof feature !== "string" || typeof needs !== "string") return [];
+    return [{ feature, needs }];
+  });
+}
+
+/** Reads what each claim came to. */
+function parseVerdicts(value: unknown): { feature: string; status: string; detail?: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((entry) => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const record = entry as Record<string, unknown>;
+    const feature = record["feature"];
+    const status = record["status"];
+    if (typeof feature !== "string" || typeof status !== "string") return [];
+    const detail = record["detail"];
+    return [{ feature, status, ...(typeof detail === "string" ? { detail } : {}) }];
+  });
 }
 
 function parsePack(value: unknown): ScenarioPackSummary[] {

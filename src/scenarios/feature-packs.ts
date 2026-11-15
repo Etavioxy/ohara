@@ -252,6 +252,19 @@ const CONTRACT_OF_ASSERTION: Partial<Record<ScenarioAssertion["kind"], string>> 
   timeline: "docs/views/execution-inspector.md",
 };
 
+/**
+ * The execution and invocation facts this build records.
+ *
+ * A claim naming a fact outside these sets is unsupported even though its
+ * assertion kind is one the kernel can partly observe: `direction` and
+ * `source_unchanged` are asserted by the daily pack, and no module records
+ * either.
+ */
+const OBSERVABLE_FACTS: Readonly<Record<string, ReadonlySet<string>>> = {
+  execution: new Set(["state"]),
+  invocation: new Set(["parent", "outcome", "attempts"]),
+};
+
 export function loadScenarioPack(id: string, options: { seed: string }): ScenarioPack {
   const template = templates.find((candidate) => candidate.id === id);
   if (template === undefined) throw new ScenarioError("scenario_unknown_pack");
@@ -264,8 +277,18 @@ export function loadScenarioPack(id: string, options: { seed: string }): Scenari
     },
     claims,
     unsupported: claims.flatMap((claim) => {
-      const needs = CONTRACT_OF_ASSERTION[claim.assertion.kind];
-      return needs === undefined ? [] : [{ feature: claim.feature, needs }];
+      const assertion = claim.assertion;
+      const needs = CONTRACT_OF_ASSERTION[assertion.kind];
+      if (needs !== undefined) return [{ feature: claim.feature, needs }];
+      // An assertion kind the kernel can partly observe still names a fact it
+      // may not record; a claim about such a fact is unsupported, not coverage.
+      const observable = OBSERVABLE_FACTS[assertion.kind];
+      if (observable === undefined) return [{ feature: claim.feature, needs: claim.contract }];
+      const fact = "fact" in assertion ? assertion.fact : undefined;
+      if (fact !== undefined && !observable.has(fact)) {
+        return [{ feature: claim.feature, needs: claim.contract }];
+      }
+      return [];
     }),
   };
   validateScenarioPack(pack);

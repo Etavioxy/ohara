@@ -22,6 +22,7 @@ import type { AuthorizedRecordBody } from "../host/server.js";
 import { ScenarioPlayer, type ScenarioEffectResult, type ScriptedStep } from "./scenario-controller.js";
 import { ScriptedSessionPort } from "./scripted-session-port.js";
 import { listScenarioPacks, loadScenarioPack, type ScenarioPack } from "./feature-packs.js";
+import { evaluateClaim } from "./claim-evaluation.js";
 
 const profileRef = "fixture://profile/scripted";
 const readOnlyScope = "fixture://scope/read-only";
@@ -170,6 +171,72 @@ export class ScenarioKernel {
   }
 
   get runId(): string { return this.#executionIds.get("main")!; }
+
+  /**
+   * Settles every stop that has been accepted.
+   *
+   * An accepted stop is not a finished one: the execution stays `stopping`
+   * until the work it owns has actually stopped. This aborts the session each
+   * stopping execution was running and then records the settlement, so a
+   * stopped execution is reported as stopped rather than as stopping forever.
+   */
+  async settleStops(): Promise<void> {
+    for (const id of this.#executionIds.values()) {
+      if (this.control.stateOf(id) !== "stopping") continue;
+      // The settlement is recorded before the abort: aborting makes the driver
+      // settle the run, and a driver that settles first would report the stop
+      // as a failure rather than as the stop the user asked for.
+      this.control.settleStop(id);
+      await this.#port.abortExecution(id);
+    }
+    await this.#drain();
+  }
+
+  /** Whether the session a stopped execution was running has been aborted. */
+  isSessionAborted(executionId: string): boolean {
+    return this.#port.isAborted(executionId);
+  }
+
+  /**
+   * Checks every claim against the facts this run recorded.
+   *
+   * A claim whose fact this build does not record comes back unsupported, so it
+   * cannot pass by being skipped; one whose fact is recorded is compared.
+   */
+  #evaluateClaims(): { feature: string; status: string; detail?: string }[] {
+    const facts = {
+      executionOf: (actor: string) => {
+        const id = this.#executionIds.get(actor);
+        if (id === undefined) return undefined;
+        const stored = this.store.readExecution(id);
+        if (stored === undefined) return undefined;
+        return {
+          state: this.control.stateOf(id) ?? stored.state,
+          ...(stored.parentId === undefined ? {} : { parentId: stored.parentId }),
+        };
+      },
+      invocationOf: (actor: string) => {
+        const id = this.#executionIds.get(actor);
+        if (id === undefined) return undefined;
+        const record = this.#runtime.invocations().find((candidate) => candidate.childExecutionId === id);
+        if (record === undefined) return undefined;
+        const caller = this.#actorsByExecution.get(record.callerExecutionId);
+        return {
+          ...(caller === undefined ? {} : { parentActor: caller }),
+          ...(record.result === undefined ? {} : { outcome: record.result.outcome }),
+          attempts: 1,
+        };
+      },
+    };
+    return this.#pack.claims.map((claim) => {
+      const verdict = evaluateClaim(claim, facts);
+      return {
+        feature: claim.feature,
+        status: verdict.status,
+        ...(verdict.status === "holds" ? {} : { detail: verdict.status === "fails" ? verdict.detail : verdict.needs }),
+      };
+    });
+  }
   get authorizationRevision(): string { return this.#policies.currentRevision(); }
 
   describe() {
@@ -189,6 +256,9 @@ export class ScenarioKernel {
       // What this build cannot establish. A pack whose claims need a module
       // that does not exist reports them here rather than passing silently.
       unsupported: structuredClone(this.#pack.unsupported),
+      // What the claims actually came to. A claim that was never evaluated is
+      // not coverage, so the verdicts are reported alongside the claims.
+      verdicts: this.#evaluateClaims(),
       recordRefs: [...this.#domainReferences],
       trace: this.#player.trace(),
     };

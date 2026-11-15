@@ -109,3 +109,50 @@ describe("a cancelled sequence stops advancing", () => {
     }
   }, 20_000);
 });
+
+describe("a stop settles", () => {
+  it("reaches stopped rather than staying in stopping", async () => {
+    // An accepted stop that never settles leaves the execution reported as
+    // stopping forever, and the live session is never aborted. The control
+    // service exposes settlement; the kernel has to call it.
+    const kernel = await ScenarioKernel.open({ root: await root(), packId: "recursive-work", seed: "fixed" });
+    try {
+      await kernel.runUntil("inspect-waiting");
+      const runId = kernel.runId;
+      kernel.control.submit({
+        requestId: "cancel-settle",
+        actor: { principalId: "host-user" },
+        action: { kind: "stop", executionId: runId },
+        expectedRevision: kernel.control.revisionOf(runId)!,
+      });
+
+      // The kernel settles the stop once the work it owns has been cancelled.
+      await kernel.settleStops();
+
+      expect(kernel.control.stateOf(runId)).toBe("stopped");
+    } finally {
+      await kernel.close();
+    }
+  }, 20_000);
+
+  it("aborts the session the stopped execution was running", async () => {
+    const kernel = await ScenarioKernel.open({ root: await root(), packId: "recursive-work", seed: "fixed" });
+    try {
+      await kernel.runUntil("inspect-waiting");
+      const runId = kernel.runId;
+      kernel.control.submit({
+        requestId: "cancel-abort",
+        actor: { principalId: "host-user" },
+        action: { kind: "stop", executionId: runId },
+        expectedRevision: kernel.control.revisionOf(runId)!,
+      });
+
+      await kernel.settleStops();
+
+      // A stopped execution's session is aborted, not left able to publish.
+      expect(kernel.isSessionAborted(runId)).toBe(true);
+    } finally {
+      await kernel.close();
+    }
+  }, 20_000);
+});

@@ -60,6 +60,17 @@
     <span role="status" style="color: var(--color-warning)">{simulated.blockedOn}</span>
   {/if}
 
+  <!--
+    A feature this build cannot establish is a visible gap. Reporting it here
+    is what keeps an unimplemented capability from passing as covered.
+  -->
+  {#if simulated.unsupported.length > 0}
+    <span role="status" style="color: var(--color-warning)">
+      {simulated.unsupported.length} unsupported:
+      {simulated.unsupported.map((entry) => entry.feature).join(", ")}
+    </span>
+  {/if}
+
   <button type="button" class={buttonClass} style={buttonStyle} onclick={() => onStep?.()}>Step</button>
 
   <label class="flex items-center gap-1">

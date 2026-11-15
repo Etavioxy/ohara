@@ -62,7 +62,13 @@ export class ExecutionDriver {
     session.subscribe((event) => {
       this.#options.recordEvent?.(launch.executionId, launch.generation, event);
       if (event.kind === "settled") {
-        this.#options.control().settleExecution(launch.executionId, event.aborted ? "failed" : "completed");
+        // An abort settles the run, but what it settles to depends on why it
+        // was aborted: a stop the user asked for is `stopped`, not `failed`.
+        // The control service already recorded the stop, so it decides.
+        const control = this.#options.control();
+        if (control.stateOf(launch.executionId) !== "stopped") {
+          control.settleExecution(launch.executionId, event.aborted ? "failed" : "completed");
+        }
         this.#sessions.delete(launch.executionId);
       }
     });

@@ -34,6 +34,8 @@ describe("simulated source in the view model", () => {
         seed: "fixed",
         position: 5,
         gates: ["inspect-waiting"],
+        unsupported: [],
+        verdicts: [],
         packs: [{ id: "recursive-work", title: "Investigate", description: "Parallel questions." }],
       },
     });
@@ -43,6 +45,8 @@ describe("simulated source in the view model", () => {
       seed: "fixed",
       position: 5,
       gates: ["inspect-waiting"],
+      unsupported: [],
+      verdicts: [],
       packs: [{ id: "recursive-work", title: "Investigate", description: "Parallel questions." }],
     });
   });
@@ -51,7 +55,7 @@ describe("simulated source in the view model", () => {
     // The indicator describes where the data came from; it must not become a
     // second execution state that could disagree with the recorded one.
     const view = deriveViewModel(seeded().state(), {
-      simulated: { scenarioId: "s", seed: "x", position: 0, gates: [], packs: [] },
+      simulated: { scenarioId: "s", seed: "x", position: 0, gates: [], unsupported: [], verdicts: [], packs: [] },
     });
 
     expect(view.executions).toEqual([

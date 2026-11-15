@@ -34,6 +34,9 @@ class ScriptedSession implements ControllableSession {
   }
 
   get sessionId(): string { return this.sessionManager.getSessionId(); }
+
+  /** Whether this session has been aborted. */
+  isAborted(): boolean { return this.#cancellation.signal.aborted; }
   get sessionFile(): string | undefined { return this.sessionManager.getSessionFile(); }
 
   getAllTools(): { name: string }[] {
@@ -199,6 +202,22 @@ export class ScriptedSessionPort implements SessionPort, ScenarioEffects {
     });
     this.#sessionWaiters.set(actor, pending);
     return pending;
+  }
+
+  /** Aborts the session an execution is running, if it has one. */
+  async abortExecution(executionId: string): Promise<void> {
+    for (const [actor, session] of this.#sessions) {
+      if (this.#bindings.get(actor)?.executionId !== executionId) continue;
+      await session.abort();
+    }
+  }
+
+  /** Whether the session an execution was running has been aborted. */
+  isAborted(executionId: string): boolean {
+    for (const [actor, session] of this.#sessions) {
+      if (this.#bindings.get(actor)?.executionId === executionId) return session.isAborted();
+    }
+    return false;
   }
 
   async reset(): Promise<void> {

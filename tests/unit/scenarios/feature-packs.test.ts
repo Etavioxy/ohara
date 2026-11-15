@@ -81,11 +81,14 @@ describe("claims this build cannot evaluate", () => {
     );
   });
 
-  it("reports nothing unsupported for a pack whose claims the kernel can observe", () => {
-    // `daily-and-fork` claims only execution facts, which the kernel records.
+  it("reports a claim about a fact this build does not record as unsupported", () => {
+    // `daily-and-fork` asserts `direction` and `source_unchanged`, and no
+    // module records either, so those claims cannot pass by being skipped.
     const pack = loadScenarioPack("daily-and-fork", { seed: "fixed" });
 
-    expect(pack.unsupported).toEqual([]);
+    expect(pack.unsupported.map((entry) => entry.feature)).toEqual(
+      expect.arrayContaining(["initial-task-release", "source-task-retained"]),
+    );
   });
 
   it("keeps every required feature claimed even when it is unsupported", () => {

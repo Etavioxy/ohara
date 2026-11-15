@@ -105,6 +105,10 @@ export interface SimulatedSource {
   packs: { id: string; title: string; description: string }[];
   /** What the program is waiting on when it is not simply at a barrier. */
   blockedOn?: string;
+  /** The claims this build cannot establish, with the contract each needs. */
+  unsupported: { feature: string; needs: string }[];
+  /** What each claim came to. */
+  verdicts: { feature: string; status: string; detail?: string }[];
 }
 
 export interface ViewViewModel {
@@ -138,6 +142,8 @@ const TERMINAL: ReadonlySet<ExecutionState> = new Set(["stopped", "completed", "
 export interface ViewInputs {
   /** Confirmed bodies by entry reference; an absent entry is unread, not empty. */
   bodies?: ReadonlyMap<string, string>;
+  /** Entries whose read failed, which is not the same as not yet read. */
+  unreadable?: ReadonlySet<string>;
   /** The execution the view selected; an unknown identity falls back to main. */
   selectedExecutionId?: string;
   /** The saved arrangement; without it the shell renders a single home region. */
@@ -211,7 +217,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
   const sessionEntries = entries.filter((entry) => entry.sessionId === selected?.id);
   const session: SessionTurn[] = sessionEntries
     .map((entry) => {
-      const turn = turnOf(inputs.bodies?.get(entry.entryRef));
+      const turn = turnOf(inputs.bodies?.get(entry.entryRef), inputs.unreadable?.has(entry.entryRef) === true);
       return {
         entryRef: entry.entryRef,
         role: turn.role,
@@ -229,7 +235,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
     const own = entries.filter((entry) => entry.sessionId === execution.id);
     return own
       .map((entry) => {
-        const turn = turnOf(inputs.bodies?.get(entry.entryRef));
+        const turn = turnOf(inputs.bodies?.get(entry.entryRef), inputs.unreadable?.has(entry.entryRef) === true);
         return {
           entryRef: entry.entryRef,
           kind: entry.kind,
@@ -344,7 +350,7 @@ function labelOf(execution: ExecutionRow, ordered: readonly ExecutionRow[]): str
  * spoke. A body that is absent, unparseable or carries no text yields a turn
  * that says so, rather than one that claims a speaker it never read.
  */
-function turnOf(body: string | undefined): {
+function turnOf(body: string | undefined, failed = false): {
   role: SessionTurn["role"];
   label: string;
   body: string;
@@ -353,7 +359,9 @@ function turnOf(body: string | undefined): {
   // An unread body is not an empty one: the first has not been fetched, the
   // second was fetched and carries no text. Neither is given a speaker, because
   // the record that would name one has not been read.
-  if (body === undefined) return { role: "assistant", label: "message", body: "", unavailable: "unread" };
+  if (body === undefined) {
+    return { role: "assistant", label: "message", body: "", unavailable: failed ? "unreadable" : "unread" };
+  }
   const empty = { role: "assistant" as const, label: "message", body: "", unavailable: "unreadable" as const };
   let parsed: unknown;
   try {

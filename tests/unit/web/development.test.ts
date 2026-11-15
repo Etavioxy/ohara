@@ -57,6 +57,8 @@ describe("development surface client", () => {
       seed: "fixed",
       position: 5,
       gates: ["inspect-waiting", "open-report"],
+      unsupported: [],
+      verdicts: [],
       packs: [{ id: "recursive-work", title: "Investigate", description: "Parallel questions." }],
     });
   });

@@ -15,7 +15,7 @@ import { deriveViewModel } from "./link/view-model.ts";
 import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentCommand } from "./link/development.ts";
-import { ControlClient } from "./link/control.ts";
+import { ControlClient, type ControlOutcome } from "./link/control.ts";
 import {
   applyIntent, emptyWorkspace, openView,
   type OpenPlacement, type WorkspaceIntent, type WorkspaceSnapshot,
@@ -24,12 +24,16 @@ import "./render/app.css";
 
 const store = new InMemoryProjectionStore();
 const bodies = new Map<string, string>();
+/** Entries whose read failed, so the row says so rather than reading as empty. */
+const unreadable = new Set<string>();
 let workspace: WorkspaceSnapshot = emptyWorkspace("local-profile");
 let selectedExecutionId: string | undefined;
 let trajectoryOpen = false;
 let sessionToken: string | undefined;
 let operationCount = 0;
 let simulated: DevelopmentState | undefined;
+/** Submissions whose outcome the host has not yet reported. */
+const pendingRequests = new Map<string, { executionId: string; acceptedState: string }>();
 let scenarioError: string | undefined;
 
 const socket = new ObservationSocket({
@@ -127,6 +131,7 @@ async function exchangePairingToken(): Promise<string | undefined> {
 function refresh(): void {
   publishViewState(deriveViewModel(store.state(), {
     bodies,
+    unreadable,
     workspace,
     ...(selectedExecutionId === undefined ? {} : { selectedExecutionId }),
     ...(simulated === undefined ? {} : { simulated }),
@@ -185,7 +190,9 @@ async function loadBodies(): Promise<void> {
         authorizationRevision: authorizationRevision(),
       }));
     } catch {
-      // The row stays visible without a body; the failure is not hidden as text.
+      // A read that failed is not a read that has not happened. Recording the
+      // failure keeps the row from reading as an empty turn the agent produced.
+      unreadable.add(entry.entryRef);
     }
   }
   refresh();
@@ -219,7 +226,12 @@ void (async () => {
   for await (const frame of socket.frames()) {
     const outcome = store.apply(frame);
     if (outcome.kind === "reset_required" && runId !== undefined) {
-      // The durable projection is gone; reattach without a cursor.
+      // The durable projection is gone; reattach without a cursor. The cursor
+      // was bound to the authority the reads were made under, so a reset means
+      // that authority no longer holds: every body read under it is dropped
+      // rather than revalidated.
+      records.clearHost(window.location.origin);
+      bodies.clear();
       socket.attach(runId);
     }
     // Every applied frame publishes a new view model; without this the shell
@@ -279,8 +291,9 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
   const revision = selectedRevision();
   if (id === undefined || revision === undefined) return;
   try {
+    let outcome: ControlOutcome;
     if (action === "stop") {
-      await controls.stop({ executionId: id, expectedRevision: revision });
+      outcome = await controls.stop({ executionId: id, expectedRevision: revision });
     } else {
       // A checkpoint belongs to the execution it was captured from. Taking the
       // first resumable one would submit this execution with another's
@@ -289,7 +302,7 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
         .find((row) => row.resumable && row.executionId === id);
       if (checkpoint === undefined) return;
       if (action === "resume") {
-        await controls.resume({ executionId: id, expectedRevision: revision, checkpointId: checkpoint.id });
+        outcome = await controls.resume({ executionId: id, expectedRevision: revision, checkpointId: checkpoint.id });
       } else {
         if (question === undefined || question.trim().length === 0) {
           // The control is disabled without a question; reaching here means the
@@ -298,12 +311,37 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
           refresh();
           return;
         }
-        await controls.fork({ executionId: id, expectedRevision: revision, checkpointId: checkpoint.id, question });
+        outcome = await controls.fork({ executionId: id, expectedRevision: revision, checkpointId: checkpoint.id, question });
       }
     }
+    // Acceptance is not completion, so the request identity is kept until the
+    // host reports what became of it. A lost response is reconciled by that
+    // identity rather than by submitting the action again.
+    pendingRequests.set(outcome.requestId, { executionId: id, acceptedState: outcome.state });
     scenarioError = undefined;
+    void reconcile(outcome.requestId);
   } catch (error) {
     scenarioError = error instanceof Error ? error.message : "control_failed";
+  }
+  refresh();
+}
+
+/**
+ * Reads what became of a submitted action.
+ *
+ * The host records the request before it acts, so a submission whose response
+ * was lost is reconciled by the identity the client chose. The action is never
+ * resubmitted: a second submission would be a second action.
+ */
+async function reconcile(requestId: string): Promise<void> {
+  try {
+    const outcome = await controls.reconcile(requestId);
+    pendingRequests.set(requestId, { executionId: outcome.requestId, acceptedState: outcome.state });
+    if (outcome.state === "stopped" || outcome.state === "completed" || outcome.state === "failed") {
+      pendingRequests.delete(requestId);
+    }
+  } catch {
+    // The request stays pending; a later read reconciles it.
   }
   refresh();
 }
@@ -329,6 +367,7 @@ const app = mount(App, {
     // invisible to Svelte: `store.state()` is a plain function, not a signal.
     view: () => viewState() ?? deriveViewModel(store.state(), {
       bodies,
+      unreadable,
       workspace,
       ...(selectedExecutionId === undefined ? {} : { selectedExecutionId }),
     }),
