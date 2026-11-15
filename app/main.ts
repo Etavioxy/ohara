@@ -479,6 +479,8 @@ const app = mount(App, {
     get trajectoryOpen() { return trajectoryOpen; },
     onSelectExecution: (executionId: string) => {
       selectedExecutionId = executionId;
+      const attachedRunId = store.state().runId;
+      if (attachedRunId !== undefined) socket.select(attachedRunId, executionId, true);
       refresh();
     },
     onSelectView: (viewId: string) => dispatch({ kind: "activate", viewId }),

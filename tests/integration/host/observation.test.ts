@@ -325,6 +325,35 @@ describe("ObservationEndpoint", () => {
     await h.close();
   });
 
+  it("refuses selection outside the attached run without changing the subscription", async () => {
+    const h = await harness();
+    const ws = await connect(h.origin);
+    const nextFrame = frameQueue(ws);
+    ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+    await nextFrame();
+    ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+    await nextFrame();
+    await nextFrame();
+
+    ws.send(JSON.stringify({
+      type: "select", runId: "execution-1", executionId: "execution-other", presentationInterest: true,
+    }));
+    ws.send(JSON.stringify({ type: "selection_barrier" }));
+    expect(await nextFrame()).toMatchObject({ type: "error", code: "forbidden" });
+    expect(await nextFrame()).toMatchObject({ type: "error", code: "unknown_frame" });
+
+    h.endpoint.publish("execution-1", {
+      sequence: 2,
+      event: {
+        kind: "execution", executionId: "execution-1", revision: 2,
+        execution: { id: "execution-1", role: "main", generation: "1", state: "running", revision: 2 },
+      },
+    });
+    expect(await nextFrame()).toMatchObject({ type: "event", runId: "execution-1" });
+    ws.close();
+    await h.close();
+  });
+
   it("replays events after a valid cursor without replacing the projection", async () => {
     const h = await harness();
     const first = await connect(h.origin);

@@ -209,10 +209,36 @@ export class ObservationEndpoint {
         connection.buffer = [];
         return;
       case "select":
+        this.#onSelect(ws, connection, frame);
         return;
       default:
         ws.send(JSON.stringify({ type: "error", code: "unknown_frame", message: "unknown frame type" }));
     }
+  }
+
+  #onSelect(ws: WebSocket, connection: Connection, frame: Record<string, unknown>): void {
+    const runId = frame["runId"];
+    const executionId = frame["executionId"];
+    const presentationInterest = frame["presentationInterest"];
+    if (typeof runId !== "string" || typeof executionId !== "string" || typeof presentationInterest !== "boolean") {
+      ws.send(JSON.stringify({
+        type: "error", code: "malformed_frame",
+        message: "select needs a runId, executionId and presentationInterest",
+      }));
+      return;
+    }
+    if (
+      connection.runId === undefined
+      || runId !== connection.runId
+      || !this.#options.authorize(connection.principalId!, executionId)
+      || this.#options.rootRunOf(executionId) !== connection.runId
+    ) {
+      ws.send(JSON.stringify({
+        type: "error", code: "forbidden", message: "the execution is not observable in the attached run",
+      }));
+    }
+    // Selection belongs to each client view, not to the shared subscription.
+    // A valid frame therefore leaves runId, buffer, cursor and attachment alone.
   }
 
   #onAttach(ws: WebSocket, connection: Connection, frame: Record<string, unknown>): void {
