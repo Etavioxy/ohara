@@ -65,6 +65,26 @@ describe("ObservationSocket reconnection", () => {
     socket.close();
   });
 
+  it("drops a refused cursor and reattaches to the current run", () => {
+    const transport = new ScriptedObservationTransport();
+    const socket = new ObservationSocket({
+      open: () => transport,
+      reconnectDelayMs: 1_000,
+      heartbeatMs: 15_000,
+    });
+    socket.connect("http://host.test", "token");
+    transport.receive({ type: "authenticated", principalId: "user-1" });
+    socket.attach("run-1");
+    transport.receive({ type: "snapshot", runId: "run-1", cursor: "cursor-1", state: {} });
+    const framesBeforeReset = transport.sent.length;
+
+    transport.receive({ type: "reset_required", runId: "run-1" });
+
+    expect(transport.sent).toHaveLength(framesBeforeReset + 1);
+    expect(transport.sent.at(-1)).toEqual({ type: "attach", requestId: "attach-run-1", runId: "run-1" });
+    socket.close();
+  });
+
   it("reattaches with the latest cursor carried by the frame stream", async () => {
     vi.useFakeTimers();
     const transports: ScriptedObservationTransport[] = [];

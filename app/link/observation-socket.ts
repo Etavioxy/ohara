@@ -142,14 +142,17 @@ export class ObservationSocket {
     this.#transport = transport;
 
     transport.onMessage((frame) => {
-      if (frame["runId"] === this.#runId) {
+      if (typeof frame["runId"] === "string" && frame["runId"] === this.#runId) {
         if (
           (frame.type === "snapshot" || frame.type === "event" || frame.type === "caught_up")
           && typeof frame["cursor"] === "string"
         ) {
           this.#cursor = frame["cursor"];
         }
-        if (frame.type === "reset_required") this.#cursor = undefined;
+        if (frame.type === "reset_required") {
+          this.#cursor = undefined;
+          this.attach(frame["runId"]);
+        }
       }
       if (frame.type === "authenticated") {
         this.#setState("live");

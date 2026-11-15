@@ -298,13 +298,11 @@ function forgetReadBodies(): void {
 void (async () => {
   for await (const frame of socket.frames()) {
     const outcome = store.apply(frame);
-    if (outcome.kind === "reset_required" && runId !== undefined) {
-      // The durable projection is gone; reattach without a cursor. The cursor
-      // was bound to the authority the reads were made under, so a reset means
-      // that authority no longer holds: every body read under it is dropped
-      // rather than revalidated.
+    if (outcome.kind === "reset_required") {
+      // The socket reattaches its current run without a cursor. The cursor was
+      // bound to the authority the reads were made under, so every body read
+      // under that authority is dropped rather than revalidated.
       forgetReadBodies();
-      socket.attach(runId);
     }
     // Every applied frame publishes a new view model; without this the shell
     // would keep rendering the state it saw at mount.
