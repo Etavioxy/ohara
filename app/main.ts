@@ -17,7 +17,8 @@ import {
   type RunObservationAttachmentEffect,
 } from "./link/observation-interests.ts";
 import { controlledExecutionId, deriveViewModel, type ViewInputs } from "./link/view-model.ts";
-import { PendingRequests } from "./link/pending-requests.ts";
+import { PendingRequests, type PendingRequestKey } from "./link/pending-requests.ts";
+import { isSettled, reconcileOutstanding } from "./link/pending-reconcile.ts";
 import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentCommand } from "./link/development.ts";
@@ -346,7 +347,7 @@ void (async () => {
       // host kept the answer while the link was down, and the reader is still
       // owed it. Asking on the same tick would repeat a question already
       // answered; asking nowhere would leave the action pending forever.
-      void reconcileOutstanding();
+      void readOutstandingAnswers();
     }
     // Every applied frame publishes a new view model; without this the shell
     // would keep rendering the state it saw at mount.
@@ -453,41 +454,9 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
       hostId: servingHost(), requestId: outcome.requestId, executionId: id, acceptedState: outcome.state,
     });
     scenarioError = undefined;
-    void reconcile(servingHost(), outcome.requestId);
+    void readOutstandingAnswers();
   } catch (error) {
     scenarioError = error instanceof Error ? error.message : "control_failed";
-  }
-  refresh();
-}
-
-/**
- * Reads what became of a submitted action.
- *
- * The host records the request before it acts, so a submission whose response
- * was lost is reconciled by the identity the client chose. The action is never
- * resubmitted: a second submission would be a second action.
- *
- * The host is part of the question, not context around it: a request id belongs
- * to the host that issued it, and asking the wrong host about it would read
- * another host's answer as this one's.
- */
-async function reconcile(hostId: string, requestId: string): Promise<void> {
-  try {
-    const outcome = await controls.reconcile(requestId);
-    if (outcome.state === "stopped" || outcome.state === "completed" || outcome.state === "failed") {
-      // The journal's copy is dropped by the same answer, so an action that has
-      // settled is not presented as outstanding. It is dropped whether or not
-      // this session still remembers the submission: the journal outlives the
-      // session, and an answer that arrived after a reload is exactly the answer
-      // it is waiting for. The reducer reports an unknown reference rather than
-      // inventing one.
-      pendingRequests.settle({ hostId, requestId });
-      dispatch({ kind: "request_settled", hostId, requestId });
-    } else {
-      pendingRequests.recordAnswer({ hostId, requestId }, outcome.state);
-    }
-  } catch {
-    // The request stays pending; a later read reconciles it.
   }
   refresh();
 }
@@ -500,15 +469,28 @@ async function reconcile(hostId: string, requestId: string): Promise<void> {
  * ID." The loss is what makes this a sweep rather than a follow-up: the answer
  * that was lost is exactly the one no local callback will ever see, so nothing
  * else asks again.
- *
- * The client only knows about the submissions it recorded. A reference the
- * snapshot kept but this session never saw — a reload — is not read here,
- * because there is no execution to report it against; the workspace journal
- * keeps it, which is what makes it durable rather than remembered.
  */
-async function reconcileOutstanding(): Promise<void> {
-  for (const entry of pendingRequests.entries()) {
-    await reconcile(entry.hostId, entry.requestId);
+async function readOutstandingAnswers(): Promise<void> {
+  const settled = await reconcileOutstanding(pendingRequests, (requestId) => controls.reconcile(requestId));
+  for (const entry of settled) applyAnswer(entry.key, entry.outcome.state);
+  refresh();
+}
+
+/**
+ * Records one answer about one submission.
+ *
+ * A terminal answer ends the action, so the journal's copy is dropped with the
+ * one this session holds. It is dropped whether or not this session remembered
+ * the submission: the journal outlives the session, and an answer that arrived
+ * after a reload is exactly the answer it is waiting for. Any other answer is
+ * progress, and progress is not settlement.
+ */
+function applyAnswer(key: PendingRequestKey, state: string): void {
+  if (isSettled(state)) {
+    pendingRequests.settle(key);
+    dispatch({ kind: "request_settled", hostId: key.hostId, requestId: key.requestId });
+  } else {
+    pendingRequests.recordAnswer(key, state);
   }
 }
 
