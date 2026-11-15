@@ -459,7 +459,7 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
     // rather than a change of what is retained.
     dispatch({ kind: "request_submitted", hostId: servingHost(), requestId: outcome.requestId });
     pendingRequests.submit({
-      hostId: servingHost(), requestId: outcome.requestId, executionId: id, acceptedState: outcome.state,
+      hostId: servingHost(), requestId: outcome.requestId, executionId: id, answer: outcome.state,
     });
     scenarioError = undefined;
     void readOutstandingAnswers();

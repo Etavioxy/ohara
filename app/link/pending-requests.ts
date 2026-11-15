@@ -19,8 +19,15 @@ export interface PendingRequest {
   hostId: string;
   requestId: string;
   executionId: string;
-  /** The state the host answered with when it accepted the submission. */
-  acceptedState: string;
+  /**
+   * The host's word for what became of the submission.
+   *
+   * Not typed as `ExecutionState`: this is the host's answer, and a client that
+   * rejected a word it did not know would break against a host that grew one. The
+   * status line shows the word the host used, so an unfamiliar answer still reads
+   * as an answer rather than as a failed request.
+   */
+  answer: string;
 }
 
 /** Identifies one submission without reference to what it acts on. */
@@ -56,10 +63,10 @@ export class PendingRequests {
    * longer holds changes nothing — a reload may have lost the record, and
    * resurrecting it would present a finished action as outstanding.
    */
-  recordAnswer(key: PendingRequestKey, acceptedState: string): void {
+  recordAnswer(key: PendingRequestKey, answer: string): void {
     const existing = this.get(key);
     if (existing === undefined) return;
-    existing.acceptedState = acceptedState;
+    existing.answer = answer;
   }
 
   /**

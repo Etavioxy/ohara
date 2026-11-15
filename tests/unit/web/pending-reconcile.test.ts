@@ -13,7 +13,7 @@ import { PendingRequests } from "../../../app/link/pending-requests.js";
  */
 function pending(): PendingRequests {
   const requests = new PendingRequests();
-  requests.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", acceptedState: "stopping" });
+  requests.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", answer: "stopping" });
   return requests;
 }
 
@@ -41,8 +41,8 @@ describe("reconciling what the host has not answered", () => {
     // A failed read is the case a reconnect is recovering from; giving up on the
     // rest would leave every other action pending for the same reason.
     const requests = new PendingRequests();
-    requests.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", acceptedState: "stopping" });
-    requests.submit({ hostId: "host-a", requestId: "request-2", executionId: "execution-b", acceptedState: "stopping" });
+    requests.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", answer: "stopping" });
+    requests.submit({ hostId: "host-a", requestId: "request-2", executionId: "execution-b", answer: "stopping" });
     const asked: string[] = [];
 
     return expect(reconcileOutstanding(requests, async (requestId) => {

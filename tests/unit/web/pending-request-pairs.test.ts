@@ -16,8 +16,8 @@ import { PendingRequests, sameRequest } from "../../../app/link/pending-requests
 describe("pending submissions", () => {
   it("holds the same request id from two hosts as two submissions", () => {
     const pending = new PendingRequests();
-    pending.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", acceptedState: "stopping" });
-    pending.submit({ hostId: "host-b", requestId: "request-1", executionId: "execution-b", acceptedState: "stopping" });
+    pending.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", answer: "stopping" });
+    pending.submit({ hostId: "host-b", requestId: "request-1", executionId: "execution-b", answer: "stopping" });
 
     expect(pending.get({ hostId: "host-a", requestId: "request-1" })?.executionId).toBe("execution-a");
     expect(pending.get({ hostId: "host-b", requestId: "request-1" })?.executionId).toBe("execution-b");
@@ -29,8 +29,8 @@ describe("pending submissions", () => {
     // take host-b's record with it, because the host that answered knows nothing
     // about the other one's submission.
     const pending = new PendingRequests();
-    pending.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", acceptedState: "stopping" });
-    pending.submit({ hostId: "host-b", requestId: "request-1", executionId: "execution-b", acceptedState: "stopping" });
+    pending.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", answer: "stopping" });
+    pending.submit({ hostId: "host-b", requestId: "request-1", executionId: "execution-b", answer: "stopping" });
 
     pending.settle({ hostId: "host-a", requestId: "request-1" });
 
@@ -54,12 +54,12 @@ describe("pending submissions", () => {
     // into that field would report a pending action against an execution that
     // does not exist.
     const pending = new PendingRequests();
-    pending.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", acceptedState: "stopping" });
+    pending.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", answer: "stopping" });
 
     pending.recordAnswer({ hostId: "host-a", requestId: "request-1" }, "stopped");
 
     expect(pending.get({ hostId: "host-a", requestId: "request-1" })).toEqual({
-      hostId: "host-a", requestId: "request-1", executionId: "execution-a", acceptedState: "stopped",
+      hostId: "host-a", requestId: "request-1", executionId: "execution-a", answer: "stopped",
     });
   });
 
@@ -80,8 +80,8 @@ describe("pending submissions", () => {
     expect(sameRequest({ hostId: "a b", requestId: "c" }, { hostId: "a", requestId: "b c" })).toBe(false);
 
     const pending = new PendingRequests();
-    pending.submit({ hostId: "a b", requestId: "c", executionId: "execution-a", acceptedState: "stopping" });
-    pending.submit({ hostId: "a", requestId: "b c", executionId: "execution-b", acceptedState: "stopping" });
+    pending.submit({ hostId: "a b", requestId: "c", executionId: "execution-a", answer: "stopping" });
+    pending.submit({ hostId: "a", requestId: "b c", executionId: "execution-b", answer: "stopping" });
 
     expect(pending.get({ hostId: "a", requestId: "b c" })?.executionId).toBe("execution-b");
     pending.settle({ hostId: "a", requestId: "b c" });

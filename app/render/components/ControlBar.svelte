@@ -65,7 +65,7 @@
   {#if pending.length > 0}
     <span role="status" style="color: var(--color-text-muted)">
       {#each pending as entry, index}
-        {#if index > 0}, {/if}{entry.acceptedState} (accepted)
+        {#if index > 0}, {/if}{entry.answer} (accepted)
       {/each}
     </span>
   {/if}
