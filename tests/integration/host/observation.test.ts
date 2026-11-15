@@ -6,7 +6,7 @@ import WebSocket from "ws";
 import { ExecutionStore } from "../../../src/storage/execution-store.js";
 import { CursorCodec } from "../../../src/storage/cursor.js";
 import { HostServer } from "../../../src/host/server.js";
-import { ObservationEndpoint } from "../../../src/host/observation.js";
+import { ObservationEndpoint, type SequencedWorkspaceEvent } from "../../../src/host/observation.js";
 import { ControlService } from "../../../src/run/control.js";
 import { RunObservationReader } from "../../../src/host/run-observation-reader.js";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
@@ -29,6 +29,7 @@ afterEach(async () => {
 interface Harness {
   origin: string;
   store: ExecutionStore;
+  cursors: CursorCodec;
   endpoint: ObservationEndpoint;
   server: HostServer;
   close(): Promise<void>;
@@ -36,10 +37,16 @@ interface Harness {
 
 async function harness(options: {
   snapshotDenied?: boolean;
+  /** Refuses only the first snapshot read, so a later attachment can succeed. */
+  denyFirstSnapshotOnly?: boolean;
   child?: boolean;
   heartbeatMs?: number;
   maxBacklogBytes?: number;
   maxFrameBytes?: number;
+  /** Runs while the host reads replay history, which is the attach window. */
+  whileReplaying?: (publish: (runId: string, sequenced: SequencedWorkspaceEvent) => void) => void;
+  /** Runs while the host reads the snapshot, which is the other attach window. */
+  whileReadingSnapshot?: (publish: (runId: string, sequenced: SequencedWorkspaceEvent) => void) => void;
 } = {}): Promise<Harness> {
   const dir = await root();
   const store = await ExecutionStore.open(dir);
@@ -62,8 +69,12 @@ async function harness(options: {
   const server = new HostServer({ port: 0, control });
   const published = await server.listen();
   const cursors = await CursorCodec.open(join(dir, "runtime"));
+  let snapshotsRefused = 0;
   const reader = new RunObservationReader({
-    store, authorizeExecution: (principal) => principal === "user-1" && !options.snapshotDenied,
+    store,
+    authorizeExecution: (principal) => principal === "user-1"
+      && !options.snapshotDenied
+      && !(options.denyFirstSnapshotOnly === true && snapshotsRefused++ === 0),
     authorizeRecord: () => true, activeEntryIdsOf: () => undefined,
   });
   const endpoint = new ObservationEndpoint({
@@ -80,9 +91,21 @@ async function harness(options: {
     authorize: (principalId, runId) => principalId === "user-1"
       && (runId === "execution-1" || (options.child === true && runId === "child-1")),
     authorizationRevisionOf: () => "1",
-    readSnapshot: (principal, runId) => reader.snapshot(principal, runId),
-    readEvents: (principal, runId, afterSequence, throughSequence) =>
-      reader.events(principal, runId, afterSequence, throughSequence),
+    readSnapshot: (principal, runId) => {
+      options.whileReadingSnapshot?.((publishedRunId, sequenced) => {
+        endpoint.publish(publishedRunId, sequenced);
+      });
+      return reader.snapshot(principal, runId);
+    },
+    readEvents: (principal, runId, afterSequence, throughSequence) => {
+      // Publishing here lands inside the attach window: the connection holds its
+      // buffer but is not attached yet, which is exactly the race the contract
+      // describes between the high-water read and the replay.
+      options.whileReplaying?.((publishedRunId, sequenced) => {
+        endpoint.publish(publishedRunId, sequenced);
+      });
+      return reader.events(principal, runId, afterSequence, throughSequence);
+    },
     // The run an execution belongs to, read from the row rather than assumed:
     // a child belongs to its root, and an attachment to the child has to be
     // matched against events published under that root.
@@ -92,6 +115,7 @@ async function harness(options: {
   return {
     origin: published.origin,
     store,
+    cursors,
     endpoint,
     server,
     async close() {
@@ -370,13 +394,14 @@ describe("ObservationEndpoint", () => {
     await nextFrame();
 
     ws.send(JSON.stringify({
-      type: "select", runId: "execution-1", executionId: "execution-other", presentationInterest: true,
+      type: "select", requestId: "select-1", runId: "execution-1",
+      executionId: "execution-other", presentationInterest: true,
     }));
     // The refused selection is answered before the probe, so everything that
     // arrives first is what the check is about.
     const answered = await flush(nextFrame, ws);
     expect(answered).toHaveLength(1);
-    expect(answered[0]).toMatchObject({ type: "error", code: "forbidden" });
+    expect(answered[0]).toMatchObject({ type: "error", requestId: "select-1", code: "forbidden" });
 
     h.endpoint.publish("execution-1", {
       sequence: 2,
@@ -539,6 +564,96 @@ describe("ObservationEndpoint", () => {
       ws.send(JSON.stringify({ type: "detach", runId: "execution-1" }));
       await flush(nextFrame, ws);
       expect(h.endpoint.observingRecipientsOf("child-1")).toEqual([]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("drains only the buffered events newer than the replay mark", async () => {
+    // The contract states the host "replays subsequent authorized events to that
+    // mark" and *then* "drains buffered newer events in order". An event at or
+    // below the mark is already in the replay, so draining it again would
+    // deliver an event the client has already applied.
+    const overlap = {
+      kind: "execution" as const, executionId: "execution-1", revision: 2,
+      execution: { id: "execution-1", role: "main" as const, generation: "1", state: "running", revision: 2 },
+    };
+    const newer = {
+      kind: "execution" as const, executionId: "execution-1", revision: 3,
+      execution: { id: "execution-1", role: "main" as const, generation: "1", state: "waiting", revision: 3 },
+    };
+    const h = await harness({
+      whileReplaying: (publish) => {
+        // Both land in the buffer. The first is at the mark the replay covers,
+        // the second is genuinely newer than it.
+        publish("execution-1", { sequence: h.store.highWaterSequence(), event: overlap });
+        publish("execution-1", { sequence: h.store.highWaterSequence() + 2, event: newer });
+      },
+    });
+    try {
+      const ws = await connect(h.origin);
+      const nextFrame = frameQueue(ws);
+      ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await nextFrame();
+
+      const cursor = h.cursors.encode({
+        principalId: "user-1", rootRunId: "execution-1", authorizationRevision: "1", sequence: 1,
+      });
+      ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1", cursor }));
+
+      const delivered: Record<string, unknown>[] = [];
+      for (;;) {
+        const frame = await nextFrame();
+        if (frame["type"] === "caught_up") break;
+        delivered.push(frame);
+      }
+
+      expect(delivered).toEqual([{ type: "event", runId: "execution-1", cursor: expect.any(String), event: newer }]);
+      ws.close();
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("does not charge a later attachment for bytes a previous one left behind", async () => {
+    // The buffer and its byte count describe one attachment on one connection. A
+    // refused attach that had already buffered events must release both, or the
+    // next attach on the same socket starts part-way to the ceiling and a healthy
+    // viewer is closed by a limit it never crossed.
+    const event = (revision: number) => ({
+      kind: "execution" as const, executionId: "execution-1", revision,
+      execution: { id: "execution-1", role: "main" as const, generation: "1", state: "running", revision },
+    });
+    let attaches = 0;
+    const h = await harness({
+      denyFirstSnapshotOnly: true,
+      // One event fits; two do not, so only a carried-over count can trip it.
+      maxBacklogBytes: JSON.stringify(event(1)).length + 10,
+      whileReadingSnapshot: (publish) => {
+        attaches += 1;
+        publish("execution-1", { sequence: attaches, event: event(attaches) });
+      },
+    });
+    try {
+      const ws = await connect(h.origin);
+      const nextFrame = frameQueue(ws);
+      ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+      await nextFrame();
+
+      // First attachment is refused after buffering one event.
+      ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+      expect(await nextFrame()).toMatchObject({ code: "observation_unavailable" });
+
+      // The second attachment on the same socket is healthy and must survive.
+      // The race is the assertion: either the host answers with a snapshot, or it
+      // closed a viewer that crossed no ceiling. Both are decided by the host, so
+      // no timer is involved in which one wins.
+      const closed = new Promise<"closed">((resolve) => ws.once("close", () => resolve("closed")));
+      ws.send(JSON.stringify({ type: "attach", requestId: "r2", runId: "execution-1" }));
+      const first = await Promise.race([nextFrame(), closed]);
+      expect(first).not.toBe("closed");
+      expect((first as Record<string, unknown>)["type"]).toBe("snapshot");
+      ws.close();
     } finally {
       await h.close();
     }

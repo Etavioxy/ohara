@@ -58,6 +58,36 @@ describe("ProjectionStore", () => {
     ]);
   });
 
+  it("leaves the attached projection alone when an error answers a request", () => {
+    const store = new InMemoryProjectionStore();
+    store.apply(snapshotFrame());
+
+    // A refused selection names the request it answers. Selection never changes
+    // the subscription, so its refusal cannot clear the run being observed.
+    const outcome = store.apply({
+      type: "error", requestId: "select-1", code: "forbidden",
+      message: "the execution is not observable in the attached run",
+    });
+
+    expect(outcome).toEqual({ kind: "request_refused", code: "forbidden" });
+    expect(store.state().executions.size).toBe(2);
+    expect(store.state().cursor).toBe("cursor-1");
+    expect(store.state().unavailable).toBeUndefined();
+  });
+
+  it("does not report the run unavailable for a frame the client sent badly", () => {
+    const store = new InMemoryProjectionStore();
+    store.apply(snapshotFrame());
+
+    // `malformed_frame` and `unknown_frame` describe the client's own frame.
+    // Only the refusals the contract names make a run unavailable.
+    const outcome = store.apply({ type: "error", code: "unknown_frame", message: "unknown frame type" });
+
+    expect(outcome).toEqual({ kind: "ignored", reason: "frame_rejected" });
+    expect(store.state().executions.size).toBe(2);
+    expect(store.state().unavailable).toBeUndefined();
+  });
+
   it("records a refusal so the view can show the run as unavailable", () => {
     const store = new InMemoryProjectionStore();
 

@@ -83,7 +83,11 @@ export class ObservationSocket {
   }
 
   select(runId: string, executionId: string, presentationInterest: boolean): void {
-    this.#transport?.send({ type: "select", runId, executionId, presentationInterest });
+    // The request identity is what lets the host's answer stay attached to this
+    // selection instead of reading as a refusal of the run.
+    this.#transport?.send({
+      type: "select", requestId: `select-${executionId}`, runId, executionId, presentationInterest,
+    });
   }
 
   close(): void {

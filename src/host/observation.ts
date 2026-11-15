@@ -148,10 +148,9 @@ export class ObservationEndpoint {
         // The same ceiling bounds it, so a viewer that never completes its
         // attach cannot grow the host's memory without limit.
         connection.buffer.push(sequenced);
-        connection.bufferedBytes += JSON.stringify(sequenced.event).length;
+        connection.bufferedBytes += Buffer.byteLength(JSON.stringify(sequenced.event));
         if (exceedsBacklogLimit(connection.bufferedBytes, this.#options.limits)) {
-          connection.buffer = [];
-          connection.bufferedBytes = 0;
+          this.#releaseBuffer(connection);
           ws.close();
         }
         continue;
@@ -165,6 +164,19 @@ export class ObservationEndpoint {
       }
       this.#sendEvent(ws, connection, sequenced);
     }
+  }
+
+  /**
+   * Discards what an attachment has buffered, and the byte count that summarizes
+   * it.
+   *
+   * The two describe one attachment and are only ever meaningful together: a
+   * reset that leaves the count behind charges the next attachment for events it
+   * never held, and the ceiling then closes a viewer that crossed nothing.
+   */
+  #releaseBuffer(connection: Connection): void {
+    connection.buffer = [];
+    connection.bufferedBytes = 0;
   }
 
   #sendEvent(ws: WebSocket, connection: Connection, sequenced: SequencedWorkspaceEvent): void {
@@ -278,10 +290,10 @@ export class ObservationEndpoint {
         this.#onAttach(ws, connection, frame);
         return;
       case "detach":
+        this.#releaseBuffer(connection);
         connection.runId = undefined;
         connection.attached = false;
         connection.selectedExecutionId = undefined;
-        connection.buffer = [];
         return;
       case "select":
         this.#onSelect(ws, connection, frame);
@@ -295,9 +307,14 @@ export class ObservationEndpoint {
     const runId = frame["runId"];
     const executionId = frame["executionId"];
     const presentationInterest = frame["presentationInterest"];
+    // A selection is a request over an established subscription, so its answer
+    // names that request. The client uses the identity to keep a refused focus
+    // from being read as a refusal of the run it is observing.
+    const requestId = frame["requestId"];
+    const answered = typeof requestId === "string" ? { requestId } : {};
     if (typeof runId !== "string" || typeof executionId !== "string" || typeof presentationInterest !== "boolean") {
       ws.send(JSON.stringify({
-        type: "error", code: "malformed_frame",
+        ...answered, type: "error", code: "malformed_frame",
         message: "select needs a runId, executionId and presentationInterest",
       }));
       return;
@@ -309,7 +326,8 @@ export class ObservationEndpoint {
       || this.#options.rootRunOf(executionId) !== connection.runId
     ) {
       ws.send(JSON.stringify({
-        type: "error", code: "forbidden", message: "the execution is not observable in the attached run",
+        ...answered, type: "error", code: "forbidden",
+        message: "the execution is not observable in the attached run",
       }));
       return;
     }
@@ -371,7 +389,7 @@ export class ObservationEndpoint {
 
     connection.runId = rootRunId;
     connection.attached = false;
-    connection.buffer = [];
+    this.#releaseBuffer(connection);
 
     if (afterSequence !== undefined) {
       let replay: SequencedWorkspaceEvent[] | undefined;
@@ -382,7 +400,7 @@ export class ObservationEndpoint {
       }
       if (replay === undefined) {
         connection.runId = undefined;
-        connection.buffer = [];
+        this.#releaseBuffer(connection);
         ws.send(JSON.stringify({ type: "error", code: "observation_unavailable", message: "The run observation is unavailable." }));
         return;
       }
@@ -398,7 +416,7 @@ export class ObservationEndpoint {
       }
       if (snapshot === undefined) {
         connection.runId = undefined;
-        connection.buffer = [];
+        this.#releaseBuffer(connection);
         ws.send(JSON.stringify({ type: "error", code: "observation_unavailable", message: "The run observation is unavailable." }));
         return;
       }
@@ -417,10 +435,17 @@ export class ObservationEndpoint {
 
     connection.attached = true;
 
-    // Buffering was installed before either the snapshot or replay was read, so
-    // newer events cannot overtake the history they belong after.
-    for (const sequenced of connection.buffer) this.#sendEvent(ws, connection, sequenced);
-    connection.buffer = [];
+    // Buffering was installed before the snapshot or replay was read, so an
+    // event published inside that window is already in the buffer. It may also
+    // be in the replay, because it was committed before the high-water read; the
+    // buffer is therefore drained up to that mark only, and the rest follows in
+    // order. Delivering the overlap again would repeat an event the client has.
+    let delivered = highWater;
+    for (const sequenced of connection.buffer) {
+      if (sequenced.sequence > highWater) this.#sendEvent(ws, connection, sequenced);
+      delivered = Math.max(delivered, sequenced.sequence);
+    }
+    this.#releaseBuffer(connection);
 
     ws.send(
       JSON.stringify({
@@ -430,7 +455,7 @@ export class ObservationEndpoint {
           principalId: connection.principalId!,
           rootRunId,
           authorizationRevision: this.#options.authorizationRevisionOf(connection.principalId!),
-          sequence: this.#options.store.highWaterSequence(),
+          sequence: Math.max(delivered, this.#options.store.highWaterSequence()),
         }),
       }),
     );

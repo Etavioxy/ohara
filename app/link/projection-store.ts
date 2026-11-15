@@ -87,7 +87,17 @@ export type ProjectionOutcome =
   | { kind: "applied"; advanced: boolean }
   | { kind: "reset_required" }
   | { kind: "refused"; code: string }
-  | { kind: "ignored"; reason: "stale_revision" | "unknown_run" | "malformed_frame" };
+  /**
+   * The host refused one request, not the attachment.
+   *
+   * A refused selection names the request it answers, and selection never
+   * changes the subscription, so the durable projection stays exactly as it was.
+   */
+  | { kind: "request_refused"; code: string }
+  | {
+      kind: "ignored";
+      reason: "stale_revision" | "unknown_run" | "malformed_frame" | "frame_rejected";
+    };
 
 export interface ProjectionStore {
   apply(frame: ServerFrame): ProjectionOutcome;
@@ -312,7 +322,20 @@ export class InMemoryProjectionStore implements ProjectionStore {
   #applyError(frame: ServerFrame): ProjectionOutcome {
     const code = frame["code"];
     if (typeof code !== "string") return { kind: "ignored", reason: "malformed_frame" };
-    // A refusal closes this attachment; the durable projection it never
+
+    // A request the host refused is answered against that request. The
+    // subscription it was sent over is untouched, because a selection that was
+    // refused must leave the run the client is reading exactly as it was.
+    if (typeof frame["requestId"] === "string") return { kind: "request_refused", code };
+
+    // Only the refusals the observation contract names make a run unavailable.
+    // `malformed_frame` and `unknown_frame` describe the client's own frame, and
+    // treating them as a refusal of the run would report a healthy run as gone.
+    if (code !== "forbidden" && code !== "observation_unavailable") {
+      return { kind: "ignored", reason: "frame_rejected" };
+    }
+
+    // An attachment refusal closes it: the durable projection the host never
     // delivered is not kept as if it were still being observed.
     this.#commit({
       ...emptyProjectionState(),
