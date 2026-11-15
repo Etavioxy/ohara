@@ -22,6 +22,16 @@ export interface RunObservationReaderOptions {
   authorizeRecord(principalId: string, policyRef: string): boolean;
   /** The owning native reader supplies active lineage, not a guessed latest entry. */
   activeEntryIdsOf(sessionId: string): readonly string[] | undefined;
+  /**
+   * Reports whether a checkpoint can actually be resumed.
+   *
+   * Readable is not resumable: a checkpoint whose references no longer resolve,
+   * or whose pending effects lost their reconciled disposition, is still a
+   * readable record while `resume` refuses it. Reporting readability as
+   * resumability enables a control that then fails, so the question is answered
+   * by the service that owns the rule.
+   */
+  isResumable?(checkpointId: string): boolean;
 }
 
 const states: ReadonlySet<string> = new Set<ExecutionState>([
@@ -65,10 +75,11 @@ export class RunObservationReader {
     // an empty list is a claim that none exist, and it would leave resume and
     // fork permanently disabled for an execution that has one.
     //
-    // A checkpoint is resumable when its state record is still addressable and
-    // the reader may see it. The record's own policy decides that, not the
-    // reference string: a reference is not a policy, and passing one where a
-    // policy is expected would always deny.
+    // Readable and resumable are two different facts. The record's own policy
+    // decides whether the reader may see it; whether it can be resumed is the
+    // checkpoint service's rule, because a reference can stop resolving after
+    // capture. Reporting readability as resumability would enable a control
+    // that then refuses, so the service answers that question.
     const checkpoints = rows.flatMap((row) =>
       store.readCheckpoints(row.id).map((checkpoint) => {
         const reference = parseReference(checkpoint.stateRef);
@@ -76,7 +87,7 @@ export class RunObservationReader {
         return {
           id: checkpoint.checkpointId,
           executionId: checkpoint.executionId,
-          resumable: record !== undefined,
+          resumable: record !== undefined && (this.#options.isResumable?.(checkpoint.checkpointId) ?? false),
           positionRef: checkpoint.stateRef,
         };
       }));

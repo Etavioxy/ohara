@@ -102,6 +102,8 @@
   --overlay-inline: 72rem;
   --overlay-block-max: 80vh;
   --overlay-body-block-max: 70vh;
+  /* The shell fills the window; a component that writes 100vh is a defect. */
+  --viewport-block: 100vh;
   --motion-fast: 120ms;
   --motion-base: 180ms;
   --motion-ease: cubic-bezier(0.2, 0, 0, 1);

@@ -123,6 +123,9 @@ export class ScenarioHost {
         authorize: (principal, runId) => current().authorizeExecution(principal, runId),
         authorizationRevisionOf: () => current().authorizationRevision,
         readSnapshot: (principal, runId) => current().snapshot(principal, runId),
+        // Events are published under the run, so a connection attached to a
+        // child has to match them against the run that child belongs to.
+        rootRunOf: (runId) => current().rootRunOf(runId),
         get store() { return current().store; },
       };
       observation = new ObservationEndpoint(observationOptions);
@@ -211,9 +214,13 @@ export class ScenarioHost {
    *
    * The in-flight promise is the only thing this map holds; once it finishes the
    * settled state is read from the control service rather than kept here, so
-   * the host does not grow a second ledger of what it already reports. A stop
-   * that was never accepted is an error: awaiting nothing would resolve
-   * immediately and let a caller conclude the stop had settled when it had not.
+   * the host does not grow a second ledger of what it already reports.
+   *
+   * A stop that was never accepted is an error, not a silent success: awaiting
+   * nothing would resolve immediately and let a caller conclude the stop had
+   * settled when nothing had run. An execution that reached `stopped` through
+   * an accepted stop is the one case that answers without a promise, because
+   * the settlement it is asking about already happened.
    */
   async settled(executionId: string): Promise<void> {
     const pending = this.#settlements.get(executionId);
@@ -221,8 +228,11 @@ export class ScenarioHost {
       await pending;
       return;
     }
-    const state = this.#kernel.control.stateOf(executionId);
-    if (state === "stopped" || state === "completed" || state === "failed" || state === "interrupted") return;
+    // Only `stopped` means a stop settled. `completed`, `failed` and
+    // `interrupted` are terminal too, but none of them is the settlement of a
+    // stop this host accepted, so reporting them as one would answer a
+    // question the caller did not ask.
+    if (this.#kernel.control.stateOf(executionId) === "stopped") return;
     throw new ScenarioError("scenario_stop_not_accepted");
   }
 

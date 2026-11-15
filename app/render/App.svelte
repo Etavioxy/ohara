@@ -145,7 +145,7 @@
   }
 </script>
 
-<div class="flex h-screen flex-col" style="background: var(--color-canvas); color: var(--color-text)">
+<div class="flex flex-col" style="block-size: var(--viewport-block); background: var(--color-canvas); color: var(--color-text)">
   <header
     class="flex items-center justify-between border-b px-4 py-2"
     style="border-color: var(--color-border)"
@@ -258,21 +258,15 @@
               {trajectoryOpen}
             />
           {:else if view?.kind === "presentation"}
-            {#if view.unavailable}
-              <!--
-                A target that could not be resolved is shown as unavailable,
-                not as content that merely has not been read: the two are
-                different facts, and claiming a report was published would
-                assert one the view cannot establish.
-              -->
-              <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
-                This report is unavailable ({view.unavailable}).
-              </p>
-            {:else}
-              <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
-                A report was published for this run. Its body is not read yet.
-              </p>
-            {/if}
+            <!--
+              An unavailable view never reaches here: the layout renders its own
+              "could not be restored" state before calling this snippet, so a
+              branch on `view.unavailable` would be unreachable code claiming a
+              behaviour the shell does not have.
+            -->
+            <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+              A report was published for this run. Its body is not read yet.
+            </p>
           {:else}
             <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
               {view?.title ?? "Home"} has no content module in this build.

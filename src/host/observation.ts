@@ -39,11 +39,25 @@ export interface ObservationEndpointOptions {
    * would make the unfiltered path the default for every host that forgot it.
    */
   readSnapshot(principalId: string, runId: string): RunSnapshot | undefined;
+  /**
+   * The run an attached execution belongs to.
+   *
+   * The run is the unit of observation, so a client may attach to any execution
+   * in it. Events are published under the run, not under the execution, so the
+   * connection has to know which run to match them against; without this an
+   * attachment to a child would receive a snapshot and then no events at all.
+   * Defaults to the attached identity, which is correct for a host whose runs
+   * are their own roots.
+   */
+  rootRunOf?(runId: string): string;
 }
 
 interface Connection {
   principalId?: string;
+  /** The execution the client attached to. */
   runId?: string;
+  /** The run that execution belongs to; events are published under this. */
+  rootRunId?: string;
   buffer: unknown[];
   attached: boolean;
 }
@@ -87,7 +101,9 @@ export class ObservationEndpoint {
   /** Pushes a durable event to every connection observing its run. */
   publish(runId: string, event: unknown): void {
     for (const [ws, connection] of this.#connections) {
-      if (connection.runId !== runId) continue;
+      // A connection is matched by the run its execution belongs to, not by the
+      // execution it named: an attachment to a child observes the whole run.
+      if (connection.rootRunId !== runId) continue;
       if (!connection.attached) {
         connection.buffer.push(event);
         continue;
@@ -156,6 +172,7 @@ export class ObservationEndpoint {
         return;
       case "detach":
         connection.runId = undefined;
+        connection.rootRunId = undefined;
         connection.attached = false;
         connection.buffer = [];
         return;
@@ -179,12 +196,16 @@ export class ObservationEndpoint {
 
     const highWater = this.#options.store.highWaterSequence();
     const cursor = frame["cursor"];
+    // A cursor is bound to the run, not to the execution that was attached to,
+    // so a client that attached to a child and later to its root keeps one
+    // cursor rather than being told to reset.
+    const rootRunId = this.#options.rootRunOf?.(runId) ?? runId;
 
     if (typeof cursor === "string") {
       try {
         this.#options.cursors.decode(cursor, {
           principalId: connection.principalId!,
-          rootRunId: runId,
+          rootRunId,
           authorizationRevision: this.#options.authorizationRevisionOf(connection.principalId!),
         });
       } catch {
@@ -194,6 +215,9 @@ export class ObservationEndpoint {
     }
 
     connection.runId = runId;
+    // Events are published under the run, so the connection matches on it. A
+    // host whose runs are their own roots answers with the same identity.
+    connection.rootRunId = rootRunId;
     connection.attached = false;
     connection.buffer = [];
 
@@ -209,6 +233,7 @@ export class ObservationEndpoint {
     }
     if (snapshot === undefined) {
       connection.runId = undefined;
+      connection.rootRunId = undefined;
       connection.buffer = [];
       ws.send(JSON.stringify({ type: "error", code: "observation_unavailable", message: "The run observation is unavailable." }));
       return;
@@ -219,7 +244,7 @@ export class ObservationEndpoint {
         runId,
         cursor: this.#options.cursors.encode({
           principalId: connection.principalId!,
-          rootRunId: runId,
+          rootRunId,
           authorizationRevision: this.#options.authorizationRevisionOf(connection.principalId!),
           sequence: highWater,
         }),
@@ -240,7 +265,7 @@ export class ObservationEndpoint {
         runId,
         cursor: this.#options.cursors.encode({
           principalId: connection.principalId!,
-          rootRunId: runId,
+          rootRunId,
           authorizationRevision: this.#options.authorizationRevisionOf(connection.principalId!),
           sequence: this.#options.store.highWaterSequence(),
         }),

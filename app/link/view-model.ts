@@ -329,9 +329,10 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
     trajectory,
     checkpoints,
     controls: {
-      // Stop applies to work that is still running; resume and fork apply to
-      // work that has stopped, which is what a checkpoint is for. Gating all
-      // three on the same condition would make resume and fork unreachable.
+      // Stop applies to work that is still running. Resume and fork apply to
+      // work that has a checkpoint to continue from, which is a different
+      // condition: a running execution can hold one, and gating all three on
+      // the same condition would make resume and fork unreachable.
       stop: canControl,
       resume: resumableHere,
       fork: resumableHere,

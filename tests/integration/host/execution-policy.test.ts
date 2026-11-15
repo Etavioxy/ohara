@@ -7,8 +7,8 @@ import { ContentObjectStore } from "../../../src/storage/content-objects.js";
 import { RecordService } from "../../../src/storage/records.js";
 import { PolicyStore } from "../../../src/storage/policies.js";
 import { CheckpointService } from "../../../src/run/checkpoints.js";
-import { RunObservationReader } from "../../../src/host/run-observation-reader.js";
-import { ensureExecutionPolicy, executionOfPolicy } from "../../../src/host/execution-policy.js";
+import { ensureExecutionPolicy } from "../../../src/host/execution-policy.js";
+import { buildHostObservationReader } from "../../../src/host/host-observation-reader.js";
 
 /**
  * The policy a record is published under has to be one a reader can resolve.
@@ -18,6 +18,9 @@ import { ensureExecutionPolicy, executionOfPolicy } from "../../../src/host/exec
  * resolves to nothing, so every read under it is denied — and a denied read is
  * indistinguishable from a record that does not exist. The host therefore has
  * to publish the execution's policy before anything is written under it.
+ *
+ * The reader is the host's own composition, not a copy of it: a test that
+ * re-declared the wiring would keep passing after the wiring was changed.
  */
 
 const roots: string[] = [];
@@ -32,59 +35,115 @@ async function root(): Promise<string> {
   return dir;
 }
 
-/** The reader the host builds, with the policy resolution the host uses. */
-function readerFor(store: ExecutionStore, policies: PolicyStore): RunObservationReader {
-  return new RunObservationReader({
-    store,
-    authorizeExecution: (_principal, id) => store.readExecution(id) !== undefined,
-    // The resource is the execution the policy governs, not the run: a policy
-    // granted on one execution does not authorize another's records.
-    authorizeRecord: (principal, policy) => {
-      const owner = executionOfPolicy(policy);
-      return owner !== undefined && policies.authorizes(policy, principal, owner, "read");
-    },
-    activeEntryIdsOf: () => undefined,
+/** The reader the host serves, built by the host's own composition. */
+function readerFor(store: ExecutionStore, policies: PolicyStore, checkpoints?: CheckpointService) {
+  return buildHostObservationReader({
+    store, policies, activeEntryIdsOf: () => undefined,
+    ...(checkpoints === undefined ? {} : { isResumable: (id: string) => checkpoints.isResumable(id) }),
   });
 }
 
-/** Captures and publishes one checkpoint through the ordinary service. */
+/**
+ * Captures and publishes one checkpoint through the ordinary service.
+ *
+ * The service is given the resolvers a real host gives it, so the checkpoint it
+ * captures is genuinely resumable: a capture without them records
+ * `resumable: false`, and a test that asserted `true` against it would be
+ * asserting a fact the service never established.
+ */
 async function publishCheckpoint(
-  store: ExecutionStore, records: RecordService, policies: PolicyStore,
-): Promise<string> {
+  store: ExecutionStore, records: RecordService, policies: PolicyStore, executionId: string,
+): Promise<{ checkpointId: string; checkpoints: CheckpointService }> {
   const checkpoints = new CheckpointService({
     store, records,
-    policyOfExecution: (executionId) => ensureExecutionPolicy(policies, executionId),
+    policyOfExecution: (id) => ensureExecutionPolicy(policies, id),
+    resolveReference: () => "resolved",
+    pendingEffectsReconciled: () => true,
   });
   const captured = checkpoints.capture({
-    runId: "execution-1",
+    runId: executionId,
     generation: "1",
     sessionPositions: [],
-    continuationRef: "ohara://context/execution-1?revision=1",
+    continuationRef: `ohara://context/${executionId}?revision=1`,
     memoryVersionRef: "ohara://memory_revision/current?revision=1",
     configurationRef: "ohara://configuration/runtime?revision=1",
     pendingActionRefs: [],
   });
   await checkpoints.publish(captured, () => true);
-  return captured.checkpointId;
+  return { checkpointId: captured.checkpointId, checkpoints };
 }
 
 describe("a published checkpoint is readable through the policy that governs it", () => {
-  it("reports the checkpoint resumable rather than denying the read", async () => {
+  it("reports a child execution's checkpoint resumable rather than denying the read", async () => {
+    // The child is the case that matters: for the root, the run identity and the
+    // execution identity are the same value, so an authorizer that used the run
+    // as the resource would still pass. Only a child distinguishes them.
     const dir = await root();
     const store = await ExecutionStore.open(dir);
     try {
       const records = new RecordService(store, new ContentObjectStore(join(dir, "objects")));
       const policies = new PolicyStore(store);
       store.recordExecution({
-        id: "execution-1", rootRunId: "execution-1", role: "main",
+        id: "root", rootRunId: "root", role: "main",
+        activeGeneration: "1", state: "running", revision: 1,
+      });
+      store.recordExecution({
+        id: "child", rootRunId: "root", parentId: "root", role: "child",
         activeGeneration: "1", state: "stopped", revision: 2,
       });
 
-      const checkpointId = await publishCheckpoint(store, records, policies);
-      const snapshot = readerFor(store, policies).snapshot("host-user", "execution-1");
+      const { checkpointId, checkpoints } = await publishCheckpoint(store, records, policies, "child");
+      const snapshot = readerFor(store, policies, checkpoints).snapshot("host-user", "root");
 
       expect(snapshot?.checkpoints).toEqual([
-        { id: checkpointId, executionId: "execution-1", resumable: true, positionRef: expect.any(String) },
+        { id: checkpointId, executionId: "child", resumable: true, positionRef: expect.any(String) },
+      ]);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("reports a readable checkpoint that cannot be resumed as not resumable", async () => {
+    // Readable and resumable are different facts. A checkpoint whose references
+    // no longer resolve is still a readable record, but `resume` refuses it, so
+    // reporting readability as resumability would enable a control that fails.
+    const dir = await root();
+    const store = await ExecutionStore.open(dir);
+    try {
+      const records = new RecordService(store, new ContentObjectStore(join(dir, "objects")));
+      const policies = new PolicyStore(store);
+      store.recordExecution({
+        id: "root", rootRunId: "root", role: "main",
+        activeGeneration: "1", state: "running", revision: 1,
+      });
+      store.recordExecution({
+        id: "child", rootRunId: "root", parentId: "root", role: "child",
+        activeGeneration: "1", state: "stopped", revision: 2,
+      });
+
+      // Captured without the resolvers, so the service records it as not
+      // resumable while the record itself is published and readable.
+      const checkpoints = new CheckpointService({
+        store, records,
+        policyOfExecution: (id) => ensureExecutionPolicy(policies, id),
+      });
+      const captured = checkpoints.capture({
+        runId: "child",
+        generation: "1",
+        sessionPositions: [],
+        continuationRef: "ohara://context/child?revision=1",
+        memoryVersionRef: "ohara://memory_revision/current?revision=1",
+        configurationRef: "ohara://configuration/runtime?revision=1",
+        pendingActionRefs: [],
+      });
+      await checkpoints.publish(captured, () => true);
+
+      const snapshot = readerFor(store, policies, checkpoints).snapshot("host-user", "root");
+
+      // The record is readable — the policy resolves — but the checkpoint is not
+      // resumable, and the snapshot says so.
+      expect(snapshot?.checkpoints).toEqual([
+        { id: captured.checkpointId, executionId: "child", resumable: false, positionRef: expect.any(String) },
       ]);
     } finally {
       await store.close();
@@ -100,7 +159,11 @@ describe("a published checkpoint is readable through the policy that governs it"
       const records = new RecordService(store, new ContentObjectStore(join(dir, "objects")));
       const policies = new PolicyStore(store);
       store.recordExecution({
-        id: "execution-1", rootRunId: "execution-1", role: "main",
+        id: "root", rootRunId: "root", role: "main",
+        activeGeneration: "1", state: "running", revision: 1,
+      });
+      store.recordExecution({
+        id: "child", rootRunId: "root", parentId: "root", role: "child",
         activeGeneration: "1", state: "stopped", revision: 2,
       });
 
@@ -108,18 +171,18 @@ describe("a published checkpoint is readable through the policy that governs it"
       // service falls back to a literal, which no reader can resolve.
       const checkpoints = new CheckpointService({ store, records });
       const captured = checkpoints.capture({
-        runId: "execution-1",
+        runId: "child",
         generation: "1",
         sessionPositions: [],
-        continuationRef: "ohara://context/execution-1?revision=1",
+        continuationRef: "ohara://context/child?revision=1",
         memoryVersionRef: "ohara://memory_revision/current?revision=1",
         configurationRef: "ohara://configuration/runtime?revision=1",
         pendingActionRefs: [],
       });
       await checkpoints.publish(captured, () => true);
 
-      expect(readerFor(store, policies).snapshot("host-user", "execution-1")?.checkpoints).toEqual([
-        { id: captured.checkpointId, executionId: "execution-1", resumable: false, positionRef: expect.any(String) },
+      expect(readerFor(store, policies).snapshot("host-user", "root")?.checkpoints).toEqual([
+        { id: captured.checkpointId, executionId: "child", resumable: false, positionRef: expect.any(String) },
       ]);
     } finally {
       await store.close();

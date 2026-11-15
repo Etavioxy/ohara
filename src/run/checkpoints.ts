@@ -273,6 +273,26 @@ export class CheckpointService {
     return checkpoint;
   }
 
+  /**
+   * Reports whether a checkpoint this process holds can be resumed right now.
+   *
+   * The captured flag records what was true at capture time; a reference can
+   * stop resolving afterwards, so the question is re-answered rather than
+   * trusted. A caller that needs to know whether a resume control should be
+   * offered asks this, not whether the record is readable.
+   *
+   * Only the in-memory copy is consulted: reading a stored payload is
+   * asynchronous and authorized, and a snapshot reader cannot await it. A
+   * checkpoint this process did not capture therefore reports false, which is
+   * the safe answer — the control stays disabled rather than offering a resume
+   * that would then have to be refused.
+   */
+  isResumable(checkpointId: string): boolean {
+    const checkpoint = this.#checkpoints.get(checkpointId);
+    if (checkpoint === undefined) return false;
+    return checkpoint.resumable && this.#isResumable(checkpoint);
+  }
+
   #policyOf(checkpoint: CheckpointState): string {
     return this.#options.policyOfExecution?.(checkpoint.runId) ?? "checkpoint-policy";
   }

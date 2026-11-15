@@ -103,7 +103,7 @@ const dependencies: CliDependencies = {
     const { RecordService } = await import("../storage/records.js");
     const { PolicyStore } = await import("../storage/policies.js");
     const { CursorCodec } = await import("../storage/cursor.js");
-    const { RunObservationReader } = await import("../host/run-observation-reader.js");
+    const { buildHostObservationReader } = await import("../host/host-observation-reader.js");
     const { readInputFor, seedInputs } = await import("../host/inputs.js");
     const { InMemoryPairingTokens } = await import("../host/pairing.js");
 
@@ -121,7 +121,7 @@ const dependencies: CliDependencies = {
     // generation with nothing behind it.
     const records = new RecordService(store, new ContentObjectStore(join(dataRoot(), "objects")));
     const policies = new PolicyStore(store);
-    const { ensureExecutionPolicy, executionOfPolicy } = await import("../host/execution-policy.js");
+    const { ensureExecutionPolicy } = await import("../host/execution-policy.js");
     // A managed document belongs to a collection and carries its own policy; the
     // effective access is the intersection of both with the execution scope. The
     // registry is the store, so a caller cannot name the policies it wants
@@ -406,32 +406,27 @@ const dependencies: CliDependencies = {
       // The host's own local credential is the only bearer token it issues, so a
       // token that matches it authenticates as the host user.
       authenticate: (token) => (token === server.credential ? "host-user" : undefined),
-      // The host user may observe every execution it started; a narrower rule
-      // would need a per-run policy that this host does not yet keep.
-      authorize: () => true,
+      // The host user may observe the runs it started. This is the check that
+      // decides whether an attachment is allowed at all, so it is a real
+      // authorization rather than a constant: a constant here would let any
+      // authenticated principal attach to any run, and the reader's own filter
+      // would then be the only thing standing between a viewer and the facts.
+      authorize: (principal, runId) => principal === "host-user" && store.readExecution(runId) !== undefined,
       // The authorization revision a cursor is bound to. It advances when the
       // policy store publishes, so a cursor issued under an older revision is
       // refused rather than replayed.
       authorizationRevisionOf: () => policies.currentRevision(),
       // The snapshot is read through the authorized reader rather than from
       // the raw row: a host that answered with unfiltered facts would attach a
-      // viewer to executions it may not observe.
-      readSnapshot: (principal, runId) => new RunObservationReader({
+      // viewer to executions it may not observe. The wiring lives in one module
+      // so a test runs the same composition this host runs.
+      readSnapshot: (principal, runId) => buildHostObservationReader({
         store,
-        // This host authorizes by run, not per execution: the endpoint has
-        // already checked that the principal may observe the run, and the host
-        // user owns every execution in it. No per-execution policy is kept, so
-        // the reader's filter is existence rather than a second authorization
-        // that would only restate the first.
-        authorizeExecution: (_principal, id) => store.readExecution(id) !== undefined,
-        // A record's policy names the execution that owns it, so the resource is
-        // resolved from the policy rather than assumed to be the run: a policy
-        // granted on one execution does not authorize another's records.
-        authorizeRecord: (who, policy) => {
-          const owner = executionOfPolicy(policy);
-          return owner !== undefined && policies.authorizes(policy, who, owner, "read");
-        },
+        policies,
         activeEntryIdsOf: (sessionId) => store.readNativeEntries(sessionId).map((entry) => entry.entryId),
+        // Readable is not resumable: the checkpoint service owns that rule, so a
+        // resume control is not offered for a checkpoint it would refuse.
+        isResumable: (checkpointId) => checkpoints.isResumable(checkpointId),
       }).snapshot(principal, runId),
     });
     // An appended event is what the endpoint publishes. Without this the socket

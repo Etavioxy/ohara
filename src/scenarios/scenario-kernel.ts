@@ -276,6 +276,18 @@ export class ScenarioKernel {
    */
   snapshot(principalId: string, runId: string) { return this.#reader.snapshot(principalId, runId); }
 
+  /**
+   * The run an execution belongs to.
+   *
+   * Events are published under the run, so a connection attached to a child has
+   * to be matched against the run that child belongs to. An unknown execution
+   * answers with itself: the attachment is refused elsewhere, and inventing a
+   * run here would let an unknown identity observe one.
+   */
+  rootRunOf(executionId: string): string {
+    return this.store.readExecution(executionId)?.rootRunId ?? executionId;
+  }
+
   authorizeExecution(principalId: string, executionId: string): boolean {
     return this.#policies.authorizes(this.#policyOf(executionId), principalId, executionId, "read");
   }

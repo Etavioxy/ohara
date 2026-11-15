@@ -238,6 +238,20 @@ function revisionOf(recordRef: string): string | undefined {
   }
 }
 
+/**
+ * Drops every body read under authority or a dataset that no longer holds.
+ *
+ * Two paths need this and they are the same operation: a reset means the
+ * authority the reads were made under is gone, and a dataset replacement means
+ * the references name content in a run that no longer exists. Keeping either
+ * would serve text the client can no longer justify.
+ */
+function forgetReadBodies(): void {
+  records.clearHost(window.location.origin);
+  bodies.clear();
+  unreadable.clear();
+}
+
 // The socket emits its own state as a frame, so the projection has one entry
 // point and a recorded sequence replays the same connection state.
 void (async () => {
@@ -248,8 +262,7 @@ void (async () => {
       // was bound to the authority the reads were made under, so a reset means
       // that authority no longer holds: every body read under it is dropped
       // rather than revalidated.
-      records.clearHost(window.location.origin);
-      bodies.clear();
+      forgetReadBodies();
       socket.attach(runId);
     }
     // Every applied frame publishes a new view model; without this the shell
@@ -379,17 +392,11 @@ async function runScenario(command: ScenarioDevelopmentCommand): Promise<void> {
     scenarioError = undefined;
     // A reset or load replaces the dataset and gives it a new run identity.
     // Keeping the old one would leave the socket attached to a run that no
-    // longer exists, so the client reattaches to the one now being served.
-    //
-    // The bodies read under the previous dataset are dropped first: a record
-    // reference from the replaced run does not name content in the new one, and
-    // serving it would show the previous dataset's text under the new run's
-    // rows. This is the same clearing the reset path performs, for the same
-    // reason.
+    // longer exists, so the client reattaches to the one now being served. The
+    // bodies read under the previous dataset are dropped first: a reference
+    // from the replaced run does not name content in the new one.
     if (simulated.runId !== previousRunId) {
-      records.clearHost(window.location.origin);
-      bodies.clear();
-      unreadable.clear();
+      forgetReadBodies();
       socket.attach(simulated.runId);
     }
   } catch (error) {
