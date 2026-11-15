@@ -121,7 +121,7 @@ const dependencies: CliDependencies = {
     // generation with nothing behind it.
     const records = new RecordService(store, new ContentObjectStore(join(dataRoot(), "objects")));
     const policies = new PolicyStore(store);
-    const { ensureExecutionPolicy } = await import("../host/execution-policy.js");
+    const { ensureExecutionPolicy, rootRunOf } = await import("../host/execution-policy.js");
     const { parseReference } = await import("../storage/reference.js");
     // A managed document belongs to a collection and carries its own policy; the
     // effective access is the intersection of both with the execution scope. The
@@ -185,10 +185,11 @@ const dependencies: CliDependencies = {
       },
       // No pending external effect is recorded yet, so there is nothing to
       // reconcile. An empty set is reconciled by definition; a non-empty one is
-      // not, because nothing here can say what became of it. This is a real
-      // answer rather than a constant: the moment a checkpoint carries a pending
-      // effect, the same predicate reports it unreconciled until a disposition
-      // is recorded, which is the safe direction.
+      // not, because nothing here can say what became of it. Today every capture
+      // carries an empty set, so this answers true for every checkpoint this
+      // host produces; it is written as a predicate rather than a constant so
+      // that recording a pending effect makes the answer false without a second
+      // edit here.
       pendingEffectsReconciled: (references) => references.length === 0,
     });
     // The archive service moves inactive payloads into bundles and records where
@@ -462,7 +463,7 @@ const dependencies: CliDependencies = {
       // Events are published under the run, so a connection attached to a child
       // has to be matched against the run that child belongs to. Without this a
       // child attachment receives its snapshot and then no events at all.
-      rootRunOf: (runId) => store.readExecution(runId)?.rootRunId ?? runId,
+      rootRunOf: (runId) => rootRunOf(store, runId),
     });
     // An appended event is what the endpoint publishes. Without this the socket
     // accepts attachments but never sends an event frame. The projection reads

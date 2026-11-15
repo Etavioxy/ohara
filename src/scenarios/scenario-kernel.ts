@@ -9,6 +9,7 @@ import { RecordService } from "../storage/records.js";
 import { PolicyStore } from "../storage/policies.js";
 import { formatReference } from "../storage/reference.js";
 import { ControlService, TERMINAL_STATES } from "../run/control.js";
+import { rootRunOf } from "../host/execution-policy.js";
 import { ExecutionDriver } from "../run/execution-driver.js";
 import { SessionHost, type SessionLaunch } from "../pi/session-host.js";
 import { ApplicationToolRegistry } from "../pi/application-tools.js";
@@ -276,16 +277,9 @@ export class ScenarioKernel {
    */
   snapshot(principalId: string, runId: string) { return this.#reader.snapshot(principalId, runId); }
 
-  /**
-   * The run an execution belongs to.
-   *
-   * Events are published under the run, so a connection attached to a child has
-   * to be matched against the run that child belongs to. An unknown execution
-   * answers with itself: the attachment is refused elsewhere, and inventing a
-   * run here would let an unknown identity observe one.
-   */
+  /** The run an execution belongs to; the shared rule, not a second copy. */
   rootRunOf(executionId: string): string {
-    return this.store.readExecution(executionId)?.rootRunId ?? executionId;
+    return rootRunOf(this.store, executionId);
   }
 
   authorizeExecution(principalId: string, executionId: string): boolean {

@@ -13,6 +13,7 @@
  */
 
 import type { PolicyStore } from "../storage/policies.js";
+import type { ExecutionStore } from "../storage/execution-store.js";
 
 const PREFIX = "ohara://policy/execution/";
 
@@ -43,4 +44,19 @@ export function ensureExecutionPolicy(policies: PolicyStore, executionId: string
     });
   }
   return policyRef;
+}
+
+/**
+ * The run an execution belongs to.
+ *
+ * Events are published under the run, so a connection attached to a child has to
+ * be matched against the run that child belongs to. An unknown execution answers
+ * with itself: the attachment is refused elsewhere, and inventing a run here
+ * would let an unknown identity observe one.
+ *
+ * Both composition roots need this answer, so it is stated once rather than
+ * written twice with the same fallback and only one explanation.
+ */
+export function rootRunOf(store: ExecutionStore, executionId: string): string {
+  return store.readExecution(executionId)?.rootRunId ?? executionId;
 }

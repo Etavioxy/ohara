@@ -258,9 +258,11 @@ export class ObservationEndpoint {
     connection.attached = true;
 
     // Buffered events are stamped with the same identity the live path uses, so
-    // a client cannot tell a buffered event from a live one by its frame.
+    // a client cannot tell a buffered event from a live one by its frame. The
+    // identity is read from the connection rather than from the local `runId`,
+    // which is the same value spelled once instead of twice.
     for (const event of connection.buffer) {
-      ws.send(JSON.stringify({ type: "event", runId, event }));
+      ws.send(JSON.stringify({ type: "event", runId: connection.runId, event }));
     }
     connection.buffer = [];
 
