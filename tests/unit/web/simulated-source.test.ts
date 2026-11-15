@@ -60,7 +60,10 @@ describe("simulated source in the view model", () => {
     }));
 
     expect(view.executions).toEqual([
-      { id: "execution-1", role: "main", state: "running", selected: true, label: "main", depth: 0 },
+      {
+        id: "execution-1", role: "main", state: "running", selected: true, label: "main", depth: 0,
+        stateToken: "var(--color-exec-running)", stateLabel: "running", stateShape: "▶",
+      },
     ]);
   });
 });

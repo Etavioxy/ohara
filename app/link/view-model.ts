@@ -72,6 +72,25 @@ export interface WorkspaceViewModel {
     /** Nesting depth under the recorded parent relation; 0 when it has none. */
     depth: number;
     parentId?: string;
+    /**
+     * The status colour this state consumes.
+     *
+     * A token name rather than a value, so the row cannot disagree with the
+     * stylesheet's palette. It is never the only carrier: `stateLabel` and
+     * `stateShape` say the same fact in text and in form, because colour alone
+     * is not a distinction a reader can rely on.
+     */
+    stateToken: string;
+    /** The state as words, for a reader who cannot use the colour. */
+    stateLabel: string;
+    /**
+     * The state as a glyph.
+     *
+     * A short ASCII mark rather than an icon font: it survives a missing font, a
+     * screen reader announcing it and a copy-paste, and it keeps the second
+     * carrier independent of the first.
+     */
+    stateShape: string;
   }[];
   /** The session surface: conversation turns and tool activity. */
   session: SessionTurn[];
@@ -192,6 +211,27 @@ const VIEW_TITLES: Record<ViewDescriptor["kind"], string> = {
 };
 
 const TERMINAL: ReadonlySet<ExecutionState> = new Set(["stopped", "completed", "failed", "interrupted"]);
+
+/**
+ * How one execution state is carried.
+ *
+ * `docs/app-design-system.md` §Status colours names five of them and requires a
+ * label and a shape beside the colour. The four it does not name are states the
+ * store can still record — `ready` before a launch, `stopping` during a stop, and
+ * the two terminal outcomes the table folds into `stopped` and `completed` — so
+ * they are given a carrier too rather than rendered as an unknown state whose
+ * text is empty.
+ */
+const STATE_CARRIER: Readonly<Record<ExecutionState, { token: string; label: string; shape: string }>> = {
+  ready: { token: "var(--color-exec-stopped)", label: "ready", shape: "○" },
+  running: { token: "var(--color-exec-running)", label: "running", shape: "▶" },
+  waiting: { token: "var(--color-exec-waiting)", label: "waiting", shape: "⏸" },
+  stopping: { token: "var(--color-exec-waiting)", label: "stopping", shape: "⊘" },
+  stopped: { token: "var(--color-exec-stopped)", label: "stopped", shape: "■" },
+  completed: { token: "var(--color-exec-completed)", label: "completed", shape: "●" },
+  failed: { token: "var(--color-exec-failed)", label: "failed", shape: "✕" },
+  interrupted: { token: "var(--color-exec-stopped)", label: "interrupted", shape: "◌" },
+};
 
 /**
  * Inputs the projection does not hold.
@@ -371,6 +411,9 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
       selected: execution.id === selected?.id,
       label: labelOf(execution, ordered),
       depth: depthOf(execution.id),
+      stateToken: STATE_CARRIER[execution.state].token,
+      stateLabel: STATE_CARRIER[execution.state].label,
+      stateShape: STATE_CARRIER[execution.state].shape,
       ...(execution.parentId === undefined ? {} : { parentId: execution.parentId }),
       ...(execution.stopReason === undefined ? {} : { stopReason: execution.stopReason }),
     })),

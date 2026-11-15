@@ -8,18 +8,6 @@
   }
 
   let { executions, checkpoints, onSelectExecution }: Props = $props();
-
-  /** A state is never carried by colour alone: the label is always present. */
-  const stateLabels: Record<WorkspaceViewModel["executions"][number]["state"], string> = {
-    ready: "ready",
-    running: "running",
-    waiting: "waiting",
-    stopping: "stopping",
-    stopped: "stopped",
-    completed: "completed",
-    failed: "failed",
-    interrupted: "interrupted",
-  };
 </script>
 
 <nav class="space-y-4 text-[length:var(--text-sm)]">
@@ -38,8 +26,14 @@
             onclick={() => onSelectExecution?.(execution.id)}
           >
             <span class="truncate">{execution.label}</span>
-            <span class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
-              {stateLabels[execution.state]}
+            <!--
+              The state is carried three ways: a token, a glyph and a word. The
+              glyph is hidden from a screen reader because the word says the same
+              thing; a reader who cannot use the colour still has both.
+            -->
+            <span class="flex items-center gap-1" style={`color: ${execution.stateToken}`}>
+              <span aria-hidden="true">{execution.stateShape}</span>
+              <span>{execution.stateLabel}</span>
             </span>
           </button>
         </li>

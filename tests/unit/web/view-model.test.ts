@@ -33,10 +33,14 @@ describe("deriveViewModel", () => {
     expect(deriveViewModel(store.state(), viewInputs())).toEqual({
       connection: { state: "connecting", lastConfirmedRevision: 0 },
       executions: [
-        { id: "execution-1", role: "main", state: "running", selected: true, label: "main", depth: 0 },
+        {
+          id: "execution-1", role: "main", state: "running", selected: true, label: "main", depth: 0,
+          stateToken: "var(--color-exec-running)", stateLabel: "running", stateShape: "▶",
+        },
         {
           id: "execution-2", role: "child", state: "running", selected: false,
           label: "child 1", depth: 1, parentId: "execution-1",
+          stateToken: "var(--color-exec-running)", stateLabel: "running", stateShape: "▶",
         },
       ],
       session: [],
