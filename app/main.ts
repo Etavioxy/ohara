@@ -526,13 +526,17 @@ const app = mount(App, {
     },
     get paletteOpen() { return paletteOpen; },
     onClearSelection: () => {
-      // The reader stops reading the execution it chose, so the workspace falls
-      // back to the run's main execution. The selection is not withdrawn at the
-      // host: [run-observation-attachment](../../docs/run-observation-attachment.md)
-      // has no frame that states "no selection" — interest ends by naming
-      // another execution — so the recorded interest stays until the reader
-      // selects something else or the connection ends.
-      readerSelection.forget();
+      // Clearing the selection ends the reader's interest in what it was
+      // watching. The connection keeps its selection — there is no frame that
+      // says "nothing is selected" — but `presentationInterest` is what says
+      // whether this reader is observing it, so it is set to false on the
+      // selection the reader held. Sending nothing would leave the host
+      // addressing presentations to a reader that stopped reading.
+      const attachedRunId = store.state().runId;
+      const withdrawn = readerSelection.withdraw();
+      if (attachedRunId !== undefined) {
+        for (const frame of withdrawn) socket.select(attachedRunId, frame.executionId, frame.presentationInterest);
+      }
       refresh();
     },
     onSelectExecution: (executionId: string) => {

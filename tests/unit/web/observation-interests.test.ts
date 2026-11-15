@@ -46,6 +46,33 @@ describe("reader selection", () => {
     ]);
     expect(reader.selected()).toBe("child-2");
   });
+  it("withdraws interest in the selection it held without clearing it at the host", () => {
+    // `docs/run-observation-attachment.md`: a connection holds one selection and
+    // `presentationInterest` qualifies it. There is no frame for "nothing is
+    // selected", so clearing a selection locally means saying the reader holds
+    // this one and is no longer watching it — otherwise the host keeps offering
+    // presentations to a reader that stopped reading.
+    const reader = new ReaderSelection();
+    reader.observe("child-1");
+
+    expect(reader.withdraw()).toEqual([{ executionId: "child-1", presentationInterest: false }]);
+    expect(reader.selected()).toBeUndefined();
+  });
+
+  it("sends nothing when there was no interest to withdraw", () => {
+    // Naming an execution the reader never claimed would be a claim.
+    const reader = new ReaderSelection();
+
+    expect(reader.withdraw()).toEqual([]);
+  });
+
+  it("withdraws only once", () => {
+    const reader = new ReaderSelection();
+    reader.observe("child-1");
+    reader.withdraw();
+
+    expect(reader.withdraw()).toEqual([]);
+  });
 });
 
 describe("run observation interests", () => {

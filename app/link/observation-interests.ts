@@ -58,6 +58,26 @@ export class ReaderSelection {
     return this.#selectedExecutionId;
   }
 
+  /**
+   * Stops observing the selection without moving off it.
+   *
+   * The connection holds one selection, and interest is the flag that qualifies
+   * it, so ending interest is not the same as clearing the selection: there is no
+   * frame that says "no selection", but there is one that says the reader holds
+   * this selection and is not watching it. Sending nothing would leave the host
+   * still addressing presentations to a reader that stopped reading, which is the
+   * one thing the flag exists to prevent.
+   *
+   * Returns no frame when the reader had said nothing: there is no interest to
+   * withdraw, and naming an execution it never claimed would be a claim.
+   */
+  withdraw(): SelectionFrame[] {
+    const selected = this.#selectedExecutionId;
+    this.#selectedExecutionId = undefined;
+    if (selected === undefined) return [];
+    return [{ executionId: selected, presentationInterest: false }];
+  }
+
   /** Forgets the selection, so a later claim does not withdraw an interest it does not hold. */
   forget(): void {
     this.#selectedExecutionId = undefined;
