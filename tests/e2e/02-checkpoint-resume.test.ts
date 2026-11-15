@@ -51,9 +51,10 @@ describe("scenario 02: a checkpoint resume keeps later history", () => {
     // waits `estimateTokens(chunk) / tokensPerSecond` per chunk — so the missing
     // state is a wiring failure, not a speed one.
     //
-    // No scenario in this suite exercises the scripted model at all; scenario 01
-    // only asserts that a start is accepted. Recorded as topic 3 in the design
-    // repo's tickets; this check unblocks when that topic lands.
+    // Scenario 01 of the new set does drive the scripted model, but through
+    // `ScenarioHost`, which registers the scripted provider itself. This file
+    // starts a host from `stubProvider`, and that path cannot inject one: the
+    // difference is the wiring, not the feature.
     const stub = stubProvider({
       tokensPerSecond: 1,
       responses: [fauxAssistantMessage([fauxText("working ".repeat(200))])],
