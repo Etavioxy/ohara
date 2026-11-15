@@ -135,12 +135,13 @@ describe("scripted scenario over the real transport and projection", () => {
       ws.send(JSON.stringify({ type: "attach", requestId: "attach-child", runId: childId }));
       const snapshot = await frames.next();
       expect(snapshot.type).toBe("snapshot");
-      expect(snapshot["runId"]).toBe(childId);
+      // The attachment named a child, and the host normalized it to the run
+      // before storing anything: the snapshot names the run, and the child is
+      // one of the executions it enumerates.
+      expect(snapshot["runId"]).toBe(host.kernel.runId);
 
-      // The attached run is the first row. Answering with the kernel's own run
-      // would put the main execution first, which is the defect this covers.
       const state = snapshot["state"] as { executions: { id: string }[] };
-      expect(state.executions[0]?.id).toBe(childId);
+      expect(state.executions.map((execution) => execution.id)).toContain(childId);
 
       // A snapshot alone is not observation: events are published under the run,
       // so a connection keyed by the child would receive the snapshot and then
@@ -163,10 +164,10 @@ describe("scripted scenario over the real transport and projection", () => {
       expect(ran.status).toBe(200);
       const event = await frames.next();
       expect(event.type).toBe("event");
-      // The frame names the identity the client attached to, which is what the
-      // snapshot named. A frame stamped with the run instead would be delivered
-      // and then dropped by the projection, which keys on the snapshot's id.
-      expect(event["runId"]).toBe(childId);
+      // The frame names the run, which is what the snapshot named: the
+      // attachment was normalized to the run, so the projection keys on the
+      // same value the event carries.
+      expect(event["runId"]).toBe(host.kernel.runId);
       ws.close();
     } finally {
       await host.close();

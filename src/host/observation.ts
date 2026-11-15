@@ -40,23 +40,29 @@ export interface ObservationEndpointOptions {
    */
   readSnapshot(principalId: string, runId: string): RunSnapshot | undefined;
   /**
-   * The run an attached execution belongs to.
+   * The run an attached identity belongs to.
    *
-   * Required for the same reason `readSnapshot` is: the run is the unit of
-   * observation, so a client may attach to any execution in it, while events
-   * are published under the run. A host that omitted this would key the
-   * connection by the execution and deliver a snapshot followed by silence —
-   * an omission that is invisible until someone attaches to a child.
+   * An attachment may name any execution in a run, and the host normalizes it
+   * to the run before storing anything: the run is the unit of observation, so
+   * the snapshot, every event, every cursor and `caught_up` carry one identity.
+   * Required for the same reason `readSnapshot` is — a host that omitted it
+   * would key the connection by the execution and deliver a snapshot followed
+   * by silence, which is invisible until someone attaches to a child.
    */
-  rootRunOf(runId: string): string;
+  rootRunOf(executionOrRunId: string): string;
 }
 
 interface Connection {
   principalId?: string;
-  /** The execution the client attached to. */
+  /**
+   * The run this connection observes.
+   *
+   * One identity, not two: an attachment may name any execution in the run, and
+   * the host normalizes it here before anything is stored. Every frame the
+   * connection receives carries this value, so no frame has to be resolved
+   * against a second identity.
+   */
   runId?: string;
-  /** The run that execution belongs to; events are published under this. */
-  rootRunId?: string;
   buffer: unknown[];
   attached: boolean;
 }
@@ -100,17 +106,13 @@ export class ObservationEndpoint {
   /** Pushes a durable event to every connection observing its run. */
   publish(runId: string, event: unknown): void {
     for (const [ws, connection] of this.#connections) {
-      // A connection is matched by the run its execution belongs to, not by the
-      // execution it named: an attachment to a child observes the whole run.
-      if (connection.rootRunId !== runId) continue;
+      // A connection is matched by the run it observes. The identity it named
+      // was normalized to this value at attach, so there is nothing to resolve.
+      if (connection.runId !== runId) continue;
       if (!connection.attached) {
         connection.buffer.push(event);
         continue;
       }
-      // The frame is stamped with the identity the client attached to, not with
-      // the run the event was published under. The client keys its projection by
-      // the snapshot's run id and drops an event that names another, so stamping
-      // the run here would deliver the event and have it discarded.
       ws.send(JSON.stringify({ type: "event", runId: connection.runId, event }));
     }
   }
@@ -175,7 +177,6 @@ export class ObservationEndpoint {
         return;
       case "detach":
         connection.runId = undefined;
-        connection.rootRunId = undefined;
         connection.attached = false;
         connection.buffer = [];
         return;
@@ -199,9 +200,9 @@ export class ObservationEndpoint {
 
     const highWater = this.#options.store.highWaterSequence();
     const cursor = frame["cursor"];
-    // A cursor is bound to the run, not to the execution that was attached to,
-    // so a client that attached to a child and later to its root keeps one
-    // cursor rather than being told to reset.
+    // The attachment may name any execution in the run. It is normalized here,
+    // before anything is stored, so the connection holds one identity and every
+    // frame it sends carries that value.
     const rootRunId = this.#options.rootRunOf(runId);
 
     if (typeof cursor === "string") {
@@ -212,15 +213,12 @@ export class ObservationEndpoint {
           authorizationRevision: this.#options.authorizationRevisionOf(connection.principalId!),
         });
       } catch {
-        ws.send(JSON.stringify({ type: "reset_required", runId }));
+        ws.send(JSON.stringify({ type: "reset_required", runId: rootRunId }));
         return;
       }
     }
 
-    connection.runId = runId;
-    // Events are published under the run, so the connection matches on it. A
-    // host whose runs are their own roots answers with the same identity.
-    connection.rootRunId = rootRunId;
+    connection.runId = rootRunId;
     connection.attached = false;
     connection.buffer = [];
 
@@ -230,13 +228,15 @@ export class ObservationEndpoint {
     // belongs after.
     let snapshot: unknown;
     try {
-      snapshot = this.#options.readSnapshot(connection.principalId!, runId);
+      // The snapshot is read for the run, not for the identity that was named:
+      // the run is the unit of observation, and the frame that carries this
+      // snapshot names the same run.
+      snapshot = this.#options.readSnapshot(connection.principalId!, rootRunId);
     } catch {
       snapshot = undefined;
     }
     if (snapshot === undefined) {
       connection.runId = undefined;
-      connection.rootRunId = undefined;
       connection.buffer = [];
       ws.send(JSON.stringify({ type: "error", code: "observation_unavailable", message: "The run observation is unavailable." }));
       return;
@@ -244,7 +244,7 @@ export class ObservationEndpoint {
     ws.send(
       JSON.stringify({
         type: "snapshot",
-        runId,
+        runId: rootRunId,
         cursor: this.#options.cursors.encode({
           principalId: connection.principalId!,
           rootRunId,
@@ -258,9 +258,7 @@ export class ObservationEndpoint {
     connection.attached = true;
 
     // Buffered events are stamped with the same identity the live path uses, so
-    // a client cannot tell a buffered event from a live one by its frame. The
-    // identity is read from the connection rather than from the local `runId`,
-    // which is the same value spelled once instead of twice.
+    // a client cannot tell a buffered event from a live one by its frame.
     for (const event of connection.buffer) {
       ws.send(JSON.stringify({ type: "event", runId: connection.runId, event }));
     }
@@ -269,7 +267,7 @@ export class ObservationEndpoint {
     ws.send(
       JSON.stringify({
         type: "caught_up",
-        runId,
+        runId: rootRunId,
         cursor: this.#options.cursors.encode({
           principalId: connection.principalId!,
           rootRunId,

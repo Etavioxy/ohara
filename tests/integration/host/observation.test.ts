@@ -301,9 +301,10 @@ describe("ObservationEndpoint", () => {
     const event = await nextFrame();
 
     expect(event["type"]).toBe("event");
-    // The frame names the identity the client attached to, which is what its
-    // snapshot named; a frame naming the run would be dropped by the projection.
-    expect(event["runId"]).toBe("child-1");
+    // The frame names the run, which is what the snapshot named: the attachment
+    // was normalized to the run before anything was stored, so the client's
+    // projection keys on the same value the event carries.
+    expect(event["runId"]).toBe("execution-1");
     ws.close();
     await h.close();
   });
