@@ -12,6 +12,7 @@
 import type { ExecutionRole, ExecutionRow, ExecutionState, ProjectionState } from "./projection-store.js";
 import type { DevelopmentState } from "./development.js";
 import type { LayoutNode, ViewDescriptor, WorkspaceSnapshot } from "./workspace.js";
+import type { PendingRequest } from "./pending-requests.js";
 
 export interface TrajectoryRow {
   entryRef: string;
@@ -117,7 +118,7 @@ export interface WorkspaceViewModel {
    * because a request id is chosen by the host and two hosts may issue the same
    * one.
    */
-  pending: { hostId: string; requestId: string; executionId: string; acceptedState: string }[];
+  pending: PendingRequest[];
   /**
    * The last request the host refused, until the projection moves on.
    *
@@ -259,7 +260,7 @@ export interface ViewInputs {
   /** The development surface's state, when the host exposes one. */
   simulated: SimulatedSource | undefined;
   /** Actions the host accepted but has not reported finished. */
-  pending: { hostId: string; requestId: string; executionId: string; acceptedState: string }[];
+  pending: PendingRequest[];
   /** The overlay the shell is showing, when it is showing one. */
   overlay: Overlay | undefined;
 }
