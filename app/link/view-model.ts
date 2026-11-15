@@ -83,6 +83,13 @@ export interface WorkspaceViewModel {
   trajectory: TrajectoryRow[];
   checkpoints: { id: string; resumable: boolean }[];
   controls: { stop: boolean; resume: boolean; fork: boolean };
+  /**
+   * Actions the host accepted but has not reported finished.
+   *
+   * Acceptance is not completion: a stop the host accepted is shown as pending
+   * until the host reports what became of it.
+   */
+  pending: { requestId: string; executionId: string; acceptedState: string }[];
   /** The view arrangement, already resolved to what a region renders. */
   layout: LayoutViewModel;
   /** The view the focused region is showing, when it has one. */
@@ -163,6 +170,8 @@ export interface ViewInputs {
   workspace?: WorkspaceSnapshot;
   /** The development surface's state, when the host exposes one. */
   simulated?: SimulatedSource;
+  /** Actions the host accepted but has not reported finished. */
+  pending?: { requestId: string; executionId: string; acceptedState: string }[];
 }
 
 /**
@@ -313,6 +322,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs = {})
       fork: online && selected !== undefined && checkpoints.some((checkpoint) => checkpoint.resumable),
     },
     ...(inputs.simulated === undefined ? {} : { simulated: inputs.simulated }),
+    pending: inputs.pending ?? [],
     ...layoutOf(inputs.workspace),
   };
 }

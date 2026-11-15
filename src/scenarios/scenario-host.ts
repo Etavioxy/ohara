@@ -65,8 +65,9 @@ export class ScenarioHost {
     let server: HostServer | undefined;
     let observation: ObservationEndpoint | undefined;
     let host: ScenarioHost | undefined;
+    let kernel: ScenarioKernel | undefined;
     try {
-      const kernel = await ScenarioKernel.open({ root, packId: options.packId, seed: options.seed });
+      kernel = await ScenarioKernel.open({ root, packId: options.packId, seed: options.seed });
       const pairing = new InMemoryPairingTokens();
       // Every option reads through the host's current kernel rather than
       // capturing the one that existed at open time. A replacement closes the
@@ -89,6 +90,7 @@ export class ScenarioHost {
           };
         },
         readRecord: (principal, id, revision) => current().readRecord(principal, id, revision),
+        settleStop: (executionId) => current().settleStops(),
       };
       server = new HostServer(hostOptions);
       const published = await server.listen();
@@ -115,8 +117,16 @@ export class ScenarioHost {
     } catch (error) {
       await observation?.close().catch(() => undefined);
       await server?.close().catch(() => undefined);
-      await host?.kernel.close().catch(() => undefined);
-      if (ownsRoot) await rm(root, { recursive: true, force: true });
+      // The kernel is closed through the host when the host exists, and
+      // directly when the failure came before it was assigned: a store left
+      // open holds the host lease, so the next attempt would fail.
+      if (host !== undefined) await host.kernel.close().catch(() => undefined);
+      else await kernel?.close().catch(() => undefined);
+      // The cleanup targets only a root this factory created, and only one under
+      // the temporary directory: a computed path is not a path to delete.
+      if (ownsRoot && root.startsWith(join(tmpdir(), "ohara-scenario-host-"))) {
+        await rm(root, { recursive: true, force: true });
+      }
       throw error;
     }
   }

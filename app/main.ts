@@ -390,6 +390,12 @@ const app = mount(App, {
       refresh();
     },
     onSelectView: (viewId: string) => dispatch({ kind: "activate", viewId }),
+    onNewTab: () => dispatch({
+      kind: "open",
+      viewId: `view-home-`,
+      view: { hostId: null, kind: "home", target: {}, viewState: {} },
+      placement: "tab",
+    }),
     onCloseView: (viewId: string) => dispatch({ kind: "close", viewId }),
     onSplit: (viewId: string, placement: "split-right" | "split-down") => {
       const view = workspace.views.find((candidate) => candidate.viewId === viewId);

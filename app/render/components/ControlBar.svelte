@@ -11,12 +11,14 @@
 
   interface Props {
     controls: WorkspaceViewModel["controls"];
+    /** Actions the host accepted but has not reported finished. */
+    pending: WorkspaceViewModel["pending"];
     onStop?: () => void;
     onResume?: () => void;
     onFork?: (question: string) => void;
   }
 
-  let { controls, onStop, onResume, onFork }: Props = $props();
+  let { controls, pending, onStop, onResume, onFork }: Props = $props();
 
   let question: string = $state("");
   const buttonClass = "rounded border px-3 py-1 text-[length:var(--text-sm)]";
@@ -52,4 +54,16 @@
       Fork
     </button>
   </label>
+
+  <!--
+    Acceptance is not completion. An action the host accepted is shown as
+    pending until the host reports what became of it.
+  -->
+  {#if pending.length > 0}
+    <span role="status" style="color: var(--color-text-muted)">
+      {#each pending as entry, index (entry.requestId)}
+        {#if index > 0}, {/if}{entry.acceptedState} (accepted)
+      {/each}
+    </span>
+  {/if}
 </div>

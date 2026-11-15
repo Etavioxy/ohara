@@ -103,9 +103,13 @@ const dependencies: CliDependencies = {
     const { RecordService } = await import("../storage/records.js");
     const { PolicyStore } = await import("../storage/policies.js");
     const { CursorCodec } = await import("../storage/cursor.js");
-    const { readInputFor } = await import("../host/inputs.js");
+    const { readInputFor, seedInputs } = await import("../host/inputs.js");
     const { InMemoryPairingTokens } = await import("../host/pairing.js");
 
+    // First run writes the two input placeholders. An existing file is never
+    // overwritten: the placeholder is guidance for a person, and their own
+    // writing is not something the host may replace.
+    seedInputs(dataRoot());
     const store = await ExecutionStore.open(dataRoot());
     // Stop and resume invalidate the superseded generation's pending deliveries;
     // without this the scheduler would keep delivering to a generation that no

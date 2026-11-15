@@ -32,7 +32,7 @@ export type ClaimVerdict =
  * unsupported rather than passing.
  */
 const OBSERVABLE_EXECUTION_FACTS: ReadonlySet<string> = new Set(["state"]);
-const OBSERVABLE_INVOCATION_FACTS: ReadonlySet<string> = new Set(["parent", "outcome", "attempts"]);
+const OBSERVABLE_INVOCATION_FACTS: ReadonlySet<string> = new Set(["parent", "outcome"]);
 
 export function evaluateClaim(claim: ScenarioClaim, facts: ClaimFacts): ClaimVerdict {
   const assertion = claim.assertion;

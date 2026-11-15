@@ -27,6 +27,7 @@
     onResume?: () => void;
     onFork?: (question: string) => void;
     onSelectView?: (viewId: string) => void;
+    onNewTab?: () => void;
     onCloseView?: (viewId: string) => void;
     onSplit?: (viewId: string, placement: "split-right" | "split-down") => void;
     onFocusGroup?: (groupId: string) => void;
@@ -46,7 +47,7 @@
 
   let {
     view, onStop, onResume, onFork,
-    onSelectView, onCloseView, onSplit, onFocusGroup, onSelectExecution,
+    onSelectView, onCloseView, onSplit, onFocusGroup, onSelectExecution, onNewTab,
     onOpenTrajectory, onCloseTrajectory, trajectoryOpen,
     onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
     scenarioError, appearance, onAppearance,
@@ -88,6 +89,13 @@
     const active = region?.activeViewId ?? region?.views[0]?.viewId;
     const mod = event.metaKey || event.ctrlKey;
 
+    if (mod && event.key === "t") {
+      // A new tab opens the home view in the focused region, which is what the
+      // pointer action does when no target is named.
+      event.preventDefault();
+      onNewTab?.();
+      return;
+    }
     if (mod && event.key === "w") {
       if (active === undefined) return;
       event.preventDefault();
@@ -264,6 +272,6 @@
   </div>
 
   <footer class="border-t px-4 py-2" style="border-color: var(--color-border)">
-    <ControlBar controls={current.controls} {onStop} {onResume} {onFork} />
+    <ControlBar controls={current.controls} pending={current.pending} {onStop} {onResume} {onFork} />
   </footer>
 </div>

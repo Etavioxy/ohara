@@ -47,6 +47,13 @@ export interface HostServerOptions {
   development?: ScenarioDevelopmentSurface;
   /** Resolves metadata and content only after authorizing this principal at a concrete revision. */
   readRecord?(principalId: string, id: string, revision: string): Promise<AuthorizedRecordBody | undefined>;
+  /**
+   * Settles a stop the host accepted, once the work it owns has been cancelled.
+   *
+   * The host owns this step: a caller that had to settle its own stop would be
+   * doing the host's work, and a real client never calls it.
+   */
+  settleStop?(executionId: string): Promise<void>;
 }
 
 /** One-time pairing tokens, consumed atomically on exchange. */
@@ -348,6 +355,12 @@ export class HostServer {
       // before the row would fail the foreign key.
       if (persistenceFailure === undefined && outcome.executionId !== undefined) {
         this.#options.control.startPending(outcome.executionId);
+      }
+      // An accepted stop is settled by the host once the work it owns has been
+      // cancelled. A caller that had to settle it would be doing the host's
+      // work, and a real client never calls it.
+      if (persistenceFailure === undefined && parsed.kind === "stop" && outcome.executionId !== undefined) {
+        void this.#options.settleStop?.(outcome.executionId);
       }
       this.#json(response, 202, {
         ...outcome,

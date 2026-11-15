@@ -221,10 +221,12 @@ export class ScenarioKernel {
         const record = this.#runtime.invocations().find((candidate) => candidate.childExecutionId === id);
         if (record === undefined) return undefined;
         const caller = this.#actorsByExecution.get(record.callerExecutionId);
+        // `attempts` is not recorded: a retry is a distinct invocation, and
+        // nothing counts how many preceded this one. Reporting a constant would
+        // make a claim about retries pass or fail for the wrong reason.
         return {
           ...(caller === undefined ? {} : { parentActor: caller }),
           ...(record.result === undefined ? {} : { outcome: record.result.outcome }),
-          attempts: 1,
         };
       },
     };
@@ -288,11 +290,13 @@ export class ScenarioKernel {
     // A stop is accepted before it completes, but an accepted stop must stop the
     // work: continuing to step would run the whole program after the user asked
     // it to stop, and the recorded state would disagree with what happened.
-    const stopped = [...this.#executionIds.values()].find((id) => {
-      const state = this.control.stateOf(id);
-      return state === "stopping" || state === "stopped";
-    });
-    if (stopped !== undefined) throw new ScenarioError("scenario_stopped");
+    // Only the root's stop halts the program. Stopping one child cancels that
+    // child's work; the rest of the run continues, which is what a caller who
+    // stopped one invocation asked for.
+    const rootState = this.control.stateOf(this.runId);
+    if (rootState === "stopping" || rootState === "stopped") {
+      throw new ScenarioError("scenario_stopped");
+    }
     const progress = await this.#player.step();
     await this.#drain();
     return progress;

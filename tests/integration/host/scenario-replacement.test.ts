@@ -109,3 +109,40 @@ describe("the surface after the dataset is replaced", () => {
     }
   }, 15_000);
 });
+
+describe("a stop submitted over the host surface settles", () => {
+  it("reaches stopped through the control route, not only through a direct call", async () => {
+    // The settlement exists, but a stop accepted over the HTTP surface has to
+    // reach it: a capability only a test calls is not a capability the product
+    // has.
+    const host = await ScenarioHost.open({ packId: "recursive-work", seed: "fixed", port: 0 });
+    try {
+      const headers = await enroll(host);
+      await command(host, headers, { kind: "run_until", gate: "inspect-waiting" });
+      const runId = host.kernel.runId;
+      const revision = host.kernel.control.revisionOf(runId)!;
+
+      const accepted = await fetch(`${host.origin}/api/requests`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          requestId: "stop-over-http",
+          expectedRevision: revision,
+          action: { kind: "stop", executionId: runId },
+        }),
+      });
+      expect(accepted.status).toBe(202);
+
+      // The host settles the stop itself: a caller that had to settle it would
+      // be doing the host's work, and a real client never calls it.
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        if (host.kernel.control.stateOf(runId) === "stopped") break;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+
+      expect(host.kernel.control.stateOf(runId)).toBe("stopped");
+    } finally {
+      await host.close();
+    }
+  }, 20_000);
+});

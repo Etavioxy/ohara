@@ -262,7 +262,7 @@ const CONTRACT_OF_ASSERTION: Partial<Record<ScenarioAssertion["kind"], string>> 
  */
 const OBSERVABLE_FACTS: Readonly<Record<string, ReadonlySet<string>>> = {
   execution: new Set(["state"]),
-  invocation: new Set(["parent", "outcome", "attempts"]),
+  invocation: new Set(["parent", "outcome"]),
 };
 
 export function loadScenarioPack(id: string, options: { seed: string }): ScenarioPack {

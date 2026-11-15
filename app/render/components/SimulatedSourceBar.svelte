@@ -61,13 +61,27 @@
   {/if}
 
   <!--
+    What each claim came to. A claim that was never checked is not coverage, so
+    a failing or unsupported verdict is shown rather than assumed to hold.
+  -->
+  {#if simulated.verdicts.some((verdict) => verdict.status !== "holds")}
+    <span role="status" style="color: var(--color-warning)">
+      {#each simulated.verdicts.filter((verdict) => verdict.status !== "holds") as verdict, index (verdict.feature)}
+        {#if index > 0}, {/if}{verdict.feature}: {verdict.status}{#if verdict.detail} ({verdict.detail}){/if}
+      {/each}
+    </span>
+  {/if}
+
+  <!--
     A feature this build cannot establish is a visible gap. Reporting it here
     is what keeps an unimplemented capability from passing as covered.
   -->
   {#if simulated.unsupported.length > 0}
     <span role="status" style="color: var(--color-warning)">
       {simulated.unsupported.length} unsupported:
-      {simulated.unsupported.map((entry) => entry.feature).join(", ")}
+      {#each simulated.unsupported as entry, index (entry.feature)}
+        {#if index > 0}, {/if}{entry.feature} (needs {entry.needs})
+      {/each}
     </span>
   {/if}
 
