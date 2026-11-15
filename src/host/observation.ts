@@ -165,10 +165,11 @@ export class ObservationEndpoint {
         // A connection that has not finished attaching holds its events here.
         // The same ceiling bounds it, so a viewer that never completes its
         // attach cannot grow the host's memory without limit.
-        // The bytes charged are the bytes this connection would have had in
-        // flight had it finished attaching: the same frame, measured the same
-        // way the live path measures its backlog. Charging only the event would
-        // make one ceiling mean two different sizes.
+        // The bytes charged are the size of the frame this connection would have
+        // been sent, so the unit is the same as the one the ceiling names.
+        // Charging only the event would let one ceiling mean two different
+        // sizes, and a burst of small events would be charged as if it were one
+        // of them.
         connection.buffer.push(sequenced);
         connection.bufferedBytes += Buffer.byteLength(JSON.stringify(this.#eventFrame(connection, sequenced)));
         if (exceedsBacklogLimit(connection.bufferedBytes, this.#options.limits)) {
