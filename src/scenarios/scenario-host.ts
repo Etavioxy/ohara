@@ -9,7 +9,7 @@ import { InMemoryPairingTokens } from "../host/pairing.js";
 import { CursorCodec } from "../storage/cursor.js";
 import { ScenarioKernel } from "./scenario-kernel.js";
 import { loadScenarioPack } from "./feature-packs.js";
-import { storeEventSources, workspaceEventOf } from "../host/observation-events.js";
+import { publishStoredEvents } from "../host/observation-events.js";
 import type { ScenarioDevelopmentCommand } from "./development-protocol.js";
 
 export interface ScenarioHostOptions {
@@ -165,10 +165,7 @@ export class ScenarioHost {
    * previous kernel's listener dies with it.
    */
   #wireEvents(kernel: ScenarioKernel): void {
-    kernel.store.onEvent((event, seq) => {
-      const projected = workspaceEventOf(event, seq, storeEventSources(kernel.store));
-      if (projected !== undefined) this.#observation.publish(event.rootRunId, { sequence: seq, event: projected });
-    });
+    publishStoredEvents(kernel.store, this.#observation);
   }
 
   static async #execute(host: ScenarioHost, command: ScenarioDevelopmentCommand): Promise<unknown> {

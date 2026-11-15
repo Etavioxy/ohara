@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ExecutionStore } from "../../../src/storage/execution-store.js";
 import { CursorCodec } from "../../../src/storage/cursor.js";
 import { ObservationEndpoint } from "../../../src/host/observation.js";
+import { defaultConnectionLimits } from "../../../src/host/connection-limits.js";
 import { createServer, type Server } from "node:http";
 
 const roots: string[] = [];
@@ -49,7 +50,7 @@ describe("ObservationEndpoint construction", () => {
       readSnapshot: () => ({ executions: [], checkpoints: [], presentationRefs: [] }),
       readEvents: () => [],
       rootRunOf: (runId) => runId,
-      limits: { heartbeatMs: 15_000, maxFrameBytes: 1_048_576, maxBacklogBytes: 8_388_608 },
+      limits: defaultConnectionLimits,
     });
 
     // The endpoint is what makes the host serve the observation socket; without

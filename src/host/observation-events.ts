@@ -13,6 +13,8 @@
 
 import type { EventInput, ExecutionRow, ExecutionStore, NativeEntryRow } from "../storage/execution-store.js";
 
+import type { SequencedWorkspaceEvent } from "./observation.js";
+
 export type WorkspaceEventKind =
   | "execution"
   | "checkpoint"
@@ -65,6 +67,25 @@ export function storeEventSources(store: ExecutionStore): WorkspaceEventSources 
     executionOf: (id) => store.readExecution(id),
     nativeEntryOf: (sessionId, entryId) => store.readNativeEntry(sessionId, entryId),
   };
+}
+
+/**
+ * Publishes every event a store appends to the observation endpoint.
+ *
+ * Three composition roots serve an observation socket, and all three must
+ * announce the same events: a store wired in one place and not another would
+ * leave a viewer of the same run seeing a different history depending on which
+ * host it attached to.
+ */
+export function publishStoredEvents(
+  store: ExecutionStore,
+  observe: { publish(runId: string, sequenced: SequencedWorkspaceEvent): void },
+): void {
+  const sources = storeEventSources(store);
+  store.onEvent((event, seq) => {
+    const projected = workspaceEventOf(event, seq, sources);
+    if (projected !== undefined) observe.publish(event.rootRunId, { sequence: seq, event: projected });
+  });
 }
 
 export function executionFactOf(row: ExecutionRow): ExecutionFact {

@@ -7,7 +7,7 @@ import { ExecutionStore } from "../../../src/storage/execution-store.js";
 import { CursorCodec } from "../../../src/storage/cursor.js";
 import { HostServer } from "../../../src/host/server.js";
 import { ObservationEndpoint, type SequencedWorkspaceEvent } from "../../../src/host/observation.js";
-import { storeEventSources, workspaceEventOf } from "../../../src/host/observation-events.js";
+import { publishStoredEvents } from "../../../src/host/observation-events.js";
 import { ControlService } from "../../../src/run/control.js";
 import { RunObservationReader } from "../../../src/host/run-observation-reader.js";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
@@ -113,13 +113,10 @@ async function harness(options: {
     rootRunOf: (runId) => store.readExecution(runId)?.rootRunId ?? runId,
   });
 
-  // The host publishes every appended event, exactly as the composition root
-  // does; a harness that skipped this would make a live frame a thing the check
-  // wrote rather than a thing the host produced.
-  store.onEvent((event, seq) => {
-    const projected = workspaceEventOf(event, seq, storeEventSources(store));
-    if (projected !== undefined) endpoint.publish(event.rootRunId, { sequence: seq, event: projected });
-  });
+  // The host publishes every appended event through the same wiring the
+  // composition roots use; a harness that stated its own would make a live frame
+  // a thing the check wrote rather than a thing the host produced.
+  publishStoredEvents(store, endpoint);
 
   return {
     origin: published.origin,
