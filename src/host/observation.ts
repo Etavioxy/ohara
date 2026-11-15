@@ -240,6 +240,20 @@ export class ObservationEndpoint {
   }
 
   /**
+   * Ends an attachment attempt the host cannot answer with authorized facts.
+   *
+   * The connection is left exactly as it was before the attempt: no run, no
+   * buffered events, nothing for a later publish to match. Stated once because
+   * both attach paths refuse, and a path that reset half of it would leave the
+   * next attachment charged for events it never held.
+   */
+  #refuseObservation(ws: WebSocket, connection: Connection): void {
+    connection.runId = undefined;
+    this.#releaseBuffer(connection);
+    ws.send(JSON.stringify({ type: "error", code: "observation_unavailable", message: "The run observation is unavailable." }));
+  }
+
+  /**
    * The frame one event becomes for one connection.
    *
    * Stated once because two callers need the same bytes: sending it, and
@@ -480,9 +494,7 @@ export class ObservationEndpoint {
         replay = undefined;
       }
       if (replay === undefined) {
-        connection.runId = undefined;
-        this.#releaseBuffer(connection);
-        ws.send(JSON.stringify({ type: "error", code: "observation_unavailable", message: "The run observation is unavailable." }));
+        this.#refuseObservation(ws, connection);
         return;
       }
       for (const sequenced of replay) {
@@ -498,9 +510,7 @@ export class ObservationEndpoint {
         snapshot = undefined;
       }
       if (snapshot === undefined) {
-        connection.runId = undefined;
-        this.#releaseBuffer(connection);
-        ws.send(JSON.stringify({ type: "error", code: "observation_unavailable", message: "The run observation is unavailable." }));
+        this.#refuseObservation(ws, connection);
         return;
       }
       ws.send(JSON.stringify({
