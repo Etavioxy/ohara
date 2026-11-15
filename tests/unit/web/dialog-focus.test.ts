@@ -34,11 +34,23 @@ describe("focus return for a modal", () => {
     expect(focused).toEqual(["opener"]);
   });
 
-  it("does nothing when nothing had focus", () => {
+  it("does nothing when nothing had focus, and is ready for the next open", () => {
+    // A modal can be opened from a programmatic state with no focused element —
+    // a keyboard command that arrived while focus was on the document. The rule
+    // still opens it; what it must not do is keep a stale "nothing" that
+    // swallows the next real opener.
+    const focused: string[] = [];
     const rule = dialogFocusReturn();
-    rule.open(dialog(), null);
+    const first = dialog();
+    rule.open(first, null);
 
-    expect(() => rule.restore()).not.toThrow();
+    expect(first.opened, "the dialog did not open").toBe(1);
+
+    rule.restore();
+    rule.open(dialog(), { focus: () => focused.push("second") });
+    rule.restore();
+
+    expect(focused).toEqual(["second"]);
   });
 
   it("returns focus once, so a second close does not steal it back", () => {

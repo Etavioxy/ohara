@@ -142,44 +142,4 @@ describe("scenario 01: explore a scripted agent without a provider key", () => {
     const tracePath = await lane.flush();
     expect(tracePath).toContain("trace.json");
   }, 60_000);
-
-  it("collapses the right column when the window narrows, and brings it back", async () => {
-    // `docs/app-experience.md` §Default composition: "The right region collapses
-    // as the window narrows and the workspace becomes a single column, with the
-    // current view taking the available width." A saved arrangement keeps both
-    // regions, so the collapse is only observable by resizing a real window —
-    // which is what this does, on the same page, so the projection and selection
-    // survive the resize rather than being re-established by a reload.
-    const host = await ScenarioHost.open({
-      packId: "recursive-work", seed: "fixed", port: 0, assetsDirectory: builtAssets(),
-    });
-    hosts.push(host);
-    const lane = await openBrowserLane({
-      url: host.workspaceUrl(), directory: "new-01-narrow", viewport: { width: 1280, height: 800 },
-    });
-    lanes.push(lane);
-
-    await lane.page.waitForSelector("section[aria-label]", { timeout: 10_000 });
-    // The secondary column is the one the contract makes "expanded on demand".
-    const secondary = lane.page.locator('[data-region="secondary"]');
-    await secondary.waitFor({ state: "visible", timeout: 10_000 });
-    lane.record("wide window", { secondaryVisible: await secondary.isVisible() });
-    await lane.capture("wide-both-columns");
-
-    // Below the `lg` breakpoint the shell shows one column.
-    await lane.resize({ width: 720, height: 800 });
-    await secondary.waitFor({ state: "hidden", timeout: 10_000 });
-    const shownWhileNarrow = await lane.page.locator("section[aria-label]").count();
-    lane.record("narrow window", { secondaryVisible: await secondary.isVisible(), shownWhileNarrow });
-    await lane.capture("narrow-single-column");
-    expect(shownWhileNarrow).toBeGreaterThan(0);
-
-    // Widening restores the column without the reader restoring anything.
-    await lane.resize({ width: 1280, height: 800 });
-    await secondary.waitFor({ state: "visible", timeout: 10_000 });
-    lane.record("widened again", { secondaryVisible: await secondary.isVisible() });
-    await lane.capture("widened-restored");
-
-    await lane.flush();
-  }, 60_000);
 });

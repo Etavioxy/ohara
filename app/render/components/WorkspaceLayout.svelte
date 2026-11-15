@@ -26,35 +26,38 @@
   }
 </script>
 
-{#snippet region(node: LayoutViewModel)}
+{#snippet region(node: LayoutViewModel, isRoot: boolean)}
   {#if node.kind === "split"}
     {#if node.axis === "horizontal"}
       <div class="flex min-h-0 min-w-0 flex-1 gap-2">
         <div class="flex min-h-0 min-w-0" style={`flex:${node.ratio} 1 0`}>
-          {@render region(node.first)}
+          {@render region(node.first, false)}
         </div>
         <!--
-          The right column is the one that folds away when the window narrows:
-          `docs/app-experience.md` §Default composition makes the documents and
-          results region the one "expanded on demand", and names the side rather
-          than the reader's focus. Focusing the right column therefore does not
-          hide the execution column the contract keeps.
+          The default composition's documents column is the one that folds away
+          when the window narrows. That column is the second branch of the window's
+          own split, and only that one: a column the reader creates with Split to
+          the right is nested inside the focused region, so it is never `isRoot`,
+          and narrowing the window does not take away a column the reader asked
+          for. `docs/app-experience.md` §Default composition names the side rather
+          than the reader's focus for the same reason: focusing the documents
+          column must not hide the execution column the contract keeps.
         -->
         <div
-          class="max-lg:hidden flex min-h-0 min-w-0"
+          class="flex min-h-0 min-w-0"
+          class:max-lg:hidden={isRoot}
           style={`flex:${1 - node.ratio} 1 0`}
-          data-region="secondary"
         >
-          {@render region(node.second)}
+          {@render region(node.second, false)}
         </div>
       </div>
     {:else}
       <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
         <div class="flex min-h-0 min-w-0" style={`flex:${node.ratio} 1 0`}>
-          {@render region(node.first)}
+          {@render region(node.first, false)}
         </div>
         <div class="flex min-h-0 min-w-0" style={`flex:${1 - node.ratio} 1 0`}>
-          {@render region(node.second)}
+          {@render region(node.second, false)}
         </div>
       </div>
     {/if}
@@ -136,4 +139,4 @@
   {/if}
 {/snippet}
 
-{@render region(layout)}
+{@render region(layout, true)}
