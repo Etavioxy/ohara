@@ -265,14 +265,28 @@ export class ObservationEndpoint {
     return {
       type: "event",
       runId: rootRunId,
-      cursor: this.#options.cursors.encode({
-        principalId: connection.principalId!,
-        rootRunId,
-        authorizationRevision: this.#options.authorizationRevisionOf(connection.principalId!),
-        sequence: sequenced.sequence,
-      }),
+      cursor: this.#cursorFor(connection, sequenced.sequence),
       event: sequenced.event,
     };
+  }
+
+  /**
+   * The cursor one connection is at a given sequence.
+   *
+   * One function because a cursor is four facts joined under two rules — the
+   * principal and the run address it, the authorization revision makes a stale one
+   * refusable — and the three frames that carry one (`event`, `snapshot`,
+   * `caught_up`) differ only in the sequence. Three copies is how a field added to
+   * the encoding reaches two frames and silently not the third.
+   */
+  #cursorFor(connection: Connection, sequence: number): string {
+    const rootRunId = connection.runId!;
+    return this.#options.cursors.encode({
+      principalId: connection.principalId!,
+      rootRunId,
+      authorizationRevision: this.#options.authorizationRevisionOf(connection.principalId!),
+      sequence,
+    });
   }
 
   #acceptUpgrade(request: IncomingMessage): boolean {
@@ -517,12 +531,7 @@ export class ObservationEndpoint {
       ws.send(JSON.stringify({
         type: "snapshot",
         runId: rootRunId,
-        cursor: this.#options.cursors.encode({
-          principalId: connection.principalId!,
-          rootRunId,
-          authorizationRevision: this.#options.authorizationRevisionOf(connection.principalId!),
-          sequence: highWater,
-        }),
+        cursor: this.#cursorFor(connection, highWater),
         state: snapshot,
       }));
     }
@@ -545,12 +554,7 @@ export class ObservationEndpoint {
       JSON.stringify({
         type: "caught_up",
         runId: rootRunId,
-        cursor: this.#options.cursors.encode({
-          principalId: connection.principalId!,
-          rootRunId,
-          authorizationRevision: this.#options.authorizationRevisionOf(connection.principalId!),
-          sequence: Math.max(delivered, this.#options.store.highWaterSequence()),
-        }),
+        cursor: this.#cursorFor(connection, Math.max(delivered, this.#options.store.highWaterSequence())),
       }),
     );
   }
