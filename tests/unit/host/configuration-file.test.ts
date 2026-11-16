@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
+import { parseToml } from "../../../src/host/toml.js";
 
 const roots: string[] = [];
 
@@ -83,5 +84,16 @@ describe("the first-run configuration file", () => {
     // One home for the path: a second literal would let the writer and the reader
     // disagree about which file the configuration lives in.
     expect(CONFIGURATION_FILENAME).toBe("config.toml");
+  });
+
+  it("writes a document that parses, so first run never leaves a file the host refuses", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    const text = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
+    // The defaults are a document the host itself reads. A default that failed to
+    // parse would make every first run start in the state the contract calls a
+    // reported error, and the panel would open on an unreadable file.
+    expect(parseToml(text).errors).toEqual([]);
   });
 });

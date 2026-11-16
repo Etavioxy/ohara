@@ -13,6 +13,7 @@ import { extname, join, normalize, resolve } from "node:path";
 import { HostEndpoint, type PublishedEndpoint } from "./endpoint.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
 import type { DiagnosticStore, RecordedOutcome } from "../storage/diagnostics.js";
+import type { ConfigurationFileService } from "./configuration-service.js";
 import { parseScenarioDevelopmentCommand, type ScenarioDevelopmentSurface } from "../scenarios/development-protocol.js";
 import {
   ControlError,
@@ -66,6 +67,32 @@ export interface HostServerOptions {
    * what happened from a status code.
    */
   diagnostics?: DiagnosticStore;
+  /**
+   * The durable host identity, when the caller has one to give.
+   *
+   * `GET /api/host` reports it alongside the process's own `instanceId`, so a
+   * client that reconnects after a restart knows it is the same host and a
+   * different instance. A caller with no identity gets a fresh one, which is the
+   * honest answer for a host that has never written one down.
+   */
+  hostId?: string;
+  /**
+   * The configuration revision `GET /api/host` reports.
+   *
+   * The hello carries it so a client can tell whether the configuration it holds is
+   * the one the host is serving; a host with no configuration store reports the
+   * initial revision rather than omitting the field.
+   */
+  configurationRevision?(): string;
+  /**
+   * The configuration document, when the host has one to serve.
+   *
+   * `docs/host-connection-protocol.md` §HTTP surface lists both the read and the
+   * revision-checked update. A host without the service answers 503 for both rather
+   * than 404: the capability is absent, which is a different thing from a route that
+   * does not exist.
+   */
+  configuration?: ConfigurationFileService;
 }
 
 /** One-time pairing tokens, consumed atomically on exchange. */
@@ -89,6 +116,15 @@ export class HostServer {
   readonly #options: HostServerOptions;
   readonly #endpoint: HostEndpoint;
   #server: Server | undefined;
+  /**
+   * The durable host identity `GET /api/host` reports.
+   *
+   * `docs/host-connection-protocol.md` §Negotiation names `hostId` and `instanceId`
+   * separately: a restart changes the instance and not the host, which is why the
+   * two cannot be one value. It is stable for the process because the identity it
+   * describes outlives any one request; the data root is its home when one is named.
+   */
+  readonly #hostId: string;
 
   constructor(options: HostServerOptions) {
     this.#options = options;
@@ -96,6 +132,7 @@ export class HostServer {
       port: options.port,
       ...(options.runtimeDirectory === undefined ? {} : { runtimeDirectory: options.runtimeDirectory }),
     });
+    this.#hostId = options.hostId ?? `host-${randomUUID()}`;
   }
 
   async listen(): Promise<PublishedEndpoint> {
@@ -163,6 +200,14 @@ export class HostServer {
       }
       if (url.pathname.startsWith("/api/requests/") && request.method === "GET") {
         this.#handleRequestLookup(url.pathname.slice("/api/requests/".length), response);
+        return;
+      }
+      if (url.pathname === "/api/host" && request.method === "GET") {
+        this.#handleHostHello(response);
+        return;
+      }
+      if (url.pathname === "/api/configuration") {
+        await this.#handleConfiguration(request, response);
         return;
       }
       if (url.pathname === "/api/development/scenario") {
@@ -319,6 +364,103 @@ export class HostServer {
     const diagnostics = this.#options.diagnostics;
     if (diagnostics === undefined || traceId === undefined) return;
     diagnostics.end(traceId, outcome, new Date().toISOString());
+  }
+
+  /**
+   * Answers the negotiation hello.
+   *
+   * `docs/host-connection-protocol.md` §Negotiation: the capabilities list is a
+   * promise about routes, so it is written next to the routes it describes rather
+   * than derived from a registrations table this host does not have. `workspace_searches`
+   * and the tags capability are absent because these surfaces do not serve them
+   * yet: advertising one would make the client's feature check succeed where the
+   * request would then fail.
+   */
+  #handleHostHello(response: ServerResponse): void {
+    this.#json(response, 200, {
+      hostId: this.#hostId,
+      instanceId: this.#endpoint.published?.instanceId ?? this.#endpoint.instanceId,
+      protocol: { major: 1, minor: 0 },
+      capabilities: ["run_control", "observe", "resource_edit"],
+      configurationRevision: this.#options.configurationRevision?.() ?? "1",
+    });
+  }
+
+  /**
+   * Reads or revision-checks the configuration document.
+   *
+   * `docs/views/app-configuration.md` §Save and effect: "Read responses include an
+   * immutable configuration revision. Save submits the expected revision and request
+   * ID." The request ID is required rather than optional, because a save retried
+   * after a timeout is the same save and a caller with no identity for it cannot say
+   * so.
+   */
+  async #handleConfiguration(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const configuration = this.#options.configuration;
+    if (configuration === undefined) {
+      this.#json(response, 503, { code: "configuration_unavailable", message: "This host serves no configuration." });
+      return;
+    }
+
+    if (request.method === "GET") {
+      const view = configuration.read();
+      this.#json(response, 200, {
+        path: view.path,
+        revision: view.revision,
+        text: view.text,
+        parseErrors: view.parseErrors,
+      });
+      return;
+    }
+
+    if (request.method !== "PUT") {
+      this.#json(response, 405, { code: "method_not_allowed", message: "Use GET or PUT." });
+      return;
+    }
+
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(await readBody(request)) as Record<string, unknown>;
+    } catch {
+      this.#json(response, 400, { code: "malformed_input", message: "The request body is not JSON." });
+      return;
+    }
+    // The Origin was already checked before this handler ran: `#handle` refuses a
+    // mutating request whose Origin is not the published one, which is also what
+    // stops another page from pointing this host at its own model provider.
+    const requestId = payload["requestId"];
+    const expectedRevision = payload["expectedRevision"];
+    const text = payload["text"];
+    if (typeof requestId !== "string" || requestId.length === 0) {
+      this.#json(response, 400, { code: "malformed_input", message: "requestId is required." });
+      return;
+    }
+    if (typeof expectedRevision !== "string" || expectedRevision.length === 0) {
+      this.#json(response, 400, { code: "malformed_input", message: "expectedRevision is required." });
+      return;
+    }
+    if (typeof text !== "string") {
+      this.#json(response, 400, { code: "malformed_input", message: "text is required." });
+      return;
+    }
+
+    const result = configuration.save(expectedRevision, text);
+    if (result.ok) {
+      this.#json(response, 200, { requestId, revision: result.revision });
+      return;
+    }
+    if (result.code === "configuration_conflict") {
+      // The edited text is not echoed back: the client already has it, and a stale
+      // save that returned the file would be indistinguishable from a successful one.
+      this.#json(response, 409, {
+        code: "revision_conflict",
+        message: "The configuration changed since it was read.",
+        requestId,
+        currentRevision: result.currentRevision,
+      });
+      return;
+    }
+    this.#json(response, 422, { code: "configuration_invalid", message: "The configuration does not parse.", parseErrors: result.parseErrors });
   }
 
   /**

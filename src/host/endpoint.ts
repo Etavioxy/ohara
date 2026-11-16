@@ -54,6 +54,17 @@ export class HostEndpoint {
     return this.#published;
   }
 
+  /**
+   * This process's identity.
+   *
+   * A restart changes it and leaves the durable host identity alone, which is the
+   * distinction `docs/host-connection-protocol.md` §Negotiation draws between
+   * `instanceId` and `hostId`.
+   */
+  get instanceId(): string {
+    return this.#instanceId;
+  }
+
   /** The host-only local credential a CLI client authenticates with. */
   get credential(): string {
     return this.#credential;

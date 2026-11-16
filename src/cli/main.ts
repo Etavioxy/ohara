@@ -87,6 +87,8 @@ const dependencies: CliDependencies = {
     const { connectionLimitsFrom } = await import("../host/connection-limits.js");
     const { readInputFor, seedInputs } = await import("../host/inputs.js");
     const { seedConfiguration } = await import("../host/configuration-file.js");
+    const { ConfigurationFileService, configurationRevision } = await import("../host/configuration-service.js");
+    const { hostIdentity } = await import("../host/host-identity.js");
     const { InMemoryPairingTokens } = await import("../host/pairing.js");
 
     // First run writes the two input placeholders and the configuration file.
@@ -431,6 +433,14 @@ const dependencies: CliDependencies = {
       // token, so the host must be able to issue and consume them.
       pairing: new InMemoryPairingTokens(),
       diagnostics,
+      // `docs/host-connection-protocol.md` §HTTP surface: the panel reads the
+      // document and saves it against a revision. The store and the writer are the
+      // same file, so there is no second representation to disagree with.
+      configuration: new ConfigurationFileService(dataRoot()),
+      configurationRevision: () => configurationRevision(new ConfigurationFileService(dataRoot()).read().text),
+      // The durable identity, written down once so a restart reports the same host
+      // with a new instance rather than a new host.
+      hostId: hostIdentity(dataRoot()),
     });
     const published = await server.listen();
     // The observation socket is served by the same HTTP server: the endpoint

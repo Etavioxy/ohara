@@ -1,0 +1,97 @@
+/**
+ * Reads and writes the configuration document.
+ *
+ * `docs/views/app-configuration.md` §Configuration file: "Configuration is one TOML
+ * document. The panel edits it; the host reads it. There is no second representation
+ * that could disagree with the file." §Raw file editing adds the revision rule:
+ * "Saving from raw editing carries the expected revision… A stale revision returns a
+ * conflict and keeps the edited text."
+ *
+ * The revision is derived from the content rather than counted. A counter would be a
+ * second representation of the same truth — the thing the contract forbids — and it
+ * would go stale the moment a user edited the file in their own editor, which the
+ * contract explicitly allows. A content hash is true of the bytes on disk whatever
+ * wrote them.
+ */
+
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { CONFIGURATION_FILENAME } from "./configuration-file.js";
+import { parseToml, type TomlError } from "./toml.js";
+
+export interface ConfigurationFileView {
+  path: string;
+  revision: string;
+  text: string;
+  parseErrors: TomlError[];
+}
+
+export type ConfigurationSaveResult =
+  | { ok: true; revision: string }
+  | { ok: false; code: "configuration_conflict"; currentRevision: string }
+  | { ok: false; code: "configuration_invalid"; parseErrors: TomlError[] };
+
+/** The revision of one document, as a value a client can compare and send back. */
+export function configurationRevision(text: string): string {
+  return `sha256-${createHash("sha256").update(text, "utf8").digest("hex").slice(0, 32)}`;
+}
+
+export class ConfigurationFileService {
+  readonly #path: string;
+
+  constructor(dataRoot: string) {
+    this.#path = join(dataRoot, CONFIGURATION_FILENAME);
+  }
+
+  get path(): string {
+    return this.#path;
+  }
+
+  /**
+   * Reads the document.
+   *
+   * A missing file is reported as an empty document rather than as an error: the
+   * panel opens before the host has written anything on a machine where the data
+   * root was created by hand, and "there is nothing yet" is a state it can show.
+   */
+  read(): ConfigurationFileView & { value: ReturnType<typeof parseToml>["value"] } {
+    let text = "";
+    try {
+      text = readFileSync(this.#path, "utf8");
+    } catch {
+      text = "";
+    }
+    const parsed = parseToml(text);
+    return {
+      path: this.#path,
+      revision: configurationRevision(text),
+      text,
+      parseErrors: parsed.errors,
+      value: parsed.value,
+    };
+  }
+
+  /**
+   * Writes the document when the caller's revision is the current one.
+   *
+   * The order is revision, then parse, then write: a stale save must not report a
+   * parse error, because the user's text is then compared against a document that
+   * is no longer the one they edited.
+   */
+  save(expectedRevision: string, text: string): ConfigurationSaveResult {
+    const current = this.read();
+    if (expectedRevision !== current.revision) {
+      return { ok: false, code: "configuration_conflict", currentRevision: current.revision };
+    }
+    const parsed = parseToml(text);
+    if (parsed.errors.length > 0) {
+      return { ok: false, code: "configuration_invalid", parseErrors: parsed.errors };
+    }
+    // `0o600`: the file names providers and paths. The mode is passed at creation and
+    // the file is not created here — it exists, because the revision matched a
+    // document that was read.
+    writeFileSync(this.#path, text, { encoding: "utf8", mode: 0o600 });
+    return { ok: true, revision: configurationRevision(text) };
+  }
+}
