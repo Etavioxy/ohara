@@ -30,10 +30,22 @@ export const ONBOARDING_STEPS = ["data-root", "provider", "credential", "model",
 
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
 
+/**
+ * How much the run asks.
+ *
+ * `docs/onboarding.md` §Modes: "`quickstart` | Provider, credential and model only;
+ * everything else takes its default", "`manual` | Every value, including port, bind
+ * address and authentication", "`local` | The default; `quickstart` plus a loopback-only
+ * bind".
+ */
+export type OnboardingMode = "quickstart" | "manual" | "local";
+
 export interface OnboardingAnswers {
   provider: string;
   model: string;
   credential: string;
+  /** The mode this run was asked for; `local` when none was named. */
+  mode?: OnboardingMode;
   /**
    * Stops the run after this step, with the step recorded as done.
    *
@@ -148,6 +160,10 @@ export class OnboardingService {
 
     // 2. The provider. §Failure and recovery: a provider this host does not know is a
     // failure at this step, not a profile that fails later.
+    //
+    // The mode decides how much is asked, and `manual` is the only one that asks for
+    // the bind address: `quickstart` and `local` take its default, which is why the
+    // value is written from the mode rather than from a question the mode skips.
     if (answers.provider.trim().length === 0) {
       return this.#failed("provider_missing", "A provider is required.");
     }
@@ -174,7 +190,15 @@ export class OnboardingService {
     if (answers.model.trim().length === 0) {
       return this.#failed("model_missing", "A model is required.");
     }
-    const saved = this.#writeProfile({ provider: answers.provider, model: answers.model, credentialRef });
+    const saved = this.#writeProfile({
+      provider: answers.provider,
+      model: answers.model,
+      credentialRef,
+      // `local` is `quickstart` plus a loopback-only bind, so the two modes differ here
+      // and nowhere else. A `manual` run asks, and this seam does not have the answer
+      // until it does, so it keeps the loopback bind it can justify.
+      bind: answers.mode === "manual" ? "configurable" : "loopback",
+    });
     if (!saved.ok) return this.#failed("configuration_invalid", "The configuration document could not be written.");
     record("model");
     if (answers.stopAfter === "model") return this.#interrupted("model");
@@ -270,12 +294,12 @@ export class OnboardingService {
     return this.#lastReport;
   }
 
-  #writeProfile(profile: { provider: string; model: string; credentialRef: string }): { ok: boolean } {
+  #writeProfile(profile: { provider: string; model: string; credentialRef: string; bind: "loopback" | "configurable" }): { ok: boolean } {
     const current = this.#configuration.read();
     // The document is edited rather than regenerated, so a user's own keys, comments
     // and ordering survive an onboarding run. The contract is explicit that the panel
     // and onboarding edit the same document.
-    const text = replaceProfileSection(current.text, profile);
+    const text = replaceConnectionBind(replaceProfileSection(current.text, profile), profile.bind);
     const result = this.#configuration.save(current.revision, text);
     return { ok: result.ok };
   }
@@ -308,6 +332,28 @@ export function readProfileFrom(value: Record<string, unknown>): { provider: str
   const credentialRef = record["credential_ref"];
   if (typeof provider !== "string" || typeof model !== "string" || typeof credentialRef !== "string") return undefined;
   return { provider, model, credentialRef };
+}
+
+/**
+ * Records which bind the run chose, in the `[connection]` section.
+ *
+ * `docs/onboarding.md` §Modes makes the bind the one thing `local` adds to
+ * `quickstart`, so it is the one connection value a mode decides. Everything else in
+ * the section is the default the file already holds.
+ */
+export function replaceConnectionBind(text: string, bind: "loopback" | "configurable"): string {
+  const line = `bind = "${bind}"`;
+  const lines = text.split("\n");
+  const start = lines.findIndex((candidate) => candidate.trim() === "[connection]");
+  if (start === -1) return `${text.replace(/\n*$/, "\n")}\n[connection]\n${line}\n`;
+  let end = start + 1;
+  while (end < lines.length && !/^\s*\[/.test(lines[end]!)) end += 1;
+  const section = lines.slice(start + 1, end);
+  const existing = section.findIndex((candidate) => candidate.trim().startsWith("bind"));
+  const next = existing === -1
+    ? [...section, line]
+    : [...section.slice(0, existing), line, ...section.slice(existing + 1)];
+  return [...lines.slice(0, start + 1), ...next, ...lines.slice(end)].join("\n");
 }
 
 /**

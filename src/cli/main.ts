@@ -983,6 +983,7 @@ const dependencies: CliDependencies = {
           provider: options.provider ?? "",
           model: options.model ?? "",
           credential,
+          mode: options.mode,
         }),
       };
     }

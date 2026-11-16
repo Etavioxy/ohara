@@ -227,3 +227,39 @@ describe("resuming a real interrupted run", () => {
     expect(await readFile(join(dataRoot, "secrets", "anthropic.secret"), "utf8")).toBe(before);
   });
 });
+
+/**
+ * `docs/onboarding.md` §Modes: "`local` | The default; `quickstart` plus a loopback-only
+ * bind", and "`manual` | Every value, including port, bind address and authentication".
+ *
+ * The mode was validated and then discarded, which made three documented answers behave
+ * identically. The bind is the one value a mode decides, so it is what the check reads.
+ */
+describe("the mode decides what is asked", () => {
+  it("keeps the loopback bind for the default and for quickstart", async () => {
+    for (const mode of [undefined, "quickstart", "local"] as const) {
+      const dataRoot = await root();
+      seedConfiguration(dataRoot);
+
+      await service(dataRoot).complete({ ...answers, ...(mode === undefined ? {} : { mode }) });
+
+      const configuration = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
+      expect(configuration, `mode ${mode ?? "default"}`).toContain('bind = "loopback"');
+    }
+  });
+
+  it("leaves the bind configurable when the mode asks for every value", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    await service(dataRoot).complete({ ...answers, mode: "manual" });
+
+    // `manual` asks for the bind address, so the file it writes does not claim a choice
+    // the run has not collected yet.
+    const configuration = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
+    expect(configuration).toContain('bind = "configurable"');
+    // And the rest of the document survives: the mode changes one line, not the file.
+    expect(configuration).toContain("[profiles.default]");
+    expect(configuration).toContain("[limits]");
+  });
+});
