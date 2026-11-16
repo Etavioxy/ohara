@@ -104,6 +104,59 @@ describe("ContextTool", () => {
     expect(result.continuationHandle).toBeDefined();
   });
 
+  it("lets the continuation handle be opened", async () => {
+    // A handle the caller cannot use is a dead end: it reports where the rest is
+    // and then refuses to reach it.
+    const context = new ContextTool({
+      readMaterial: () => ({ content: "x".repeat(100), format: "text/plain" }),
+      authorize: () => true,
+      compute: async () => ({ output: "y".repeat(200), outputRef: "ohara://context/big?revision=1" }),
+    });
+    const handle = context.open("ohara://material/doc-4?revision=1");
+    const result = await context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 10 });
+
+    const continuation = context.openContinuation(result.continuationHandle!);
+    const rest = context.inspect({ handleId: continuation.handleId, range: { start: 10, end: 20 } });
+
+    expect(continuation.size).toBe(190);
+    expect(rest.text).toBe("y".repeat(10));
+  });
+
+  it("refuses a continuation handle that was never issued", () => {
+    const context = tool();
+
+    expect(() => context.openContinuation("not-a-handle")).toThrow(/unknown continuation/);
+  });
+
+  it("does not return the whole source when only terms were asked for", () => {
+    // `terms` asks where something is, not for the material. Returning the
+    // material anyway makes a match query a way to read a source whose size the
+    // caller never had to reason about.
+    const context = tool();
+    const handle = context.open("ohara://material/doc-2?revision=1");
+
+    const inspected = context.inspect({ handleId: handle.handleId, terms: ["visa"] });
+
+    expect(inspected.text).toBe("");
+    expect(inspected.matches.length).toBe(1);
+  });
+
+  it("bounds the matches it returns when no maximum size was given", () => {
+    const context = new ContextTool({
+      readMaterial: () => ({ content: "a".repeat(5_000), format: "text/plain" }),
+      authorize: () => true,
+      compute: async () => ({ output: "", outputRef: "r" }),
+    });
+    const handle = context.open("ohara://material/big?revision=1");
+
+    const inspected = context.inspect({ handleId: handle.handleId, terms: ["a"] });
+
+    // An unbounded match set is the same defect as an unbounded body: the caller
+    // asked where something is and received the whole source's worth of results.
+    expect(inspected.truncated).toBe(true);
+    expect(Buffer.byteLength(inspected.text, "utf8")).toBeLessThanOrEqual(64);
+  });
+
   it("rejects a computation that would need Memory mutation or general command execution", async () => {
     const context = tool();
     const handle = context.open("ohara://material/doc-1?revision=1");

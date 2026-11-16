@@ -41,7 +41,15 @@ export interface InspectResult {
   text: string;
   matches: { term: string; offset: number }[];
   truncated: boolean;
+  /** Set when the match set itself was cut; the caller continues from here. */
+  continuationHandle?: string;
 }
+
+/** The most bytes an inspection returns when the caller named no ceiling. */
+const DEFAULT_INSPECT_MAX_BYTES = 64;
+
+/** The most matches one inspection returns when the caller named no ceiling. */
+const DEFAULT_INSPECT_MAX_MATCHES = 32;
 
 export interface ComputeRequest {
   handleIds: string[];
@@ -74,9 +82,22 @@ interface HandleRecord extends ContextHandle {
   content: string;
 }
 
+/**
+ * What a continuation handle continues.
+ *
+ * A truncated inspection continues the same material from a later offset; a
+ * truncated computation continues its own output, which is not a range of any
+ * input. Keeping them apart stops a remainder from being read as if it were the
+ * source's tail.
+ */
+type ContinuationRecord =
+  | { kind: "material"; handleId: string; reference: string; offset: number }
+  | { kind: "remainder"; reference: string; content: string };
+
 export class ContextTool {
   readonly #options: ContextToolOptions;
   readonly #handles = new Map<string, HandleRecord>();
+  readonly #continuations = new Map<string, ContinuationRecord>();
 
   constructor(options: ContextToolOptions) {
     this.#options = options;
@@ -110,7 +131,11 @@ export class ContextTool {
   /**
    * Inspects a handle by byte range or literal match terms.
    *
-   * Byte ranges are UTF-8 aligned; match offsets refer to original bytes.
+   * Byte ranges are UTF-8 aligned; match offsets refer to original bytes. A
+   * `terms` query reports where the terms are and returns no text: asking where
+   * something is, is not a way to read the whole source. Both forms are bounded,
+   * because a caller that names no ceiling still gets one — an unbounded result
+   * is the same defect as an unbounded body.
    */
   inspect(request: InspectRequest): InspectResult {
     const handle = this.#handle(request.handleId);
@@ -122,6 +147,7 @@ export class ContextTool {
     }
 
     const bytes = Buffer.from(handle.content, "utf8");
+    const limit = request.maxBytes ?? DEFAULT_INSPECT_MAX_BYTES;
 
     if (request.range !== undefined) {
       const { start, end } = request.range;
@@ -132,11 +158,11 @@ export class ContextTool {
         throw new ContextError(`the byte range ${start}..${end} is not UTF-8 aligned`);
       }
       const slice = bytes.subarray(start, end);
-      const limit = request.maxBytes ?? slice.byteLength;
+      const bounded = alignedPrefix(slice, limit);
       return {
-        text: slice.subarray(0, limit).toString("utf8"),
+        text: bounded.toString("utf8"),
         matches: [],
-        truncated: slice.byteLength > limit,
+        truncated: slice.byteLength > bounded.byteLength,
       };
     }
 
@@ -144,20 +170,83 @@ export class ContextTool {
     const matches: { term: string; offset: number }[] = [];
     for (const term of terms) {
       const needle = Buffer.from(term, "utf8");
+      if (needle.byteLength === 0) continue;
       let offset = bytes.indexOf(needle);
-      while (offset !== -1) {
+      while (offset !== -1 && matches.length < DEFAULT_INSPECT_MAX_MATCHES) {
         matches.push({ term, offset });
         offset = bytes.indexOf(needle, offset + needle.byteLength);
       }
+      if (matches.length >= DEFAULT_INSPECT_MAX_MATCHES) break;
     }
     matches.sort((left, right) => left.offset - right.offset);
 
-    const limit = request.maxBytes ?? bytes.byteLength;
-    return {
-      text: bytes.subarray(0, limit).toString("utf8"),
-      matches,
-      truncated: bytes.byteLength > limit,
+    const capped = matches.slice(0, DEFAULT_INSPECT_MAX_MATCHES);
+    const result: InspectResult = { text: "", matches: capped, truncated: false };
+    if (terms.length === 0) return result;
+
+    // A match set that hit the cap is reported as truncated and carries a
+    // handle that continues past the last match, so the caller can see the rest
+    // rather than guessing whether it saw everything.
+    if (capped.length >= DEFAULT_INSPECT_MAX_MATCHES) {
+      result.truncated = true;
+      result.continuationHandle = this.#issueContinuation(handle, capped.at(-1)!.offset + 1);
+    }
+    return result;
+  }
+
+  /**
+   * Opens a continuation handle a previous truncation issued.
+   *
+   * A handle the caller cannot open is a dead end: it reports where the rest is
+   * and then refuses to reach it. A handle this tool never issued is refused, so
+   * a caller cannot synthesise one.
+   */
+  openContinuation(continuationHandle: string): ContextHandle {
+    const continuation = this.#continuations.get(continuationHandle);
+    if (continuation === undefined) {
+      throw new ContextError(`unknown continuation handle: ${continuationHandle}`);
+    }
+    const rest =
+      continuation.kind === "remainder"
+        ? continuation.content
+        : this.#remainderOf(continuation.handleId, continuation.offset, continuationHandle);
+    const handle: HandleRecord = {
+      handleId: randomUUID(),
+      reference: continuation.reference,
+      format: "text/plain",
+      size: Buffer.byteLength(rest, "utf8"),
+      content: rest,
     };
+    this.#handles.set(handle.handleId, handle);
+    return { handleId: handle.handleId, reference: handle.reference, format: handle.format, size: handle.size };
+  }
+
+  /** The material a range continuation continues, rechecked against access. */
+  #remainderOf(handleId: string, offset: number, continuationHandle: string): string {
+    const source = this.#handle(handleId);
+    if (!this.#options.authorize(source.reference)) {
+      throw new ContextError("access to the referenced material is no longer permitted");
+    }
+    this.#continuations.delete(continuationHandle);
+    return Buffer.from(source.content, "utf8").subarray(offset).toString("utf8");
+  }
+
+  #issueContinuation(handle: HandleRecord, offset: number): string {
+    const continuationHandle = randomUUID();
+    this.#continuations.set(continuationHandle, {
+      kind: "material",
+      handleId: handle.handleId,
+      reference: handle.reference,
+      offset,
+    });
+    return continuationHandle;
+  }
+
+  /** Issues a handle that continues the part of a computation's output the ceiling cut. */
+  #issueRemainder(reference: string, content: string): string {
+    const continuationHandle = randomUUID();
+    this.#continuations.set(continuationHandle, { kind: "remainder", reference, content });
+    return continuationHandle;
   }
 
   /**
@@ -188,18 +277,25 @@ export class ContextTool {
       inputs: handles.map((handle) => handle.content),
     });
 
-    const truncated = Buffer.byteLength(computed.output, "utf8") > request.maxOutputBytes;
-    const output = truncated
-      ? Buffer.from(computed.output, "utf8").subarray(0, request.maxOutputBytes).toString("utf8")
-      : computed.output;
+    const outputBytes = Buffer.from(computed.output, "utf8");
+    const truncated = outputBytes.byteLength > request.maxOutputBytes;
+    const bounded = alignedPrefix(outputBytes, request.maxOutputBytes);
+    const output = bounded.toString("utf8");
+
+    // A continuation handle is issued through the registry, not invented at the
+    // return site: a random identifier that was never recorded reports where the
+    // rest is and then refuses to open it.
+    const continuationHandle = truncated
+      ? this.#issueRemainder(computed.outputRef, outputBytes.subarray(bounded.byteLength).toString("utf8"))
+      : undefined;
 
     return {
       output,
       outputRef: computed.outputRef,
       provenance: handles.map((handle) => handle.reference),
-      truncated,
-      ...(truncated ? { continuationHandle: randomUUID() } : {}),
+      ...(truncated ? { truncated, continuationHandle } : { truncated }),
     };
+
   }
 
   #handle(handleId: string): HandleRecord {
@@ -223,4 +319,18 @@ function isUtf8Aligned(bytes: Buffer, offset: number): boolean {
   if (offset === 0 || offset === bytes.byteLength) return true;
   // A continuation byte has the top two bits set to 10.
   return (bytes[offset]! & 0b1100_0000) !== 0b1000_0000;
+}
+
+/**
+ * The longest prefix of `bytes` that fits in `limit` without splitting a
+ * character.
+ *
+ * Cutting at a byte boundary can land mid-character, and the result is then not
+ * the material's prefix but a string with a replacement character in it.
+ */
+function alignedPrefix(bytes: Buffer, limit: number): Buffer {
+  if (bytes.byteLength <= limit) return bytes;
+  let end = limit;
+  while (end > 0 && !isUtf8Aligned(bytes, end)) end -= 1;
+  return bytes.subarray(0, end);
 }
