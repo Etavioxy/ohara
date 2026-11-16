@@ -67,7 +67,7 @@ const publication = {
   policyRef: "ohara://policy/probe?revision=1",
 };
 
-describe("scenario 06: a Probe is published, searched, expanded and adopted", () => {
+describe("old set 06: a Probe is published, searched, expanded and adopted", () => {
   it("is not searchable before publication and is after", async () => {
     const { store, probes, retrieval } = await harness();
 

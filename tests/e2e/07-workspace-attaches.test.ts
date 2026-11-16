@@ -67,7 +67,7 @@ async function collect(
   });
 }
 
-describe("scenario 07: the workspace attaches and replays", () => {
+describe("old set 07: the workspace attaches and replays", () => {
   it("consumes a pairing token once and refuses the second exchange", async () => {
     const stub = stubProvider();
     const host = await startHost({ env: stub.environment() });

@@ -63,7 +63,7 @@ async function toolset(): Promise<string> {
   return root;
 }
 
-describe("scenario 04: `_` refuses what it must refuse", () => {
+describe("old set 04: `_` refuses what it must refuse", () => {
   it("refuses a path that escapes the toolset root before executing anything", async () => {
     const root = await toolset();
 

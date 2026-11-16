@@ -17,6 +17,19 @@ import { builtAssets, openBrowserLane, type BrowserLane } from "./browser-lane.j
  * the reader asked for is not one the shell may take away.
  */
 /**
+ * The two widths this lane compares, each named for where it sits relative to the
+ * breakpoint.
+ *
+ * The number itself belongs to `docs/app-design-system.md` §Spacing, radius and
+ * elevation, which names it once; these are widths to resize *to*, so they are the
+ * document's number displaced to one side or the other rather than a second home
+ * for it. `narrow-breakpoint.test.ts` keeps the number out of components.
+ */
+const WIDE = 1280;
+const NARROW = 720;
+const HEIGHT = 800;
+
+/**
  * A region of the saved arrangement, holding views or not.
  *
  * Each region marks itself as one with a bare `data-region`
@@ -27,7 +40,7 @@ import { builtAssets, openBrowserLane, type BrowserLane } from "./browser-lane.j
  */
 const REGION_SELECTOR = "[data-region]";
 
-describe("scenario 06: the narrow-window composition", () => {
+describe("new set 06: the narrow-window composition", () => {
   const hosts: ScenarioHost[] = [];
   const lanes: BrowserLane[] = [];
 
@@ -42,7 +55,7 @@ describe("scenario 06: the narrow-window composition", () => {
     });
     hosts.push(host);
     const lane = await openBrowserLane({
-      url: host.workspaceUrl(), directory: "new-06-narrow-composition", viewport: { width: 1280, height: 800 },
+      url: host.workspaceUrl(), directory: "new-06-narrow-composition", viewport: { width: WIDE, height: HEIGHT },
     });
     lanes.push(lane);
     // Wait for what the checks count: a region of the saved arrangement, which
@@ -85,13 +98,13 @@ describe("scenario 06: the narrow-window composition", () => {
     // reaches the page as a media query, and reading visibility flushes style, so
     // the count below is of the layout the new width produced — the collapse is
     // not an application state change that could arrive later.
-    await lane.resize({ width: 720, height: 800 });
+    await lane.resize({ width: NARROW, height: HEIGHT });
     const narrow = await visibleRegions(lane);
     expect(narrow, "the narrow window did not collapse to one column").toBe(1);
     lane.record("narrow window", { regions: narrow });
     await lane.capture("narrow-single-column");
 
-    await lane.resize({ width: 1280, height: 800 });
+    await lane.resize({ width: WIDE, height: HEIGHT });
     const widened = await visibleRegions(lane);
     expect(widened, "the widened window did not restore the column").toBe(2);
     lane.record("widened again", { regions: widened });
@@ -127,7 +140,7 @@ describe("scenario 06: the narrow-window composition", () => {
     lane.record("split a column off", { regions: split });
     await lane.capture("split-three-columns");
 
-    await lane.resize({ width: 720, height: 800 });
+    await lane.resize({ width: NARROW, height: HEIGHT });
     // The reader's column is still there; what folded away is the default
     // composition's documents column, which is one region.
     const narrowed = await visibleRegions(lane);

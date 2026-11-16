@@ -26,7 +26,7 @@ afterAll(async () => {
   await Promise.all(directories.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-describe("scenario 03: an archive and a backup round-trip", () => {
+describe("old set 03: an archive and a backup round-trip", () => {
   it("exports a backup whose manifest binds the cut, the hashes and the policy metadata", async () => {
     const stub = stubProvider();
     const host = await startHost({ env: stub.environment() });

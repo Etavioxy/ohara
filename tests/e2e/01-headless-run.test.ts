@@ -25,7 +25,7 @@ async function post(host: HostProcess, path: string, body: unknown): Promise<Res
   });
 }
 
-describe("scenario 01: a headless run observes its trajectory", () => {
+describe("old set 01: a headless run observes its trajectory", () => {
   it("publishes the port it bound and accepts a start", async () => {
     const stub = stubProvider();
     const host = await startHost({ env: stub.environment() });

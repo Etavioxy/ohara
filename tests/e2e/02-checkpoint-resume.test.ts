@@ -32,7 +32,7 @@ async function get(host: HostProcess, path: string): Promise<Response> {
   });
 }
 
-describe("scenario 02: a checkpoint resume keeps later history", () => {
+describe("old set 02: a checkpoint resume keeps later history", () => {
   it.skip("stops an execution and reports it stopped rather than completed", async () => {
     // Blocked: the scripted provider never reaches the session, so the execution
     // is `completed` before a stop can arrive. `stubProvider` puts

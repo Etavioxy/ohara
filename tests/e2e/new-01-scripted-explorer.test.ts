@@ -54,7 +54,7 @@ async function sessionFor(host: ScenarioHost): Promise<{ token: string; origin: 
   return { token: body.token, origin: enrolled.origin };
 }
 
-describe("scenario 01: explore a scripted agent without a provider key", () => {
+describe("new set 01: explore a scripted agent without a provider key", () => {
   it("shows the simulated source, steps through the script and replays", async () => {
     const host = await ScenarioHost.open({
       packId: "recursive-work", seed: "fixed", port: 0, assetsDirectory: builtAssets(),
