@@ -542,3 +542,30 @@ describe("ControlService durable request log", () => {
     ).toThrow(ControlError);
   });
 });
+
+/**
+ * `docs/run-lifecycle.md` §Lifecycle: "Before driving a host-created child or a reconciled
+ * retained execution, the host internally registers its authoritative identity, opaque
+ * generation, state and revision with the control service… Registration does not prompt,
+ * resume or create a task; an existing identity cannot be overwritten through registration."
+ *
+ * The last clause is why registration is a refusal rather than an upsert: a second
+ * registration would replace an identity whose events are already being attributed to it.
+ */
+describe("registering a host-created execution", () => {
+  it("does not start or resume anything", () => {
+    const started: unknown[] = [];
+    const control = new ControlService({
+      readInput: () => "input",
+      startExecution: (request) => started.push(request),
+    });
+
+    control.registerHostedExecution({ executionId: "child-1", generation: "g", state: "waiting", revision: 4 });
+
+    // The contract says registration does not prompt, resume or create a task; the state it
+    // is given is the state it reports.
+    expect(started).toEqual([]);
+    expect(control.stateOf("child-1")).toBe("waiting");
+    expect(control.revisionOf("child-1")).toBe(4);
+  });
+});

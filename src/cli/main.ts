@@ -431,6 +431,19 @@ const dependencies: CliDependencies = {
           state: "running",
           revision: 1,
         });
+        // `docs/run-lifecycle.md` §Lifecycle: "Before driving a host-created child or a
+        // reconciled retained execution, the host internally registers its authoritative
+        // identity, opaque generation, state and revision with the control service.
+        // Registration does not prompt, resume or create a task; an existing identity cannot
+        // be overwritten through registration." Without it the child's settlement has no
+        // control record to move, so `driver.stop` on a child could not settle it and a
+        // child that failed would leave nothing to reconcile against.
+        control.registerHostedExecution({
+          executionId: childExecutionId,
+          generation: "1",
+          state: "running",
+          revision: 1,
+        });
         await driver.start(
           {
             executionId: childExecutionId,
