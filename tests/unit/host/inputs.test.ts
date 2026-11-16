@@ -126,6 +126,22 @@ describe("seedInputs", () => {
 
     expect(readInputFor(dir)("ohara://input/about-me", "user-1")).toBe("# About Me");
   });
+
+  it("creates the data root when the first run has not made it yet", async () => {
+    // `docs/views/app-configuration.md` §Configuration file: "The same first run
+    // creates the data root and writes the two input placeholders." A first run is
+    // by definition the case where the directory is not there, so a function that
+    // only writes into an existing one fails exactly when it is needed.
+    const parent = await root();
+    const dir = join(parent, "not-created-yet");
+    expect(existsSync(dir)).toBe(false);
+
+    const written = seedInputs(dir);
+
+    expect(written).toEqual({ aboutMe: true, whither: true });
+    expect(existsSync(join(dir, INPUT_FILENAMES.aboutMe))).toBe(true);
+    expect(existsSync(join(dir, INPUT_FILENAMES.whither))).toBe(true);
+  });
 });
 
 describe("input files written before the rename", () => {

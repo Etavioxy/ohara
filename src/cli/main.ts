@@ -86,12 +86,17 @@ const dependencies: CliDependencies = {
     const { buildHostObservationReader } = await import("../host/host-observation-reader.js");
     const { connectionLimitsFrom } = await import("../host/connection-limits.js");
     const { readInputFor, seedInputs } = await import("../host/inputs.js");
+    const { seedConfiguration } = await import("../host/configuration-file.js");
     const { InMemoryPairingTokens } = await import("../host/pairing.js");
 
-    // First run writes the two input placeholders. An existing file is never
-    // overwritten: the placeholder is guidance for a person, and their own
-    // writing is not something the host may replace.
+    // First run writes the two input placeholders and the configuration file.
+    // An existing file is never overwritten: the placeholder is guidance for a
+    // person, and their own writing is not something the host may replace. The
+    // three are one act — `docs/views/app-configuration.md` §Configuration file —
+    // so a user who skips onboarding still has a file to open and a configuration
+    // to edit.
     seedInputs(dataRoot());
+    seedConfiguration(dataRoot());
     const store = await ExecutionStore.open(dataRoot());
     // `docs/storage.md` §Diagnostic records: `source: "host"` covers the host's own
     // errors, failed reads and rejected writes. The host is the only writer that

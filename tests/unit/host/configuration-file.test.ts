@@ -1,0 +1,87 @@
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
+
+const roots: string[] = [];
+
+async function root(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "ohara-configuration-"));
+  roots.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+/**
+ * `docs/views/app-configuration.md` §Configuration file: "The host writes it on
+ * first run, when the data root has no configuration file. The defaults are
+ * compiled into the host rather than read from a template shipped beside it… An
+ * existing file is never overwritten, and a file that fails to parse is reported
+ * rather than replaced with defaults."
+ *
+ * "Never overwritten" is the rule with a cost when it is wrong: a user who has
+ * edited the file loses their edits to a host that decided the file looked stale.
+ */
+describe("the first-run configuration file", () => {
+  it("writes the compiled defaults when the data root has none", async () => {
+    const dataRoot = await root();
+
+    const written = seedConfiguration(dataRoot);
+
+    expect(written).toBe(true);
+    const text = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
+    // The sections the contract lists, each with at least one key: a file that
+    // parsed to an empty document would leave the panel with nothing to edit.
+    expect(text).toContain("[profiles.default]");
+    expect(text).toContain("[limits]");
+    expect(text).toContain("[connection]");
+    expect(text).toContain("[appearance]");
+    expect(text).toContain("[shortcuts]");
+  });
+
+  it("holds a credential reference and never a credential", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    const text = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
+    // `docs/onboarding.md` §What it writes: "The configuration file holds the
+    // credential reference, never the value."
+    expect(text).toMatch(/credential_ref\s*=\s*"ohara:\/\/credential\//);
+    expect(text).not.toMatch(/api[_-]?key/i);
+    expect(text).not.toMatch(/sk-/);
+  });
+
+  it("leaves an existing file alone, whatever it contains", async () => {
+    const dataRoot = await root();
+    const path = join(dataRoot, CONFIGURATION_FILENAME);
+    // Hand-written, with a comment the compiled defaults would not produce: the
+    // file a user edited is theirs, and a host that rewrote it would discard work
+    // it cannot reconstruct.
+    await writeFile(path, '# my own notes\n[connection]\nport = 9999\n', "utf8");
+
+    const written = seedConfiguration(dataRoot);
+
+    expect(written).toBe(false);
+    expect(await readFile(path, "utf8")).toBe('# my own notes\n[connection]\nport = 9999\n');
+  });
+
+  it("is readable only by its owner", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    const mode = (await stat(join(dataRoot, CONFIGURATION_FILENAME))).mode & 0o777;
+    // The file names providers and paths, so it is not world-readable even though
+    // it holds no credential.
+    expect(mode.toString(8)).toBe("600");
+  });
+
+  it("names a file the rest of the host can find without repeating the name", async () => {
+    // One home for the path: a second literal would let the writer and the reader
+    // disagree about which file the configuration lives in.
+    expect(CONFIGURATION_FILENAME).toBe("config.toml");
+  });
+});

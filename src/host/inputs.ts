@@ -8,7 +8,7 @@
  * produces only after it has authenticated the caller.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface InputFiles {
@@ -199,6 +199,11 @@ export function writeInputFor(
  */
 export function seedInputs(dataRoot: string): { aboutMe: boolean; whither: boolean } {
   const written = { aboutMe: false, whither: false };
+  // The data root itself: `docs/views/app-configuration.md` §Configuration file
+  // makes creating it part of the same first run, and a first run is by definition
+  // the case where the directory is not there yet. `recursive` also covers the
+  // ordinary case where it exists.
+  mkdirSync(dataRoot, { recursive: true });
   for (const [key, name] of Object.entries(INPUT_FILENAMES) as [keyof typeof INPUT_FILENAMES, string][]) {
     // A file under the old name is the person's own writing, so it counts as
     // present: writing a placeholder beside it would leave two files and read
