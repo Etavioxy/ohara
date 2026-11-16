@@ -144,6 +144,7 @@ const dependencies: CliDependencies = {
     const { ConfigurationFileService, configurationRevision } = await import("../host/configuration-service.js");
     const { hostIdentity } = await import("../host/host-identity.js");
     const { buildPrefixVerifier } = await import("../host/native-prefix.js");
+    const { SessionHistory } = await import("../host/session-history.js");
     const { buildSessionBranchConstructor } = await import("../host/session-branch.js");
     const { InMemoryPairingTokens } = await import("../host/pairing.js");
 
@@ -310,9 +311,35 @@ const dependencies: CliDependencies = {
     // service needs the driver to start them. The driver is created first with a
     // late-bound control reference, which is set before any action can arrive.
     let control: InstanceType<typeof ControlService>;
+    // `docs/storage.md` §Events and native history: "`native_entries` indexes their
+    // identities and parent relations… A Trajectory read joins both by session and entry
+    // identity." Nothing in the serving host composed that indexing, so a checkpoint
+    // captured here had no native position to branch from and a trajectory read found no
+    // entries. The recorders are per execution and per generation, replaced when a resume
+    // moves the execution onto its branch.
+    const history = new SessionHistory({
+      store,
+      records,
+      policies,
+      now: () => new Date().toISOString(),
+    });
     const driver = new ExecutionDriver({
       host: sessions,
       control: () => control,
+      // The recorder writes on the SDK's own boundary — `message_end`, `entry_appended`,
+      // `settled` — because those are the only events that are themselves a persistence
+      // boundary.
+      recordEvent: (_executionId, _generation, event) => history.observe(event),
+      // The recorder is installed from the launch boundary, before the first prompt: an
+      // index built after the prompt would miss the entries the prompt appended, and
+      // those are what a resume branches from.
+      onLaunched: (session, generation) => history.open({
+        executionId: session.executionId,
+        rootRunId: session.executionId,
+        generation,
+        policyRef: ensureExecutionPolicy(policies, session.executionId),
+        manager: session.sessionManager,
+      }),
       // A stop is the observable task transition the checkpoint hook listens for.
       // The capture runs before the abort, so the position it records is one the
       // session actually reached.

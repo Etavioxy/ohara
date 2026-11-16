@@ -24,6 +24,15 @@ export interface ExecutionDriverOptions {
   /** Records a durable event for the trajectory; the observation endpoint reads it. */
   recordEvent?(executionId: string, generation: string, event: NormalizedSessionEvent): void;
   /**
+   * Called with the session before its first prompt.
+   *
+   * The order is the point: a recorder installed after the prompt has already missed the
+   * entries the prompt appended, and those are exactly what a resume branches from. It
+   * also runs before any event is delivered, so the first `message_end` has somewhere to
+   * go.
+   */
+  onLaunched?(session: LaunchedSession, generation: string): void;
+  /**
    * Captures a checkpoint before an execution is stopped.
    *
    * A stop is the observable task transition the checkpoint hook listens for. The
@@ -58,6 +67,9 @@ export class ExecutionDriver {
   async start(launch: SessionLaunch, prompt: string): Promise<StartedExecution> {
     const session = await this.#options.host.launch(launch);
     this.#sessions.set(launch.executionId, session);
+    // Before the subscription and before the prompt: the recorder has to be in place for
+    // the first append, not after it.
+    this.#options.onLaunched?.(session, launch.generation);
 
     session.subscribe((event) => {
       this.#options.recordEvent?.(launch.executionId, launch.generation, event);
