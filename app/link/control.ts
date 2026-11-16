@@ -42,21 +42,35 @@ export class ControlClient {
     this.#newRequestId = options.newRequestId ?? (() => crypto.randomUUID());
   }
 
-  stop(target: ControlTarget): Promise<ControlOutcome> {
-    return this.#submit({ kind: "stop", executionId: target.executionId }, target.expectedRevision);
+  /**
+   * The identity the next submission will carry.
+   *
+   * Exposed so a caller can record the submission before asking the host for it:
+   * a reference written only after the response arrives has nothing recorded for
+   * the loss the reference exists to survive. `docs/app-workspace.md`: "A
+   * submission is recorded before its acceptance is presented."
+   */
+  newRequestId(): string {
+    return this.#newRequestId();
   }
 
-  resume(target: ControlTarget & { checkpointId: string }): Promise<ControlOutcome> {
+  stop(target: ControlTarget & { requestId?: string }): Promise<ControlOutcome> {
+    return this.#submit({ kind: "stop", executionId: target.executionId }, target.expectedRevision, target.requestId);
+  }
+
+  resume(target: ControlTarget & { checkpointId: string; requestId?: string }): Promise<ControlOutcome> {
     return this.#submit(
       { kind: "resume", executionId: target.executionId, checkpointId: target.checkpointId },
       target.expectedRevision,
+      target.requestId,
     );
   }
 
-  fork(target: ControlTarget & { checkpointId: string; question: string }): Promise<ControlOutcome> {
+  fork(target: ControlTarget & { checkpointId: string; question: string; requestId?: string }): Promise<ControlOutcome> {
     return this.#submit(
       { kind: "fork", executionId: target.executionId, checkpointId: target.checkpointId, question: target.question },
       target.expectedRevision,
+      target.requestId,
     );
   }
 
@@ -66,10 +80,10 @@ export class ControlClient {
     return outcomeOf(response);
   }
 
-  async #submit(action: ControlAction, expectedRevision: number): Promise<ControlOutcome> {
+  async #submit(action: ControlAction, expectedRevision: number, requestId?: string): Promise<ControlOutcome> {
     const response = await this.#transport.request("/api/requests", {
       method: "POST",
-      body: JSON.stringify({ requestId: this.#newRequestId(), expectedRevision, action }),
+      body: JSON.stringify({ requestId: requestId ?? this.#newRequestId(), expectedRevision, action }),
     });
     return outcomeOf(response);
   }

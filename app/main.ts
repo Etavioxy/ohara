@@ -443,44 +443,50 @@ async function submitControl(action: "stop" | "resume" | "fork", choice?: string
   if (id === undefined) return;
   const revision = selectedRevision(id);
   if (revision === undefined) return;
+  // The checkpoint a resume continues from, or the one a Fork branches at. Both
+  // are chosen here so the reference can be recorded before the submission leaves:
+  // a caller that has to await a response to learn the identity has nothing
+  // recorded for the loss the reference exists to survive.
+  const checkpointId = action === "stop" ? undefined : action === "resume" ? choice : firstResumable(state, id);
+  if (action !== "stop" && checkpointId === undefined) return;
+  if (action === "fork" && (question === undefined || question.trim().length === 0)) {
+    // The control is disabled without a question; reaching here means the caller
+    // asked for a fork it cannot describe.
+    scenarioError = "a fork needs a question";
+    refresh();
+    return;
+  }
+
+  // `docs/app-workspace.md`: "A submission is recorded before its acceptance is
+  // presented, and its reference is dropped by the answer that settles it." The
+  // identity is minted here rather than inside the client so it exists before the
+  // request does, and both records — the journal's reference and this session's
+  // pending row — are written while the outcome is still unknown. A rejection
+  // then settles them like any other answer.
+  const requestId = controls.newRequestId();
+  const hostId = servingHost();
+  dispatch({ kind: "request_submitted", hostId, requestId });
+  pendingRequests.submit({ hostId, requestId, executionId: id, answer: "submitted" });
+
   try {
     let outcome: ControlOutcome;
     if (action === "stop") {
-      outcome = await controls.stop({ executionId: id, expectedRevision: revision });
+      outcome = await controls.stop({ executionId: id, expectedRevision: revision, requestId });
+    } else if (action === "resume") {
+      outcome = await controls.resume({ executionId: id, expectedRevision: revision, checkpointId: checkpointId!, requestId });
     } else {
-      // A checkpoint belongs to the execution it was captured from, and which one
-      // work restarts from is the reader's choice: the control bar names the
-      // candidates and collects the acknowledgement, so a resume arriving here
-      // without a chosen checkpoint is a caller that skipped the step.
-      const checkpointId = action === "resume" ? choice : firstResumable(state, id);
-      if (checkpointId === undefined) return;
-      if (action === "resume") {
-        outcome = await controls.resume({ executionId: id, expectedRevision: revision, checkpointId });
-      } else {
-        if (question === undefined || question.trim().length === 0) {
-          // The control is disabled without a question; reaching here means the
-          // caller asked for a fork it cannot describe.
-          scenarioError = "a fork needs a question";
-          refresh();
-          return;
-        }
-        outcome = await controls.fork({ executionId: id, expectedRevision: revision, checkpointId, question });
-      }
+      outcome = await controls.fork({
+        executionId: id, expectedRevision: revision, checkpointId: checkpointId!, question: question!, requestId,
+      });
     }
-    // Acceptance is not completion, so the request identity is kept until the
-    // host reports what became of it. The reducer records it in the workspace
-    // snapshot, which is the structure a device profile persists; this build has
-    // no local persistence yet, so within one session the reference is in the
-    // snapshot and nothing more. Storing it there rather than only in a map
-    // beside the snapshot is what makes adding persistence a change of storage
-    // rather than a change of what is retained.
-    dispatch({ kind: "request_submitted", hostId: servingHost(), requestId: outcome.requestId });
-    pendingRequests.submit({
-      hostId: servingHost(), requestId: outcome.requestId, executionId: id, answer: outcome.state,
-    });
+    // Acceptance is not completion, so the reference stays until the host reports
+    // what became of it; this records the word the host used about it now.
+    applyAnswer({ hostId, requestId }, outcome.state);
     scenarioError = undefined;
-    void readOutstandingAnswers();
   } catch (error) {
+    // A lost response is the case the reference exists for, so it stays pending
+    // rather than being reported as a failed action: the host may have recorded it
+    // and acted. The next snapshot asks again.
     scenarioError = error instanceof Error ? error.message : "control_failed";
   }
   refresh();

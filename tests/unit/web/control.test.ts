@@ -30,6 +30,19 @@ describe("control client", () => {
     });
   });
 
+  it("submits under the identity the caller already recorded", async () => {
+    // The reference has to exist before the request does: a journal written only
+    // after the response arrives has nothing recorded for the loss it survives.
+    const wire = transport([{ status: 202, body: { requestId: "chosen", state: "stopping", revision: 4 } }]);
+    const client = new ControlClient(wire, { newRequestId: () => "minted" });
+
+    const requestId = client.newRequestId();
+    expect(requestId).toBe("minted");
+    await client.stop({ executionId: "execution-1", expectedRevision: 3, requestId });
+
+    expect(JSON.parse(wire.sent[0]!.body!).requestId).toBe("minted");
+  });
+
   it("gives every submission its own request identity", async () => {
     // A repeated identity with a different payload is a conflict, so two
     // submissions must not share one.
