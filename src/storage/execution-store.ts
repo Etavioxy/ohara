@@ -293,6 +293,11 @@ create table if not exists configuration (
   primary key (id, revision)
 );
 
+create table if not exists capability_scopes (
+  reference text primary key,
+  scope_json text not null
+);
+
 create table if not exists resources (
   id text primary key,
   kind text not null,

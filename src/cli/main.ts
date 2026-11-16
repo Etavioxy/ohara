@@ -382,6 +382,24 @@ const dependencies: CliDependencies = {
     // The recursive runtime launches children through the driver, which is built
     // below; the resolver keeps the two from having to be constructed in order.
     const { buildRlmRuntime } = await import("../rlm/services.js");
+    const { ScopeStore } = await import("../storage/scopes.js");
+    const { hostScopeResolution } = await import("../host/scope-resolution.js");
+    const scopes = new ScopeStore(store);
+    // The main scope is the one the host's own launches name. It is published
+    // here so a reference in a launch names a scope the host can resolve, rather
+    // than a string the host compares against itself.
+    const mainScopeRef = "ohara://scope/main?revision=1";
+    scopes.publish(mainScopeRef, {
+      id: mainScopeRef,
+      principalId: "host-user",
+      toolNames: ["rlm", "context", "goal", "message", "alias"],
+      commandPaths: [],
+      resources: [],
+      mayInvoke: true,
+      messageRecipientIds: [],
+      presentationRecipientIds: [],
+    });
+    const scopeResolution = hostScopeResolution({ store, scopes });
     const rlm = buildRlmRuntime({
       // The ceilings the configuration document prints, not a literal beside them: the
       // host writes `[limits] max_depth = 4` on first run, and serving `3` made the user's
@@ -400,26 +418,13 @@ const dependencies: CliDependencies = {
         };
       },
       // A caller's authority comes from its execution identity, never from the
-      // request: a request that named its own authority could widen it.
-      callerScopeOf: (executionId) => store.readExecution(executionId)?.activeGeneration,
-      intersectScope: (callerScopeRef, requestedScopeRef) => {
-        // A child may narrow its caller's scope, never widen it. The host has no
-        // per-scope policy table yet, so the requested scope is accepted only when
-        // it names the same execution the caller does.
-        if (!requestedScopeRef.startsWith(callerScopeRef.split("?")[0] ?? callerScopeRef)) {
-          throw new Error(`the requested scope widens the caller's: ${requestedScopeRef}`);
-        }
-        return requestedScopeRef;
-      },
-      parentChainOf: (executionId) => {
-        const chain: string[] = [];
-        let current = store.readExecution(executionId);
-        while (current?.parentId !== undefined) {
-          chain.push(current.parentId);
-          current = store.readExecution(current.parentId);
-        }
-        return chain;
-      },
+      // request: a request that named its own authority could widen it. The
+      // scope is read from the stored scope its generation names — an earlier
+      // version compared the requested reference against the generation id,
+      // which are two namespaces that never intersect.
+      callerScopeOf: scopeResolution.callerScopeOf,
+      intersectScope: scopeResolution.intersectScope,
+      parentChainOf: scopeResolution.parentChainOf,
       launchChild: async (request) => {
         const childExecutionId = randomUUID();
         store.recordExecution({
