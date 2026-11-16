@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { resumableCheckpoints, resumeReady } from "../../../app/render/resume.js";
+import { RESUME_IMPLICATIONS, resumableCheckpoints, resumeReady } from "../../../app/render/resume.js";
 import type { WorkspaceViewModel } from "../../../app/link/view-model.js";
 
 /**
@@ -34,6 +34,32 @@ describe("the checkpoints a resume may start from", () => {
     // frame work restarts from, and a preselected one would confirm it for them.
     expect(resumableCheckpoints(checkpoints, "execution-2").every((row) => row.resumable)).toBe(true);
     expect(resumeReady({ checkpointId: undefined, acknowledged: true })).toBe(false);
+  });
+});
+
+describe("what a reader is told before confirming", () => {
+  it("names the effects a resume implies, one fact each", () => {
+    // The contract asks for an explanation, not a label: a checkbox reading "as
+    // described" over nothing described is the failure this rules out.
+    expect(RESUME_IMPLICATIONS.length).toBeGreaterThanOrEqual(4);
+    for (const implication of RESUME_IMPLICATIONS) {
+      expect(implication.length, `"${implication}" does not say anything`).toBeGreaterThan(30);
+    }
+  });
+
+  it("says what happens to in-flight work, authority and Memory", () => {
+    // The three facts the contract names, each in the statement that carries it.
+    const all = RESUME_IMPLICATIONS.join(" ");
+    expect(all).toMatch(/in flight/i);
+    expect(all).toMatch(/authority/i);
+    expect(all).toMatch(/Memory/);
+  });
+
+  it("does not claim a rollback, which the host does not perform", () => {
+    // `docs/run-lifecycle.md`: "stop does not report rollback". An implication
+    // promising one would tell the reader something untrue about an external
+    // effect that already happened.
+    expect(RESUME_IMPLICATIONS.join(" ")).not.toMatch(/roll(ed)? ?back/i);
   });
 });
 

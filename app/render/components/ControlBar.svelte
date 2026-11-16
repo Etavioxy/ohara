@@ -8,7 +8,7 @@
    * the user asked for.
    */
   import type { WorkspaceViewModel } from "../../link/view-model.ts";
-  import { resumableCheckpoints, resumeReady } from "../resume.ts";
+  import { RESUME_IMPLICATIONS, resumableCheckpoints, resumeReady } from "../resume.ts";
 
   interface Props {
     controls: WorkspaceViewModel["controls"];
@@ -55,9 +55,11 @@
   <!--
     Resume names the frame work restarts from and what restarting implies, so the
     reader chooses both: taking the first resumable checkpoint would resume work
-    from a frame they never picked, and resuming without the acknowledgement would
-    ask them to accept effects nobody described. `docs/views/run-workspace.md`
-    §Controls and view forms requires both.
+    from a frame they never picked, and a bare acknowledgement would ask them to
+    accept effects nobody described. `docs/views/run-workspace.md` §Controls and
+    view forms requires the selection and the explanation, and the statements are
+    `RESUME_IMPLICATIONS` rather than prose here, so the explanation a reader
+    confirms is the same text a check can assert on.
   -->
   <label class="flex items-center gap-1">
     <span class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">Resume from</span>
@@ -73,10 +75,21 @@
         <option value={checkpoint.id}>{checkpoint.id}</option>
       {/each}
     </select>
-    <label class="flex items-center gap-1 text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
-      <input type="checkbox" bind:checked={acknowledged} disabled={!controls.resume} />
-      External effects and Memory as described
-    </label>
+    <div class="flex flex-col gap-1">
+      <ul
+        class="list-disc ps-4 text-[length:var(--text-sm)]"
+        style="color: var(--color-text-muted); max-inline-size: var(--measure-control)"
+        aria-label="What resuming implies"
+      >
+        {#each RESUME_IMPLICATIONS as implication (implication)}
+          <li>{implication}</li>
+        {/each}
+      </ul>
+      <label class="flex items-center gap-1 text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+        <input type="checkbox" bind:checked={acknowledged} disabled={!controls.resume} />
+        I have read the implications above
+      </label>
+    </div>
     <button type="button" class={buttonClass} style={buttonStyle} disabled={!canResume} onclick={() => onResume?.(checkpointId)}>
       Resume
     </button>
