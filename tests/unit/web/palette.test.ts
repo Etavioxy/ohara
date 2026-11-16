@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { filterCommands, queryOnOpenChange } from "../../../app/render/palette.js";
+import { clearsQueryOnOpen, filterCommands } from "../../../app/render/palette.js";
 import type { ShellCommand } from "../../../app/link/view-model.js";
 
 /**
@@ -35,21 +35,22 @@ describe("the command palette's filter", () => {
     expect(filterCommands(commands, "   ")).toHaveLength(commands.length);
   });
 
-  it("keeps a query the reader typed while the palette stays open", () => {
+  it("clears only on the opening edge", () => {
     // The failure this rules out is the one a component makes when it clears the
     // query inside an effect that also reads it: every keystroke re-runs the
-    // effect and the filter box empties itself.
-    expect(queryOnOpenChange(true, true, "close")).toBe("close");
+    // effect and the filter box empties itself. The decision is a function of the
+    // two booleans, so it cannot see the query at all.
+    expect(clearsQueryOnOpen(false, true)).toBe(true);
   });
 
-  it("clears the query when the palette opens", () => {
-    expect(queryOnOpenChange(false, true, "close")).toBe("");
+  it("does not clear while the palette stays open", () => {
+    expect(clearsQueryOnOpen(true, true)).toBe(false);
   });
 
-  it("keeps the query while the palette is closed, until it opens again", () => {
-    // Closing is not the moment to clear: the input unmounts with the dialog and
+  it("does not clear on the way out", () => {
+    // Closing is not the moment to clear: the input unmounts with the dialog, and
     // clearing on the way out would be a write nothing reads.
-    expect(queryOnOpenChange(true, false, "close")).toBe("close");
-    expect(queryOnOpenChange(false, false, "close")).toBe("close");
+    expect(clearsQueryOnOpen(true, false)).toBe(false);
+    expect(clearsQueryOnOpen(false, false)).toBe(false);
   });
 });

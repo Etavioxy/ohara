@@ -7,11 +7,11 @@
  *   shortcut, so a reader who knows the key can find the entry by typing it;
  * - the query is cleared when the palette opens, and only then.
  *
- * The second rule is here because it is the one that is easy to write as "clear
- * while open": a component that reads the query in the effect that writes it
- * re-runs on every keystroke and wipes what the reader typed. Naming the rule as
- * a function of two booleans is what makes that mistake testable without a
- * browser.
+ * The second rule is a question about two booleans rather than about the query,
+ * and that is the point: a component that reads the query in the effect which
+ * writes it re-runs on every keystroke. Asking "does this transition clear the
+ * box?" cannot touch the box, so the effect that asks it depends on the palette's
+ * visibility alone.
  */
 
 import type { ShellCommand } from "../link/view-model.ts";
@@ -25,12 +25,12 @@ export function filterCommands(commands: readonly ShellCommand[], query: string)
 }
 
 /**
- * The query once the palette's visibility changes.
+ * Whether the palette's opening edge has arrived.
  *
- * A query survives while the palette stays open — that is what typing is — and
- * it starts empty on the transition from closed to open, so a reader who comes
- * back to the palette is not searching for last time's word.
+ * True only on the transition from closed to open, so a reader who comes back to
+ * the palette is not searching for last time's word while a reader who stays in
+ * it keeps what they typed.
  */
-export function queryOnOpenChange(wasOpen: boolean, open: boolean, query: string): string {
-  return open && !wasOpen ? "" : query;
+export function clearsQueryOnOpen(wasOpen: boolean, open: boolean): boolean {
+  return open && !wasOpen;
 }

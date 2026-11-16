@@ -13,7 +13,7 @@
   import type { ShellCommand } from "../../link/view-model.ts";
   import { dialogFocusReturn, syncModal } from "../dialog-focus.ts";
   import { focusReturnTarget } from "../focus-target.ts";
-  import { filterCommands, queryOnOpenChange } from "../palette.ts";
+  import { clearsQueryOnOpen, filterCommands } from "../palette.ts";
 
   interface Props {
     commands: ShellCommand[];
@@ -40,7 +40,9 @@
 
   $effect(() => {
     syncModal(focus, dialog, { open, hadFocus: focusReturnTarget() });
-    query = queryOnOpenChange(wasOpen, open, query);
+    // The decision reads the two booleans, not the query, so typing cannot make
+    // this effect a reason to run again and clear what was typed.
+    if (clearsQueryOnOpen(wasOpen, open)) query = "";
     wasOpen = open;
   });
 
