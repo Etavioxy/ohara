@@ -93,6 +93,11 @@ const dependencies: CliDependencies = {
     // writing is not something the host may replace.
     seedInputs(dataRoot());
     const store = await ExecutionStore.open(dataRoot());
+    // `docs/storage.md` §Diagnostic records: `source: "host"` covers the host's own
+    // errors, failed reads and rejected writes. The host is the only writer that
+    // observes them, so the store is constructed here and handed to the server.
+    const { DiagnosticStore } = await import("../storage/diagnostics.js");
+    const diagnostics = new DiagnosticStore(store);
     // Stop and resume invalidate the superseded generation's pending deliveries;
     // without this the scheduler would keep delivering to a generation that no
     // longer owns the execution.
@@ -420,6 +425,7 @@ const dependencies: CliDependencies = {
       // The browser obtains its session token by exchanging a one-time pairing
       // token, so the host must be able to issue and consume them.
       pairing: new InMemoryPairingTokens(),
+      diagnostics,
     });
     const published = await server.listen();
     // The observation socket is served by the same HTTP server: the endpoint

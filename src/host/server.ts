@@ -6,11 +6,13 @@
  * `code`, a safe `message` and an optional request ID.
  */
 
+import { randomUUID } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 import { HostEndpoint, type PublishedEndpoint } from "./endpoint.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
+import type { DiagnosticStore, RecordedOutcome } from "../storage/diagnostics.js";
 import { parseScenarioDevelopmentCommand, type ScenarioDevelopmentSurface } from "../scenarios/development-protocol.js";
 import {
   ControlError,
@@ -54,6 +56,16 @@ export interface HostServerOptions {
    * doing the host's work, and a real client never calls it.
    */
   settleStop?(executionId: string): Promise<void>;
+  /**
+   * Records what the host did while serving a request.
+   *
+   * `docs/storage.md` §Diagnostic records gives this store two sources and says
+   * `source: "host"` covers "errors, failed reads, rejected writes and unexpected
+   * states". The host is the only writer that can observe those, so it writes them
+   * itself rather than leaving the store to a caller who would have to reconstruct
+   * what happened from a status code.
+   */
+  diagnostics?: DiagnosticStore;
 }
 
 /** One-time pairing tokens, consumed atomically on exchange. */
@@ -238,17 +250,75 @@ export class HostServer {
       return;
     }
     let record: AuthorizedRecordBody | undefined;
+    const traceId = this.#beginTrace("record.read");
     try {
       record = await this.#options.readRecord(principalId, id, revision);
     } catch {
+      // Recorded before the response, because the reader this store exists for is
+      // the one asking why a read failed: their client saw a status code, and this
+      // is the only place that knows which read it was.
+      this.#recordFailure(traceId, "record_read_failed", "The record could not be read.", {
+        recordId: id,
+        revision,
+      });
       this.#json(response, 503, { code: "record_read_failed", message: "The record could not be read." });
       return;
     }
     if (record === undefined) {
+      this.#recordFailure(traceId, "record_unavailable", "The record is unavailable.", {
+        recordId: id,
+        revision,
+      });
       this.#json(response, 404, { code: "resource_unavailable", message: "The record is unavailable." });
       return;
     }
+    this.#endTrace(traceId, "completed");
     this.#json(response, 200, record);
+  }
+
+  /**
+   * Opens a trace for one host operation.
+   *
+   * A host with no diagnostic store is the ordinary case for the tests that only
+   * exercise HTTP, so tracing is optional rather than a second required dependency:
+   * requiring it would make every caller construct a store it never reads.
+   */
+  #beginTrace(operation: string): string | undefined {
+    const diagnostics = this.#options.diagnostics;
+    if (diagnostics === undefined) return undefined;
+    const traceId = randomUUID();
+    diagnostics.begin(traceId, operation, new Date().toISOString());
+    return traceId;
+  }
+
+  /** Records one host entry against a trace, then closes the trace as failed. */
+  #recordFailure(
+    traceId: string | undefined,
+    code: string,
+    message: string,
+    context: Record<string, string | number | boolean>,
+  ): void {
+    const diagnostics = this.#options.diagnostics;
+    if (diagnostics === undefined || traceId === undefined) return;
+    const at = new Date().toISOString();
+    diagnostics.record({
+      entryId: diagnostics.nextEntryId(),
+      at,
+      source: "host",
+      level: "error",
+      code,
+      message,
+      context,
+      traceId,
+    });
+    diagnostics.end(traceId, "failed", at);
+  }
+
+  /** Closes a trace that ended without an error. */
+  #endTrace(traceId: string | undefined, outcome: RecordedOutcome): void {
+    const diagnostics = this.#options.diagnostics;
+    if (diagnostics === undefined || traceId === undefined) return;
+    diagnostics.end(traceId, outcome, new Date().toISOString());
   }
 
   /**
@@ -327,6 +397,11 @@ export class HostServer {
       return;
     }
 
+    // Opened outside the `try` so a refused action still closes the trace it opened.
+    // The operation is named by the action the caller asked for, so a reader looking
+    // at a failed submission can find it by the verb they used rather than by a
+    // number.
+    const traceId = this.#beginTrace(`control.${parsed.kind}`);
     try {
       const outcome = this.#options.control.submit({
         requestId,
@@ -350,6 +425,10 @@ export class HostServer {
         }
       } catch (error) {
         persistenceFailure = error instanceof Error ? error.message : String(error);
+        this.#recordFailure(traceId, "control_persistence_failed", "The accepted action could not be recorded.", {
+          requestId,
+          action: parsed.kind,
+        });
       }
       // The work starts only after the row exists: a session that writes an event
       // before the row would fail the foreign key.
@@ -362,12 +441,21 @@ export class HostServer {
       if (persistenceFailure === undefined && parsed.kind === "stop" && outcome.executionId !== undefined) {
         void this.#options.settleStop?.(outcome.executionId);
       }
+      if (persistenceFailure === undefined) this.#endTrace(traceId, "completed");
       this.#json(response, 202, {
         ...outcome,
         ...(persistenceFailure === undefined ? {} : { persistenceFailure }),
       });
     } catch (error) {
       if (error instanceof ControlError) {
+        // A refused action is a host-side fact the caller cannot see: they got a
+        // code and a message, and the entry is what says which submission produced
+        // it.
+        this.#recordFailure(traceId, "control_rejected", "The control action was rejected.", {
+          requestId,
+          action: parsed.kind,
+          reason: error.code,
+        });
         this.#json(response, statusOfControlFailure(error.code), {
           code: error.code,
           message: error.message,
