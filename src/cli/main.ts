@@ -385,9 +385,18 @@ const dependencies: CliDependencies = {
       // Stop disables new deliveries and then requests cancellation of the work
       // the execution owns. Without this the second half of the stop order has
       // no implementation and the execution stays `stopping`.
+      //
+      // The rejection is reported rather than dropped. `void` here would turn a
+      // failed cancellation into a silent one: the caller has already been told
+      // the stop was accepted, and nothing would ever say that the work it named
+      // is still running.
       cancelOwnedWork: (executionId) => {
         orchestration.invalidateAllFor(executionId);
-        void driver.stop(executionId);
+        void driver.stop(executionId).catch((error: unknown) => {
+          process.stderr.write(`stop failed for ${executionId}: ${
+            error instanceof Error ? error.message : String(error)
+          }\n`);
+        });
       },
       // A resume or fork that names a checkpoint the caller may not read is
       // refused here, before the active generation is disturbed. The policy is

@@ -89,6 +89,14 @@ export class ExecutionDriver {
    *
    * The capture runs before the abort, so the position it records is one the
    * session actually reached rather than one it was interrupted at.
+   *
+   * A capture that fails does not abort the stop. `docs/run-lifecycle.md`
+   * §Stopping: "State remains `stopping` until termination or acknowledged
+   * settlement." A session with no entry to resume from is the ordinary case for a
+   * run that never reached a model turn, and a checkpoint is a record of where the
+   * work got to rather than a precondition for stopping it — letting the throw
+   * escape would leave the execution `stopping` forever while the work it was told
+   * to cancel keeps running.
    */
   async stop(executionId: string): Promise<void> {
     const session = this.#sessions.get(executionId);
@@ -97,7 +105,12 @@ export class ExecutionDriver {
       this.#options.control().settleStop(executionId);
       return;
     }
-    await this.#options.captureCheckpoint?.(executionId, session.generation, session);
+    try {
+      await this.#options.captureCheckpoint?.(executionId, session.generation, session);
+    } catch {
+      // Recorded, not thrown: the stop proceeds and the missed checkpoint is the
+      // thing that did not happen, not the cancellation.
+    }
     await session.abort();
     this.#sessions.delete(executionId);
     this.#options.control().settleStop(executionId);

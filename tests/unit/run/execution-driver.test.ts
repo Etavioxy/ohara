@@ -110,4 +110,33 @@ describe("ExecutionDriver", () => {
     expect(session.aborted).toBe(true);
     expect(control.stateOf(executionId)).toBe("stopped");
   });
+
+  it("still cancels and settles when the checkpoint cannot be captured", async () => {
+    // `docs/run-lifecycle.md` §Stopping: "State remains `stopping` until
+    // termination or acknowledged settlement." A capture that throws — a session
+    // with no entry to resume from is the ordinary case for a run that never got
+    // a model turn — must not be the reason an accepted stop never settles: the
+    // reader asked for the work to stop, and the checkpoint is a record of where
+    // it got to, not a precondition for stopping.
+    const session = new FakeSession();
+    const control = new ControlService({ readInput: () => "input" });
+    const started = control.submit({
+      requestId: "r1",
+      actor: { principalId: "user-1" },
+      action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
+    });
+    const executionId = started.executionId!;
+    const driver = new ExecutionDriver({
+      host: new SessionHost({ async open() { return session; } }),
+      control: () => control,
+      captureCheckpoint: async () => { throw new Error("the session has no entry to resume from"); },
+    });
+
+    await driver.start({ ...launch, executionId }, "do the thing");
+    control.submit({ requestId: "r2", actor: { principalId: "user-1" }, action: { kind: "stop", executionId } });
+
+    await expect(driver.stop(executionId)).resolves.toBeUndefined();
+    expect(session.aborted).toBe(true);
+    expect(control.stateOf(executionId)).toBe("stopped");
+  });
 });
