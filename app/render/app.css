@@ -13,7 +13,10 @@
   --color-surface: light-dark(#ffffff, #1e2124);
   --color-surface-raised: light-dark(#f3efe8, #262a2e);
   --color-border: light-dark(#e2dbd0, #33383d);
-  --color-border-strong: light-dark(#c9bfae, #4a5158);
+  /* The boundary of an interactive control: it has to meet the 3:1 non-text
+     threshold of `docs/app-design-system.md` §Accessibility, which `--color-border`
+     (1.37:1) does not. That token stays a decorative separator. */
+  --color-border-strong: light-dark(#807c74, #72767a);
   --color-text: light-dark(#1f1d1a, #eceae6);
   --color-text-muted: light-dark(#6b6459, #a3a09a);
   --color-accent: light-dark(#2f6b4f, #6fbf95);
