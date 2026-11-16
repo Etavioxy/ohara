@@ -346,6 +346,7 @@
       controls={current.controls}
       checkpoints={current.checkpoints}
       controlExecutionId={current.controlExecutionId}
+      executions={current.executions}
       pending={current.pending}
       {onStop}
       {onResume}

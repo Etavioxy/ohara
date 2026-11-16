@@ -15,6 +15,14 @@
     checkpoints: WorkspaceViewModel["checkpoints"];
     /** The execution a control acts on, which is not always the one displayed. */
     controlExecutionId?: string;
+    /**
+     * The rows the pending line names.
+     *
+     * A submission is an action against one execution, so the line says which:
+     * two actions in flight would otherwise read "stopping, stopping" with nothing
+     * saying which execution each belongs to.
+     */
+    executions: WorkspaceViewModel["executions"];
     /** Actions the host accepted but has not reported finished. */
     pending: WorkspaceViewModel["pending"];
     onStop?: () => void;
@@ -22,7 +30,7 @@
     onFork?: (question: string) => void;
   }
 
-  let { controls, checkpoints, controlExecutionId, pending, onStop, onResume, onFork }: Props = $props();
+  let { controls, checkpoints, controlExecutionId, executions, pending, onStop, onResume, onFork }: Props = $props();
 
   let question: string = $state("");
   let checkpointId: string = $state("");
@@ -34,6 +42,10 @@
     controlExecutionId === undefined ? [] : resumableCheckpoints(checkpoints, controlExecutionId),
   );
   const canResume = $derived(controls.resume && resumeReady({ checkpointId, acknowledged }));
+  /** What a reader calls the execution a pending action is about. */
+  function labelOf(executionId: string): string {
+    return executions.find((row) => row.id === executionId)?.label ?? executionId;
+  }
 </script>
 
 <div class="flex flex-wrap items-center gap-2">
@@ -105,7 +117,7 @@
   {#if pending.length > 0}
     <span role="status" style="color: var(--color-text-muted)">
       Pending: {#each pending as entry, index}
-        {#if index > 0}, {/if}{entry.answer}
+        {#if index > 0}; {/if}{labelOf(entry.executionId)} {entry.answer}
       {/each}
     </span>
   {/if}
