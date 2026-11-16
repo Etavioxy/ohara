@@ -323,6 +323,21 @@ export class CheckpointService {
    * the safe answer — the control stays disabled rather than offering a resume
    * that would then have to be refused.
    */
+  /**
+   * The policy a checkpoint was captured under.
+   *
+   * Exposed because resume has to authorize the same principal against the same policy
+   * that `resolve` would, and a caller that had to guess it would be authorizing
+   * against something else.
+   */
+  policyRefOf(checkpointId: string): string {
+    const checkpoint = this.#checkpoints.get(checkpointId);
+    if (checkpoint === undefined) {
+      throw new CheckpointError(`unknown checkpoint: ${checkpointId}`);
+    }
+    return this.#policyOf(checkpoint);
+  }
+
   isResumable(checkpointId: string): boolean {
     const checkpoint = this.#checkpoints.get(checkpointId);
     if (checkpoint === undefined) return false;

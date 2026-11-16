@@ -9,7 +9,7 @@ function serviceWith(orchestration: OrchestrationService): ControlService {
     // A resume builds a native branch before it moves the generation, so a service
     // that cannot build one refuses the resume. These checks are about which
     // deliveries a resume invalidates, so they supply the branch and nothing else.
-    constructBranch: () => ({ sessionId: "session-1", branchSessionPath: "/tmp/branch.jsonl" }),
+    resumeCheckpoint: () => ({ branchSessionPath: "/tmp/branch.jsonl" }),
   });
 }
 

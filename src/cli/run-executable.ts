@@ -86,6 +86,50 @@ export const EXIT_CODES = {
   rejected: 5,
 } as const;
 
+/**
+ * The `ohara pi` operations, as the one declaration the parser and the help share.
+ *
+ * `docs/pi-extensions.md` §Command family gives the set and the grant column; §Help
+ * text requires that "Help is generated from the same declarations the parser validates
+ * against, so a documented argument and an accepted argument cannot drift apart."
+ */
+const PI_OPERATIONS = {
+  list: { args: "", grant: false, summary: "Lists recorded extensions with state and installed version" },
+  add: { args: "<extension-id> --source <location> [--ref <ref>]", grant: false, summary: "Records a source; leaves the extension available" },
+  install: { args: "<extension-id> --grant <grant-id>", grant: true, summary: "Resolves the source through the fetch policy, then runs the recorded install command" },
+  update: { args: "<extension-id> --grant <grant-id>", grant: true, summary: "Same, for the recorded update command" },
+  remove: { args: "<extension-id>", grant: false, summary: "Removes the record; does not delete files the extension installed" },
+  commands: {
+    args: "<extension-id> --grant <grant-id> --install <command> --update <command> [--version <command>]",
+    grant: true,
+    summary: "Writes the command fields",
+  },
+  hook: { args: "<extension-id> run <hook-name>", grant: false, summary: "Runs one recorded hook in the extension directory" },
+} as const;
+
+const PI_HELP = [
+  "ohara pi <operation> [arguments]",
+  "",
+  ...Object.entries(PI_OPERATIONS).map(
+    ([name, operation]) => `  ${name.padEnd(9)} ${operation.args}${operation.grant ? "  (requires a grant)" : ""}`,
+  ),
+  "",
+  "Each operation prints one JSON object and follows the executable's exit-code contract.",
+].join("\n");
+
+/** The per-operation help, naming only the fields that operation writes. */
+const PI_OPERATION_HELP: Record<string, string> = Object.fromEntries(
+  Object.entries(PI_OPERATIONS).map(([name, operation]) => [
+    name,
+    [
+      `ohara pi ${name} ${operation.args}`,
+      "",
+      operation.summary,
+      operation.grant ? "This operation requires a grant for the extension it names." : "This operation records nothing and runs nothing.",
+    ].join("\n"),
+  ]),
+);
+
 function fail(exitCode: number, code: string, message: string): CliResult {
   return { exitCode, stdout: JSON.stringify({ code, message }) };
 }
@@ -199,10 +243,21 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(published) };
       }
       case "pi": {
-        // The closed set the contract enumerates. A subcommand outside it is
-        // `malformed_arguments`, not a forwarded argv: "A Pi command that has no O'Hara
-        // operation is not reachable through this family."
+        // `docs/pi-extensions.md` §Help text: "`ohara pi --help` lists the seven
+        // operations above with their arguments and the grant requirement, and each
+        // subcommand's help names the fields it writes." The text is built from the
+        // same table the parser reads, so a documented argument and an accepted one
+        // cannot drift.
         const [operation, ...args] = rest;
+        if (operation === undefined || operation === "--help" || operation === "help") {
+          return { exitCode: EXIT_CODES.accepted, stdout: PI_HELP };
+        }
+        if (args.includes("--help")) {
+          const text = PI_OPERATION_HELP[operation];
+          return text === undefined
+            ? fail(EXIT_CODES.malformed, "malformed_arguments", `pi does not have the operation: ${operation}`)
+            : { exitCode: EXIT_CODES.accepted, stdout: text };
+        }
         const positional = args.filter((argument) => !argument.startsWith("--"));
         const acceptedFlags = new Set(["--source", "--ref", "--grant", "--install", "--update", "--version"]);
         for (let index = 0; index < args.length; index += 1) {
@@ -214,7 +269,7 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
           index += 1;
         }
         const grantId = takeFlag(args, "--grant");
-        const requiresGrant = operation === "install" || operation === "update" || operation === "commands";
+        const requiresGrant = PI_OPERATIONS[operation as keyof typeof PI_OPERATIONS]?.grant === true;
         if (requiresGrant && (grantId === undefined || grantId.length === 0)) {
           // Refused here rather than in the service: the refusal has to name the
           // extension, and the CLI is where the extension id is still an argument.

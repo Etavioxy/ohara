@@ -132,10 +132,18 @@ export class OnboardingService {
   #lastReport: OnboardingReport | undefined;
 
   async complete(answers: OnboardingAnswers): Promise<OnboardingReport> {
-    const stepIds: string[] = [];
+    // §Resumability: "An interrupted run resumes at the first incomplete step and shows
+    // what is already configured." So the run starts from what is already recorded: a
+    // fresh list here would make every resume restart and the progress record a lie
+    // about work that was already done.
+    const stepIds = [...this.progress().completedStepIds];
     const record = (step: OnboardingStep): void => {
-      stepIds.push(step);
-      this.#writeProgress({ completedStepIds: [...stepIds], updatedAt: this.#now() });
+      if (!stepIds.includes(step)) stepIds.push(step);
+      // The order is the flow's, not the order steps happened to be recorded in,
+      // because `resumeStep` walks the flow and a shuffled list would name the wrong
+      // next question.
+      const ordered = ONBOARDING_STEPS.filter((candidate) => stepIds.includes(candidate));
+      this.#writeProgress({ completedStepIds: ordered, updatedAt: this.#now() });
     };
 
     // 1. The data root: reported, not written. It already exists — the run is writing
@@ -152,14 +160,20 @@ export class OnboardingService {
     if (answers.stopAfter === "provider") return this.#interrupted("provider");
 
     // 3. The credential. Written to the store, referenced from the configuration.
-    if (answers.credential.length === 0) {
-      // "An empty value fails the step; a value is never echoed back."
-      return this.#failed("credential_empty", "The credential was empty.");
-    }
+    //
+    // A step that is already recorded is not asked again, which is what makes a resume
+    // a resume: the later run may have no credential to offer, and refusing it for that
+    // would make the run stop at a question it already answered.
     const credentialRef = `ohara://credential/${answers.provider}`;
-    await this.#credentials.write(credentialRef, answers.credential);
-    record("credential");
-    if (answers.stopAfter === "credential") return this.#interrupted("credential");
+    if (!stepIds.includes("credential")) {
+      if (answers.credential.length === 0) {
+        // "An empty value fails the step; a value is never echoed back."
+        return this.#failed("credential_empty", "The credential was empty.");
+      }
+      await this.#credentials.write(credentialRef, answers.credential);
+      record("credential");
+      if (answers.stopAfter === "credential") return this.#interrupted("credential");
+    }
 
     // 4. The model, written into the one configuration document.
     if (answers.model.trim().length === 0) {
@@ -175,8 +189,14 @@ export class OnboardingService {
     record("inputs");
     if (answers.stopAfter === "inputs") return this.#interrupted("inputs");
 
-    // 6. Verification, which is what makes onboarding finished.
-    return this.#verifyAndReport({ provider: answers.provider, model: answers.model, credential: answers.credential });
+    // 6. Verification, which is what makes onboarding finished. It uses the credential
+    // the store holds rather than the one this run was handed: a resumed run was not
+    // given one, and the value a user chose earlier is the one the profile names.
+    const stored = this.#credentials.resolve(credentialRef, this.#options.environment);
+    if (stored === undefined) {
+      return this.#failed("credential_unavailable", "The credential for the configured profile is unavailable.");
+    }
+    return this.#verifyAndReport({ provider: answers.provider, model: answers.model, credential: stored });
   }
 
   /**

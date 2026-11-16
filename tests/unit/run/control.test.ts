@@ -358,7 +358,7 @@ describe("ControlService landing points", () => {
       // A resume refuses when it cannot build a native branch, so the service that
       // handles one has to be able to. This check is about the order of the two
       // preflights, and the branch is the minimum a resume needs to be accepted.
-      constructBranch: () => ({ sessionId: "session-1", branchSessionPath: "/tmp/branch.jsonl" }),
+      resumeCheckpoint: () => ({ branchSessionPath: "/tmp/branch.jsonl" }),
     });
     const started = control.submit({
       requestId: "request-1",
@@ -464,7 +464,7 @@ describe("ControlService lifecycle transitions", () => {
     const invalidated: string[] = [];
     const control = service({
       invalidateDeliveries: (executionId, generation) => invalidated.push(`${executionId}:${generation}`),
-      constructBranch: () => ({ sessionId: "session-1", branchSessionPath: "/tmp/branch.jsonl" }),
+      resumeCheckpoint: () => ({ branchSessionPath: "/tmp/branch.jsonl" }),
     });
     const started = control.submit({
       requestId: "request-1",

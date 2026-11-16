@@ -21,15 +21,15 @@ function service(options: Partial<ConstructorParameters<typeof ControlService>[0
 describe("resume publishes a generation only after the branch exists", () => {
   it("gives the branch constructor the checkpoint's position and publishes what it returns", () => {
     const built: string[] = [];
-    const published: { generation: string; sessionId: string }[] = [];
+    const published: string[] = [];
     const control = service({
       preflightResume: () => undefined,
-      constructBranch: (_executionId, checkpointId) => {
+      resumeCheckpoint: (_executionId, checkpointId) => {
         built.push(checkpointId);
-        return { sessionId: "session-1", branchSessionPath: "/tmp/branch.jsonl" };
+        return { branchSessionPath: "/tmp/branch.jsonl" };
       },
-      publishGeneration: (executionId, generation, branch) =>
-        published.push({ generation, sessionId: branch.sessionId }),
+      publishGeneration: (_executionId, generation) =>
+        published.push(generation),
     });
     const started = control.submit({
       requestId: "request-1",
@@ -44,13 +44,15 @@ describe("resume publishes a generation only after the branch exists", () => {
     });
 
     expect(built).toEqual(["checkpoint-1"]);
-    expect(published).toEqual([{ generation: "2", sessionId: "session-1" }]);
+    expect(published).toEqual(["2"]);
   });
 
   it("refuses the resume and leaves the revision alone when no branch can be constructed", () => {
     const control = service({
       preflightResume: () => undefined,
-      constructBranch: () => undefined,
+      resumeCheckpoint: () => {
+        throw Object.assign(new Error("checkpoint is not resumable"), { code: "checkpoint_unusable" });
+      },
     });
     const started = control.submit({
       requestId: "request-1",
@@ -80,7 +82,7 @@ describe("resume publishes a generation only after the branch exists", () => {
       preflightResume: () => {
         throw new ControlError("rejected_action", "the checkpoint is not readable");
       },
-      constructBranch: () => ({ sessionId: "session-1", branchSessionPath: "/tmp/branch.jsonl" }),
+      resumeCheckpoint: () => ({ branchSessionPath: "/tmp/branch.jsonl" }),
       publishGeneration: (_e, generation) => published.push(generation),
     });
     const started = control.submit({

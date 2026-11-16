@@ -178,3 +178,52 @@ describe("onboarding", () => {
       .toBe("stored-value");
   });
 });
+
+/**
+ * §Resumability: "An interrupted run resumes at the first incomplete step and shows
+ * what is already configured. Progress is device-local and separate from the
+ * configuration it writes."
+ *
+ * The second run has to keep the first run's record. A run that rewrote the list from
+ * empty would ask every question again and leave the record claiming less than was
+ * done, which is the failure mode a resume exists to prevent.
+ */
+describe("resuming a real interrupted run", () => {
+  it("keeps the completed steps and only asks the rest", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    const first = service(dataRoot);
+    await first.complete({ ...answers, stopAfter: "credential" });
+
+    const second = service(dataRoot);
+    const result = await second.complete({ ...answers, stopAfter: "inputs" });
+
+    // The second run continued from step 4 rather than starting at step 1, so its
+    // record is the whole flow's prefix, not the four steps it happened to touch.
+    expect(result.outcome).toBe("failed");
+    expect(second.progress().completedStepIds).toEqual([
+      "data-root", "provider", "credential", "model", "inputs",
+    ]);
+    expect(second.resumeStep()).toBe("verify");
+    // And the flow's order is what the record is in, not the order steps were touched:
+    // `resumeStep` walks the flow, so a shuffled list would name the wrong question.
+  });
+
+  it("does not re-write the credential when the resumed run has no new one", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    await service(dataRoot).complete({ ...answers, stopAfter: "credential" });
+    const before = await readFile(join(dataRoot, "secrets", "anthropic.secret"), "utf8");
+
+    // The later run supplies its own answers, but the step it resumes at is *after* the
+    // credential, so the value already stored is what stays. A resume that re-wrote it
+    // would silently replace a credential the user never re-typed.
+    const result = await service(dataRoot).complete({ ...answers, credential: "", stopAfter: "inputs" });
+
+    // The run reached the step after the interruption rather than stopping at the
+    // credential with `credential_empty`: a step that is already done is not asked
+    // again, and an empty answer for it is not an error.
+    expect(result.error?.code).toBe("interrupted");
+    expect(await readFile(join(dataRoot, "secrets", "anthropic.secret"), "utf8")).toBe(before);
+  });
+});

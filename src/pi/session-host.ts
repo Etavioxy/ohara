@@ -93,6 +93,20 @@ export class SessionHost {
   }
 
   /**
+   * The native manager a live session's identity belongs to.
+   *
+   * Exposed for the prefix verifier, which has to check the file the session is
+   * actually writing: a checkpoint that verified some other file would pass while the
+   * one being resumed was truncated.
+   */
+  liveSessionManager(sessionId: string): SessionManager | undefined {
+    for (const live of this.#live.values()) {
+      if (live.session.sessionId === sessionId) return live.session.sessionManager;
+    }
+    return undefined;
+  }
+
+  /**
    * Opens a session for `launch` and installs its event normalization.
    *
    * A launch failure is reported to the caller; the host does not fall back to

@@ -106,19 +106,28 @@ export interface ControlServiceOptions {
   /** Preflights a fork against the checkpoint service. */
   preflightFork?(executionId: string, checkpointId: string, actor: ControlActor): void;
   /**
-   * Builds the native branch a resume continues from.
+   * Resumes from a checkpoint, and returns the native branch that continues it.
    *
-   * Called *before* the revision moves, because `docs/run-lifecycle.md`
-   * §Checkpoints makes the branch the thing resume is: a resume that bumped the
-   * revision and then found no branch would leave the execution claiming a
-   * generation whose session file does not exist. `undefined` is the refusal
-   * ("session-branch construction failed; no active generation was published").
+   * Called *before* the revision moves, because `docs/run-lifecycle.md` §Checkpoints
+   * makes the branch the thing resume is: a resume that bumped the revision and then
+   * found no branch would leave the execution claiming a generation whose session file
+   * does not exist.
+   *
+   * This is the checkpoint service's own `resume`, not a preflight beside it, because
+   * the rule it enforces has three parts — "A checkpoint is resumable only after
+   * references resolve, each materialized session has a valid anchor, and pending
+   * external effects have a reconciled disposition" — plus the `initial_not_resumable`
+   * refusal. Re-deriving any of that at a call site is a second home for it.
+   *
+   * Throws a `CheckpointError`-shaped failure, which the caller maps to a refused
+   * action.
    */
-  constructBranch?(
+  resumeCheckpoint?(
     executionId: string,
     checkpointId: string,
     actor: ControlActor,
-  ): { sessionId: string; branchSessionPath: string } | undefined;
+    currentRevision: number,
+  ): { branchSessionPath: string };
   /**
    * Publishes the generation the branch belongs to.
    *
@@ -129,7 +138,7 @@ export interface ControlServiceOptions {
   publishGeneration?(
     executionId: string,
     generation: string,
-    branch: { sessionId: string; branchSessionPath: string },
+    branch: { branchSessionPath: string },
   ): void;
   /**
    * Durable request log.
@@ -301,10 +310,7 @@ export class ControlService {
         // SessionManager's `createBranchedSession(resumeEntryId)`." A resume with no
         // branch is not a resume, so it is refused here rather than after the
         // revision has already advanced.
-        const branch = this.#options.constructBranch?.(execution.id, action.checkpointId, request.actor);
-        if (branch === undefined) {
-          throw new ControlError("rejected_action", "session-branch construction failed; no active generation was published");
-        }
+        const branch = this.#resumeBranch(execution.id, action.checkpointId, request.actor, execution.revision);
         // The superseded generation's pending deliveries are invalidated, not
         // deleted: they stay inspectable but can no longer be delivered.
         this.#options.invalidateDeliveries?.(execution.id, execution.generation);
@@ -320,6 +326,38 @@ export class ControlService {
         this.#executions.set(id, { id, state: "running", revision: 1, generation: "1" });
         return { requestId: request.requestId, accepted: true, state: "running", executionId: id, revision: 1 };
       }
+    }
+  }
+
+  /**
+   * Runs the checkpoint service's resume, reporting its refusal as a refused action.
+   *
+   * The two error types are not the same thing to a caller: `CheckpointError` carries
+   * the contract's own code (`initial_not_resumable`), and a control refusal carries
+   * `rejected_action`. Crossing that boundary without translating would report a
+   * refused resume as an internal failure and a caller would retry it.
+   */
+  #resumeBranch(
+    executionId: string,
+    checkpointId: string,
+    actor: ControlActor,
+    currentRevision: number,
+  ): { branchSessionPath: string } {
+    const resume = this.#options.resumeCheckpoint;
+    if (resume === undefined) {
+      // No checkpoint service is composed, so nothing can say whether this checkpoint
+      // is resumable. That is a refusal, not permission.
+      throw new ControlError("rejected_action", "no checkpoint service is configured; the resume cannot start");
+    }
+    try {
+      return resume(executionId, checkpointId, actor, currentRevision);
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      const message = error instanceof Error ? error.message : String(error);
+      if (code === "initial_not_resumable") {
+        throw new ControlError("rejected_action", message);
+      }
+      throw new ControlError("rejected_action", message);
     }
   }
 

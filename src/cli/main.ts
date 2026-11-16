@@ -23,6 +23,7 @@ import type { ExtensionOperation } from "../pi/extensions.js";
 import { resolveDataRoot } from "../storage/layout.js";
 import { CredentialStore } from "../storage/credentials.js";
 import { publishStoredEvents } from "../host/observation-events.js";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 
 function dataRoot(): string {
   return resolveDataRoot(process.env, homedir(), process.env["OHARA_DATA_ROOT"]);
@@ -39,6 +40,25 @@ async function readStandardInput(): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
   return Buffer.concat(chunks).toString("utf8").trim();
+}
+
+/**
+ * The session identity a branch file carries.
+ *
+ * The branch is a session file, and its header names the session it is. Reading that
+ * rather than reusing the source session's id is what makes the resumed generation a
+ * new identity: two generations sharing one session id would make every event,
+ * cursor and native entry ambiguous between them.
+ */
+function sessionManagerSessionIdOf(sessionFile: string): string {
+  try {
+    return SessionManager.open(sessionFile).getSessionId();
+  } catch {
+    // The file was just written by the branch constructor, so a failure here is a
+    // corrupt file rather than a stale path. An empty identity is the honest answer
+    // and the row is written as unusable rather than as a working generation.
+    return "";
+  }
 }
 
 /**
@@ -121,6 +141,7 @@ const dependencies: CliDependencies = {
     const { seedConfiguration } = await import("../host/configuration-file.js");
     const { ConfigurationFileService, configurationRevision } = await import("../host/configuration-service.js");
     const { hostIdentity } = await import("../host/host-identity.js");
+    const { buildPrefixVerifier } = await import("../host/native-prefix.js");
     const { buildSessionBranchConstructor } = await import("../host/session-branch.js");
     const { InMemoryPairingTokens } = await import("../host/pairing.js");
 
@@ -217,6 +238,12 @@ const dependencies: CliDependencies = {
       // that recording a pending effect makes the answer false without a second
       // edit here.
       pendingEffectsReconciled: (references) => references.length === 0,
+      // `docs/storage.md` §Events and native history: "Before publishing a checkpoint's
+      // native prefix descriptor, the host flushes the referenced session file and
+      // verifies the complete-entry prefix hash; an incomplete JSONL tail cannot become
+      // a checkpoint position." The verifier is bound to the live session host, because
+      // that is what knows which file a session identity currently lives in.
+      verifyPrefix: buildPrefixVerifier((sessionId) => sessions.liveSessionManager(sessionId)),
     });
     // The archive service moves inactive payloads into bundles and records where
     // they went; its authorization and policy both come from the store.
@@ -457,19 +484,33 @@ const dependencies: CliDependencies = {
           policies.authorizes(policyRef, actor.principalId, executionId, "control"),
         );
       },
-      // `docs/run-lifecycle.md` §Checkpoints: resume "resolves the retained native
-      // snapshot and uses its SessionManager's `createBranchedSession(resumeEntryId)`".
-      // The branch is built from the recorded native index, so a resume whose session
-      // file is gone is refused instead of publishing a generation with no file.
-      constructBranch: (executionId, checkpointId, actor) => {
+      // `docs/run-lifecycle.md` §Checkpoints: resume is the checkpoint service's own
+      // operation. It checks resumability (references resolve, anchors hold, pending
+      // effects reconciled), refuses `initial` with `initial_not_resumable`, and
+      // builds the native branch through `createBranchedSession`. Running anything
+      // less here would be a second, weaker copy of that rule.
+      resumeCheckpoint: (executionId, checkpointId, actor, currentRevision) => {
         const checkpoint = checkpoints.resolve(checkpointId, (policyRef) =>
           policies.authorizes(policyRef, actor.principalId, executionId, "control"),
         );
-        const position = checkpoint.sessionPositions[0];
-        if (position === undefined) return undefined;
-        const branchSessionPath = buildSessionBranchConstructor(store)(position.sessionId, position.resumeEntryId);
-        if (branchSessionPath === undefined) return undefined;
-        return { sessionId: position.sessionId, branchSessionPath };
+        const resumed = checkpoints.resume({
+          checkpointId,
+          expectedRevision: currentRevision,
+          currentRevision,
+          authorize: () =>
+            policies.authorizes(
+              checkpoints.policyRefOf(checkpointId),
+              actor.principalId,
+              executionId,
+              "control",
+            ),
+          stopGeneration: () => undefined,
+          // The branch path is what travels back; the generation row is written by
+          // `publishGeneration` once the number exists.
+          startGeneration: () => undefined,
+        });
+        void checkpoint;
+        return { branchSessionPath: resumed.branchSessionPath };
       },
       publishGeneration: (executionId, generation, branch) => {
         // The row and the file have to agree: an event names its generation, and a
@@ -478,7 +519,9 @@ const dependencies: CliDependencies = {
         store.recordGeneration({
           executionId,
           generation,
-          sessionId: branch.sessionId,
+          // The branch file is the identity the new generation continues from, so the
+          // row names it rather than the source session the branch was cut out of.
+          sessionId: sessionManagerSessionIdOf(branch.branchSessionPath),
           scopeRef: "ohara://scope/main?revision=1",
           configurationRef: "ohara://configuration/runtime?revision=1",
           readPolicies: [],
@@ -800,6 +843,16 @@ const dependencies: CliDependencies = {
       // No grant survives the CLI process: a grant "lives for the conversation that
       // requested it and is discarded when that conversation ends", so a write from a
       // shell has nothing to present and is refused.
+      // `docs/pi-extensions.md` §Installation credential: "The grant is issued when
+      // the application opens the assisted-installation conversation and is injected
+      // into that conversation's prompt… It lives for the conversation that requested
+      // it and is discarded when that conversation ends."
+      //
+      // A shell is not that conversation, so a CLI write presents a grant this process
+      // has no way to have been given. The refusal is the contract working, not a gap:
+      // the assisted path is the app's, and it does not exist yet (recorded in the
+      // plan). The one thing this must not do is answer `true`, which would make every
+      // write succeed and the grant decorative.
       grantAllows: () => false,
       runCommand: async (command) => {
         const { spawn } = await import("node:child_process");
@@ -827,6 +880,8 @@ const dependencies: CliDependencies = {
       // in for the provider, and the runtime's own provider registry is exactly that
       // seam: a test registers a faux provider there instead of replacing this
       // function, so the request still goes through the real code path.
+      // The credential the run was handed; a resumed run was not handed one, so the
+      // step that needs it is skipped and the store's value is used instead.
       verify: async (profile) => {
         const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
         const runtime = await ModelRuntime.create({ modelsPath: null, refreshOnCreate: false });
@@ -860,6 +915,10 @@ const dependencies: CliDependencies = {
     if (options.verifyOnly) {
       return { ...await service.verifyOnly() };
     }
+    // §Resumability: "An interrupted run resumes at the first incomplete step." The
+    // resuming happens inside `complete`, which reads the progress record and skips the
+    // steps already in it — the record outlives the process that wrote it, so a second
+    // CLI run continues rather than restarting.
 
     if (options.nonInteractive) {
       const credential = options.credentialStdin === true
