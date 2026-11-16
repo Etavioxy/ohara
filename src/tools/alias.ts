@@ -81,6 +81,11 @@ export class AliasTool {
     this.#authority = authority;
   }
 
+  /** The catalog revision a caller must compare against to edit a binding. */
+  catalogRevision(): string {
+    return this.#catalog.revision;
+  }
+
   execute(operation: AliasOperation): unknown {
     const name = (operation as { operation?: string }).operation;
     if (name === undefined || !DECLARED_OPERATIONS.has(name)) {
@@ -128,7 +133,7 @@ export class AliasTool {
     const binding: AliasBinding = {
       cliId: request.cliId,
       promptTemplateRef: request.promptTemplateRef,
-      revision: this.#catalog.revision,
+      revision: this.#advance(),
     };
     const existing = this.#catalog.bindings.findIndex((candidate) => candidate.cliId === request.cliId);
     if (existing === -1) {
@@ -142,8 +147,21 @@ export class AliasTool {
   unbind(request: { cliId: string; expectedRevision: string }): void {
     this.#requireConfigurationAuthority();
     this.#requireRevision(request.expectedRevision);
+    this.#advance();
     const index = this.#catalog.bindings.findIndex((candidate) => candidate.cliId === request.cliId);
     if (index !== -1) this.#catalog.bindings.splice(index, 1);
+  }
+
+  /**
+   * Advances the catalog revision and returns the new value.
+   *
+   * The revision is the mutation's identity. A revision that stays put accepts
+   * the same expected revision twice, so two writers who read once both pass the
+   * check and the second silently overwrites the first.
+   */
+  #advance(): string {
+    this.#catalog.revision = String(Number(this.#catalog.revision) + 1);
+    return this.#catalog.revision;
   }
 
   #requireConfigurationAuthority(): void {
