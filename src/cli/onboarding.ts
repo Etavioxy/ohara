@@ -24,7 +24,6 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { CredentialStore } from "../storage/credentials.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
-import { parseToml } from "../host/toml.js";
 
 /** The steps in the order the documented flow asks them. */
 export const ONBOARDING_STEPS = ["data-root", "provider", "credential", "model", "inputs", "verify"] as const;
@@ -51,15 +50,11 @@ export interface OnboardingProgress {
   updatedAt: string;
 }
 
+/**
+ * The verification outcome, in the shape `docs/onboarding.md` §Verification declares
+ * (`OnboardingVerification`) plus the retry command the failure section requires.
+ */
 export interface OnboardingVerification {
-  profileId: string;
-  model: string;
-  outcome: "succeeded" | "failed";
-  error?: { code: string; message: string };
-  latencyMs: number;
-}
-
-export interface OnboardingReport {
   profileId: string;
   model: string;
   outcome: "succeeded" | "failed";
@@ -121,7 +116,7 @@ export class OnboardingService {
   }
 
   /** What the run reports. Never contains the credential. */
-  report(): OnboardingReport {
+  report(): OnboardingVerification {
     const verification = this.#lastReport;
     if (verification === undefined) {
       return { profileId: PROFILE_ID, model: "", outcome: "failed", latencyMs: 0, error: { code: "not_run", message: "Onboarding has not run." } };
@@ -129,9 +124,9 @@ export class OnboardingService {
     return verification;
   }
 
-  #lastReport: OnboardingReport | undefined;
+  #lastReport: OnboardingVerification | undefined;
 
-  async complete(answers: OnboardingAnswers): Promise<OnboardingReport> {
+  async complete(answers: OnboardingAnswers): Promise<OnboardingVerification> {
     // §Resumability: "An interrupted run resumes at the first incomplete step and shows
     // what is already configured." So the run starts from what is already recorded: a
     // fresh list here would make every resume restart and the progress record a lie
@@ -205,7 +200,7 @@ export class OnboardingService {
    * §Failure and recovery: "`--verify-only` retries". The answers come from the
    * configuration that is already written, so nothing is asked again.
    */
-  async verifyOnly(): Promise<OnboardingReport> {
+  async verifyOnly(): Promise<OnboardingVerification> {
     const document = this.#configuration.read();
     const profile = readProfileFrom(document.value);
     if (profile === undefined) {
@@ -218,7 +213,7 @@ export class OnboardingService {
     return this.#verifyAndReport({ provider: profile.provider, model: profile.model, credential });
   }
 
-  async #verifyAndReport(profile: { provider: string; model: string; credential: string }): Promise<OnboardingReport> {
+  async #verifyAndReport(profile: { provider: string; model: string; credential: string }): Promise<OnboardingVerification> {
     const startedAt = Date.now();
     try {
       await this.#options.verify(profile);
@@ -249,7 +244,7 @@ export class OnboardingService {
     return this.#lastReport;
   }
 
-  #interrupted(step: OnboardingStep): OnboardingReport {
+  #interrupted(step: OnboardingStep): OnboardingVerification {
     const progress = this.progress();
     this.#writeProgress({ ...progress, interruptedAt: step, updatedAt: this.#now() });
     this.#lastReport = {
@@ -263,7 +258,7 @@ export class OnboardingService {
     return this.#lastReport;
   }
 
-  #failed(code: string, message: string): OnboardingReport {
+  #failed(code: string, message: string): OnboardingVerification {
     this.#lastReport = {
       profileId: PROFILE_ID,
       model: "",

@@ -124,11 +124,7 @@ export class ExtensionService {
    * A grant check happens before the record is read or a command is chosen, so a
    * refused write has done nothing at all.
    */
-  async execute(operation: ExtensionOperation): Promise<Record<string, unknown>> {
-    return { ...(await this.#execute(operation)) } as Record<string, unknown>;
-  }
-
-  async #execute(operation: ExtensionOperation): Promise<PiExtensionRecord | Record<string, unknown>> {
+  async execute(operation: ExtensionOperation): Promise<PiExtensionRecord | Record<string, unknown>> {
     switch (operation.kind) {
       case "list":
         return { extensions: this.#read() };
@@ -148,7 +144,7 @@ export class ExtensionService {
           state: "available",
         };
         record.source = operation.source;
-        this.#write([...records.filter((candidate) => candidate.extensionId !== operation.extensionId), record]);
+        this.#put(records, record);
         return record;
       }
 
@@ -191,11 +187,11 @@ export class ExtensionService {
           // repository, and the host never derives them.
           record.state = "failed";
           record.lastError = { code: "commands_not_recorded", message: "No command has been recorded.", at: this.#now() };
-          this.#write([...records.slice(0, index), record, ...records.slice(index + 1)]);
+          this.#put(records, record);
           return record;
         }
         record.state = "installing";
-        this.#write([...records.slice(0, index), record, ...records.slice(index + 1)]);
+        this.#put(records, record);
 
         const denial = this.#fetchDenial(record.source);
         if (denial !== undefined) {
@@ -203,7 +199,7 @@ export class ExtensionService {
           // is made." Nothing ran, and the record says which host.
           record.state = "failed";
           record.lastError = { code: "source_host_not_allowed", message: denial, at: this.#now() };
-          this.#write([...records.slice(0, index), record, ...records.slice(index + 1)]);
+          this.#put(records, record);
           return record;
         }
 
@@ -218,7 +214,7 @@ export class ExtensionService {
             message: `the recorded command exited ${result.exitCode}`,
             at: this.#now(),
           };
-          this.#write([...records.slice(0, index), record, ...records.slice(index + 1)]);
+          this.#put(records, record);
           return record;
         }
         record.state = "installed";
@@ -232,7 +228,7 @@ export class ExtensionService {
             record.installedVersion = version.stdout.trim();
           }
         }
-        this.#write([...records.slice(0, index), record, ...records.slice(index + 1)]);
+        this.#put(records, record);
         return record;
       }
 
@@ -248,7 +244,7 @@ export class ExtensionService {
         const denial = this.#fetchDenial(record.source);
         if (denial !== undefined) {
           record.lastError = { code: "source_host_not_allowed", message: denial, at: this.#now() };
-          this.#write([...records.filter((candidate) => candidate.extensionId !== operation.extensionId), record]);
+          this.#put(records, record);
           return { extensionId: operation.extensionId, hookName: operation.hookName, state: "failed" };
         }
         const result = await this.#options.runCommand(command);
@@ -291,6 +287,21 @@ export class ExtensionService {
     } catch {
       return [];
     }
+  }
+
+  /**
+   * Replaces one record, or appends it.
+   *
+   * One function for one concept: five `slice(0, index), record, slice(index + 1)`
+   * copies beside two `filter(...), record` copies were the same "put this record back"
+   * with two shapes, and the two shapes disagreed about whether a missing record is
+   * appended or dropped.
+   */
+  #put(records: PiExtensionRecord[], record: PiExtensionRecord): void {
+    const index = records.findIndex((candidate) => candidate.extensionId === record.extensionId);
+    this.#write(index === -1
+      ? [...records, record]
+      : [...records.slice(0, index), record, ...records.slice(index + 1)]);
   }
 
   #write(records: PiExtensionRecord[]): void {

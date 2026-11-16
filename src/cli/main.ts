@@ -20,6 +20,8 @@ import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
 import type { ExtensionOperation } from "../pi/extensions.js";
+import { ConfigurationFileService } from "../host/configuration-service.js";
+import { configuredPort, DEFAULT_PORT } from "./host-settings.js";
 import { resolveDataRoot } from "../storage/layout.js";
 import { CredentialStore } from "../storage/credentials.js";
 import { publishStoredEvents } from "../host/observation-events.js";
@@ -287,17 +289,10 @@ const dependencies: CliDependencies = {
     const sessionPort = new PiSessionPort({
       profiles,
       credentials: { isAvailable: (ref) => credentials.isAvailable(ref, process.env) },
-      providers: {
-        read: (providerId) => {
-          const raw = process.env[`OHARA_PROVIDER_${providerId.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`];
-          if (raw === undefined) return undefined;
-          try {
-            return JSON.parse(raw) as never;
-          } catch {
-            return undefined;
-          }
-        },
-      },
+      // The same reader onboarding's verification uses, so a provider the host can
+      // open a session on is a provider onboarding can verify against. A second copy of
+      // the variable convention would let the two disagree on the next provider.
+      providers: { read: (providerId) => providerConfiguration(providerId) as never },
       resolveResources: (launch) => ({
         cwd: launch.cwd,
         agentDir: launch.agentDir,
@@ -547,8 +542,11 @@ const dependencies: CliDependencies = {
       },
     });
 
+    // `docs/host-connection-protocol.md:11`: "The local host binds `127.0.0.1` starting
+    // at the configured port, default `4511`." The flag wins, then the document, then
+    // the default: a flag is this invocation's choice and the document is the install's.
     const server = new HostServer({
-      port: options.port ?? 4511,
+      port: options.port ?? configuredPort(dataRoot()) ?? DEFAULT_PORT,
       control,
       runtimeDirectory: runtimeDirectory(),
       store,

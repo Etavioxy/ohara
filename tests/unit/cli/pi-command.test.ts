@@ -181,7 +181,11 @@ describe("the extension record", () => {
     expect(await service.execute({ kind: "list" })).toMatchObject({ extensions: [{ state: "available" }] });
 
     const installed = await service.execute({ kind: "install", extensionId: "fetch", grantId: "g" });
-    expect(installed).toMatchObject({ state: "installed" });
+    // `docs/pi-extensions.md`: "`commands.version` is optional. When present, the host
+    // runs it after install or update to learn the installed version." Asserting only
+    // `state` would pass with the version branch deleted, which is what makes the
+    // version command worth asserting at all.
+    expect(installed).toMatchObject({ state: "installed", installedVersion: "1.2.3" });
     await rm(dir, { recursive: true, force: true });
   });
 
