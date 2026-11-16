@@ -201,6 +201,78 @@ describe("RlmRuntime", () => {
     expect(rlm.status(invocation.invocationId, "execution-1").state).toBe("retained");
   });
 
+  it("refuses to launch a child for a superseded caller", async () => {
+    // Retaining a late result is what happens to work that already ran. A
+    // superseded generation that is still allowed to start new work keeps acting
+    // after the host replaced it, and the retention rule then only governs the
+    // aftermath.
+    const launched: string[] = [];
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async (childRequest) => {
+        launched.push(childRequest.requestId);
+        return { childExecutionId: "child-1", probeRecordRefs: [], unresolved: [] };
+      },
+    });
+    rlm.supersedeCaller("execution-1");
+
+    const result = await rlm.invoke(request);
+
+    expect(result.outcome).toBe("failed");
+    expect(result.error?.code).toBe("superseded_caller");
+    expect(launched).toEqual([]);
+  });
+
+  it("records the reuse assessment a caller passes before expanding an inquiry", async () => {
+    // The contract has the caller assess reuse before it launches; an assessment
+    // that reaches no record cannot be checked against what the child was told.
+    const rlm = runtime();
+
+    await rlm.invoke({ ...request, reuseAssessmentRef: "ohara://assessment/a?revision=1" });
+
+    expect(rlm.invocations()[0]?.reuseAssessmentRef).toBe("ohara://assessment/a?revision=1");
+  });
+
+  it("queues work at concurrency capacity instead of refusing it", async () => {
+    // The contract distinguishes a limit (limited, with unresolved work) from
+    // capacity (waits in a cancellable queue). Refusing at capacity reports work
+    // that could have run as work that could not.
+    const releases: (() => void)[] = [];
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 8, maxRunnableChildren: 1 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: (childRequest) =>
+        new Promise((settle) => {
+          releases.push(() => {
+            settle({ childExecutionId: `child-${childRequest.requestId}`, probeRecordRefs: [], unresolved: [] });
+          });
+        }),
+    });
+
+    const first = rlm.invoke({ ...request, requestId: "request-1" });
+    await Promise.resolve();
+    const second = rlm.invoke({ ...request, requestId: "request-2" });
+    await Promise.resolve();
+
+    // The second is waiting for a permit, not refused.
+    expect(rlm.limits.launched).toBe(1);
+    expect(rlm.limits.queued.length).toBe(1);
+
+    releases[0]!();
+    await first;
+    await Promise.resolve();
+    releases[1]!();
+
+    expect((await second).outcome).toBe("completed");
+  });
+
   it("records a failed invocation with missing_result when the turn ends without one", async () => {
     const rlm = runtime();
     const invocation = rlm.begin(request);

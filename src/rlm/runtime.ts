@@ -85,6 +85,8 @@ export interface InvocationRecord {
   state: InvocationState;
   /** The resolved provider, model and settings the call ran under. */
   profile?: ResolvedProfile;
+  /** The reuse assessment the caller recorded before expanding the inquiry. */
+  reuseAssessmentRef?: string;
   result?: InvocationResult;
 }
 
@@ -107,6 +109,8 @@ export class RlmRuntime {
   readonly #invocations = new Map<string, InvocationRecord>();
   readonly #invocationIdByRequest = new Map<string, string>();
   readonly #supersededCallers = new Set<string>();
+  readonly #queuedWorkByInvocation = new Map<string, number>();
+  readonly #waitingForPermit = new Map<number, (admitted: boolean) => void>();
 
   constructor(options: RlmRuntimeOptions) {
     this.#options = options;
@@ -147,6 +151,7 @@ export class RlmRuntime {
       callerExecutionId: request.callerExecutionId,
       depth: this.#limits.depthOf(this.#options.parentChainOf(request.callerExecutionId)),
       state: "pending",
+      ...(request.reuseAssessmentRef === undefined ? {} : { reuseAssessmentRef: request.reuseAssessmentRef }),
     };
     this.#invocations.set(record.invocationId, record);
     this.#invocationIdByRequest.set(request.requestId, record.invocationId);
@@ -178,6 +183,19 @@ export class RlmRuntime {
     const record = this.begin(request);
     if (record.result !== undefined) {
       return record.result;
+    }
+
+    // A superseded generation that could still launch would keep acting after
+    // the host replaced it. The retention rule governs work that already ran, so
+    // it is checked before the reservation rather than after the launch.
+    if (this.#supersededCallers.has(request.callerExecutionId)) {
+      return this.#decide(record, {
+        invocationId: record.invocationId,
+        outcome: "failed",
+        probeRecordRefs: [],
+        unresolved: [],
+        error: { code: "superseded_caller", message: "the caller's generation was superseded" },
+      });
     }
 
     let reservation: Reservation;
@@ -226,16 +244,62 @@ export class RlmRuntime {
     try {
       this.#limits.launch(reservation);
     } catch (error) {
+      if (!(error instanceof LimitError) || error.reason !== "concurrency") {
+        this.#limits.cancelReservation(reservation);
+        if (error instanceof LimitError) {
+          return this.#decide(record, {
+            invocationId: record.invocationId,
+            outcome: "limited",
+            probeRecordRefs: [],
+            unresolved: error.unresolved,
+          });
+        }
+        throw error;
+      }
+
+      // At concurrency capacity the contract waits rather than refusing: a
+      // launch that could run once a permit frees is queued, cancellable, and
+      // rechecked against the limits and the caller's scope before it starts.
+      // The reservation is refunded while the work waits, because a reservation
+      // that has not launched is not a child the tree has spawned.
       this.#limits.cancelReservation(reservation);
-      if (error instanceof LimitError) {
+      const queued = this.#limits.enqueue({ depth: record.depth });
+      this.#queuedWorkByInvocation.set(record.invocationId, queued.id);
+      try {
+        const admitted = await this.#awaitPermit(queued.id);
+        if (!admitted) {
+          return this.#decide(record, {
+            invocationId: record.invocationId,
+            outcome: "cancelled",
+            probeRecordRefs: [],
+            unresolved: [],
+          });
+        }
+      } finally {
+        this.#queuedWorkByInvocation.delete(record.invocationId);
+      }
+
+      // Rechecked after the wait: the caller's authority may have narrowed while
+      // the invocation queued, and scope is intersected again against what the
+      // caller holds now.
+      try {
+        const callerScopeRef = this.#options.callerScopeOf(request.callerExecutionId);
+        if (callerScopeRef === undefined) {
+          throw new RlmError("unknown_caller", `the caller has no resolvable scope: ${request.callerExecutionId}`);
+        }
+        scopeRef = this.#options.intersectScope(callerScopeRef, request.requestedScopeRef);
+      } catch (error) {
+        this.#limits.complete();
+        const code = error instanceof RlmError ? error.code : "launch_rejected";
+        const message = error instanceof Error ? error.message : String(error);
         return this.#decide(record, {
           invocationId: record.invocationId,
-          outcome: "limited",
+          outcome: "failed",
           probeRecordRefs: [],
-          unresolved: error.unresolved,
+          unresolved: [],
+          error: { code, message },
         });
       }
-      throw error;
     }
 
     // The child runs under its own permit; the caller keeps its own while it
@@ -263,7 +327,36 @@ export class RlmRuntime {
         error: { code: "child_launch_failed", message },
       });
     } finally {
-      this.#limits.complete();
+      // A finished child releases its permit, and the permit is what a queued
+      // invocation has been waiting for.
+      const admitted = this.#limits.complete();
+      if (admitted !== undefined) this.#admitQueued(admitted);
+    }
+  }
+
+  /** Wakes the waiter for a queued entry the limits just admitted. */
+  #admitQueued(queuedId: number): void {
+    const settle = this.#waitingForPermit.get(queuedId);
+    if (settle === undefined) return;
+    this.#waitingForPermit.delete(queuedId);
+    settle(true);
+  }
+
+  /**
+   * Cancels an invocation and everything it owns, including queued work.
+   *
+   * A queued invocation owns no child yet, so cancellation has to reach its
+   * wait: a cancelled entry settles the caller's slot as cancelled instead of
+   * leaving it waiting for a permit that will never come.
+   */
+  #cancelQueuedFor(invocationId: string): void {
+    const queuedId = this.#queuedWorkByInvocation.get(invocationId);
+    if (queuedId === undefined) return;
+    this.#limits.cancelQueued(queuedId);
+    const settle = this.#waitingForPermit.get(queuedId);
+    if (settle !== undefined) {
+      this.#waitingForPermit.delete(queuedId);
+      settle(false);
     }
   }
 
@@ -317,6 +410,7 @@ export class RlmRuntime {
 
   #cancelOne(record: InvocationRecord): InvocationRecord {
     if (DECIDED.has(record.state)) return record;
+    this.#cancelQueuedFor(record.invocationId);
     record.state = "cancelled";
     record.result = {
       invocationId: record.invocationId,
@@ -380,6 +474,24 @@ export class RlmRuntime {
       error: { code: "missing_result", message: "the turn ended without a valid result" },
     });
     return record;
+  }
+
+  /**
+   * Waits until the queued work may start, or reports that it was cancelled.
+   *
+   * The wait is not a poll: a permit released by a finishing child admits the
+   * oldest queued entry, and its waiter is woken with the answer. A cancelled
+   * entry is woken with `false` so the caller's slot settles as cancelled rather
+   * than hanging on a permit that will never come.
+   */
+  async #awaitPermit(queuedId: number): Promise<boolean> {
+    const admitted = this.#limits.dequeueSpecific(queuedId);
+    if (admitted !== undefined) return true;
+
+    const decision = await new Promise<boolean>((settle) => {
+      this.#waitingForPermit.set(queuedId, settle);
+    });
+    return decision;
   }
 
   #decide(record: InvocationRecord, result: InvocationResult): InvocationResult {

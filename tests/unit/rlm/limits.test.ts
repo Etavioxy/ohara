@@ -45,11 +45,12 @@ describe("RecursionLimits", () => {
     const queued = limits.enqueue({ depth: 1 });
 
     // The entry waits because the only runnable permit is taken, and it starts
-    // only after the permit is released.
+    // only after the permit is released. The release names the entry it
+    // admitted, so a waiter is woken for its own work rather than for whichever
+    // entry happens to be first.
     expect(queued.state).toBe("queued");
     expect(limits.dequeue()).toBeUndefined();
-    limits.complete();
-    expect(limits.dequeue()?.id).toBe(queued.id);
+    expect(limits.complete()).toBe(queued.id);
     expect(limits.runnable).toBe(1);
   });
 

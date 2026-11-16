@@ -132,9 +132,17 @@ export class RecursionLimits {
     this.#reservedCount -= 1;
   }
 
-  /** A finished child releases its runnable permit; the cumulative count stays. */
-  complete(): void {
+  /**
+   * A finished child releases its runnable permit; the cumulative count stays.
+   *
+   * The released permit is what a queued invocation has been waiting for, so the
+   * release reports whether one became admissible.
+   */
+  complete(): number | undefined {
     if (this.#runnableCount > 0) this.#runnableCount -= 1;
+    const next = this.#queue.find((candidate) => candidate.state === "queued");
+    if (next === undefined) return undefined;
+    return this.#admit(next) ? next.id : undefined;
   }
 
   /**
@@ -156,12 +164,30 @@ export class RecursionLimits {
   dequeue(): QueuedWork | undefined {
     const work = this.#queue.find((candidate) => candidate.state === "queued");
     if (work === undefined) return undefined;
-    if (this.#runnableCount >= this.#config.maxRunnableChildren) return undefined;
-    if (this.#launchedCount + this.#reservedCount >= this.#config.maxInvocations) return undefined;
+    return this.#admit(work) ? work : undefined;
+  }
+
+  /**
+   * Starts one named queued entry if the limits admit it.
+   *
+   * Admission is per entry rather than by queue position: a waiter that has been
+   * woken addresses its own work, and promoting whichever entry happens to be
+   * first would start a different invocation than the one that was woken.
+   */
+  dequeueSpecific(workId: number): QueuedWork | undefined {
+    const work = this.#queue.find((candidate) => candidate.id === workId);
+    if (work === undefined || work.state !== "queued") return undefined;
+    return this.#admit(work) ? work : undefined;
+  }
+
+  /** Rechecks the limits and starts `work` when they admit it. */
+  #admit(work: QueuedWork): boolean {
+    if (this.#runnableCount >= this.#config.maxRunnableChildren) return false;
+    if (this.#launchedCount + this.#reservedCount >= this.#config.maxInvocations) return false;
     work.state = "started";
     this.#launchedCount += 1;
     this.#runnableCount += 1;
-    return work;
+    return true;
   }
 
   /** Cancels a queued entry before it starts. */
