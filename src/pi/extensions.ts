@@ -76,6 +76,14 @@ export type ExtensionOperation =
 export interface ExtensionServiceOptions {
   dataRoot: string;
   fetchPolicy: ExtensionFetchPolicy;
+  /**
+   * The conversation this service is running for.
+   *
+   * Required rather than optional: a service with no conversation could not tell a grant
+   * issued for it from one issued for another, and the grant's scoping is exactly that
+   * distinction.
+   */
+  conversationId: string;
   /** Runs one recorded command in the extension's directory. */
   runCommand(command: string): Promise<{ exitCode: number; stdout: string }>;
   /**
@@ -85,7 +93,12 @@ export interface ExtensionServiceOptions {
    * stored record: a caller that kept one after its conversation ended has a grant
    * nothing recognizes.
    */
-  grantAllows?(grantId: string, extensionId: string, field: "install" | "update" | "version" | "hooks"): boolean;
+  grantAllows?(
+    grantId: string,
+    extensionId: string,
+    field: "install" | "update" | "version" | "hooks",
+    conversationId: string,
+  ): boolean;
   now?(): string;
 }
 
@@ -275,7 +288,10 @@ export class ExtensionService {
   }
 
   #requireGrant(grantId: string, extensionId: string, field: "install" | "update" | "version" | "hooks"): void {
-    const allows = this.#options.grantAllows?.(grantId, extensionId, field) ?? false;
+    // The caller's conversation is part of the question: "A grant that… was issued for a
+    // different conversation is refused the same way." A write that named only the grant
+    // id would honour a grant leaked to another conversation.
+    const allows = this.#options.grantAllows?.(grantId, extensionId, field, this.#options.conversationId) ?? false;
     if (!allows) throw new ExtensionGrantError(extensionId);
   }
 

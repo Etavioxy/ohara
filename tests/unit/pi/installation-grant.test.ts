@@ -36,9 +36,9 @@ describe("the installation grant registry", () => {
     const registry = new GrantRegistry({ clock: () => now });
     const grant = registry.issue({ extensionId: "fetch", conversationId: "c1", lifetimeMs: 60_000 });
 
-    expect(registry.allows(grant.grantId, "fetch", "install")).toBe(true);
+    expect(registry.allows(grant.grantId, "fetch", "install", "c1")).toBe(true);
     // The same grant against another extension is the case the scoping exists for.
-    expect(registry.allows(grant.grantId, "other", "install")).toBe(false);
+    expect(registry.allows(grant.grantId, "other", "install", "c1")).toBe(false);
   });
 
   it("refuses an expired grant", () => {
@@ -48,7 +48,7 @@ describe("the installation grant registry", () => {
 
     clock = "2026-01-02T09:00:02.000Z";
 
-    expect(registry.allows(grant.grantId, "fetch", "install")).toBe(false);
+    expect(registry.allows(grant.grantId, "fetch", "install", "c1")).toBe(false);
   });
 
   it("refuses a grant whose conversation has ended", () => {
@@ -59,7 +59,7 @@ describe("the installation grant registry", () => {
     // conversation ends." So ending the conversation is the discard, not a leak.
     registry.endConversation("c1");
 
-    expect(registry.allows(grant.grantId, "fetch", "install")).toBe(false);
+    expect(registry.allows(grant.grantId, "fetch", "install", "c1")).toBe(false);
     expect(registry.isIssued(grant.grantId)).toBe(false);
   });
 
@@ -68,7 +68,7 @@ describe("the installation grant registry", () => {
 
     // One answer for "never issued", "expired" and "wrong extension": the distinction is
     // exactly what a prober would use.
-    expect(registry.allows("no-such-grant", "fetch", "install")).toBe(false);
+    expect(registry.allows("no-such-grant", "fetch", "install", "c1")).toBe(false);
   });
 
   it("keeps each conversation's grants apart", () => {
@@ -80,7 +80,38 @@ describe("the installation grant registry", () => {
 
     // Ending one conversation does not revoke another's grant: a session that ended is
     // not every session.
-    expect(registry.allows(first.grantId, "fetch", "install")).toBe(false);
-    expect(registry.allows(second.grantId, "fetch", "install")).toBe(true);
+    expect(registry.allows(first.grantId, "fetch", "install", "c1")).toBe(false);
+    expect(registry.allows(second.grantId, "fetch", "install", "c2")).toBe(true);
+  });
+});
+
+/**
+ * `docs/pi-extensions.md` §Installation credential: "A grant that has expired, that names
+ * a different extension, **or that was issued for a different conversation** is refused
+ * the same way."
+ *
+ * The conversation is the part that turns a grant id from a bearer token into a scoped
+ * capability: without it, any conversation that learned another's id could use it.
+ */
+describe("a grant is bound to its conversation", () => {
+  const now = "2026-01-02T09:00:00.000Z";
+
+  it("refuses a live grant presented by another conversation", () => {
+    const registry = new GrantRegistry({ clock: () => now });
+    const grant = registry.issue({ extensionId: "fetch", conversationId: "c1", lifetimeMs: 60_000 });
+
+    expect(registry.allows(grant.grantId, "fetch", "install", "c1")).toBe(true);
+    // The id is correct, the extension is correct, the field is correct, and it is still
+    // refused: this is the check that a leak cannot satisfy.
+    expect(registry.allows(grant.grantId, "fetch", "install", "c2")).toBe(false);
+  });
+
+  it("refuses after the conversation ends even for that same conversation", () => {
+    const registry = new GrantRegistry({ clock: () => now });
+    const grant = registry.issue({ extensionId: "fetch", conversationId: "c1", lifetimeMs: 60_000 });
+
+    registry.endConversation("c1");
+
+    expect(registry.allows(grant.grantId, "fetch", "install", "c1")).toBe(false);
   });
 });

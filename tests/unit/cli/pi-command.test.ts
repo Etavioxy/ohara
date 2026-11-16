@@ -169,6 +169,7 @@ describe("the extension record", () => {
     const service = new ExtensionService({
       dataRoot: dir,
       fetchPolicy: { allowedHosts: ["github.com"], timeoutMs: 1_000 },
+      conversationId: "c1",
       runCommand: async () => ({ exitCode: 0, stdout: "1.2.3\n" }),
       // A grant the host would have issued for this conversation.
       grantAllows: (grantId, extensionId, field) => grantId === "g" && extensionId === "fetch" && field === "install",
@@ -198,6 +199,7 @@ describe("the extension record", () => {
       dataRoot: dir,
       // The policy names github.com only, so a source on another host is refused.
       fetchPolicy: { allowedHosts: ["github.com"], timeoutMs: 1_000 },
+      conversationId: "c1",
       runCommand: async (command) => {
         ran.push(command);
         return { exitCode: 0, stdout: "" };
@@ -225,6 +227,7 @@ describe("the extension record", () => {
     const service = new ExtensionService({
       dataRoot: dir,
       fetchPolicy: { allowedHosts: ["github.com"], timeoutMs: 1_000 },
+      conversationId: "c1",
       runCommand: async (command) => {
         ran.push(command);
         return { exitCode: 0, stdout: "" };
@@ -253,6 +256,7 @@ describe("the extension record", () => {
     const service = new ExtensionService({
       dataRoot: dir,
       fetchPolicy: { allowedHosts: ["github.com"], timeoutMs: 1_000 },
+      conversationId: "c1",
       runCommand: async () => ({ exitCode: 0, stdout: "" }),
     });
 

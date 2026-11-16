@@ -71,15 +71,22 @@ export class GrantRegistry {
   }
 
   /**
-   * Reports whether a grant authorizes a write.
+   * Reports whether a grant authorizes a write **for the conversation making it**.
+   *
+   * The conversation is a parameter rather than something the registry infers, because
+   * without it the id is a bearer token: "A grant that… was issued for a different
+   * conversation is refused the same way", and a registry that only checked the id would
+   * honour a grant handed to any other conversation that learned it.
    *
    * Every refusal is `false`, and the reasons are deliberately not distinguishable:
-   * unknown, expired, wrong extension and ended conversation all answer the same way.
+   * unknown, expired, wrong extension, wrong conversation and ended conversation all
+   * answer the same way.
    */
-  allows(grantId: string, extensionId: string, field: GrantableField): boolean {
+  allows(grantId: string, extensionId: string, field: GrantableField, conversationId: string): boolean {
     const grant = this.#grants.get(grantId);
     if (grant === undefined) return false;
     if (grant.extensionId !== extensionId) return false;
+    if (grant.conversationId !== conversationId) return false;
     if (!grant.fields.includes(field)) return false;
     // An expired grant is removed rather than merely refused, so a later read cannot
     // observe it at all.

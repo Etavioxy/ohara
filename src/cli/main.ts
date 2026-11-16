@@ -922,7 +922,13 @@ const dependencies: CliDependencies = {
       // path is the application's, and its UI does not exist yet (recorded in the plan);
       // what exists is the issue/expire/scoped-authorization rule itself, so the refusal
       // is the rule working rather than a hardcoded `false` wearing its name.
-      grantAllows: (grantId, extensionId, field) => grants.allows(grantId, extensionId, field),
+      // The CLI process is the `ohara pi` invocation itself, so the conversation it acts
+      // for is its own run. Nothing in this process issues a grant to it, which is why a
+      // write from a shell is still refused — but the refusal now comes from the scoping
+      // rule rather than from a constant.
+      conversationId: `cli-${process.pid}`,
+      grantAllows: (grantId, extensionId, field, conversationId) =>
+        grants.allows(grantId, extensionId, field, conversationId),
       runCommand: async (command) => {
         const { spawn } = await import("node:child_process");
         return await new Promise((resolve) => {

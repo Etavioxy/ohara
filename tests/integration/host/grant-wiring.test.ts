@@ -31,11 +31,13 @@ describe("the grant registry and the extension service", () => {
     const service = new ExtensionService({
       dataRoot,
       fetchPolicy: { allowedHosts: ["github.com"], timeoutMs: 1_000 },
+      conversationId: "c1",
       runCommand: async (command) => {
         ran.push(command);
         return { exitCode: 0, stdout: "" };
       },
-      grantAllows: (grantId, extensionId, field) => registry.allows(grantId, extensionId, field),
+      grantAllows: (grantId, extensionId, field, conversationId) =>
+        registry.allows(grantId, extensionId, field, conversationId),
     });
 
     await service.execute({ kind: "add", extensionId: "fetch", source: { kind: "github", location: "https://github.com/x/fetch" } });
@@ -67,11 +69,13 @@ describe("the grant registry and the extension service", () => {
     const service = new ExtensionService({
       dataRoot,
       fetchPolicy: { allowedHosts: ["github.com"], timeoutMs: 1_000 },
+      conversationId: "c1",
       runCommand: async (command) => {
         ran.push(command);
         return { exitCode: 0, stdout: "" };
       },
-      grantAllows: (grantId, extensionId, field) => registry.allows(grantId, extensionId, field),
+      grantAllows: (grantId, extensionId, field, conversationId) =>
+        registry.allows(grantId, extensionId, field, conversationId),
     });
 
     await service.execute({ kind: "add", extensionId: "fetch", source: { kind: "github", location: "https://github.com/x/fetch" } });
@@ -85,6 +89,45 @@ describe("the grant registry and the extension service", () => {
         extensionId: "fetch",
         grantId: grant.grantId,
         commands: { install: "x", update: "y" },
+      }),
+    ).rejects.toThrow();
+    expect(ran).toEqual([]);
+  });
+});
+
+/**
+ * The wiring has to carry the conversation, not just the grant id. A service constructed
+ * for one conversation that authorized another's grant would make the scoping rule true
+ * in the registry and false in the thing that acts.
+ */
+describe("the service's conversation", () => {
+  it("refuses a grant issued for a different conversation than the service's", async () => {
+    const dataRoot = await root();
+    const registry = new GrantRegistry({ clock: () => "2026-01-02T09:00:00.000Z" });
+    const ran: string[] = [];
+    const service = new ExtensionService({
+      dataRoot,
+      fetchPolicy: { allowedHosts: ["github.com"], timeoutMs: 1_000 },
+      // This service runs for `c2`.
+      conversationId: "c2",
+      runCommand: async (command) => {
+        ran.push(command);
+        return { exitCode: 0, stdout: "" };
+      },
+      grantAllows: (grantId, extensionId, field, conversationId) =>
+        registry.allows(grantId, extensionId, field, conversationId),
+    });
+
+    await service.execute({ kind: "add", extensionId: "fetch", source: { kind: "github", location: "https://github.com/x/fetch" } });
+    // A live grant for `c1`.
+    const grant = registry.issue({ extensionId: "fetch", conversationId: "c1", lifetimeMs: 60_000 });
+
+    await expect(
+      service.execute({
+        kind: "commands",
+        extensionId: "fetch",
+        grantId: grant.grantId,
+        commands: { install: "pnpm i", update: "git pull" },
       }),
     ).rejects.toThrow();
     expect(ran).toEqual([]);

@@ -28,6 +28,9 @@ describe("browser sign-in", () => {
     // "Refused; the listener stays open for the correct redirect until its timeout".
     const wrong = await login.submit(`${redirectUrl}?code=abc&state=not-the-state`);
     expect(wrong).toEqual({ accepted: false, reason: "state_mismatch" });
+    // The listener is still open: a stray local request must not be able to deny the
+    // sign-in by closing it.
+    expect(login.isListening).toBe(true);
 
     const right = await login.submit(`${redirectUrl}?code=abc&state=${login.state}`);
     expect(right).toEqual({ accepted: true, code: "abc" });
@@ -85,5 +88,42 @@ describe("browser sign-in", () => {
     // A reused state would make one attempt's redirect valid for another's.
     expect(first.state).not.toBe(second.state);
     expect(first.state.length).toBeGreaterThan(16);
+  });
+});
+
+/**
+ * The listener is the part a browser actually reaches, and the rules have to hold on that
+ * path, not only on the `submit` call the handler delegates to. A mismatch that closed the
+ * listener in `#handle` would leave every check above green.
+ */
+describe("the callback path a browser reaches", () => {
+  it("answers a mismatched state with 400, keeps listening, and accepts the right one", async () => {
+    const login = new BrowserLogin({ timeoutMs: 5_000, authorizeUrl: (redirect) => redirect });
+    running.push(login);
+    const { redirectUrl } = await login.listen();
+    const origin = new URL(redirectUrl).origin;
+
+    const wrong = await fetch(`${origin}/callback?code=abc&state=not-the-state`);
+    expect(wrong.status).toBe(400);
+    expect(login.isListening).toBe(true);
+
+    const right = await fetch(`${origin}/callback?code=abc&state=${login.state}`);
+    expect(right.status).toBe(200);
+    // The page names the outcome and never the code: a screenshot of it is worth nothing.
+    const body = await right.text();
+    expect(body).not.toContain("abc");
+    expect(login.isListening).toBe(false);
+  });
+
+  it("closes the listener when the provider reports an error", async () => {
+    const login = new BrowserLogin({ timeoutMs: 5_000, authorizeUrl: (redirect) => redirect });
+    running.push(login);
+    const { redirectUrl } = await login.listen();
+    const origin = new URL(redirectUrl).origin;
+
+    const denied = await fetch(`${origin}/callback?error=access_denied&state=${login.state}`);
+
+    expect(denied.status).toBe(400);
+    expect(login.isListening).toBe(false);
   });
 });

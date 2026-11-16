@@ -123,9 +123,12 @@ export class BrowserLogin {
     }
     const error = url.searchParams.get("error");
     if (error !== null) {
-      // The provider refused. Consuming the state is right: this attempt is over.
+      // The provider refused. Consuming the state is right: this attempt is over, and so
+      // is the listener — a refusal is not something to wait out.
       this.#consumed = true;
-      await this.close();
+      // Closed by the caller that owns the response ordering, for the same reason a
+      // success is: a `close` from inside the handler waits on the handler's own socket.
+      queueMicrotask(() => { void this.close(); });
       return { accepted: false, reason: "provider_error", error };
     }
     const code = url.searchParams.get("code");
@@ -135,7 +138,6 @@ export class BrowserLogin {
       return { accepted: false, reason: "state_mismatch" };
     }
     this.#consumed = true;
-    await this.close();
     return { accepted: true, code };
   }
 
@@ -158,6 +160,14 @@ export class BrowserLogin {
     // nothing to an attacker.
     response.writeHead(result.accepted ? 200 : 400, { "content-type": "text/plain; charset=utf-8" });
     response.end(result.accepted ? "Signed in. You can return to the terminal.\n" : `Sign-in failed: ${result.reason}\n`);
-    if (result.accepted) this.#resolved?.(result);
+    if (result.accepted) {
+      // The listener is closed *after* the response is flushed, not inside `submit`. A
+      // `server.close()` issued from inside a request handler waits for that handler's own
+      // connection to end, which it cannot do while the handler is still running — the
+      // close would hang and leave the terminal waiting for a browser that already
+      // answered.
+      response.once("close", () => { void this.close(); });
+      this.#resolved?.(result);
+    }
   }
 }
