@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { ExecutionStore } from "../../../src/storage/execution-store.js";
 import { buildSessionBranchConstructor } from "../../../src/host/session-branch.js";
+import { assistantMessage, userMessage } from "../../support/session-messages.js";
 
 const roots: string[] = [];
 
@@ -36,8 +37,8 @@ describe("constructing a native branch", () => {
     // A real session with two turns, recorded the way the host records one: the
     // native index is what maps a session id and entry id back to the file.
     const manager = SessionManager.create(dir, sessions);
-    manager.appendMessage({ role: "user", content: "first" } as never);
-    manager.appendMessage({ role: "assistant", content: "second" } as never);
+    manager.appendMessage(userMessage("first"));
+    manager.appendMessage(assistantMessage("second"));
     const leafId = manager.getLeafId()!;
     const sessionId = manager.getSessionId();
     const file = manager.getSessionFile()!;
@@ -79,7 +80,7 @@ describe("constructing a native branch", () => {
     const store = await ExecutionStore.open(dir);
     const sessions = join(dir, "sessions");
     const manager = SessionManager.create(dir, sessions);
-    manager.appendMessage({ role: "user", content: "only" } as never);
+    manager.appendMessage(userMessage("only"));
     const file = manager.getSessionFile()!;
     const leafId = manager.getLeafId()!;
     for (const [position, entry] of manager.getEntries().entries()) {
@@ -102,9 +103,9 @@ describe("constructing a native branch", () => {
     const store = await ExecutionStore.open(dir);
     const sessions = join(dir, "sessions");
     const first = SessionManager.create(dir, sessions);
-    first.appendMessage({ role: "user", content: "first session" } as never);
+    first.appendMessage(userMessage("first session"));
     const second = SessionManager.create(dir, sessions);
-    second.appendMessage({ role: "user", content: "second session" } as never);
+    second.appendMessage(userMessage("second session"));
     const firstFile = first.getSessionFile()!;
     const secondSessionId = second.getSessionId();
     for (const [position, entry] of first.getEntries().entries()) {

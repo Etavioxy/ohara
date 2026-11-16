@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { buildPrefixVerifier } from "../../../src/host/native-prefix.js";
+import { userMessage } from "../../support/session-messages.js";
 
 const roots: string[] = [];
 async function root(): Promise<string> {
@@ -25,7 +26,7 @@ describe("the native prefix verifier", () => {
   it("accepts a complete file and an entry it holds", async () => {
     const dir = await root();
     const manager = SessionManager.create(dir, dir);
-    manager.appendMessage({ role: "user", content: "one", timestamp: 1 } as never);
+    manager.appendMessage(userMessage("one"));
     const leaf = manager.getLeafId()!;
     const verifier = buildPrefixVerifier(() => manager);
 
@@ -35,7 +36,7 @@ describe("the native prefix verifier", () => {
   it("refuses the file after its last record was cut in half", async () => {
     const dir = await root();
     const manager = SessionManager.create(dir, dir);
-    manager.appendMessage({ role: "user", content: "one", timestamp: 1 } as never);
+    manager.appendMessage(userMessage("one"));
     const leaf = manager.getLeafId()!;
     const file = manager.getSessionFile()!;
     const verifier = buildPrefixVerifier(() => manager);
@@ -50,7 +51,7 @@ describe("the native prefix verifier", () => {
   it("refuses an entry that belongs to another session", async () => {
     const dir = await root();
     const manager = SessionManager.create(dir, dir);
-    manager.appendMessage({ role: "user", content: "one", timestamp: 1 } as never);
+    manager.appendMessage(userMessage("one"));
     const verifier = buildPrefixVerifier(() => manager);
 
     expect(verifier(manager.getSessionId(), "no-such-entry")).toBe(false);

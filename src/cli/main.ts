@@ -18,6 +18,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
+import { providerConfigurationOf } from "./provider-configuration.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
 import type { ExtensionOperation } from "../pi/extensions.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
@@ -92,16 +93,6 @@ function sessionManagerSessionIdOf(sessionFile: string): string {
  * environment, and onboarding's verification must send the call the way the first
  * real run will.
  */
-function providerConfiguration(providerId: string): Record<string, unknown> | undefined {
-  const raw = process.env[`OHARA_PROVIDER_${providerId.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`];
-  if (raw === undefined) return undefined;
-  try {
-    return JSON.parse(raw) as Record<string, unknown>;
-  } catch {
-    return undefined;
-  }
-}
-
 function runtimeDirectory(): string {
   return join(dataRoot(), "runtime");
 }
@@ -281,7 +272,7 @@ const dependencies: CliDependencies = {
       // The same reader onboarding's verification uses, so a provider the host can
       // open a session on is a provider onboarding can verify against. A second copy of
       // the variable convention would let the two disagree on the next provider.
-      providers: { read: (providerId) => providerConfiguration(providerId) as never },
+      providers: { read: (providerId) => providerConfigurationOf(providerId, process.env) },
       resolveResources: (launch) => ({
         cwd: launch.cwd,
         agentDir: launch.agentDir,
@@ -972,7 +963,7 @@ const dependencies: CliDependencies = {
       verify: async (profile) => {
         const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
         const runtime = await ModelRuntime.create({ modelsPath: null, refreshOnCreate: false });
-        const providerConfig = providerConfiguration(profile.provider);
+        const providerConfig = providerConfigurationOf(profile.provider, process.env);
         if (providerConfig === undefined) {
           throw new Error(`provider_not_configured: ${profile.provider} is not configured on this host`);
         }

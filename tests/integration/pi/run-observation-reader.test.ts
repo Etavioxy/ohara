@@ -40,7 +40,7 @@ describe("authorized run observation facts", () => {
         authorizePublish: () => true, now: () => epoch,
       });
       const message = fauxAssistantMessage("A confirmed child finding.");
-      recorder.observe({ executionId: "child", generation: "1", kind: "message_end", durable: true, message });
+      recorder.observe({ executionId: "child", generation: "1", kind: "message_end", durable: false, message });
       manager.appendMessage(message);
       await recorder.flush();
       const reader = new RunObservationReader({

@@ -173,7 +173,7 @@ describe("ScriptedSessionPort through SessionHost", () => {
     await player.step();
 
     expect(observed).toContainEqual(expect.objectContaining({
-      kind: "message_end", executionId: "root-execution", generation: "1", durable: true,
+      kind: "message_end", executionId: "root-execution", generation: "1", durable: false,
       message: expect.objectContaining({ role: "assistant", content: [{ type: "text", text: "The investigation has started." }] }),
     }));
     expect(session.sessionManager.buildSessionContext().messages).toEqual([

@@ -8,6 +8,7 @@ import { ContentObjectStore } from "../../../src/storage/content-objects.js";
 import { RecordService } from "../../../src/storage/records.js";
 import { PolicyStore } from "../../../src/storage/policies.js";
 import { buildCheckpointService } from "../../../src/host/checkpoint-composition.js";
+import { assistantMessage, userMessage } from "../../support/session-messages.js";
 
 const roots: string[] = [];
 
@@ -61,8 +62,8 @@ describe("the host's checkpoint composition", () => {
     const { root, store, records, policies } = await open();
     const sessions = join(root, "sessions");
     const manager = SessionManager.create(root, sessions);
-    manager.appendMessage({ role: "user", content: "first" } as never);
-    manager.appendMessage({ role: "assistant", content: "second" } as never);
+    manager.appendMessage(userMessage("first"));
+    manager.appendMessage(assistantMessage("second"));
     const leafId = manager.getLeafId()!;
     const sessionId = manager.getSessionId();
     const file = manager.getSessionFile()!;
@@ -126,7 +127,7 @@ describe("the host's checkpoint composition", () => {
     // The prefix verifier is bound to a live session, and this check is about the
     // reference resolver rather than about the file, so the session is registered.
     const planted = SessionManager.create(join(root, "unused"), join(root, "sessions"));
-    planted.appendMessage({ role: "user", content: "one" } as never);
+    planted.appendMessage(userMessage("one"));
     const leaf = planted.getLeafId()!;
     const plantedFile = planted.getSessionFile()!;
     for (const [position, entry] of planted.getEntries().entries()) {

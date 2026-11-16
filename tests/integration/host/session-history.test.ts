@@ -8,6 +8,7 @@ import { ContentObjectStore } from "../../../src/storage/content-objects.js";
 import { RecordService } from "../../../src/storage/records.js";
 import { PolicyStore } from "../../../src/storage/policies.js";
 import { SessionHistory } from "../../../src/host/session-history.js";
+import { assistantMessage } from "../../support/session-messages.js";
 
 const roots: string[] = [];
 
@@ -42,16 +43,10 @@ afterEach(async () => {
 });
 
 function appendTurn(manager: SessionManager): void {
-  manager.appendMessage({
-    role: "assistant",
-    content: [{ type: "text", text: "one" }],
-    api: "openai-completions",
-    provider: "stub",
-    model: "stub",
-    usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-    stopReason: "stop",
-    timestamp: Date.now(),
-  } as never);
+  // The SDK's own message type, through the shared builder: a cast here would let the
+  // fixture write a message no caller could, and the index would then be checked against
+  // entries the SDK itself would refuse.
+  manager.appendMessage(assistantMessage("one"));
 }
 
 /**

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { fauxText } from "@earendil-works/pi-ai";
+import { assistantMessage } from "../../support/session-messages.js";
 import { CheckpointService } from "../../../src/run/checkpoints.js";
 
 const roots: string[] = [];
@@ -18,33 +18,13 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-function assistant(text: string) {
-  return {
-    role: "assistant" as const,
-    content: [fauxText(text)],
-    api: "openai-completions" as const,
-    provider: "ohara-stub",
-    model: "stub-model",
-    usage: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 0,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    },
-    stopReason: "stop" as const,
-    timestamp: Date.now(),
-  };
-}
-
 describe("session-branch construction", () => {
   it("creates a new native session file and leaves the source file on disk", async () => {
     const dir = await root();
     const sessionsDir = join(dir, "sessions");
     const source = SessionManager.create(dir, sessionsDir);
-    const firstEntry = source.appendMessage(assistant("first") as never);
-    source.appendMessage(assistant("second") as never);
+    const firstEntry = source.appendMessage(assistantMessage("first"));
+    source.appendMessage(assistantMessage("second"));
     const sourceFile = source.getSessionFile()!;
     const sourceId = source.getSessionId();
     const sourceBytesBefore = await readFile(sourceFile, "utf8");
@@ -66,7 +46,7 @@ describe("session-branch construction", () => {
     const dir = await root();
     const sessionsDir = join(dir, "sessions");
     const source = SessionManager.create(dir, sessionsDir);
-    const firstEntry = source.appendMessage(assistant("first") as never);
+    const firstEntry = source.appendMessage(assistantMessage("first"));
     const sourceFile = source.getSessionFile()!;
     const sourceId = source.getSessionId();
 
@@ -129,8 +109,8 @@ describe("CheckpointService over a real SessionManager", () => {
     const dir = await root();
     const sessionsDir = join(dir, "sessions");
     const source = SessionManager.create(dir, sessionsDir);
-    const firstEntry = source.appendMessage(assistant("first") as never);
-    source.appendMessage(assistant("second") as never);
+    const firstEntry = source.appendMessage(assistantMessage("first"));
+    source.appendMessage(assistantMessage("second"));
     const sourceFile = source.getSessionFile()!;
     const sourceId = source.getSessionId();
 

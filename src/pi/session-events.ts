@@ -18,15 +18,21 @@ export interface SessionIdentity {
 /**
  * `durable` marks an event that is itself a persistence boundary.
  *
- * Only two upstream events qualify: `message_end` is where a completed message
- * is appended to the native session, and `entry_appended` is where an entry
- * becomes part of the native history. `agent_end`, `agent_settled`,
- * `tool_execution_end` and `compaction_start` are lifecycle signals — upstream
- * does not define them as the point where anything is persisted, and a run-end
- * event may still be followed by a retry or a continuation.
+ * Only `entry_appended` qualifies. `message_end` is *not* one, although it reads like it:
+ * the installed SDK says so in two places — `cache-stats.d.ts` requires that `entries` must
+ * not yet contain the message because "message_end fires before persistence", and
+ * `agent-session.d.ts` states that the session "saves messages on message_end" from inside
+ * the session, i.e. after the event has been emitted. A reader that treated the event as
+ * proof of a written entry would index a position that is not on disk yet, and a checkpoint
+ * taken there would name an entry the file does not contain. `entry_appended` is the event
+ * that reports the append, so it is the one that may be relied on.
+ *
+ * `agent_end`, `agent_settled`, `tool_execution_end` and `compaction_start` are lifecycle
+ * signals: upstream does not define them as the point where anything is persisted, and a
+ * run-end event may still be followed by a retry or a continuation.
  */
 export type NormalizedSessionEvent =
-  | (SessionIdentity & { kind: "message_end"; durable: true; message: unknown })
+  | (SessionIdentity & { kind: "message_end"; durable: false; message: unknown })
   | (SessionIdentity & { kind: "message_update"; durable: false; text?: string })
   | (SessionIdentity & { kind: "entry_appended"; durable: true; entryId: string; entry: unknown })
   | (SessionIdentity & { kind: "agent_end"; durable: false; willRetry: boolean })
@@ -57,7 +63,9 @@ export function normalizeSessionEvent(
 ): NormalizedSessionEvent {
   switch (event.type) {
     case "message_end":
-      return { ...identity, kind: "message_end", durable: true, message: event.message };
+      // Not durable: see the note on `durable`. The message is handed over before the
+      // session writes it, so its arrival is not evidence of a persisted entry.
+      return { ...identity, kind: "message_end", durable: false, message: event.message };
     case "message_update": {
       const text = textDeltaOf(event);
       return text === undefined

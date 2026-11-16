@@ -19,13 +19,23 @@ describe("normalizeSessionEvent", () => {
     expect(event).toMatchObject({ kind: "entry_appended", entryId: "entry-7" });
   });
 
-  it("marks a completed message as a durable message boundary", () => {
+  it("does not mark a completed message as a persistence boundary", () => {
     const event = normalizeSessionEvent(identity, {
       type: "message_end",
       message: fauxAssistantMessage([fauxText("done")]),
     });
 
-    expect(event).toMatchObject({ kind: "message_end", durable: true });
+    // The installed SDK says `message_end` fires before persistence
+    // (`core/cache-stats.d.ts`), so the event is not evidence that an entry is on disk.
+    expect(event).toMatchObject({ kind: "message_end", durable: false });
+  });
+
+  it("marks an appended entry as the persistence boundary", () => {
+    const entry = { id: "entry-1", parentId: null } as never;
+    const event = normalizeSessionEvent(identity, { type: "entry_appended", entry });
+
+    // This is the event that reports the append, so it is the one a position may rest on.
+    expect(event).toMatchObject({ kind: "entry_appended", durable: true, entryId: "entry-1" });
   });
 
   it("extracts the text of a streaming delta", () => {
@@ -83,5 +93,30 @@ describe("normalizeSessionEvent", () => {
     });
 
     expect(event).toMatchObject({ kind: "queue_update", steering: 1, followUp: 2 });
+  });
+});
+
+/**
+ * The installed SDK says `message_end` fires *before* the session writes the message
+ * (`core/cache-stats.d.ts`: "message_end fires before persistence"), and
+ * `agent-session.d.ts` says the saving happens from inside the session after that event.
+ * So an event's arrival is not evidence that an entry exists on disk, and only
+ * `entry_appended` may be treated as the persistence boundary a position rests on.
+ */
+describe("which event is a persistence boundary", () => {
+  it("is entry_appended, not message_end", () => {
+    const appended = normalizeSessionEvent(identity, {
+      type: "entry_appended",
+      entry: { id: "entry-1", parentId: null } as never,
+    });
+    const completed = normalizeSessionEvent(identity, {
+      type: "message_end",
+      message: fauxAssistantMessage([fauxText("done")]),
+    });
+
+    // The two must disagree: a host that treated both as durable would index a position
+    // the file does not contain yet.
+    expect(appended.durable).toBe(true);
+    expect(completed.durable).toBe(false);
   });
 });

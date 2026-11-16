@@ -36,12 +36,12 @@ describe("confirmed native history recording", () => {
       const second = fauxAssistantMessage("A separate confirmed answer.");
 
       // Pi dispatches message_end before appending its ordinary message entry.
-      recorder.observe({ ...identity, kind: "message_end", durable: true, message: first });
+      recorder.observe({ ...identity, kind: "message_end", durable: false, message: first });
       const firstId = manager.appendMessage(first);
-      recorder.observe({ ...identity, kind: "message_end", durable: true, message: second });
+      recorder.observe({ ...identity, kind: "message_end", durable: false, message: second });
       const secondId = manager.appendMessage(second);
       await recorder.flush();
-      recorder.observe({ ...identity, kind: "message_end", durable: true, message: second });
+      recorder.observe({ ...identity, kind: "message_end", durable: false, message: second });
       await recorder.flush();
 
       expect(store.readNativeEntries(manager.getSessionId()).map((entry) => [entry.entryId, entry.position])).toEqual([
