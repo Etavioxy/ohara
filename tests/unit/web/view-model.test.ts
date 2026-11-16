@@ -199,6 +199,38 @@ describe("deriveViewModel", () => {
     expect(JSON.stringify(view.controls)).not.toContain("kind");
   });
 
+  it("offers a control for the execution it would submit against", () => {
+    // The two answers are different on purpose: after a reader withdraws its
+    // interest the display falls back to the run's main execution, while a
+    // control still acts on the one the connection holds. Deriving availability
+    // from the display would show Stop enabled for an execution it is not about.
+    const store = seeded();
+    store.apply({ type: "connection", state: "live" });
+
+    const view = deriveViewModel(store.state(), viewInputs({ heldExecutionId: "execution-2" }));
+
+    // The child executed none of the run's checkpoints, so resume and fork are
+    // unavailable — and they are unavailable for the execution the stop names,
+    // not for whichever one happens to be displayed.
+    expect(view.controls).toEqual({ stop: true, resume: false, fork: false });
+  });
+
+  it("offers no control for an execution the run reports as finished", () => {
+    const store = seeded();
+    store.apply({ type: "connection", state: "live" });
+    store.apply({
+      type: "event",
+      runId: "execution-1",
+      cursor: "c2",
+      event: {
+        kind: "execution", executionId: "execution-1", revision: 4,
+        execution: { id: "execution-1", role: "main", generation: "1", state: "stopped", revision: 4 },
+      },
+    });
+
+    expect(deriveViewModel(store.state(), viewInputs()).controls.stop).toBe(false);
+  });
+
   it("keeps a child execution out of the session surface", () => {
     const store = seeded();
     store.apply({

@@ -172,6 +172,7 @@ function viewInputs(): ViewInputs {
     unreadable,
     workspace,
     selectedExecutionId: readerSelection.selected(),
+    heldExecutionId: readerSelection.heldSelection(),
     simulated,
     pending: pendingRequests.entries(),
     overlay: paletteOpen ? "palette" : trajectoryOpen ? "trajectory" : undefined,

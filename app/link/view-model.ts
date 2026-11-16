@@ -256,6 +256,16 @@ export interface ViewInputs {
   unreadable: ReadonlySet<string>;
   /** The execution the view selected; an unknown identity falls back to main. */
   selectedExecutionId: string | undefined;
+  /**
+   * The execution the connection holds, whether or not the reader is watching it.
+   *
+   * Separate from `selectedExecutionId` because the two answer different
+   * questions. The display shows what is being read; a control acts on what is
+   * held, and `docs/run-observation-attachment.md` keeps the held selection after
+   * the reader stops observing. Deriving control availability from the reading
+   * selection would offer a stop for one execution and submit it against another.
+   */
+  heldExecutionId: string | undefined;
   /** The saved arrangement; without it the shell renders a single home region. */
   workspace: WorkspaceSnapshot | undefined;
   /** The development surface's state, when the host exposes one. */
@@ -279,8 +289,12 @@ export interface ViewInputs {
  * because opening a run is looking at it.
  */
 export function controlledExecutionId(state: ProjectionState, reader: ReaderSelection): string | undefined {
-  return reader.heldSelection()
-    ?? [...state.executions.values()].find((row) => row.role === "main")?.id;
+  return reader.heldSelection() ?? defaultExecutionId(state);
+}
+
+/** The execution a control falls back to when the reader never held one. */
+function defaultExecutionId(state: ProjectionState): string | undefined {
+  return [...state.executions.values()].find((row) => row.role === "main")?.id;
 }
 
 /**
@@ -410,16 +424,23 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
   // Offline means the last confirmed position is all we have: mutating controls
   // are disabled, and the execution state is not implied to have changed.
   const online = state.connection === "live";
+  // Controls act on what the connection holds, which outlives the reader's
+  // interest in watching it. Reading the display's selection here would offer a
+  // stop for the execution being shown while submitting against another. An
+  // absent or unknown held identity falls back to the default execution, which is
+  // what `controlledExecutionId` does, so the bar and the submission agree.
+  const held = executions.find((execution) => execution.id === inputs.heldExecutionId)
+    ?? executions.find((execution) => execution.id === defaultExecutionId(state));
   // A refused run is not observable, so no control is offered for it: a stop
   // submitted here would name a run the principal cannot see.
-  const canControl = online && state.unavailable === undefined && selected !== undefined && !TERMINAL.has(selected.state);
+  const canControl = online && state.unavailable === undefined && held !== undefined && !TERMINAL.has(held.state);
 
   // A checkpoint belongs to the execution it was captured from, so resume and
-  // fork are available only when the selected execution has a resumable one.
+  // fork are available only when the held execution has a resumable one.
   // A resumable checkpoint on another execution would enable a control that
   // then finds nothing to resume and silently does nothing.
-  const resumableHere = online && state.unavailable === undefined && selected !== undefined
-    && checkpoints.some((checkpoint) => checkpoint.resumable && checkpoint.executionId === selected.id);
+  const resumableHere = online && state.unavailable === undefined && held !== undefined
+    && checkpoints.some((checkpoint) => checkpoint.resumable && checkpoint.executionId === held.id);
 
   return {
     connection: { state: state.connection, lastConfirmedRevision: state.confirmedRevision },

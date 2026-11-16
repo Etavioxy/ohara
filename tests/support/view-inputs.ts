@@ -17,6 +17,7 @@ export function viewInputs(overrides: Partial<ViewInputs> = {}): ViewInputs {
     bodies: new Map(),
     unreadable: new Set(),
     selectedExecutionId: undefined,
+    heldExecutionId: undefined,
     workspace: undefined,
     simulated: undefined,
     pending: [],

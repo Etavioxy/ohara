@@ -57,15 +57,19 @@
 
   <!--
     Acceptance is not completion. An action the host accepted is shown as
-    pending until the host reports what became of it. The list is a status line,
-    so it is not keyed: the pair that identifies a row is the store's business,
-    and a key here would either be half a pair or an object identity that changes
-    whenever the answer does.
+    pending until the host reports what became of it, so the line reads the
+    host's own word for the request rather than a local word for a stage: the
+    answer may be an execution state (`stopping`) or the host's account of the
+    action, and calling every one of them "accepted" would report a settled
+    action as a waiting one. The list is a status line, so it is not keyed: the
+    pair that identifies a row is the store's business, and a key here would
+    either be half a pair or an object identity that changes whenever the answer
+    does.
   -->
   {#if pending.length > 0}
     <span role="status" style="color: var(--color-text-muted)">
-      {#each pending as entry, index}
-        {#if index > 0}, {/if}{entry.answer} (accepted)
+      Pending: {#each pending as entry, index}
+        {#if index > 0}, {/if}{entry.answer}
       {/each}
     </span>
   {/if}
