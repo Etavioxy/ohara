@@ -8,31 +8,67 @@
    * the user asked for.
    */
   import type { WorkspaceViewModel } from "../../link/view-model.ts";
+  import { resumableCheckpoints, resumeReady } from "../resume.ts";
 
   interface Props {
     controls: WorkspaceViewModel["controls"];
+    checkpoints: WorkspaceViewModel["checkpoints"];
+    /** The execution a control acts on, which is not always the one displayed. */
+    controlExecutionId?: string;
     /** Actions the host accepted but has not reported finished. */
     pending: WorkspaceViewModel["pending"];
     onStop?: () => void;
-    onResume?: () => void;
+    onResume?: (checkpointId: string) => void;
     onFork?: (question: string) => void;
   }
 
-  let { controls, pending, onStop, onResume, onFork }: Props = $props();
+  let { controls, checkpoints, controlExecutionId, pending, onStop, onResume, onFork }: Props = $props();
 
   let question: string = $state("");
+  let checkpointId: string = $state("");
+  let acknowledged: boolean = $state(false);
   const buttonClass = "rounded border px-3 py-1 text-[length:var(--text-sm)]";
   const buttonStyle = "border-color: var(--color-border); color: var(--color-text)";
   const canFork = $derived(controls.fork && question.trim().length > 0);
+  const offers = $derived(
+    controlExecutionId === undefined ? [] : resumableCheckpoints(checkpoints, controlExecutionId),
+  );
+  const canResume = $derived(controls.resume && resumeReady({ checkpointId, acknowledged }));
 </script>
 
 <div class="flex flex-wrap items-center gap-2">
   <button type="button" class={buttonClass} style={buttonStyle} disabled={!controls.stop} onclick={() => onStop?.()}>
     Stop
   </button>
-  <button type="button" class={buttonClass} style={buttonStyle} disabled={!controls.resume} onclick={() => onResume?.()}>
-    Resume
-  </button>
+  <!--
+    Resume names the frame work restarts from and what restarting implies, so the
+    reader chooses both: taking the first resumable checkpoint would resume work
+    from a frame they never picked, and resuming without the acknowledgement would
+    ask them to accept effects nobody described. `docs/views/run-workspace.md`
+    §Controls and view forms requires both.
+  -->
+  <label class="flex items-center gap-1">
+    <span class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">Resume from</span>
+    <select
+      class="rounded border px-2 py-1 text-[length:var(--text-sm)]"
+      style="border-color: var(--color-border); background: var(--color-surface); color: var(--color-text)"
+      bind:value={checkpointId}
+      aria-label="Checkpoint to resume from"
+      disabled={!controls.resume || offers.length === 0}
+    >
+      <option value="">Choose a checkpoint</option>
+      {#each offers as checkpoint (checkpoint.id)}
+        <option value={checkpoint.id}>{checkpoint.id}</option>
+      {/each}
+    </select>
+    <label class="flex items-center gap-1 text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+      <input type="checkbox" bind:checked={acknowledged} disabled={!controls.resume} />
+      External effects and Memory as described
+    </label>
+    <button type="button" class={buttonClass} style={buttonStyle} disabled={!canResume} onclick={() => onResume?.(checkpointId)}>
+      Resume
+    </button>
+  </label>
 
   <label class="flex items-center gap-1">
     <span class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">Fork asking</span>

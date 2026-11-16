@@ -409,6 +409,22 @@ function sendSelectionFrames(frames: SelectionFrame[], attachedRunId: string): v
   for (const frame of frames) socket.select(attachedRunId, frame.executionId, frame.presentationInterest);
 }
 
+/**
+ * The checkpoint a Fork branches from when the caller names none.
+ *
+ * A Fork asks a question about the work as it stands, so it starts from the newest
+ * resumable frame of the execution it is about; only resume lets the reader pick,
+ * because only resume restarts work from a chosen point. The execution is a
+ * parameter rather than a lookup: a Fork branched from another execution's
+ * checkpoint would continue the wrong work.
+ */
+function firstResumable(state: ProjectionState, executionId: string): string | undefined {
+  return [...state.checkpoints.values()]
+    .filter((row) => row.resumable && row.executionId === executionId)
+    .map((row) => row.id)
+    .at(-1);
+}
+
 /** The revision the user is looking at, which a control submission must match. */
 function selectedRevision(id: string): number | undefined {
   return store.state().executions.get(id)?.revision;
@@ -421,7 +437,7 @@ function selectedRevision(id: string): number | undefined {
  * there is one. Submitting an empty question would create an execution with no
  * direction and present it as a Fork the user asked for.
  */
-async function submitControl(action: "stop" | "resume" | "fork", question?: string): Promise<void> {
+async function submitControl(action: "stop" | "resume" | "fork", choice?: string, question?: string): Promise<void> {
   const state = store.state();
   const id = controlledExecutionId(state, readerSelection);
   if (id === undefined) return;
@@ -432,14 +448,14 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
     if (action === "stop") {
       outcome = await controls.stop({ executionId: id, expectedRevision: revision });
     } else {
-      // A checkpoint belongs to the execution it was captured from. Taking the
-      // first resumable one would submit this execution with another's
-      // checkpoint, which resumes the wrong work.
-      const checkpoint = [...state.checkpoints.values()]
-        .find((row) => row.resumable && row.executionId === id);
-      if (checkpoint === undefined) return;
+      // A checkpoint belongs to the execution it was captured from, and which one
+      // work restarts from is the reader's choice: the control bar names the
+      // candidates and collects the acknowledgement, so a resume arriving here
+      // without a chosen checkpoint is a caller that skipped the step.
+      const checkpointId = action === "resume" ? choice : firstResumable(state, id);
+      if (checkpointId === undefined) return;
       if (action === "resume") {
-        outcome = await controls.resume({ executionId: id, expectedRevision: revision, checkpointId: checkpoint.id });
+        outcome = await controls.resume({ executionId: id, expectedRevision: revision, checkpointId });
       } else {
         if (question === undefined || question.trim().length === 0) {
           // The control is disabled without a question; reaching here means the
@@ -448,7 +464,7 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
           refresh();
           return;
         }
-        outcome = await controls.fork({ executionId: id, expectedRevision: revision, checkpointId: checkpoint.id, question });
+        outcome = await controls.fork({ executionId: id, expectedRevision: revision, checkpointId, question });
       }
     }
     // Acceptance is not completion, so the request identity is kept until the
@@ -610,8 +626,8 @@ const app = mount(App, {
       refresh();
     },
     onStop: () => void submitControl("stop"),
-    onResume: () => void submitControl("resume"),
-    onFork: (question: string) => void submitControl("fork", question),
+    onResume: (checkpointId: string) => void submitControl("resume", checkpointId),
+    onFork: (question: string) => void submitControl("fork", undefined, question),
     get appearance() { return appearance; },
     onAppearance: (next: Appearance) => {
       appearance = next;

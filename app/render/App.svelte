@@ -30,7 +30,7 @@
      */
     view: () => WorkspaceViewModel;
     onStop?: () => void;
-    onResume?: () => void;
+    onResume?: (checkpointId: string) => void;
     onFork?: (question: string) => void;
     onSelectView?: (viewId: string) => void;
     onNewTab?: () => void;
@@ -342,7 +342,15 @@
   </div>
 
   <footer class="border-t px-4 py-2" style="border-color: var(--color-border)">
-    <ControlBar controls={current.controls} pending={current.pending} {onStop} {onResume} {onFork} />
+    <ControlBar
+      controls={current.controls}
+      checkpoints={current.checkpoints}
+      controlExecutionId={current.controlExecutionId}
+      pending={current.pending}
+      {onStop}
+      {onResume}
+      {onFork}
+    />
   </footer>
 </div>
 
