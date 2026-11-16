@@ -10,6 +10,8 @@
  * identity with the same target, so its reading state is independent.
  */
 
+import { sameRequest } from "./pending-requests.js";
+
 export type ViewKind =
   | "home" | "run" | "fork" | "probe" | "memory" | "search"
   | "toolset" | "storage" | "configuration" | "presentation" | "editor";
@@ -385,7 +387,7 @@ function recordRequest(
   requestId: string,
   context: IntentContext,
 ): IntentResult {
-  const held = snapshot.pendingRequestRefs.some((ref) => ref.hostId === hostId && ref.requestId === requestId);
+  const held = snapshot.pendingRequestRefs.some((ref) => sameRequest(ref, { hostId, requestId }));
   const pendingRequestRefs = held
     ? snapshot.pendingRequestRefs
     : [...snapshot.pendingRequestRefs, { hostId, requestId }];
@@ -410,7 +412,7 @@ function settleRequest(
   context: IntentContext,
 ): IntentResult {
   const pendingRequestRefs = snapshot.pendingRequestRefs
-    .filter((ref) => ref.hostId !== hostId || ref.requestId !== requestId);
+    .filter((ref) => !sameRequest(ref, { hostId, requestId }));
   if (pendingRequestRefs.length === snapshot.pendingRequestRefs.length) {
     return { snapshot, unsupported: "unknown_request" };
   }

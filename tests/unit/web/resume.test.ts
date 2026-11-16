@@ -44,11 +44,15 @@ describe("the checkpoints a resume may start from", () => {
 describe("what a reader is told before confirming", () => {
   it("names the effects a resume implies, one fact each", () => {
     // The contract asks for an explanation, not a label: a checkbox reading "as
-    // described" over nothing described is the failure this rules out.
-    expect(RESUME_IMPLICATIONS.length).toBeGreaterThanOrEqual(4);
-    for (const implication of RESUME_IMPLICATIONS) {
-      expect(implication.length, `"${implication}" does not say anything`).toBeGreaterThan(30);
-    }
+    // described" over nothing described is the failure this rules out. The four
+    // facts are named here rather than counted, because a count and a length are
+    // satisfied by four long placeholders — what the reader needs is these four
+    // statements, and `docs/run-lifecycle.md` §Checkpoints is where they come from.
+    expect(RESUME_IMPLICATIONS).toHaveLength(4);
+    expect(RESUME_IMPLICATIONS[0]).toMatch(/safe anchor/i);
+    expect(RESUME_IMPLICATIONS[1]).toMatch(/stopped and a new one/i);
+    expect(RESUME_IMPLICATIONS[2]).toMatch(/authority/i);
+    expect(RESUME_IMPLICATIONS[3]).toMatch(/Memory/i);
   });
 
   it("says what happens to in-flight work, authority and Memory", () => {

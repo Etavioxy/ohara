@@ -36,8 +36,15 @@ export interface PendingRequest extends PendingRequestKey {
   answered: boolean;
 }
 
-/** Whether two references name the same submission. */
-function sameRequest(left: PendingRequestKey, right: PendingRequestKey): boolean {
+/**
+ * Whether two references name the same submission.
+ *
+ * Exported because the workspace journal keeps its own list of outstanding
+ * references and has to answer the same question. Two copies of "a submission is
+ * this pair" is how the journal and the live store come to disagree about which
+ * submission a settlement names.
+ */
+export function sameRequest(left: PendingRequestKey, right: PendingRequestKey): boolean {
   return left.hostId === right.hostId && left.requestId === right.requestId;
 }
 

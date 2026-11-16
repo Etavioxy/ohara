@@ -332,7 +332,11 @@ void (async () => {
       // socket restates it with the subscription it renews.
       forgetReadBodies();
     }
-    if (frame.type === "snapshot" || frame.type === "caught_up") {
+    // A snapshot and a caught-up replay are the two frames that mean "the
+    // attachment succeeded". Stated once, so a third frame that means the same
+    // thing is one edit rather than two places to find.
+    const attached = frame.type === "snapshot" || frame.type === "caught_up";
+    if (attached) {
       // Opening a run is looking at it: the workspace displays the run's main
       // execution, so a reader that has clicked nothing is already reading one.
       // The claim names that execution rather than the run, because the run
@@ -352,14 +356,11 @@ void (async () => {
         sendSelectionFrames(readerSelection.observeDefault(main.id), attachedRunId);
       }
     }
-    if (frame.type === "snapshot" || frame.type === "caught_up") {
-      // A snapshot or the moment a replay catches up is when this client learns
-      // that an attachment has succeeded, so it is where an unanswered submission
-      // is read again: the host kept the answer while the link was down, and the
-      // reader is still owed it. Both frames are needed, because a reattach that
-      // sends its saved cursor is answered with the events after it and
-      // `caught_up`, never with a snapshot — asking only on a snapshot would leave
-      // an action pending forever across exactly the loss the sweep is for.
+    if (attached) {
+      // An attachment succeeding is also when an unanswered submission is read
+      // again: the host kept the answer while the link was down, and the reader is
+      // still owed it. Asking only on a snapshot would leave an action pending
+      // forever across exactly the loss the sweep is for.
       void readOutstandingAnswers();
     }
     // Every applied frame publishes a new view model; without this the shell

@@ -6,7 +6,7 @@ import { viewInputs } from "../../support/view-inputs.js";
 import type { ServerFrame } from "../../../app/link/observation-socket.js";
 
 /**
- * `app/spec.md` §Projection: "Derive the view model as a pure function of
+ * `app/spec.md` §Data link: "Derive the view model as a pure function of
  * projection state, so equal state yields equal output and a recorded frame
  * sequence replays to the same view."
  *
@@ -86,10 +86,13 @@ function replay(): ProjectionState {
 }
 
 describe("a recorded frame sequence", () => {
-  it("replays to the same state twice", () => {
-    // The precondition for the claim below: the projection itself is
-    // deterministic, so a difference in the view would be the derivation's.
-    expect(deriveViewModel(replay(), inputs())).toEqual(deriveViewModel(replay(), inputs()));
+  it("reaches the same projection state twice", () => {
+    // The precondition for the claim below is about the *projection*, not the
+    // derivation: replaying the frames twice has to produce equal state, or a
+    // difference in the view could belong to either half and the comparison below
+    // would be testing two things at once. Comparing the derived view to itself
+    // would be the tautology this replaces.
+    expect(replay()).toEqual(replay());
   });
 
   it("replays to the same view model, not merely the same connection state", () => {
