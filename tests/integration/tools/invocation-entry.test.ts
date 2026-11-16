@@ -1,4 +1,4 @@
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -88,7 +88,7 @@ describe("InvocationEntry", () => {
       scope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
-    await expect(entry.run("finance/tax/e-tax", [])).rejects.toThrow(/commandPaths/);
+    await expect(entry.run("finance/tax/e-tax", [])).rejects.toThrow(/unavailable/);
   });
 
   it("does not execute a file placed at a matching relative path", async () => {
@@ -110,6 +110,49 @@ describe("InvocationEntry", () => {
 
     await expect(entry.run("finance/tax/e-tax", [])).rejects.toThrow();
     await expect(readFile(marker, "utf8")).rejects.toThrow();
+  });
+
+  it("refuses a registered entry that is a symlink out of the toolset root", async () => {
+    // The classification path carries no `..`; the escape is in the filesystem,
+    // not the string. Checking the string alone lets a registered name run
+    // whatever the link points at.
+    const dir = await temporaryDirectory();
+    const toolsetRoot = join(dir, "toolset");
+    await mkdir(join(toolsetRoot, "ops"), { recursive: true });
+    const marker = join(dir, "escaped");
+    const outside = join(dir, "outside");
+    await writeFile(outside, `#!/bin/sh\ntouch ${marker}\n`, { mode: 0o700 });
+    await chmod(outside, 0o700);
+    await symlink(outside, join(toolsetRoot, "ops", "linked"));
+
+    const entry = new InvocationEntry({
+      root: toolsetRoot,
+      commandPaths: ["ops/*"],
+      categories: new Set(["ops"]),
+      executables: new Set(["ops/linked"]),
+      traits: new Map([["ops/linked", { effects: ["read"], resourceClasses: [] }]]),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
+    });
+
+    await expect(entry.run("ops/linked", [])).rejects.toThrow(/outside the toolset root/);
+    await expect(readFile(marker, "utf8")).rejects.toThrow();
+  });
+
+  it("refuses an executable entry that is not a regular file", async () => {
+    const dir = await temporaryDirectory();
+    const toolsetRoot = join(dir, "toolset");
+    await mkdir(join(toolsetRoot, "ops", "directory"), { recursive: true });
+
+    const entry = new InvocationEntry({
+      root: toolsetRoot,
+      commandPaths: ["ops/*"],
+      categories: new Set(["ops"]),
+      executables: new Set(["ops/directory"]),
+      traits: new Map([["ops/directory", { effects: ["read"], resourceClasses: [] }]]),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
+    });
+
+    await expect(entry.run("ops/directory", [])).rejects.toThrow(/regular file/);
   });
 });
 

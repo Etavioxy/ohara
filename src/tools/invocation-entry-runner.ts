@@ -13,8 +13,36 @@
  */
 
 import { spawn } from "node:child_process";
-import { resolveCatalogPath, type CatalogView, type ResolvedInvocation } from "./invocation-entry.js";
+import { lstatSync, realpathSync, statSync } from "node:fs";
+import { sep } from "node:path";
+import { InvocationEntryError, resolveCatalogPath, type CatalogView, type ResolvedInvocation } from "./invocation-entry.js";
 import { checkTraits, TraitError, type CommandTraits, type TraitScope } from "./traits.js";
+
+/**
+ * The entry's absolute path, after resolving symlinks.
+ *
+ * The classification path cannot contain `..`, so a string check never sees this
+ * escape: a registered name may be a link pointing anywhere. Comparing the real
+ * path against the real toolset root is the check the string cannot make.
+ */
+function executedPathOf(root: string, path: string): string {
+  const rooted = `${root}${root.endsWith(sep) ? "" : sep}${path}`;
+  let real: string;
+  let realRoot: string;
+  try {
+    realRoot = realpathSync(root);
+    real = realpathSync(rooted);
+  } catch (error) {
+    throw new InvocationEntryError(`the catalog entry is not reachable: ${path}`, { cause: error });
+  }
+  if (real !== realRoot && !real.startsWith(`${realRoot}${sep}`)) {
+    throw new InvocationEntryError(`the catalog entry resolves outside the toolset root: ${path}`);
+  }
+  if (!lstatSync(rooted).isFile() || !statSync(real).isFile()) {
+    throw new InvocationEntryError(`the catalog entry is not a regular file: ${path}`);
+  }
+  return real;
+}
 
 export interface InvocationResult {
   kind: "executable" | "category";
@@ -70,8 +98,10 @@ export class InvocationEntry {
     }
     checkTraits({ traits, scope: this.#options.scope });
 
+    const executable = executedPathOf(this.#options.root, resolved.path);
+
     return new Promise<InvocationResult>((resolve, reject) => {
-      const child = spawn(resolved.executable, resolved.argv, { stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(executable, resolved.argv, { stdio: ["ignore", "pipe", "pipe"] });
       const stdout: Buffer[] = [];
       const stderr: Buffer[] = [];
       child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));

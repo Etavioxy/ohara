@@ -26,8 +26,8 @@ export type ResolvedInvocation =
   | { kind: "category"; path: string; children: string[] };
 
 export class InvocationEntryError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "InvocationEntryError";
   }
 }
@@ -58,12 +58,63 @@ export function splitCatalogPath(path: string): string[] {
 export function isCommandPathAdmitted(commandPaths: readonly string[], path: string): boolean {
   for (const grant of commandPaths) {
     if (grant === path) return true;
-    if (grant.endsWith("/*")) {
-      const category = grant.slice(0, -2);
-      if (path.startsWith(`${category}/`)) return true;
-    }
+    if (!grant.endsWith("/*")) continue;
+    const category = grant.slice(0, -2);
+    if (!path.startsWith(`${category}/`)) continue;
+    // `*` occupies the final segment only, so it covers the executables filed
+    // directly under the category. A deeper path is filed under a different
+    // category and needs its own grant.
+    const remainder = path.slice(category.length + 1);
+    if (!remainder.includes("/")) return true;
   }
   return false;
+}
+
+/**
+ * Reports whether a grant reaches something filed at or beneath `category`.
+ *
+ * Discovery is answered for the categories a caller can already use. Listing a
+ * category the caller holds no grant in would name paths it cannot invoke, which
+ * is the discovery-shaped half of the same existence oracle an invocation
+ * refusal would be.
+ */
+function grantReachesCategory(commandPaths: readonly string[], category: string): boolean {
+  for (const grant of commandPaths) {
+    const named = grant.endsWith("/*") ? grant.slice(0, -2) : grant;
+    if (named === category || named.startsWith(`${category}/`)) return true;
+  }
+  return false;
+}
+
+/** The children of `category` that the caller's grants actually reach. */
+function admittedChildrenOf(catalog: CatalogView, category: string): string[] {
+  const prefix = `${category}/`;
+  const children = new Set<string>();
+  for (const executable of catalog.executables) {
+    if (!executable.startsWith(prefix)) continue;
+    const segments = executable.slice(prefix.length).split("/");
+    if (segments.length !== 1) continue;
+    if (isCommandPathAdmitted(catalog.commandPaths, executable)) children.add(segments[0]!);
+  }
+  for (const subcategory of catalog.categories) {
+    if (!subcategory.startsWith(prefix)) continue;
+    const segments = subcategory.slice(prefix.length).split("/");
+    if (segments.length !== 1) continue;
+    if (grantReachesCategory(catalog.commandPaths, subcategory)) children.add(segments[0]!);
+  }
+  return [...children].sort();
+}
+
+/**
+ * The one refusal a caller sees.
+ *
+ * A registered path the caller may not invoke and a path that is not registered
+ * at all answer in the same words. Two different refusals turn the entry into an
+ * existence oracle: ask for every candidate path, and the wording separates the
+ * catalog's contents from everything else.
+ */
+function unavailable(path: string): InvocationEntryError {
+  return new InvocationEntryError(`the catalog path is unavailable: ${path}`);
 }
 
 /**
@@ -77,30 +128,22 @@ export function resolveCatalogPath(
   path: string,
   argv: readonly string[],
 ): ResolvedInvocation {
+  // Splitting rejects escapes and reports a malformed path, which is not the
+  // same question as "does this path exist".
   const segments = splitCatalogPath(path);
   const joined = segments.join("/");
 
-  if (catalog.categories.has(joined)) {
-    const prefix = `${joined}/`;
-    const children = new Set<string>();
-    for (const category of catalog.categories) {
-      if (category.startsWith(prefix)) {
-        children.add(category.slice(prefix.length).split("/")[0]!);
-      }
-    }
-    for (const executable of catalog.executables) {
-      if (executable.startsWith(prefix)) {
-        children.add(executable.slice(prefix.length).split("/")[0]!);
-      }
-    }
-    return { kind: "category", path: joined, children: [...children].sort() };
+  if (!catalog.categories.has(joined) && !catalog.executables.has(joined)) {
+    throw unavailable(joined);
   }
 
-  if (!catalog.executables.has(joined)) {
-    throw new InvocationEntryError(`the catalog path is not registered: ${joined}`);
+  if (catalog.categories.has(joined)) {
+    if (!grantReachesCategory(catalog.commandPaths, joined)) throw unavailable(joined);
+    return { kind: "category", path: joined, children: admittedChildrenOf(catalog, joined) };
   }
+
   if (!isCommandPathAdmitted(catalog.commandPaths, joined)) {
-    throw new InvocationEntryError(`the catalog path is outside the authorized commandPaths: ${joined}`);
+    throw unavailable(joined);
   }
 
   return {
