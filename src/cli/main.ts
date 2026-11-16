@@ -21,7 +21,7 @@ import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
 import type { ExtensionOperation } from "../pi/extensions.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
-import { configuredPort, DEFAULT_PORT } from "./host-settings.js";
+import { configuredPort, configuredRcloneRemote, DEFAULT_PORT } from "./host-settings.js";
 import { resolveDataRoot } from "../storage/layout.js";
 import { CredentialStore } from "../storage/credentials.js";
 import { publishStoredEvents } from "../host/observation-events.js";
@@ -666,6 +666,7 @@ const dependencies: CliDependencies = {
     const { ContentObjectStore } = await import("../storage/content-objects.js");
     const { ExecutionStore } = await import("../storage/execution-store.js");
     const { HostBackupSources } = await import("../storage/host-backup-sources.js");
+    const { RcloneExporter } = await import("../storage/rclone-exporter.js");
 
     // A backup is a read-only export: it does not need the host lease, and
     // requiring it would make a backup impossible while the host is running.
@@ -680,13 +681,27 @@ const dependencies: CliDependencies = {
       // The host is the only writer, so a cut is reached by waiting for the
       // database to be idle rather than by stopping it.
       const service = new BackupService(dataRoot(), objects, async () => true);
-      const exported = await service.export({
-        destination: "local",
-        outputDirectory: destination,
-        objects: [],
-        policyMetadata: {},
-        sources,
-      });
+      // `docs/storage.md`: "Remote export invokes rclone against a user-configured crypt
+      // remote… Remote failure marks that export failed without blocking execution or
+      // deleting the local bundle." The remote is configuration, so a host with none
+      // performs the local export and says so rather than pretending to have copied.
+      const remote = configuredRcloneRemote(dataRoot());
+      const exported = remote === undefined
+        ? await service.export({
+          destination: "local",
+          outputDirectory: destination,
+          objects: [],
+          policyMetadata: {},
+          sources,
+        })
+        : await service.export({
+          destination: "remote",
+          outputDirectory: destination,
+          objects: [],
+          policyMetadata: {},
+          sources,
+          remote: new RcloneExporter("rclone", remote),
+        });
       return { bundlePath: exported.bundlePath, state: exported.state, manifest: exported.manifest };
     } finally {
       await store.close();

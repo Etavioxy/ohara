@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_PORT, configuredPort } from "../../../src/cli/host-settings.js";
+import { DEFAULT_PORT, configuredPort, configuredRcloneRemote } from "../../../src/cli/host-settings.js";
 
 const roots: string[] = [];
 
@@ -61,5 +61,34 @@ describe("the configured port", () => {
     // A data root with no configuration file is the case before the first run writes
     // one, and the host still has to be able to start.
     expect(configuredPort(dataRoot)).toBeUndefined();
+  });
+});
+
+/**
+ * `docs/storage.md`: "Remote export invokes rclone against a user-configured crypt
+ * remote; credential configuration remains host-only."
+ */
+describe("the configured rclone remote", () => {
+  it("is read from the document", async () => {
+    const dataRoot = await root();
+    await writeFile(join(dataRoot, "config.toml"), '[backup]\nrclone_remote = "crypt:ohara"\n', "utf8");
+
+    expect(configuredRcloneRemote(dataRoot)).toBe("crypt:ohara");
+  });
+
+  it("is absent when no remote is configured, so the export stays local", async () => {
+    const dataRoot = await root();
+    await writeFile(join(dataRoot, "config.toml"), "[backup]\n", "utf8");
+
+    // `undefined` rather than a default remote: a host that invented one would run
+    // rclone against a destination the user never named.
+    expect(configuredRcloneRemote(dataRoot)).toBeUndefined();
+  });
+
+  it("ignores an empty value rather than passing it to rclone", async () => {
+    const dataRoot = await root();
+    await writeFile(join(dataRoot, "config.toml"), '[backup]\nrclone_remote = ""\n', "utf8");
+
+    expect(configuredRcloneRemote(dataRoot)).toBeUndefined();
   });
 });

@@ -26,3 +26,17 @@ export function configuredPort(dataRoot: string): number | undefined {
   const port = (connection as Record<string, unknown>)["port"];
   return typeof port === "number" && Number.isInteger(port) && port > 0 && port < 65_536 ? port : undefined;
 }
+
+/**
+ * The rclone remote the configuration names, or `undefined`.
+ *
+ * `docs/storage.md`: "Remote export invokes rclone against a user-configured crypt
+ * remote". The remote is configuration rather than a flag, so it is read from the one
+ * document like every other host setting.
+ */
+export function configuredRcloneRemote(dataRoot: string): string | undefined {
+  const backup = new ConfigurationFileService(dataRoot).read().value["backup"];
+  if (typeof backup !== "object" || backup === null) return undefined;
+  const remote = (backup as Record<string, unknown>)["rclone_remote"];
+  return typeof remote === "string" && remote.length > 0 ? remote : undefined;
+}
