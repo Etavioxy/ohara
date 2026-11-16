@@ -152,3 +152,38 @@ describe("the session history index", () => {
     await store.close();
   });
 });
+
+/**
+ * `docs/storage.md` §Events and native history: "Before publishing a checkpoint's native
+ * prefix descriptor, the host flushes the referenced session file and verifies the
+ * complete-entry prefix hash."
+ *
+ * The recorder only writes on the event boundary, so an entry appended between two events
+ * is not indexed until the next one. A checkpoint captured in that window names a position
+ * with no row behind it, and `buildSessionBranchConstructor` then answers "not resumable"
+ * for a checkpoint that is fine — the host looks at a stale index.
+ */
+describe("flushing before a checkpoint", () => {
+  it("indexes entries appended since the last event", async () => {
+    const { root, store, records, policies } = await open();
+    store.recordExecution({
+      id: "execution-1", rootRunId: "execution-1", role: "main",
+      activeGeneration: "1", state: "running", revision: 1,
+    });
+    const manager = SessionManager.create(root, join(root, "sessions"));
+    const history = new SessionHistory({ store, records, policies, now: () => "2026-01-02T09:00:00.000Z" });
+    history.open({ executionId: "execution-1", rootRunId: "execution-1", generation: "1", policyRef: "policy-1", manager });
+    history.observe({ kind: "settled", executionId: "execution-1", generation: "1", durable: false, aborted: false });
+    await history.flush("execution-1");
+
+    // Appended after the last event, and therefore not yet indexed.
+    appendTurn(manager);
+    expect(store.readNativeEntries(manager.getSessionId())).toHaveLength(manager.getEntries().length - 1);
+
+    // The flush is what the checkpoint capture calls first; without it the position the
+    // capture names has no row and the branch lookup fails on a healthy session.
+    await history.flush("execution-1");
+    expect(store.readNativeEntries(manager.getSessionId())).toHaveLength(manager.getEntries().length);
+    await store.close();
+  });
+});

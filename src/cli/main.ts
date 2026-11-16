@@ -329,6 +329,13 @@ const dependencies: CliDependencies = {
       // The capture runs before the abort, so the position it records is one the
       // session actually reached.
       captureCheckpoint: async (executionId, generation, session) => {
+        // `docs/storage.md` §Events and native history: "Before publishing a checkpoint's
+        // native prefix descriptor, the host flushes the referenced session file and
+        // verifies the complete-entry prefix hash." The flush is the first half: an index
+        // built after the capture would leave the position it names unrecorded, and
+        // `constructBranch` would then find no entry to branch from — a checkpoint that is
+        // readable and un-resumable for a reason nothing reports.
+        await history.flush(executionId);
         await captureCheckpoint({
           checkpoints,
           manager: session.sessionManager,

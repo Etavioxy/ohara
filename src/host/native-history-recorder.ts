@@ -44,10 +44,20 @@ export class NativeHistoryRecorder {
     }).catch(() => { this.#failed = true; });
   }
 
+  /**
+   * Writes everything the session holds, whether or not an event announced it.
+   *
+   * `observe` only queues a write for the events that are persistence boundaries, so an
+   * entry appended between two of them is not indexed until the next one arrives — and a
+   * checkpoint captured in that window names a position with no row behind it. `flush` is
+   * therefore a write of its own rather than a wait for the queued one: the caller is about
+   * to publish a position and needs the index to be current, not caught up to the last
+   * event.
+   */
   async flush(): Promise<void> {
-    const accepted = this.#tail;
-    await accepted;
+    await this.#tail;
     if (this.#failed) throw new NativeHistoryRecordingError();
+    await this.#reconcile();
   }
 
   async #reconcile(): Promise<void> {
