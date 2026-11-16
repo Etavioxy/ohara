@@ -1,15 +1,18 @@
 /**
  * The `rlm` tool: a model-side entry to the recursive runtime.
  *
- * The tool is how a session asks for a child invocation. It carries the task and
- * the requested scope; the caller's identity comes from the session the tool was
- * registered on, never from the tool's arguments, so a model cannot name another
- * execution's authority.
+ * The tool is how a session asks for a child invocation, and how a child settles
+ * its own result slot. It carries the task and the requested scope; the caller's
+ * identity comes from the session the tool was registered on, never from the
+ * tool's arguments, so a model cannot name another execution's authority.
+ *
+ * `status` and `cancel` address only invocations owned by the caller, so they
+ * take the caller from the session for the same reason.
  */
 
 import { Type } from "typebox";
-import type { ApplicationTool, ApplicationToolContext } from "./application-tools.js";
-import type { RlmRuntime } from "../rlm/runtime.js";
+import type { ApplicationTool, ApplicationToolContext, ApplicationToolResult } from "./application-tools.js";
+import type { InvocationRecord, RlmRuntime } from "../rlm/runtime.js";
 
 export interface RlmToolOptions {
   runtime: RlmRuntime;
@@ -17,54 +20,162 @@ export interface RlmToolOptions {
   childProfileRef: string;
 }
 
+/** The operations the tool declares. An undeclared one is refused, not passed through. */
+const DECLARED_OPERATIONS = ["invoke", "status", "cancel", "finish"] as const;
+
+interface RlmToolArguments {
+  operation?: string;
+  task?: string;
+  scopeRef?: string;
+  invocationId?: string;
+  outcome?: string;
+  reportRef?: string;
+  unresolved?: string[];
+}
+
 export function rlmTool(options: RlmToolOptions): ApplicationTool {
+  /**
+   * Invokes a child with this session as its caller.
+   *
+   * The caller is the session the tool was registered on, not a value the model
+   * supplied: a model that could name its own caller could name another
+   * execution's authority.
+   */
+  async function invokeChild(
+    context: ApplicationToolContext,
+    request: RlmToolArguments,
+  ): Promise<ApplicationToolResult> {
+    const result = await options.runtime.invoke({
+      requestId: `rlm-${context.toolCallId}`,
+      callerExecutionId: context.scope.executionId,
+      task: request.task ?? "",
+      modelProfileRef: options.childProfileRef,
+      selectedMaterialRefs: [],
+      requestedScopeRef: request.scopeRef ?? "",
+    });
+
+    if (result.outcome === "limited") {
+      // A limited launch is not a completed one: the child did not run, and the
+      // unresolved work is what the caller has to decide about.
+      return {
+        content: `the invocation was limited; unresolved: ${result.unresolved.join(", ")}`,
+        details: { outcome: result.outcome, unresolved: result.unresolved },
+        isError: true,
+      };
+    }
+    if (result.outcome === "failed") {
+      return {
+        content: `the invocation failed: ${result.error?.message ?? "no reason recorded"}`,
+        details: { outcome: result.outcome },
+        isError: true,
+      };
+    }
+    return {
+      content: result.reportRef === undefined ? "the invocation completed without a report" : result.reportRef,
+      details: {
+        outcome: result.outcome,
+        invocationId: result.invocationId,
+        ...(result.reportRef === undefined ? {} : { reportRef: result.reportRef }),
+        unresolved: result.unresolved,
+      },
+    };
+  }
+
+  function reportOwnedInvocation(
+    context: ApplicationToolContext,
+    invocationId: string | undefined,
+  ): ApplicationToolResult {
+    if (invocationId === undefined) return failure("status needs the invocationId it addresses");
+    return describe(context, options.runtime.status(invocationId, context.scope.executionId));
+  }
+
+  function cancelOwnedInvocation(
+    context: ApplicationToolContext,
+    invocationId: string | undefined,
+  ): ApplicationToolResult {
+    if (invocationId === undefined) return failure("cancel needs the invocationId it addresses");
+    return describe(context, options.runtime.cancel(invocationId, context.scope.executionId));
+  }
+
+  /**
+   * Settles the caller's own invocation.
+   *
+   * The runtime stages the result and settles it after the native turn ends; a
+   * turn that ends without a valid result is recorded as failed rather than as
+   * completed.
+   */
+  function settleOwnInvocation(
+    context: ApplicationToolContext,
+    request: RlmToolArguments,
+  ): ApplicationToolResult {
+    if (request.invocationId === undefined) return failure("finish needs the invocationId it settles");
+    const outcome = (request.outcome ?? "completed") as "completed" | "limited" | "cancelled" | "failed";
+    return describe(
+      context,
+      options.runtime.settle(request.invocationId, context.scope.executionId, {
+        outcome,
+        probeRecordRefs: [],
+        unresolved: request.unresolved ?? [],
+        ...(request.reportRef === undefined ? {} : { reportRef: request.reportRef }),
+      }),
+    );
+  }
+
   return {
     name: "rlm",
     label: "Recursive invocation",
     description:
-      "Ask a child agent to investigate one question and return its result. Use it when a question needs its own search rather than a longer turn.",
+      "Ask a child agent to investigate one question and return its result, address an invocation you own, or finish your own invocation with its result.",
     parameters: Type.Object({
-      task: Type.String({ description: "The question the child should answer." }),
-      scopeRef: Type.String({ description: "The scope the child runs under; it may narrow, never widen." }),
+      operation: Type.Optional(
+        Type.Union(
+          DECLARED_OPERATIONS.map((operation) => Type.Literal(operation)),
+          { description: "Defaults to invoke." },
+        ),
+      ),
+      task: Type.Optional(Type.String({ description: "The question the child should answer." })),
+      scopeRef: Type.Optional(Type.String({ description: "The scope the child runs under; it may narrow, never widen." })),
+      invocationId: Type.Optional(Type.String({ description: "The invocation status, cancel or finish addresses." })),
+      outcome: Type.Optional(Type.String({ description: "The terminal outcome a finish reports." })),
+      reportRef: Type.Optional(Type.String({ description: "The report a finish records." })),
+      unresolved: Type.Optional(Type.Array(Type.String(), { description: "Work the finish leaves unresolved." })),
     }),
-    async execute(context: ApplicationToolContext, params) {
-      const { task, scopeRef } = params as { task: string; scopeRef: string };
-      const result = await options.runtime.invoke({
-        requestId: `rlm-${context.toolCallId}`,
-        // The caller is the session the tool was registered on, not a value the
-        // model supplied.
-        callerExecutionId: context.scope.executionId,
-        task,
-        modelProfileRef: options.childProfileRef,
-        selectedMaterialRefs: [],
-        requestedScopeRef: scopeRef,
-      });
-
-      if (result.outcome === "limited") {
-        // A limited launch is not a completed one: the child did not run, and the
-        // unresolved work is what the caller has to decide about.
-        return {
-          content: `the invocation was limited; unresolved: ${result.unresolved.join(", ")}`,
-          details: { outcome: result.outcome, unresolved: result.unresolved },
-          isError: true,
-        };
+    async execute(context: ApplicationToolContext, params): Promise<ApplicationToolResult> {
+      const request = params as RlmToolArguments;
+      const operation = request.operation ?? "invoke";
+      if (!(DECLARED_OPERATIONS as readonly string[]).includes(operation)) {
+        return failure(`the rlm tool does not declare the operation ${operation}`);
       }
-      if (result.outcome === "failed") {
-        return {
-          content: `the invocation failed: ${result.error?.message ?? "no reason recorded"}`,
-          details: { outcome: result.outcome },
-          isError: true,
-        };
+      switch (operation) {
+        case "status":
+          return reportOwnedInvocation(context, request.invocationId);
+        case "cancel":
+          return cancelOwnedInvocation(context, request.invocationId);
+        case "finish":
+          return settleOwnInvocation(context, request);
+        default:
+          return invokeChild(context, request);
       }
-      return {
-        content: result.reportRef === undefined ? "the invocation completed without a report" : result.reportRef,
-        details: {
-          outcome: result.outcome,
-          invocationId: result.invocationId,
-          ...(result.reportRef === undefined ? {} : { reportRef: result.reportRef }),
-          unresolved: result.unresolved,
-        },
-      };
     },
   };
+}
+
+function describe(context: ApplicationToolContext, record: InvocationRecord): ApplicationToolResult {
+  return {
+    content: JSON.stringify({
+      invocationId: record.invocationId,
+      state: record.state,
+      ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }),
+      ...(record.result === undefined ? {} : { result: record.result }),
+    }),
+    details: {
+      invocationId: record.invocationId,
+      state: record.state,
+      callerExecutionId: context.scope.executionId,
+    },
+  };
+}
+
+function failure(message: string): ApplicationToolResult {
+  return { content: message, isError: true };
 }
