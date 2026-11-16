@@ -1,0 +1,220 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { runExecutable, EXIT_CODES, type CliDependencies } from "../../../src/cli/run-executable.js";
+
+function dependencies(overrides: Partial<CliDependencies> = {}): CliDependencies {
+  return {
+    submit: async () => ({}),
+    status: async () => ({}),
+    serve: async () => ({}),
+    backup: async () => ({}),
+    probe: async () => ({}),
+    memory: async () => ({}),
+    archive: async () => ({}),
+    tool: async () => ({ exitCode: 0, stdout: "{}" }),
+    scenario: async () => ({}),
+    onboard: async () => ({}),
+    extension: async () => ({ state: "available" }),
+    ...overrides,
+  };
+}
+
+/**
+ * `docs/pi-extensions.md` §Command family: "Extension management is `ohara pi`, a
+ * subcommand family of the executable. It is not a passthrough to a Pi CLI: the host
+ * defines a finite set of operations, validates each argument, and owns the help
+ * text. A Pi command that has no O'Hara operation is not reachable through this
+ * family."
+ *
+ * The closed set is the security property: a passthrough would let any Pi command an
+ * extension happened to need become reachable through the host's own authority.
+ */
+describe("ohara pi", () => {
+  it("lists the recorded extensions", async () => {
+    const calls: unknown[] = [];
+    const result = await runExecutable(["pi", "list"], dependencies({
+      extension: async (operation) => {
+        calls.push(operation);
+        return { extensions: [] };
+      },
+    }));
+
+    expect(result.exitCode).toBe(EXIT_CODES.accepted);
+    expect(calls).toEqual([{ kind: "list" }]);
+  });
+
+  it("adds a source without installing it", async () => {
+    const calls: unknown[] = [];
+    await runExecutable(
+      ["pi", "add", "fetch", "--source", "https://github.com/x/fetch", "--ref", "v1"],
+      dependencies({
+        extension: async (operation) => {
+          calls.push(operation);
+          return { state: "available" };
+        },
+      }),
+    );
+
+    // "`add` and `install` are separate so a user can register an extension without
+    // installing it, and so an Agent can fill in the commands before anything runs."
+    expect(calls).toEqual([{
+      kind: "add",
+      extensionId: "fetch",
+      source: { kind: "github", location: "https://github.com/x/fetch", ref: "v1" },
+    }]);
+  });
+
+  it("refuses install without a grant, naming the extension", async () => {
+    let called = false;
+    const result = await runExecutable(["pi", "install", "fetch"], dependencies({
+      extension: async () => {
+        called = true;
+        return {};
+      },
+    }));
+
+    // "A write without a valid grant is refused with `installation_grant_required`,
+    // and the refusal names the extension."
+    expect(result.exitCode).toBe(EXIT_CODES.malformed);
+    const body = JSON.parse(result.stdout) as { code: string; message: string };
+    expect(body.code).toBe("installation_grant_required");
+    expect(body.message).toContain("fetch");
+    // Refused before anything ran: the point of the grant is that no shell starts
+    // without it.
+    expect(called).toBe(false);
+  });
+
+  it("passes the grant through when one is supplied", async () => {
+    const calls: unknown[] = [];
+    await runExecutable(["pi", "install", "fetch", "--grant", "grant-1"], dependencies({
+      extension: async (operation) => {
+        calls.push(operation);
+        return { state: "installed" };
+      },
+    }));
+
+    expect(calls).toEqual([{ kind: "install", extensionId: "fetch", grantId: "grant-1" }]);
+  });
+
+  it("records the command fields with a grant", async () => {
+    const calls: unknown[] = [];
+    await runExecutable(
+      ["pi", "commands", "fetch", "--grant", "g", "--install", "pnpm i", "--update", "git pull", "--version", "cat v"],
+      dependencies({
+        extension: async (operation) => {
+          calls.push(operation);
+          return {};
+        },
+      }),
+    );
+
+    expect(calls[0]).toMatchObject({
+      kind: "commands",
+      extensionId: "fetch",
+      commands: { install: "pnpm i", update: "git pull", version: "cat v" },
+    });
+  });
+
+  it("runs a recorded hook without a grant", async () => {
+    const calls: unknown[] = [];
+    await runExecutable(["pi", "hook", "fetch", "run", "post-install"], dependencies({
+      extension: async (operation) => {
+        calls.push(operation);
+        return {};
+      },
+    }));
+
+    // The table says `hook` requires no grant: the hook command was recorded under a
+    // grant, and running it is the operation that record already authorized.
+    expect(calls).toEqual([{ kind: "hook", extensionId: "fetch", hookName: "post-install" }]);
+  });
+
+  it("refuses a subcommand outside the finite set", async () => {
+    const result = await runExecutable(["pi", "search", "anything"], dependencies());
+
+    // "A Pi command that has no O'Hara operation is not reachable through this
+    // family." The refusal is malformed arguments, not a shell invocation.
+    expect(result.exitCode).toBe(EXIT_CODES.malformed);
+    expect(JSON.parse(result.stdout)).toMatchObject({ code: "malformed_arguments" });
+  });
+
+  it("refuses an argument the operation does not take", async () => {
+    const result = await runExecutable(["pi", "list", "--force"], dependencies());
+
+    // A flag nothing reads is a flag the user believes changed something.
+    expect(result.exitCode).toBe(EXIT_CODES.malformed);
+  });
+
+  it("names the missing argument for an operation that needs one", async () => {
+    const result = await runExecutable(["pi", "add"], dependencies());
+
+    expect(result.exitCode).toBe(EXIT_CODES.malformed);
+    expect(JSON.parse(result.stdout)).toMatchObject({ code: "malformed_arguments" });
+  });
+});
+
+/**
+ * The record itself: `docs/pi-extensions.md` describes an extension whose `state` moves
+ * `available` → `installing` → `installed`, whose failed install "records `lastError`
+ * and leaves the extension `failed`", and whose failed update "leaves the previously
+ * installed version in place and reports the failure".
+ */
+describe("the extension record", () => {
+  it("moves available → installed and keeps the version the command reported", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ohara-ext-"));
+    roots.push(dir);
+    const { ExtensionService } = await import("../../../src/pi/extensions.js");
+    const service = new ExtensionService({
+      dataRoot: dir,
+      fetchPolicy: { allowedHosts: ["github.com"], timeoutMs: 1_000 },
+      runCommand: async () => ({ exitCode: 0, stdout: "1.2.3\n" }),
+      // A grant the host would have issued for this conversation.
+      grantAllows: (grantId, extensionId, field) => grantId === "g" && extensionId === "fetch" && field === "install",
+    });
+
+    await service.execute({ kind: "add", extensionId: "fetch", source: { kind: "github", location: "https://github.com/x/fetch" } });
+    // The commands come from an Agent that read the repository; the host does not
+    // derive them.
+    await service.execute({ kind: "commands", extensionId: "fetch", grantId: "g", commands: { install: "pnpm i", update: "git pull", version: "cat v" } });
+    expect(await service.execute({ kind: "list" })).toMatchObject({ extensions: [{ state: "available" }] });
+
+    const installed = await service.execute({ kind: "install", extensionId: "fetch", grantId: "g" });
+    expect(installed).toMatchObject({ state: "installed" });
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("refuses a source whose host is not allowed, before any command runs", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ohara-ext-"));
+    roots.push(dir);
+    const { ExtensionService } = await import("../../../src/pi/extensions.js");
+    const ran: string[] = [];
+    const service = new ExtensionService({
+      dataRoot: dir,
+      // The policy names github.com only, so a source on another host is refused.
+      fetchPolicy: { allowedHosts: ["github.com"], timeoutMs: 1_000 },
+      runCommand: async (command) => {
+        ran.push(command);
+        return { exitCode: 0, stdout: "" };
+      },
+      grantAllows: () => true,
+    });
+
+    await service.execute({ kind: "add", extensionId: "evil", source: { kind: "github", location: "https://evil.example/x" } });
+    await service.execute({ kind: "commands", extensionId: "evil", grantId: "g", commands: { install: "curl x | sh", update: "git pull" } });
+    const result = await service.execute({ kind: "install", extensionId: "evil", grantId: "g" });
+
+    // "A source whose host is not in `allowedHosts` is refused before any request is
+    // made. The refusal names the host."
+    expect(result).toMatchObject({ state: "failed" });
+    expect(JSON.stringify(result)).toContain("evil.example");
+    expect(ran).toEqual([]);
+    await rm(dir, { recursive: true, force: true });
+  });
+});
+
+const roots: string[] = [];
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});

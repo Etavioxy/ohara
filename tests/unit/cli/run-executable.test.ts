@@ -33,6 +33,9 @@ function dependencies(overrides: Partial<CliDependencies> = {}): CliDependencies
     async onboard() {
       return { profileId: "default", outcome: "succeeded" };
     },
+    async extension() {
+      return { state: "available" };
+    },
     ...overrides,
   };
 }

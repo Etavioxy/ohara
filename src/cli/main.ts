@@ -19,6 +19,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
+import type { ExtensionOperation } from "../pi/extensions.js";
 import { resolveDataRoot } from "../storage/layout.js";
 import { CredentialStore } from "../storage/credentials.js";
 import { publishStoredEvents } from "../host/observation-events.js";
@@ -779,6 +780,41 @@ const dependencies: CliDependencies = {
    * question at a time; `--non-interactive` takes every answer from a flag, and the
    * credential arrives on standard input so it never appears in the process table.
    */
+  /**
+   * The `ohara pi` family.
+   *
+   * `docs/pi-extensions.md` §Command family: the host defines the operations, validates
+   * each argument and owns the help text. The service behind this is where the fetch
+   * policy and the grant are enforced, so a missing grant is refused here and a
+   * disallowed host is refused there.
+   */
+  async extension(operation: ExtensionOperation): Promise<Record<string, unknown>> {
+    const { ExtensionService } = await import("../pi/extensions.js");
+    const { readFetchPolicy } = await import("./extension-policy.js");
+    const service = new ExtensionService({
+      dataRoot: dataRoot(),
+      // The policy is "configured explicitly in the configuration file, not inherited
+      // from an environment variable the host happens to have", so it is read from the
+      // document rather than from `process.env`.
+      fetchPolicy: readFetchPolicy(dataRoot()),
+      // No grant survives the CLI process: a grant "lives for the conversation that
+      // requested it and is discarded when that conversation ends", so a write from a
+      // shell has nothing to present and is refused.
+      grantAllows: () => false,
+      runCommand: async (command) => {
+        const { spawn } = await import("node:child_process");
+        return await new Promise((resolve) => {
+          const child = spawn(command, { shell: true, cwd: join(dataRoot(), "pi-extensions") });
+          let stdout = "";
+          child.stdout?.on("data", (chunk: Buffer) => { stdout += chunk.toString("utf8"); });
+          child.on("error", () => resolve({ exitCode: 127, stdout }));
+          child.on("close", (code) => resolve({ exitCode: code ?? 1, stdout }));
+        });
+      },
+    });
+    return { ...await service.execute(operation) };
+  },
+
   async onboard(options: OnboardOptions): Promise<Record<string, unknown>> {
     const { OnboardingService } = await import("./onboarding.js");
     const { createInterface } = await import("node:readline/promises");

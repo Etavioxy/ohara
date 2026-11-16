@@ -9,6 +9,8 @@
  * failure by exit code rather than by parsing prose.
  */
 
+import type { ExtensionOperation } from "../pi/extensions.js";
+
 export interface CliRequest {
   requestId: string;
   action: Record<string, unknown>;
@@ -40,6 +42,15 @@ export interface OnboardOptions {
 
 export interface CliDependencies {
   submit(request: CliRequest): Promise<Record<string, unknown>>;
+  /**
+   * Runs one operation of the `ohara pi` family.
+   *
+   * `docs/pi-extensions.md` §Command family: "the host defines a finite set of
+   * operations, validates each argument, and owns the help text." The dependency takes
+   * a parsed operation rather than an argv, so a Pi command with no O'Hara operation
+   * has no way to reach the host at all.
+   */
+  extension(operation: ExtensionOperation): Promise<Record<string, unknown>>;
   /**
    * Runs the first-use path and verifies it.
    *
@@ -187,6 +198,111 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         const published = await dependencies.serve(port === undefined ? {} : { port: Number(port) });
         return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(published) };
       }
+      case "pi": {
+        // The closed set the contract enumerates. A subcommand outside it is
+        // `malformed_arguments`, not a forwarded argv: "A Pi command that has no O'Hara
+        // operation is not reachable through this family."
+        const [operation, ...args] = rest;
+        const positional = args.filter((argument) => !argument.startsWith("--"));
+        const acceptedFlags = new Set(["--source", "--ref", "--grant", "--install", "--update", "--version"]);
+        for (let index = 0; index < args.length; index += 1) {
+          const argument = args[index]!;
+          if (!argument.startsWith("--")) continue;
+          if (!acceptedFlags.has(argument)) {
+            return fail(EXIT_CODES.malformed, "malformed_arguments", `pi does not accept ${argument}`);
+          }
+          index += 1;
+        }
+        const grantId = takeFlag(args, "--grant");
+        const requiresGrant = operation === "install" || operation === "update" || operation === "commands";
+        if (requiresGrant && (grantId === undefined || grantId.length === 0)) {
+          // Refused here rather than in the service: the refusal has to name the
+          // extension, and the CLI is where the extension id is still an argument.
+          return fail(
+            EXIT_CODES.malformed,
+            "installation_grant_required",
+            `${positional[0] ?? "the extension"} needs a grant for this write`,
+          );
+        }
+        switch (operation) {
+          case "list": {
+            return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(await dependencies.extension({ kind: "list" })) };
+          }
+          case "add": {
+            const extensionId = positional[0];
+            const source = takeFlag(args, "--source");
+            if (extensionId === undefined || source === undefined) {
+              return fail(EXIT_CODES.malformed, "malformed_arguments", "pi add needs <extension-id> and --source <location>");
+            }
+            const ref = takeFlag(args, "--ref");
+            const kind = /^[a-z]+:\/\//.test(source) ? "github" as const : "local" as const;
+            return {
+              exitCode: EXIT_CODES.accepted,
+              stdout: JSON.stringify(await dependencies.extension({
+                kind: "add",
+                extensionId,
+                source: { kind, location: source, ...(ref === undefined ? {} : { ref }) },
+              })),
+            };
+          }
+          case "install":
+          case "update": {
+            const extensionId = positional[0];
+            if (extensionId === undefined) {
+              return fail(EXIT_CODES.malformed, "malformed_arguments", `pi ${operation} needs <extension-id>`);
+            }
+            return {
+              exitCode: EXIT_CODES.accepted,
+              stdout: JSON.stringify(await dependencies.extension({ kind: operation, extensionId, grantId: grantId! })),
+            };
+          }
+          case "remove": {
+            const extensionId = positional[0];
+            if (extensionId === undefined) {
+              return fail(EXIT_CODES.malformed, "malformed_arguments", "pi remove needs <extension-id>");
+            }
+            return {
+              exitCode: EXIT_CODES.accepted,
+              stdout: JSON.stringify(await dependencies.extension({ kind: "remove", extensionId })),
+            };
+          }
+          case "commands": {
+            const extensionId = positional[0];
+            const install = takeFlag(args, "--install");
+            const update = takeFlag(args, "--update");
+            if (extensionId === undefined || install === undefined || update === undefined) {
+              return fail(
+                EXIT_CODES.malformed,
+                "malformed_arguments",
+                "pi commands needs <extension-id>, --install and --update",
+              );
+            }
+            const version = takeFlag(args, "--version");
+            return {
+              exitCode: EXIT_CODES.accepted,
+              stdout: JSON.stringify(await dependencies.extension({
+                kind: "commands",
+                extensionId,
+                grantId: grantId!,
+                commands: { install, update, ...(version === undefined ? {} : { version }) },
+              })),
+            };
+          }
+          case "hook": {
+            const extensionId = positional[0];
+            const hookName = positional[2];
+            if (extensionId === undefined || positional[1] !== "run" || hookName === undefined) {
+              return fail(EXIT_CODES.malformed, "malformed_arguments", "pi hook needs <extension-id> run <hook-name>");
+            }
+            return {
+              exitCode: EXIT_CODES.accepted,
+              stdout: JSON.stringify(await dependencies.extension({ kind: "hook", extensionId, hookName })),
+            };
+          }
+          default:
+            return fail(EXIT_CODES.malformed, "malformed_arguments", `pi does not have the operation: ${operation ?? ""}`);
+        }
+      }
       case "onboard": {
         const rawMode = takeFlag(rest, "--mode") ?? "local";
         // "`manual` is an alias of `advanced`" and `local` is the default; anything
@@ -323,6 +439,16 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         return fail(EXIT_CODES.rejected, "unreadable_input", message);
       case "unknown_execution":
         return fail(EXIT_CODES.rejected, "unknown_execution", message);
+      case "installation_grant_required":
+        // A grant that does not authorize this write is a rejected action, not an
+        // unavailable host: telling a caller to retry would tell them to run the same
+        // refused command again.
+        return fail(EXIT_CODES.rejected, "installation_grant_required", message);
+      case "unknown_extension":
+      case "unknown_hook":
+      case "provider_not_configured":
+      case "model_unavailable":
+        return fail(EXIT_CODES.rejected, code, message);
       default:
         // Every scenario rejection is a rejected command, not an unavailable
         // host: reporting one as `host_unavailable` would tell a caller to retry
