@@ -51,9 +51,6 @@ describe("deriveViewModel", () => {
       // Nothing is controllable while the connection has not confirmed a live
       // position, so the derivation offers no resume candidate either.
       resumeChoices: [],
-      // The execution a control would act on, named apart from the one the display
-      // shows: they differ as soon as a reader stops observing what it holds.
-      controlExecutionId: "execution-1",
       // Nothing is controllable while the connection has not confirmed a live
       // position, so a stop is not offered on a view that cannot submit one.
       controls: { stop: false, resume: false, fork: false },

@@ -121,15 +121,6 @@ export interface WorkspaceViewModel {
    * observed.
    */
   resumeChoices: CheckpointChoice[];
-  /**
-   * The execution a control acts on.
-   *
-   * Named apart from `executions[].selected` because the two differ once a reader
-   * stops observing what it holds: the display returns to the run's default
-   * execution while a control keeps acting on the held one. A reader resuming work
-   * is offered that execution's checkpoints, not the ones on screen.
-   */
-  controlExecutionId?: string;
   controls: { stop: boolean; resume: boolean; fork: boolean };
   /**
    * Actions that have been sent and have not been reported finished.
@@ -518,7 +509,6 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
     trajectory,
     checkpoints,
     resumeChoices,
-    ...(held === undefined ? {} : { controlExecutionId: held.id }),
     controls: {
       // Stop applies to work that is still running. Resume and fork apply to
       // work that has a checkpoint to continue from, which is a different
