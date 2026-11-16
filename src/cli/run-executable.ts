@@ -461,7 +461,16 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
           return fail(EXIT_CODES.malformed, "malformed_arguments", "backup needs --to <directory>");
         }
         const exported = await dependencies.backup(destination);
-        return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(exported) };
+        // `docs/storage.md`: "Remote failure marks that export failed without blocking
+        // execution or deleting the local bundle." The bundle survives, and the command has
+        // to say so: a `remote_failed` result reported as exit `0` is an off-site copy that
+        // failed and a scheduled backup nobody notices is broken. The body still carries
+        // `bundlePath`, because the local copy is there to move by hand.
+        const failed = (exported as { state?: unknown }).state === "remote_failed";
+        return {
+          exitCode: failed ? EXIT_CODES.rejected : EXIT_CODES.accepted,
+          stdout: JSON.stringify(exported),
+        };
       }
       case "probe": {
         const terms = rest.filter((argument) => !argument.startsWith("--"));

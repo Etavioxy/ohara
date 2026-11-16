@@ -105,6 +105,47 @@ export class ContentObjectStore {
   }
 
   /**
+   * Every object currently stored, by digest.
+   *
+   * A backup copies "immutable objects, native sessions and reachable Memory commits"
+   * (`docs/storage.md`), and a caller cannot list them itself: the two-level layout is this
+   * store's own arrangement, so the enumeration belongs beside the layout rather than to
+   * each caller that wants a complete bundle. The previous caller passed `objects: []`,
+   * which produced a manifest that claimed a complete backup and carried no payloads.
+   *
+   * An unreadable store is reported rather than treated as empty: a backup that silently
+   * omits everything is worse than one that refuses.
+   */
+  async list(): Promise<{ sha256: string; locator: string }[]> {
+    const objects: { sha256: string; locator: string }[] = [];
+    let prefixes: string[];
+    try {
+      prefixes = await readdir(this.#root);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return objects;
+      throw new Error(`the object store cannot be read: ${this.#root}`, { cause: error });
+    }
+    for (const prefix of prefixes.sort()) {
+      if (prefix.startsWith(".")) continue;
+      const directory = join(this.#root, prefix);
+      let entries: string[];
+      try {
+        entries = await readdir(directory);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+        throw new Error(`an object prefix cannot be read: ${directory}`, { cause: error });
+      }
+      for (const entry of entries.sort()) {
+        // A temporary file is a write in progress, not an object: it is not reachable by
+        // digest and copying one would publish a half-written payload.
+        if (entry.startsWith(".tmp-")) continue;
+        objects.push({ sha256: entry, locator: contentLocatorOf(entry) });
+      }
+    }
+    return objects;
+  }
+
+  /**
    * Removes objects no manifest references. Callers pass the set of hashes that
    * are still reachable; in-flight writes are excluded by the caller.
    *

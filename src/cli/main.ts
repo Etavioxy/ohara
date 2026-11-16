@@ -697,6 +697,17 @@ const dependencies: CliDependencies = {
         sessionsDirectory: join(dataRoot(), "sessions"),
         memoryDirectory: join(dataRoot(), "memory"),
       });
+      // "It snapshots SQLite using the backup API and copies immutable objects, native
+      // sessions and reachable Memory commits… A manifest binds the database cut, files,
+      // hashes and policy metadata." The objects and the policy fingerprint are what the
+      // caller can obtain and the service cannot: it holds the object store but not the
+      // policy table. Passing empty values here produced a manifest that claimed a
+      // complete backup and carried no payloads and no policy state.
+      const { PolicyStore } = await import("../storage/policies.js");
+      const policies = new PolicyStore(store);
+      const storedObjects = await objects.list();
+      const policyRevision = policies.currentRevision();
+      const policyMetadata: Record<string, string> = policyRevision.length === 0 ? {} : { revision: policyRevision };
       // The host is the only writer, so a cut is reached by waiting for the
       // database to be idle rather than by stopping it.
       const service = new BackupService(dataRoot(), objects, async () => true);
@@ -709,15 +720,15 @@ const dependencies: CliDependencies = {
         ? await service.export({
           destination: "local",
           outputDirectory: destination,
-          objects: [],
-          policyMetadata: {},
+          objects: storedObjects,
+          policyMetadata,
           sources,
         })
         : await service.export({
           destination: "remote",
           outputDirectory: destination,
-          objects: [],
-          policyMetadata: {},
+          objects: storedObjects,
+          policyMetadata,
           sources,
           remote: new RcloneExporter("rclone", remote),
         });
