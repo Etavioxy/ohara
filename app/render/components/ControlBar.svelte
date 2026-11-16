@@ -40,8 +40,16 @@
   const offers = $derived(resumeChoices);
   const canResume = $derived(controls.resume && resumeReady({ checkpointId, acknowledged }));
   /** What a reader calls the execution a pending action is about. */
-  function labelOf(executionId: string): string {
-    return executions.find((row) => row.id === executionId)?.label ?? executionId;
+  /**
+   * The derived name of the execution a pending row acts on.
+   *
+   * A lookup, not a second naming rule: `input.executions` already carries the
+   * label the derivation built, and rebuilding one here is how two rows naming
+   * the same execution come to spell it differently. The fallback covers the one
+   * case the derivation cannot: a row whose execution has left the projection.
+   */
+  function labelOfPending(executionId: string): string {
+    return executions.find((row) => row.id === executionId)?.label ?? "an execution no longer listed";
   }
 </script>
 
@@ -127,7 +135,7 @@
   {#if pending.length > 0}
     <span role="status" style="color: var(--color-text-muted)">
       Pending: {#each pending as entry, index}
-        {#if index > 0}; {/if}{labelOf(entry.executionId)} {entry.answer}{#if !entry.answered} (sent, not answered){/if}
+        {#if index > 0}; {/if}{labelOfPending(entry.executionId)} {entry.answer}{#if !entry.answered} (sent, not answered){/if}
       {/each}
     </span>
   {/if}
