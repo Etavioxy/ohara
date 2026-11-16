@@ -331,12 +331,17 @@ export class ControlService {
         if (TERMINAL.has(execution.state) || execution.state === "stopping") {
           throw new ControlError("rejected_action", `a ${execution.state} execution cannot be stopped again`);
         }
+        // The transition comes first, then the cancellation. A cancellation may settle
+        // synchronously — an idle execution has nothing to abort, so the driver calls
+        // `settleStop` immediately — and `settleStop` returns early unless the state is
+        // already `stopping`. Asking for cancellation while still `running` therefore left
+        // an idle execution at `stopping` forever, and no later event could move it.
+        execution.state = "stopping";
+        execution.revision += 1;
         // Stop disables new deliveries and child launches before it requests
         // cancellation, so nothing new starts while the stop is settling.
         this.#options.invalidateDeliveries?.(execution.id, execution.generation);
         this.#options.cancelOwnedWork?.(execution.id);
-        execution.state = "stopping";
-        execution.revision += 1;
         return this.#outcome(request, execution);
       }
       case "resume": {

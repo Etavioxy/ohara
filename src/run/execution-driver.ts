@@ -7,6 +7,7 @@
  * an execution stays `running` forever, because nothing else advances the state.
  */
 
+import { TERMINAL_STATES } from "./control.js";
 import type { ControlService } from "./control.js";
 import type { LaunchedSession, SessionHost, SessionLaunch } from "../pi/session-host.js";
 import type { NormalizedSessionEvent } from "../pi/session-events.js";
@@ -74,14 +75,31 @@ export class ExecutionDriver {
     session.subscribe((event) => {
       this.#options.recordEvent?.(launch.executionId, launch.generation, event);
       if (event.kind === "settled") {
-        // An abort settles the run, but what it settles to depends on why it
-        // was aborted: a stop the user asked for is `stopped`, not `failed`.
-        // The control service already recorded the stop, so it decides.
+        // An abort settles the run, but what it settles to depends on why it was aborted:
+        // a stop the user asked for is `stopped`, not `failed`.
+        //
+        // The state to compare against is `stopping`, not `stopped`: at the moment an abort
+        // settles, an accepted stop is still `stopping` — `stopped` is what `settleStop`
+        // produces afterwards, and that function returns early when the state is no longer
+        // `stopping`. Comparing against `stopped` therefore let this branch mark a
+        // user-requested stop as `failed`, and the later settlement then had nothing left
+        // to do. `docs/run-lifecycle.md` §Lifecycle: `running / waiting ──stop──→ stopping
+        // ──settle──→ stopped`.
         const control = this.#options.control();
-        if (control.stateOf(launch.executionId) !== "stopped") {
-          control.settleExecution(launch.executionId, event.aborted ? "failed" : "completed");
-        }
+        const state = control.stateOf(launch.executionId);
         this.#sessions.delete(launch.executionId);
+        if (state === "stopping") {
+          // The caller asked for this. `settleStop` owns the transition so the revision
+          // advances once, in one place.
+          control.settleStop(launch.executionId);
+          return;
+        }
+        // An execution that is already terminal has been settled by whichever site got
+        // there first — the driver's own `stop`, or a host that settled the stop before
+        // aborting the session. Overwriting it would turn a stop the user asked for into a
+        // failure, which is exactly the bug this branch used to have in a different form.
+        if (state === undefined || TERMINAL_STATES.has(state)) return;
+        control.settleExecution(launch.executionId, event.aborted ? "failed" : "completed");
       }
     });
 
