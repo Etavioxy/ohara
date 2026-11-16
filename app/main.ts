@@ -39,12 +39,12 @@ const unreadable = new Set<string>();
 /**
  * The host this document was loaded from.
  *
- * The enrollment identity is not carried by this build: the workspace snapshot's
- * `hostId` is an enrolled identity per
- * [app-workspace](../../docs/app-workspace.md), and no enrollment record exists
- * yet. The origin is what the socket, the pairing exchange and the record reads
- * are all addressed to, so it is the identity this client can actually state —
- * and it is named once here rather than repeated, so the day an enrollment
+ * The workspace records host identity, not address; this build has no enrollment
+ * record to read, so the origin — what the socket, the pairing exchange and the
+ * record reads are all addressed to — is the identity this client can state. The
+ * name says "serving" rather than "enrolled" for that reason: it is the host the
+ * document came from, and calling it an enrollment would make the gap look
+ * closed. It is named once here rather than repeated, so the day an enrollment
  * identity arrives there is one place to change.
  */
 function servingHost(): string {
