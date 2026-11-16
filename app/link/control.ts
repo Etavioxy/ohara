@@ -98,12 +98,9 @@ export class ControlClient {
  * flattened into a message.
  */
 export class ControlRefusal extends Error {
-  readonly status: number;
-
-  constructor(code: string, status: number) {
+  constructor(code: string) {
     super(code);
     this.name = "ControlRefusal";
-    this.status = status;
   }
 }
 
@@ -112,7 +109,7 @@ function outcomeOf(response: { status: number; body: unknown }): ControlOutcome 
     const code = typeof response.body === "object" && response.body !== null && "code" in response.body
       ? String((response.body as { code: unknown }).code)
       : "control_failed";
-    throw new ControlRefusal(code, response.status);
+    throw new ControlRefusal(code);
   }
   if (typeof response.body !== "object" || response.body === null) throw new Error("control_response_malformed");
   const body = response.body as Record<string, unknown>;

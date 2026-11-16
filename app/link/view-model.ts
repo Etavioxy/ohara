@@ -112,6 +112,14 @@ export interface WorkspaceViewModel {
   trajectory: TrajectoryRow[];
   checkpoints: { id: string; executionId: string; resumable: boolean }[];
   /**
+   * The checkpoints a resume may start from, in the order they were recorded.
+   *
+   * Named here rather than filtered by the control bar because which frames belong
+   * to an execution is a selection rule: presenting another execution's checkpoint
+   * would resume work from a frame recorded somewhere else.
+   */
+  resumeChoices: CheckpointChoice[];
+  /**
    * The execution a control acts on.
    *
    * Named apart from `executions[].selected` because the two differ once a reader
@@ -284,6 +292,30 @@ export interface ViewInputs {
   overlay: Overlay | undefined;
 }
 
+/** One of an execution's checkpoints that a control may start from. */
+export interface CheckpointChoice {
+  id: string;
+  executionId: string;
+  resumable: boolean;
+}
+
+/**
+ * One execution's checkpoints that satisfy `usable`.
+ *
+ * A checkpoint belongs to the execution it was captured from, so a control that
+ * took another execution's frame would restart the wrong work. The filter is stated
+ * once because three callers ask it — the two controls and the composition root
+ * choosing where a Fork branches — and it lives here rather than beside the control
+ * bar because a selection rule is not styling.
+ */
+export function executionCheckpoints<T extends CheckpointChoice>(
+  checkpoints: readonly T[],
+  executionId: string,
+  usable: (checkpoint: T) => boolean,
+): T[] {
+  return checkpoints.filter((checkpoint) => checkpoint.executionId === executionId && usable(checkpoint));
+}
+
 /**
  * The execution a control acts on.
  *
@@ -449,12 +481,15 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
   // submitted here would name a run the principal cannot see.
   const canControl = online && state.unavailable === undefined && held !== undefined && !TERMINAL_EXECUTION_STATES.has(held.state);
 
-  // A checkpoint belongs to the execution it was captured from, so resume and
-  // fork are available only when the held execution has a resumable one.
-  // A resumable checkpoint on another execution would enable a control that
-  // then finds nothing to resume and silently does nothing.
-  const resumableHere = online && state.unavailable === undefined && held !== undefined
-    && checkpoints.some((checkpoint) => checkpoint.resumable && checkpoint.executionId === held.id);
+  // A checkpoint belongs to the execution it was captured from, so resume and fork
+  // are available only when the held execution has a resumable one. The candidates
+  // are the offer and the condition is theirs, stated once: a control that is
+  // enabled with no candidate, or a candidate with the control disabled, would be
+  // two answers to the same question.
+  const resumeChoices = online && state.unavailable === undefined && held !== undefined
+    ? executionCheckpoints(checkpoints, held.id, (checkpoint) => checkpoint.resumable)
+    : [];
+  const resumableHere = resumeChoices.length > 0;
 
   return {
     connection: { state: state.connection, lastConfirmedRevision: state.confirmedRevision },
@@ -477,6 +512,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
     trajectoryAvailable,
     trajectory,
     checkpoints,
+    resumeChoices,
     ...(held === undefined ? {} : { controlExecutionId: held.id }),
     controls: {
       // Stop applies to work that is still running. Resume and fork apply to

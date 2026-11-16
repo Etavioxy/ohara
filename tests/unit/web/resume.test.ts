@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { RESUME_IMPLICATIONS, resumableCheckpoints, resumeReady } from "../../../app/render/resume.js";
+import { RESUME_IMPLICATIONS, resumeReady } from "../../../app/render/resume.js";
+import { executionCheckpoints } from "../../../app/link/view-model.js";
 import type { WorkspaceViewModel } from "../../../app/link/view-model.js";
 
 /**
@@ -19,20 +20,23 @@ const checkpoints: Checkpoint[] = [
 ];
 
 describe("the checkpoints a resume may start from", () => {
+  const resumable = (rows: readonly Checkpoint[], executionId: string) =>
+    executionCheckpoints(rows, executionId, (row) => row.resumable);
+
   it("offers only the execution's own resumable checkpoints", () => {
     // A checkpoint is captured from an execution, not from the run. Resuming
     // this execution from another's frame would restart the wrong work.
-    expect(resumableCheckpoints(checkpoints, "execution-1").map((row) => row.id)).toEqual(["checkpoint-a"]);
+    expect(resumable(checkpoints, "execution-1").map((row) => row.id)).toEqual(["checkpoint-a"]);
   });
 
   it("offers nothing when the execution has no resumable checkpoint", () => {
-    expect(resumableCheckpoints(checkpoints, "execution-3")).toEqual([]);
+    expect(resumable(checkpoints, "execution-3")).toEqual([]);
   });
 
   it("does not silently collapse to one choice either way", () => {
     // Even a single candidate has to be chosen: the reader is confirming which
     // frame work restarts from, and a preselected one would confirm it for them.
-    expect(resumableCheckpoints(checkpoints, "execution-2").every((row) => row.resumable)).toBe(true);
+    expect(resumable(checkpoints, "execution-2").every((row) => row.resumable)).toBe(true);
     expect(resumeReady({ checkpointId: undefined, acknowledged: true })).toBe(false);
   });
 });

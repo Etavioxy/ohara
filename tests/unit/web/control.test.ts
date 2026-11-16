@@ -77,7 +77,7 @@ describe("control client", () => {
     // A refusal is distinguishable from a transport failure, because one settles
     // the submission and the other leaves it outstanding for reconciliation.
     await expect(client.stop({ executionId: "execution-1", expectedRevision: 1 }))
-      .rejects.toMatchObject({ name: "ControlRefusal", status: 409, message: "revision_conflict" });
+      .rejects.toMatchObject({ name: "ControlRefusal", message: "revision_conflict" });
   });
 
   it("tells a refusal apart from a failure that never reached the host", async () => {

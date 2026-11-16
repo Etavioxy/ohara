@@ -344,8 +344,7 @@
   <footer class="border-t px-4 py-2" style="border-color: var(--color-border)">
     <ControlBar
       controls={current.controls}
-      checkpoints={current.checkpoints}
-      controlExecutionId={current.controlExecutionId}
+      resumeChoices={current.resumeChoices}
       executions={current.executions}
       pending={current.pending}
       {onStop}

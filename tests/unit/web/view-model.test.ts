@@ -48,6 +48,9 @@ describe("deriveViewModel", () => {
       trajectoryAvailable: false,
       trajectory: [],
       checkpoints: [{ id: "checkpoint-1", executionId: "execution-1", resumable: true }],
+      // Nothing is controllable while the connection has not confirmed a live
+      // position, so the derivation offers no resume candidate either.
+      resumeChoices: [],
       // The execution a control would act on, named apart from the one the display
       // shows: they differ as soon as a reader stops observing what it holds.
       controlExecutionId: "execution-1",

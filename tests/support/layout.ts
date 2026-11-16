@@ -19,28 +19,29 @@ export function savedRegions(node: LayoutNode): Extract<LayoutNode, { kind: "tab
 }
 
 /**
- * The window a check reads, which is the one the workspace opened.
+ * The window these checks read: the first one in the saved set.
  *
- * Named rather than inlined because the assumption is real: every check below reads
- * a single window, and this build opens one. A second window is a change to that
- * assumption, not something these helpers should silently ignore.
+ * The name says which window rather than implying there is only one — the snapshot
+ * keeps a set, and this build opens one, so a check that reads two windows is a
+ * change to the helpers rather than something they silently misreport. That is the
+ * one-window assumption stated once instead of repeated by every caller.
  */
-function openedWindow(workspace: WorkspaceSnapshot): WindowLayout | undefined {
+function firstWindow(workspace: WorkspaceSnapshot): WindowLayout | undefined {
   return workspace.windows[0];
 }
 
-/** The root of the snapshot's opened window, or nothing when it has none. */
+/** The root of the first window, or nothing when the snapshot has none. */
 function rootOf(workspace: WorkspaceSnapshot): LayoutNode | undefined {
-  return openedWindow(workspace)?.root;
+  return firstWindow(workspace)?.root;
 }
 
-/** The regions of the snapshot's opened window. */
+/** The regions of the snapshot's first window. */
 export function regionsOf(workspace: WorkspaceSnapshot): Extract<LayoutNode, { kind: "tabs" }>[] {
   const root = rootOf(workspace);
   return root === undefined ? [] : savedRegions(root);
 }
 
-/** Every view identity in the snapshot's only window, in visual order. */
+/** Every view identity in the snapshot's first window, in visual order. */
 export function pageIdsOf(workspace: WorkspaceSnapshot): string[] {
   return savedPageIds(rootOf(workspace));
 }

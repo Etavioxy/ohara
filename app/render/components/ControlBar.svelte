@@ -8,13 +8,12 @@
    * the user asked for.
    */
   import type { WorkspaceViewModel } from "../../link/view-model.ts";
-  import { RESUME_IMPLICATIONS, resumableCheckpoints, resumeReady } from "../resume.ts";
+  import { RESUME_IMPLICATIONS, resumeReady } from "../resume.ts";
 
   interface Props {
     controls: WorkspaceViewModel["controls"];
-    checkpoints: WorkspaceViewModel["checkpoints"];
-    /** The execution a control acts on, which is not always the one displayed. */
-    controlExecutionId?: string;
+    /** The checkpoints a resume may start from. */
+    resumeChoices: WorkspaceViewModel["resumeChoices"];
     /**
      * The rows the pending line names.
      *
@@ -30,7 +29,7 @@
     onFork?: (question: string) => void;
   }
 
-  let { controls, checkpoints, controlExecutionId, executions, pending, onStop, onResume, onFork }: Props = $props();
+  let { controls, resumeChoices, executions, pending, onStop, onResume, onFork }: Props = $props();
 
   let question: string = $state("");
   let checkpointId: string = $state("");
@@ -38,9 +37,7 @@
   const buttonClass = "rounded border px-3 py-1 text-[length:var(--text-sm)]";
   const buttonStyle = "border-color: var(--color-border); color: var(--color-text)";
   const canFork = $derived(controls.fork && question.trim().length > 0);
-  const offers = $derived(
-    controlExecutionId === undefined ? [] : resumableCheckpoints(checkpoints, controlExecutionId),
-  );
+  const offers = $derived(resumeChoices);
   const canResume = $derived(controls.resume && resumeReady({ checkpointId, acknowledged }));
   /** What a reader calls the execution a pending action is about. */
   function labelOf(executionId: string): string {

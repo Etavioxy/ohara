@@ -95,10 +95,13 @@ export type ViewIntent =
   | { kind: "close"; viewId: string }
   | { kind: "restore_closed" }
   /**
-   * A submission the host has accepted but not yet settled.
+   * A submission that has been sent and not yet settled.
    *
-   * The reference is the identity the host answered with, so a lost response is
-   * reconciled by reading it again rather than by submitting a second action.
+   * The identity is minted by the client before the request leaves, so it exists
+   * while the outcome is still unknown — a reference written only after the
+   * response arrives has nothing recorded for the loss it exists to survive. A lost
+   * response is therefore reconciled by reading that identity again rather than by
+   * submitting a second action.
    * It is recorded in the snapshot — the structure a device profile persists —
    * rather than in a map beside it, so retaining it survives whatever stores the
    * snapshot. This build stores no snapshot yet; that gap is recorded rather than

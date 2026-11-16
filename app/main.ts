@@ -17,10 +17,10 @@ import {
   type RunObservationAttachmentEffect,
   type SelectionFrame,
 } from "./link/observation-interests.ts";
-import { controlledExecutionId, deriveViewModel, type ViewInputs } from "./link/view-model.ts";
+import { controlledExecutionId, deriveViewModel, executionCheckpoints, type ViewInputs } from "./link/view-model.ts";
 import { PendingRequests, type PendingRequestKey } from "./link/pending-requests.ts";
 import { isSettled, reconcileOutstanding } from "./link/pending-reconcile.ts";
-import { executionCheckpoints } from "./render/resume.ts";
+
 import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentCommand } from "./link/development.ts";
