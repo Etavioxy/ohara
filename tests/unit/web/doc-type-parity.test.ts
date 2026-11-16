@@ -63,6 +63,13 @@ function literalsAt(source: string, marker: string): string[] {
   return [...new Set([...declaration.matchAll(/"([a-z_]+)"/g)].map((literal) => literal[1]!))].sort();
 }
 
+/** The field names an interface declaration lists, at its own level. */
+function fieldsAt(source: string, marker: string): string[] {
+  const declaration = declarationAt(source, marker);
+  const body = declaration.slice(declaration.indexOf("{") + 1, declaration.lastIndexOf("}"));
+  return [...body.matchAll(/^\s{2}([a-zA-Z][a-zA-Z0-9]*)\??:/gm)].map((match) => match[1]!).sort();
+}
+
 /** The field names a one-line interface declaration lists. */
 function fieldNames(line: string): string[] {
   return [...line.matchAll(/([a-zA-Z][a-zA-Z0-9]*)\s*[?]?:/g)].map((match) => match[1]!).sort();
@@ -91,6 +98,22 @@ describe("the workspace contract's declared types", () => {
       "window_close", "window_move", "window_open",
     ]);
     expect(documented.filter((kind) => implemented.includes(kind))).toEqual(implemented);
+  });
+
+  it("declares the snapshot fields the reducer keeps", async () => {
+    // The snapshot is what a device profile stores, so a field only one side knows
+    // is either dropped on the way out or read as absent on the way in. The two
+    // exceptions are named below rather than filtered silently.
+    const documented = fieldsAt(await read("docs/app-workspace.md"), "interface WorkspaceSnapshot {");
+    const implemented = fieldsAt(await read("app/link/workspace.ts"), "export interface WorkspaceSnapshot {");
+
+    // `closedWindows` and a window's `presentation` are window operations, which the
+    // reducer has no intent for; the plan records that as a gap for stage 6. The
+    // reducer keeps closed *views* instead, which reopening a tab reads.
+    expect(documented.filter((field) => field === "closedWindows")).toEqual(["closedWindows"]);
+    expect(implemented.filter((field) => field === "closedViews")).toEqual(["closedViews"]);
+    expect(documented.filter((field) => field !== "closedWindows"))
+      .toEqual(implemented.filter((field) => field !== "closedViews"));
   });
 
   it("declares the pending row with the fields the code stores", async () => {
