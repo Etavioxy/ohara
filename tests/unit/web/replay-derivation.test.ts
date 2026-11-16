@@ -75,7 +75,7 @@ function inputs(): ViewInputs {
     // observable. A child execution's entries are structure and stay out of it.
     selectedExecutionId: "main-1",
     bodies: new Map([["ohara://entry/e1?revision=1", "a body"]]),
-    pending: [{ hostId: "host-1", requestId: "request-1", executionId: "main-1", answer: "stopping" }],
+    pending: [{ hostId: "host-1", requestId: "request-1", executionId: "main-1", answer: "stopping", answered: true }],
   });
 }
 

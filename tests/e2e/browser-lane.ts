@@ -69,12 +69,12 @@ export interface BrowserLane {
    */
   resize(viewport: { width: number; height: number }): Promise<void>;
   /**
-   * Writes one screenshot, recording the viewport it was taken at.
+   * Writes one screenshot and records its viewport in the trace.
    *
    * `docs/testing/agent-scenario-generator.md` requires a golden screenshot to
-   * pin its viewport: a narrow composition and a wide one differ only in width, so
-   * a picture without the width beside it cannot be compared to an earlier one.
-   * The trace carries it, because the picture cannot.
+   * pin viewport, theme, font availability and logical time. Of those, the trace
+   * records the viewport and the picture carries the theme and the fonts as
+   * rendered; logical time is not yet pinned, which the plan records as a gap.
    */
   capture(name: string): Promise<string>;
   /** Writes the accumulated trace beside the screenshots. */
