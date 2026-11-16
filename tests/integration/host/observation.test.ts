@@ -79,6 +79,12 @@ async function harness(options: {
   const published = await server.listen();
   const cursors = await CursorCodec.open(join(dir, "runtime"));
   let snapshotsRefused = 0;
+  // Built here rather than by `buildHostObservationReader`, and the difference is
+  // the point of these checks: the host's builder fixes execution authorization to
+  // existence, while the cases below are about a reader that denies one. Using the
+  // shared builder would delete the denials instead of testing them. What it must
+  // not drift on is the rest of the wiring, which is why every other harness in
+  // this directory goes through the builder and this one names why it cannot.
   const reader = new RunObservationReader({
     store,
     authorizeExecution: (principal) => principal === "user-1"
