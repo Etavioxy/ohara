@@ -35,7 +35,26 @@ export interface SessionPosition {
   snapshotRef: string;
 }
 
+/**
+ * What kind of position a checkpoint marks.
+ *
+ * `docs/run-lifecycle.md` §Checkpoints names two: `initial`, recorded "before
+ * delivering the task's initial input" with `initialContextRef` and possibly no
+ * session positions at all, and `continuation`, produced by task transitions. They
+ * are not interchangeable — the initial one "is a root Fork source, not a resumable
+ * tool frame, and ordinary resume rejects it as `initial_not_resumable`" — so the
+ * kind is a field rather than something a reader infers from an empty position list.
+ */
+export type CheckpointKind = "initial" | "continuation";
+
 export interface CheckpointInput {
+  /**
+   * The kind of position.
+   *
+   * Required rather than defaulted: a capture that did not say which kind it was
+   * making would silently become a continuation, which is the resumable one.
+   */
+  kind: CheckpointKind;
   runId: string;
   generation: string;
   sessionPositions: SessionPosition[];
@@ -43,6 +62,8 @@ export interface CheckpointInput {
   memoryVersionRef: string;
   configurationRef: string;
   pendingActionRefs: string[];
+  /** The resolved input references an `initial` checkpoint exists to carry. */
+  initialContextRef?: string;
 }
 
 export interface CheckpointState extends CheckpointInput {
@@ -101,9 +122,19 @@ export interface ForkResult {
 }
 
 export class CheckpointError extends Error {
-  constructor(message: string) {
+  /**
+   * A stable identifier for the refusal.
+   *
+   * `docs/run-lifecycle.md` §Checkpoints names one: "ordinary resume rejects it as
+   * `initial_not_resumable`". A caller that can only read a message cannot tell that
+   * refusal from "this checkpoint is unusable".
+   */
+  readonly code: string;
+
+  constructor(message: string, code = "checkpoint_unusable") {
     super(message);
     this.name = "CheckpointError";
+    this.code = code;
   }
 }
 
@@ -235,6 +266,11 @@ export class CheckpointService {
    * cannot claim the checkpoint is resumable.
    */
   #isResumable(input: CheckpointInput): boolean {
+    // An `initial` checkpoint is a Fork source, never a resume target: it marks the
+    // position *before* the first delivery, so there is no model context to continue
+    // and nothing a branch could contain. Its references may all resolve, which is
+    // why this is checked before them rather than after.
+    if (input.kind === "initial") return false;
     const resolveReference = this.#options.resolveReference;
     const pendingEffectsReconciled = this.#options.pendingEffectsReconciled;
     if (resolveReference === undefined || pendingEffectsReconciled === undefined) {
@@ -391,6 +427,11 @@ export class CheckpointService {
     // The captured `resumable` flag records what was true at capture time. A
     // reference can stop resolving or a pending effect can lose its reconciled
     // disposition afterwards, so the check is re-run here rather than trusted.
+    if (checkpoint.kind === "initial") {
+      // `docs/run-lifecycle.md` §Checkpoints names the code, so a client can tell
+      // "fork from this" from "this is broken".
+      throw new CheckpointError(`checkpoint ${checkpoint.checkpointId} is an initial checkpoint`, "initial_not_resumable");
+    }
     if (!checkpoint.resumable || !this.#isResumable(checkpoint)) {
       throw new CheckpointError(`checkpoint ${checkpoint.checkpointId} is not resumable`);
     }
@@ -422,12 +463,27 @@ export class CheckpointService {
   /** Starts an independent inquiry from a checkpoint without touching the source. */
   fork(request: ForkRequest): ForkResult {
     const checkpoint = this.resolve(request.checkpointId, () => request.authorize());
+    // An `initial` checkpoint is "a root Fork source" (`docs/run-lifecycle.md`
+    // §Checkpoints) and by definition may carry no session positions: it marks the
+    // position before the first delivery. A fork from it therefore starts with no
+    // native history and no branch to construct, which is how an independent inquiry
+    // begins from a task's resolved context rather than from a conversation.
+    if (checkpoint.kind === "initial") {
+      return {
+        executionId: randomUUID(),
+        role: "fork",
+        sourceExecutionId: checkpoint.runId,
+        revision: 1,
+        question: request.question,
+      };
+    }
+
     const position = checkpoint.sessionPositions[0];
     if (position === undefined) {
       throw new CheckpointError(`checkpoint ${checkpoint.checkpointId} has no session position`);
     }
     if (!checkpoint.resumable) {
-      throw new CheckpointError(`checkpoint  is not resumable`);
+      throw new CheckpointError(`checkpoint ${checkpoint.checkpointId} is not resumable`);
     }
     if (this.#options.constructBranch === undefined) {
       throw new CheckpointError("no session-branch constructor is configured; fork cannot start");

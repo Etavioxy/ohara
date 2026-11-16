@@ -61,6 +61,7 @@ async function publishCheckpoint(
     pendingEffectsReconciled: () => true,
   });
   const captured = checkpoints.capture({
+    kind: "continuation" as const,
     runId: executionId,
     generation: "1",
     sessionPositions: [],
@@ -128,6 +129,7 @@ describe("a published checkpoint is readable through the policy that governs it"
         policyOfExecution: (id) => ensureExecutionPolicy(policies, id),
       });
       const captured = checkpoints.capture({
+        kind: "continuation" as const,
         runId: "child",
         generation: "1",
         sessionPositions: [],
@@ -171,6 +173,7 @@ describe("a published checkpoint is readable through the policy that governs it"
       // service falls back to a literal, which no reader can resolve.
       const checkpoints = new CheckpointService({ store, records });
       const captured = checkpoints.capture({
+        kind: "continuation" as const,
         runId: "child",
         generation: "1",
         sessionPositions: [],

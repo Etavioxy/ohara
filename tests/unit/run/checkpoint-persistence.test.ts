@@ -48,6 +48,7 @@ async function harness(options: Omit<CheckpointServiceOptions, "store" | "payloa
 }
 
 const input = {
+  kind: "continuation" as const,
   runId: "execution-1",
   generation: "1",
   sessionPositions: [

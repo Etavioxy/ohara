@@ -14,6 +14,7 @@ const resumable = {
 };
 
 const base = {
+  kind: "continuation" as const,
   runId: "execution-1",
   generation: "1",
   sessionPositions: [

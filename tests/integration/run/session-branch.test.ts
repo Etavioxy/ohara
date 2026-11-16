@@ -89,6 +89,7 @@ describe("session-branch construction", () => {
       constructBranch: () => undefined,
     });
     const checkpoint = checkpoints.capture({
+      kind: "continuation" as const,
       runId: "execution-1",
       generation: "1",
       sessionPositions: [
@@ -146,6 +147,7 @@ describe("CheckpointService over a real SessionManager", () => {
     });
 
     const checkpoint = checkpoints.capture({
+      kind: "continuation" as const,
       runId: "execution-1",
       generation: "1",
       sessionPositions: [

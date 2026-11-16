@@ -106,6 +106,32 @@ export interface ControlServiceOptions {
   /** Preflights a fork against the checkpoint service. */
   preflightFork?(executionId: string, checkpointId: string, actor: ControlActor): void;
   /**
+   * Builds the native branch a resume continues from.
+   *
+   * Called *before* the revision moves, because `docs/run-lifecycle.md`
+   * §Checkpoints makes the branch the thing resume is: a resume that bumped the
+   * revision and then found no branch would leave the execution claiming a
+   * generation whose session file does not exist. `undefined` is the refusal
+   * ("session-branch construction failed; no active generation was published").
+   */
+  constructBranch?(
+    executionId: string,
+    checkpointId: string,
+    actor: ControlActor,
+  ): { sessionId: string; branchSessionPath: string } | undefined;
+  /**
+   * Publishes the generation the branch belongs to.
+   *
+   * The control service owns the revision and the generation number; the store owns
+   * the session row. This is where the two meet, and it runs only after the branch
+   * exists.
+   */
+  publishGeneration?(
+    executionId: string,
+    generation: string,
+    branch: { sessionId: string; branchSessionPath: string },
+  ): void;
+  /**
    * Durable request log.
    *
    * A replay after a restart must return the recorded outcome rather than
@@ -270,12 +296,22 @@ export class ControlService {
       }
       case "resume": {
         this.#options.preflightResume?.(execution.id, action.checkpointId, request.actor);
+        // The branch is built before anything moves. `docs/run-lifecycle.md`
+        // §Checkpoints: "The host resolves the retained native snapshot and uses its
+        // SessionManager's `createBranchedSession(resumeEntryId)`." A resume with no
+        // branch is not a resume, so it is refused here rather than after the
+        // revision has already advanced.
+        const branch = this.#options.constructBranch?.(execution.id, action.checkpointId, request.actor);
+        if (branch === undefined) {
+          throw new ControlError("rejected_action", "session-branch construction failed; no active generation was published");
+        }
         // The superseded generation's pending deliveries are invalidated, not
         // deleted: they stay inspectable but can no longer be delivered.
         this.#options.invalidateDeliveries?.(execution.id, execution.generation);
         execution.state = "running";
         execution.revision += 1;
         execution.generation = String(Number(execution.generation) + 1);
+        this.#options.publishGeneration?.(execution.id, execution.generation, branch);
         return this.#outcome(request, execution);
       }
       case "fork": {

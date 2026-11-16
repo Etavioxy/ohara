@@ -44,6 +44,10 @@ export async function captureCheckpoint(input: CaptureCheckpointInput): Promise<
   }
 
   const captured = input.checkpoints.capture({
+    // A hook fires on a task transition, and a transition is a continuation. The
+    // `initial` kind is captured by the host before the first delivery, where there
+    // is no session to read a leaf from.
+    kind: "continuation",
     runId: input.runId,
     generation: input.generation,
     sessionPositions: [

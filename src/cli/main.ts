@@ -89,6 +89,7 @@ const dependencies: CliDependencies = {
     const { seedConfiguration } = await import("../host/configuration-file.js");
     const { ConfigurationFileService, configurationRevision } = await import("../host/configuration-service.js");
     const { hostIdentity } = await import("../host/host-identity.js");
+    const { buildSessionBranchConstructor } = await import("../host/session-branch.js");
     const { InMemoryPairingTokens } = await import("../host/pairing.js");
 
     // First run writes the two input placeholders and the configuration file.
@@ -404,6 +405,34 @@ const dependencies: CliDependencies = {
         checkpoints.resolve(checkpointId, (policyRef) =>
           policies.authorizes(policyRef, actor.principalId, executionId, "control"),
         );
+      },
+      // `docs/run-lifecycle.md` §Checkpoints: resume "resolves the retained native
+      // snapshot and uses its SessionManager's `createBranchedSession(resumeEntryId)`".
+      // The branch is built from the recorded native index, so a resume whose session
+      // file is gone is refused instead of publishing a generation with no file.
+      constructBranch: (executionId, checkpointId, actor) => {
+        const checkpoint = checkpoints.resolve(checkpointId, (policyRef) =>
+          policies.authorizes(policyRef, actor.principalId, executionId, "control"),
+        );
+        const position = checkpoint.sessionPositions[0];
+        if (position === undefined) return undefined;
+        const branchSessionPath = buildSessionBranchConstructor(store)(position.sessionId, position.resumeEntryId);
+        if (branchSessionPath === undefined) return undefined;
+        return { sessionId: position.sessionId, branchSessionPath };
+      },
+      publishGeneration: (executionId, generation, branch) => {
+        // The row and the file have to agree: an event names its generation, and a
+        // generation row that pointed at a session the branch did not produce would
+        // make every later observation disagree with the file on disk.
+        store.recordGeneration({
+          executionId,
+          generation,
+          sessionId: branch.sessionId,
+          scopeRef: "ohara://scope/main?revision=1",
+          configurationRef: "ohara://configuration/runtime?revision=1",
+          readPolicies: [],
+          state: "running",
+        });
       },
       preflightFork: (executionId, checkpointId, actor) => {
         checkpoints.resolve(checkpointId, (policyRef) =>

@@ -6,6 +6,10 @@ function serviceWith(orchestration: OrchestrationService): ControlService {
   return new ControlService({
     readInput: () => "input body",
     invalidateDeliveries: (executionId, generation) => orchestration.invalidateGeneration(executionId, generation),
+    // A resume builds a native branch before it moves the generation, so a service
+    // that cannot build one refuses the resume. These checks are about which
+    // deliveries a resume invalidates, so they supply the branch and nothing else.
+    constructBranch: () => ({ sessionId: "session-1", branchSessionPath: "/tmp/branch.jsonl" }),
   });
 }
 
