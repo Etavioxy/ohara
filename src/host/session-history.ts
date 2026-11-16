@@ -92,8 +92,4 @@ export class SessionHistory {
     await entry.recorder.flush();
   }
 
-  /** Reports whether an execution's session is still being indexed. */
-  isIndexing(executionId: string): boolean {
-    return this.#recorders.has(executionId);
-  }
 }

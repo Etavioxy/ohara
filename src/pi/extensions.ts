@@ -20,6 +20,7 @@
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { GrantableField } from "./installation-grant.js";
 
 export interface ExtensionSource {
   kind: "github" | "local";
@@ -47,15 +48,6 @@ export interface PiExtensionRecord {
   state: "available" | "installing" | "installed" | "failed" | "update_available";
   installedVersion?: string;
   lastError?: { code: string; message: string; at: string };
-}
-
-export interface InstallationGrant {
-  grantId: string;
-  extensionId: string;
-  fields: ("install" | "update" | "version" | "hooks")[];
-  issuedAt: string;
-  expiresAt: string;
-  conversationId: string;
 }
 
 export interface ExtensionFetchPolicy {
@@ -96,7 +88,7 @@ export interface ExtensionServiceOptions {
   grantAllows?(
     grantId: string,
     extensionId: string,
-    field: "install" | "update" | "version" | "hooks",
+    field: GrantableField,
     conversationId: string,
   ): boolean;
   now?(): string;
@@ -287,7 +279,7 @@ export class ExtensionService {
     return undefined;
   }
 
-  #requireGrant(grantId: string, extensionId: string, field: "install" | "update" | "version" | "hooks"): void {
+  #requireGrant(grantId: string, extensionId: string, field: GrantableField): void {
     // The caller's conversation is part of the question: "A grant that… was issued for a
     // different conversation is refused the same way." A write that named only the grant
     // id would honour a grant leaked to another conversation.

@@ -22,9 +22,11 @@ import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type 
 import type { ExtensionOperation } from "../pi/extensions.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
 import {
+  configuredConnectionSettings,
   configuredDiagnosticRetention,
   configuredPort,
   configuredRcloneRemote,
+  configuredRecursionLimits,
   DEFAULT_PORT,
 } from "./host-settings.js";
 import { resolveDataRoot } from "../storage/layout.js";
@@ -49,15 +51,18 @@ async function readStandardInput(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8").trim();
 }
 
-/** The provider's authorization page, or the one place to fix when it changes. */
-function providerAuthorizeUrl(provider: string): string {
+/** The provider's authorization page, with this attempt's callback as its redirect. */
+function providerAuthorizeUrl(provider: string, redirectUrl: string): string {
   // One table rather than a template at the call site: a provider whose page moves is a
   // one-line change here, and an unknown provider gets a URL that fails loudly.
   const known: Record<string, string> = {
     anthropic: "https://console.anthropic.com/oauth/authorize",
     openai: "https://platform.openai.com/oauth/authorize",
   };
-  return known[provider] ?? `https://${provider}.example/oauth/authorize`;
+  const page = known[provider] ?? `https://${provider}.example/oauth/authorize`;
+  // The redirect is what ties the provider's callback to this attempt's listener; without
+  // it the user signs in somewhere the host is not listening.
+  return `${page}?redirect_uri=${encodeURIComponent(redirectUrl)}`;
 }
 
 /**
@@ -159,9 +164,7 @@ const dependencies: CliDependencies = {
     const { seedConfiguration } = await import("../host/configuration-file.js");
     const { ConfigurationFileService, configurationRevision } = await import("../host/configuration-service.js");
     const { hostIdentity } = await import("../host/host-identity.js");
-    const { buildPrefixVerifier } = await import("../host/native-prefix.js");
     const { SessionHistory } = await import("../host/session-history.js");
-    const { buildSessionBranchConstructor } = await import("../host/session-branch.js");
     const { InMemoryPairingTokens } = await import("../host/pairing.js");
 
     // First run writes the two input placeholders and the configuration file.
@@ -222,51 +225,16 @@ const dependencies: CliDependencies = {
       authorize: (documentId, revision) =>
         policies.authorizes("memory-policy", "host-user", documentId, revision === undefined ? "write" : "read"),
     });
-    const checkpoints = new CheckpointService({
+    // One composition function rather than an inline literal, so a check can build this
+    // and resume through it: the inline version was missing `constructBranch` and every
+    // resume died on the service's own guard while the tests, each injecting its own
+    // constructor, stayed green.
+    const { buildCheckpointService } = await import("../host/checkpoint-composition.js");
+    const checkpoints = buildCheckpointService({
       store,
       records,
-      // A checkpoint carries the execution's continuation state, so it is
-      // governed by the policy that governs that execution rather than by a
-      // literal. Without this the checkpoint is published under a policy no
-      // reader can resolve, and every checkpoint reports itself non-resumable.
-      policyOfExecution: (executionId) => ensureExecutionPolicy(policies, executionId),
-      // A reference resolves when the store actually holds what it names. This
-      // host does not yet publish the continuation and configuration records a
-      // checkpoint names, so a checkpoint it captures is genuinely not
-      // resumable; the resolvers are real rather than optimistic, so the answer
-      // becomes true the moment those records exist instead of being asserted
-      // in advance. The gap is recorded in the plan, not papered over here.
-      resolveReference: (reference) => {
-        try {
-          const parsed = parseReference(reference);
-          if (parsed.kind === "configuration") {
-            return store.readConfiguration(parsed.id, parsed.revision)?.payloadRef;
-          }
-          // The record has to be the kind the reference names. Resolving by id
-          // and revision alone would let `ohara://context/X` be satisfied by any
-          // record `X@1`, so a checkpoint would claim a continuation it does not
-          // have. The locator is read only after the kind matches.
-          const record = store.readRecord(parsed.id, parsed.revision, () => true);
-          if (record === undefined || record.kind !== parsed.kind) return undefined;
-          return store.readRecordLocator(parsed.id, parsed.revision);
-        } catch {
-          return undefined;
-        }
-      },
-      // No pending external effect is recorded yet, so there is nothing to
-      // reconcile. An empty set is reconciled by definition; a non-empty one is
-      // not, because nothing here can say what became of it. Today every capture
-      // carries an empty set, so this answers true for every checkpoint this
-      // host produces; it is written as a predicate rather than a constant so
-      // that recording a pending effect makes the answer false without a second
-      // edit here.
-      pendingEffectsReconciled: (references) => references.length === 0,
-      // `docs/storage.md` §Events and native history: "Before publishing a checkpoint's
-      // native prefix descriptor, the host flushes the referenced session file and
-      // verifies the complete-entry prefix hash; an incomplete JSONL tail cannot become
-      // a checkpoint position." The verifier is bound to the live session host, because
-      // that is what knows which file a session identity currently lives in.
-      verifyPrefix: buildPrefixVerifier((sessionId) => sessions.liveSessionManager(sessionId)),
+      policies,
+      liveSessionManager: (sessionId) => sessions.liveSessionManager(sessionId),
     });
     // The archive service moves inactive payloads into bundles and records where
     // they went; its authorization and policy both come from the store.
@@ -380,7 +348,10 @@ const dependencies: CliDependencies = {
     // below; the resolver keeps the two from having to be constructed in order.
     const { buildRlmRuntime } = await import("../rlm/services.js");
     const rlm = buildRlmRuntime({
-      limits: { maxDepth: 3, maxInvocations: 20, maxRunnableChildren: 4 },
+      // The ceilings the configuration document prints, not a literal beside them: the
+      // host writes `[limits] max_depth = 4` on first run, and serving `3` made the user's
+      // own file state a ceiling the host did not honour.
+      limits: configuredRecursionLimits(dataRoot()),
       resolveProfile: (profileRef) => {
         const profile = profiles.readProfile(profileRef);
         if (profile === undefined) {
@@ -532,9 +503,8 @@ const dependencies: CliDependencies = {
       // builds the native branch through `createBranchedSession`. Running anything
       // less here would be a second, weaker copy of that rule.
       resumeCheckpoint: (executionId, checkpointId, actor, currentRevision) => {
-        const checkpoint = checkpoints.resolve(checkpointId, (policyRef) =>
-          policies.authorizes(policyRef, actor.principalId, executionId, "control"),
-        );
+        // `resume` runs the authority check itself, so the resolve that used to sit here
+        // existed only to throw first — the same refusal, twice.
         const resumed = checkpoints.resume({
           checkpointId,
           expectedRevision: currentRevision,
@@ -551,7 +521,6 @@ const dependencies: CliDependencies = {
           // `publishGeneration` once the number exists.
           startGeneration: () => undefined,
         });
-        void checkpoint;
         return { branchSessionPath: resumed.branchSessionPath };
       },
       publishGeneration: (executionId, generation, branch) => {
@@ -697,10 +666,10 @@ const dependencies: CliDependencies = {
       // has to be matched against the run that child belongs to. Without this a
       // child attachment receives its snapshot and then no events at all.
       rootRunOf: (runId) => rootRunOf(store, runId),
-      // The limits a viewer is held to, read from the host's environment. The
-      // heartbeat window doubles as the authentication deadline, so an
-      // unidentified socket cannot outlive it.
-      limits: connectionLimitsFrom(process.env),
+      // The limits a viewer is held to, read from the configuration document. The
+      // heartbeat window doubles as the authentication deadline, so an unidentified
+      // socket cannot outlive it, and it is the same value the file says it is.
+      limits: connectionLimitsFrom(configuredConnectionSettings(dataRoot())),
     });
     // An appended event is what the endpoint publishes. Without this the socket
     // accepts attachments but never sends an event frame. The projection reads
@@ -960,14 +929,15 @@ const dependencies: CliDependencies = {
       // conversation that requested it and is discarded when that conversation ends."
       //
       // The registry is process-local for that reason: an `ohara pi` invocation is not the
-      // conversation, so it has no grant to present and the write is refused. The assisted
-      // path is the application's, and its UI does not exist yet (recorded in the plan);
-      // what exists is the issue/expire/scoped-authorization rule itself, so the refusal
-      // is the rule working rather than a hardcoded `false` wearing its name.
-      // The CLI process is the `ohara pi` invocation itself, so the conversation it acts
-      // for is its own run. Nothing in this process issues a grant to it, which is why a
-      // write from a shell is still refused — but the refusal now comes from the scoping
-      // rule rather than from a constant.
+      // `docs/pi-extensions.md` §Installation credential: "The grant is issued when the
+      // application opens the assisted-installation conversation… It lives for the
+      // conversation that requested it and is discarded when that conversation ends."
+      //
+      // The registry is process-local for that reason, and an `ohara pi` invocation has no
+      // issuer: nothing in this process calls `issue`, so `allows` refuses on its first
+      // line. That is the contract working, and it is stated plainly here rather than
+      // dressed up as a rule the process could satisfy. The assisted path is the
+      // application's, and its UI does not exist yet (recorded in the plan).
       conversationId: `cli-${process.pid}`,
       grantAllows: (grantId, extensionId, field, conversationId) =>
         grants.allows(grantId, extensionId, field, conversationId),
@@ -1076,12 +1046,13 @@ const dependencies: CliDependencies = {
       let credential: string;
       if (choice.startsWith("b")) {
         const { BrowserLogin } = await import("./browser-login.js");
-        const login = new BrowserLogin({
-          timeoutMs: 120_000,
-          authorizeUrl: (redirect) => `${providerAuthorizeUrl(provider)}?redirect_uri=${encodeURIComponent(redirect)}`,
-        });
+        const login = new BrowserLogin({ timeoutMs: 120_000 });
         const { redirectUrl } = await login.listen();
-        terminal.write(`Open this page to sign in:\n  ${redirectUrl}\n`);
+        // "opens the provider's authorization page on a loopback listener": the page the
+        // provider serves is what the user opens, and the listener is only where the
+        // provider redirects back to. Printing the loopback URL alone would ask the user
+        // to complete a sign-in at a page that has no authorization on it.
+        terminal.write(`Open this page to sign in:\n  ${providerAuthorizeUrl(provider, redirectUrl)}\n`);
         const result = await login.waitForCode();
         if (result.accepted !== true) {
           return {

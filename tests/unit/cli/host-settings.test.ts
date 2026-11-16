@@ -2,7 +2,15 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_PORT, configuredDiagnosticRetention, configuredPort, configuredRcloneRemote } from "../../../src/cli/host-settings.js";
+import {
+  DEFAULT_PORT,
+  configuredConnectionSettings,
+  configuredDiagnosticRetention,
+  configuredPort,
+  configuredRcloneRemote,
+  configuredRecursionLimits,
+} from "../../../src/cli/host-settings.js";
+import { seedConfiguration } from "../../../src/host/configuration-file.js";
 
 const roots: string[] = [];
 
@@ -121,5 +129,59 @@ describe("the configured diagnostic retention", () => {
       await writeFile(join(dataRoot, "config.toml"), `[diagnostics]\nmax_entries = ${value}\n`, "utf8");
       expect(configuredDiagnosticRetention(dataRoot), value).toBeUndefined();
     }
+  });
+});
+
+/**
+ * `docs/views/app-configuration.md` §Configuration file prints the `[limits]` and
+ * `[connection]` sections the host writes on first run. A value in that file that the host
+ * does not read is a setting "the user believes they changed".
+ */
+describe("the limits the document names", () => {
+  it("serves the recursion ceilings the seeded file prints", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    // The file the host writes says `max_depth = 4` and `max_invocations = 32`; serving 3
+    // and 20 from a literal made the user's own copy wrong about the host.
+    expect(configuredRecursionLimits(dataRoot)).toEqual({
+      maxDepth: 4,
+      maxInvocations: 32,
+      maxRunnableChildren: 4,
+    });
+  });
+
+  it("serves an edited ceiling", async () => {
+    const dataRoot = await root();
+    await writeFile(join(dataRoot, "config.toml"), "[limits]\nmax_depth = 6\nmax_invocations = 40\n", "utf8");
+
+    // The values the file does not name keep their defaults; the two it does override.
+    expect(configuredRecursionLimits(dataRoot)).toEqual({
+      maxDepth: 6,
+      maxInvocations: 40,
+      maxRunnableChildren: 4,
+    });
+  });
+
+  it("refuses a ceiling that is not a positive integer rather than substituting one", async () => {
+    const dataRoot = await root();
+    await writeFile(join(dataRoot, "config.toml"), "[limits]\nmax_depth = 0\n", "utf8");
+
+    // A substituted default would be saved as though the user had chosen it.
+    expect(() => configuredRecursionLimits(dataRoot)).toThrow("max_depth");
+  });
+
+  it("reads the connection heartbeat the seeded file prints", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    expect(configuredConnectionSettings(dataRoot)).toEqual({ heartbeatMs: 15_000 });
+  });
+
+  it("refuses an edited heartbeat that is not a positive integer", async () => {
+    const dataRoot = await root();
+    await writeFile(join(dataRoot, "config.toml"), '[connection]\nheartbeat_ms = "soon"\n', "utf8");
+
+    expect(() => configuredConnectionSettings(dataRoot)).toThrow("heartbeat_ms");
   });
 });

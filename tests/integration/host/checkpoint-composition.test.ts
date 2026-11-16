@@ -1,0 +1,179 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { ExecutionStore } from "../../../src/storage/execution-store.js";
+import { ContentObjectStore } from "../../../src/storage/content-objects.js";
+import { RecordService } from "../../../src/storage/records.js";
+import { PolicyStore } from "../../../src/storage/policies.js";
+import { buildCheckpointService } from "../../../src/host/checkpoint-composition.js";
+
+const roots: string[] = [];
+
+async function open() {
+  const root = await mkdtemp(join(tmpdir(), "ohara-checkpoint-composition-"));
+  roots.push(root);
+  const store = await ExecutionStore.open(root);
+  return {
+    root,
+    store,
+    records: new RecordService(store, new ContentObjectStore(join(root, "objects"))),
+    policies: new PolicyStore(store),
+  };
+}
+
+/** Publishes the three records a resumable checkpoint names. */
+async function publishReferenced(
+  store: ExecutionStore,
+  records: RecordService,
+): Promise<void> {
+  // The id is the path of the reference, not the whole reference: `parseReference` reads
+  // the kind from the host and the id from the path, so `ohara://context/run` names record
+  // `run` of kind `context`.
+  for (const [id, kind] of [
+    ["run", "context"],
+    ["current", "memory_revision"],
+  ] as const) {
+    await records.publish(
+      { id, revision: "1", kind, content: "{}", policyRef: "checkpoint-policy", recordedAt: "2026-01-02T09:00:00.000Z" },
+      () => true,
+    );
+  }
+  // A configuration revision is read from its own table rather than from `records`.
+  store.recordConfiguration({ id: "runtime", revision: "1", kind: "runtime", payloadRef: "ohara://configuration/runtime?revision=1" });
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+/**
+ * The service the host serves with is built here, and this check resumes *through it*.
+ *
+ * The defect this exists for: the composition lived inline in the CLI entry and omitted
+ * `constructBranch`, so every real resume died on the service's own guard while each unit
+ * check — supplying its own constructor — stayed green. A composition no check constructs
+ * is a composition nothing verifies.
+ */
+describe("the host's checkpoint composition", () => {
+  it("can materialise a branch, so a resume reaches the session rather than the guard", async () => {
+    const { root, store, records, policies } = await open();
+    const sessions = join(root, "sessions");
+    const manager = SessionManager.create(root, sessions);
+    manager.appendMessage({ role: "user", content: "first" } as never);
+    manager.appendMessage({ role: "assistant", content: "second" } as never);
+    const leafId = manager.getLeafId()!;
+    const sessionId = manager.getSessionId();
+    const file = manager.getSessionFile()!;
+    for (const [position, entry] of manager.getEntries().entries()) {
+      store.recordNativeEntry({
+        sessionId,
+        entryId: entry.id,
+        position,
+        sessionLocator: file,
+        ...(entry.parentId === null ? {} : { parentEntryId: entry.parentId }),
+      });
+    }
+
+    // The references a checkpoint names have to resolve for it to be resumable, and they
+    // resolve only when the store holds a record of that kind: publishing them is the
+    // honest way to build the fixture, rather than a resolver that answers yes.
+    await publishReferenced(store, records);
+    const checkpoints = buildCheckpointService({
+      store,
+      records,
+      policies,
+      // The host's own live-session lookup; here it is the session that was just written.
+      liveSessionManager: (id) => (id === sessionId ? manager : undefined),
+    });
+    const captured = checkpoints.capture({
+      kind: "continuation",
+      runId: "execution-1",
+      generation: "1",
+      sessionPositions: [{
+        executionId: "execution-1",
+        sessionId,
+        observedEntryId: leafId,
+        resumeEntryId: leafId,
+        snapshotRef: "ohara://session_entry/session-1/entry-2?revision=1",
+      }],
+      // A reference without its revision does not parse, and an unparseable reference is
+      // unresolved: the checkpoint is then honestly non-resumable.
+      continuationRef: "ohara://context/run?revision=1",
+      memoryVersionRef: "ohara://memory_revision/current?revision=1",
+      configurationRef: "ohara://configuration/runtime?revision=1",
+      pendingActionRefs: [],
+    });
+
+    // A real branch file, not a fabricated path: the resume reaches the SDK rather than
+    // the guard that says no constructor is configured.
+    const resumed = checkpoints.resume({
+      checkpointId: captured.checkpointId,
+      expectedRevision: 1,
+      currentRevision: 1,
+      authorize: () => true,
+      stopGeneration: () => undefined,
+      startGeneration: () => undefined,
+    });
+    expect(resumed.branchSessionPath).not.toBe(file);
+    expect(SessionManager.open(resumed.branchSessionPath!).getEntries().map((entry) => entry.id)).toContain(leafId);
+    await store.close();
+  });
+
+  it("answers an unresolvable reference honestly rather than optimistically", async () => {
+    const { root, store, records, policies } = await open();
+    // The prefix verifier is bound to a live session, and this check is about the
+    // reference resolver rather than about the file, so the session is registered.
+    const planted = SessionManager.create(join(root, "unused"), join(root, "sessions"));
+    planted.appendMessage({ role: "user", content: "one" } as never);
+    const leaf = planted.getLeafId()!;
+    const plantedFile = planted.getSessionFile()!;
+    for (const [position, entry] of planted.getEntries().entries()) {
+      store.recordNativeEntry({
+        sessionId: planted.getSessionId(), entryId: entry.id, position,
+        sessionLocator: plantedFile,
+        ...(entry.parentId === null ? {} : { parentEntryId: entry.parentId }),
+      });
+    }
+    const checkpoints = buildCheckpointService({
+      store,
+      records,
+      policies,
+      liveSessionManager: (id) => (id === planted.getSessionId() ? planted : undefined),
+    });
+    const captured = checkpoints.capture({
+      kind: "continuation",
+      runId: "execution-1",
+      generation: "1",
+      sessionPositions: [{
+        executionId: "execution-1",
+        sessionId: planted.getSessionId(),
+        observedEntryId: leaf,
+        resumeEntryId: leaf,
+        snapshotRef: `ohara://session_entry/${planted.getSessionId()}/${leaf}?revision=1`,
+      }],
+      // Nothing publishes this record, so the reference does not resolve.
+      continuationRef: "ohara://context/nothing?revision=1",
+      memoryVersionRef: "ohara://memory_revision/current?revision=1",
+      configurationRef: "ohara://configuration/runtime?revision=1",
+      pendingActionRefs: [],
+    });
+
+    // The resolver is real rather than optimistic: a checkpoint whose continuation was
+    // never published is not resumable, and saying otherwise would start a generation from
+    // state that does not exist.
+    expect(captured.resumable).toBe(false);
+    expect(() =>
+      checkpoints.resume({
+        checkpointId: captured.checkpointId,
+        expectedRevision: 1,
+        currentRevision: 1,
+        authorize: () => true,
+        stopGeneration: () => undefined,
+        startGeneration: () => undefined,
+      }),
+    ).toThrow();
+    await store.close();
+  });
+});

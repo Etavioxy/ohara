@@ -52,11 +52,12 @@ describe("GET /api/host", () => {
       expect(typeof hello["hostId"]).toBe("string");
       expect(typeof hello["instanceId"]).toBe("string");
       expect(hello["protocol"]).toEqual({ major: 1, minor: 0 });
-      // The capabilities this host actually offers. Advertising one whose route
-      // does not exist is how a client ends up with a feature that answers 404.
-      expect(hello["capabilities"]).toEqual(
-        expect.arrayContaining(["run_control", "observe", "resource_edit"]),
-      );
+      // The capabilities this host actually offers. Advertising one whose route does
+      // not exist is how a client ends up with a feature that answers 404 — and
+      // `resource_edit` names `POST /api/resources/:id/revisions`, which this host does
+      // not serve, so its absence is the assertion that matters here.
+      expect(hello["capabilities"]).toEqual(expect.arrayContaining(["run_control", "observe"]));
+      expect(hello["capabilities"]).not.toContain("resource_edit");
       expect(typeof hello["configurationRevision"]).toBe("string");
     } finally {
       await host.close();

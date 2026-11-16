@@ -30,8 +30,6 @@ export type BrowserLoginResult =
 export interface BrowserLoginOptions {
   /** How long the listener waits before it closes and reports the timeout. */
   timeoutMs: number;
-  /** Builds the page to open, from the redirect URL this listener will accept. */
-  authorizeUrl(redirectUrl: string): string;
 }
 
 export class BrowserLogin {
@@ -45,9 +43,9 @@ export class BrowserLogin {
   #timer: NodeJS.Timeout | undefined;
 
   constructor(options: BrowserLoginOptions) {
-    this.#options = options;
     // Per attempt, and long enough that guessing is not a strategy.
     this.#state = randomBytes(24).toString("base64url");
+    this.#options = options;
   }
 
   get state(): string {

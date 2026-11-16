@@ -129,9 +129,9 @@ export class ScenarioHost {
         // Events are published under the run, so a connection attached to a
         // child has to match them against the run that child belongs to.
         rootRunOf: (runId) => current().rootRunOf(runId),
-        // Read the same way the command-line host does: a scenario served with
-        // configured limits must not be the one place that ignores them.
-        limits: connectionLimitsFrom(process.env),
+        // The scenario host has no configuration document of its own, so it serves the
+        // protocol's defaults rather than reading a second source.
+        limits: connectionLimitsFrom(),
         get store() { return current().store; },
       };
       observation = new ObservationEndpoint(observationOptions);

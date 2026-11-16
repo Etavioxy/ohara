@@ -20,7 +20,7 @@ afterEach(async () => {
  */
 describe("browser sign-in", () => {
   it("refuses a redirect whose state does not match the attempt", async () => {
-    const login = new BrowserLogin({ timeoutMs: 5_000, authorizeUrl: (redirect) => `https://provider.example/authorize?redirect=${redirect}` });
+    const login = new BrowserLogin({ timeoutMs: 5_000 });
     running.push(login);
     const { redirectUrl } = await login.listen();
 
@@ -37,7 +37,7 @@ describe("browser sign-in", () => {
   });
 
   it("consumes the state once, so a replayed redirect is refused", async () => {
-    const login = new BrowserLogin({ timeoutMs: 5_000, authorizeUrl: (redirect) => redirect });
+    const login = new BrowserLogin({ timeoutMs: 5_000 });
     running.push(login);
     const { redirectUrl } = await login.listen();
     const url = `${redirectUrl}?code=abc&state=${login.state}`;
@@ -48,7 +48,7 @@ describe("browser sign-in", () => {
   });
 
   it("reports a provider error rather than waiting for a code that will not come", async () => {
-    const login = new BrowserLogin({ timeoutMs: 5_000, authorizeUrl: (redirect) => redirect });
+    const login = new BrowserLogin({ timeoutMs: 5_000 });
     running.push(login);
     const { redirectUrl } = await login.listen();
 
@@ -60,7 +60,7 @@ describe("browser sign-in", () => {
   });
 
   it("closes and reports a timeout when nothing arrives", async () => {
-    const login = new BrowserLogin({ timeoutMs: 50, authorizeUrl: (redirect) => redirect });
+    const login = new BrowserLogin({ timeoutMs: 50 });
     running.push(login);
     await login.listen();
 
@@ -71,7 +71,7 @@ describe("browser sign-in", () => {
   });
 
   it("binds loopback rather than a routable address", async () => {
-    const login = new BrowserLogin({ timeoutMs: 5_000, authorizeUrl: (redirect) => redirect });
+    const login = new BrowserLogin({ timeoutMs: 5_000 });
     running.push(login);
     const { redirectUrl } = await login.listen();
 
@@ -81,8 +81,8 @@ describe("browser sign-in", () => {
   });
 
   it("generates a fresh state for each attempt", async () => {
-    const first = new BrowserLogin({ timeoutMs: 5_000, authorizeUrl: (redirect) => redirect });
-    const second = new BrowserLogin({ timeoutMs: 5_000, authorizeUrl: (redirect) => redirect });
+    const first = new BrowserLogin({ timeoutMs: 5_000 });
+    const second = new BrowserLogin({ timeoutMs: 5_000 });
     running.push(first, second);
 
     // A reused state would make one attempt's redirect valid for another's.
@@ -98,7 +98,7 @@ describe("browser sign-in", () => {
  */
 describe("the callback path a browser reaches", () => {
   it("answers a mismatched state with 400, keeps listening, and accepts the right one", async () => {
-    const login = new BrowserLogin({ timeoutMs: 5_000, authorizeUrl: (redirect) => redirect });
+    const login = new BrowserLogin({ timeoutMs: 5_000 });
     running.push(login);
     const { redirectUrl } = await login.listen();
     const origin = new URL(redirectUrl).origin;
@@ -116,7 +116,7 @@ describe("the callback path a browser reaches", () => {
   });
 
   it("closes the listener when the provider reports an error", async () => {
-    const login = new BrowserLogin({ timeoutMs: 5_000, authorizeUrl: (redirect) => redirect });
+    const login = new BrowserLogin({ timeoutMs: 5_000 });
     running.push(login);
     const { redirectUrl } = await login.listen();
     const origin = new URL(redirectUrl).origin;

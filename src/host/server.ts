@@ -381,7 +381,12 @@ export class HostServer {
       hostId: this.#hostId,
       instanceId: this.#endpoint.published?.instanceId ?? this.#endpoint.instanceId,
       protocol: { major: 1, minor: 0 },
-      capabilities: ["run_control", "observe", "resource_edit"],
+      // `resource_edit` is deliberately absent: it names
+      // `POST /api/resources/:id/revisions` (`docs/host-connection-protocol.md` §HTTP
+      // surface), and this host serves no such route. Advertising it would make a
+      // client's feature check succeed where the request would then answer 404 — the
+      // exact failure the comment above warns about.
+      capabilities: ["run_control", "observe"],
       configurationRevision: this.#options.configurationRevision?.() ?? "1",
     });
   }

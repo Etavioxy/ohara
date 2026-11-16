@@ -42,6 +42,61 @@ export function configuredRcloneRemote(dataRoot: string): string | undefined {
 }
 
 /**
+ * The observation limits the `[connection]` section names.
+ *
+ * The section carries `heartbeat_ms` and `reconnect_delay_ms` in the file this host
+ * writes. `reconnect_delay_ms` belongs to the client transport, which reads its own copy;
+ * `heartbeat_ms` bounds the host's liveness window and its unauthenticated socket, so it
+ * is read here. The two frame ceilings have no key in the document yet, so they stay at
+ * their defaults rather than being invented as new keys the panel could not edit.
+ */
+export function configuredConnectionSettings(dataRoot: string): { heartbeatMs?: number } {
+  const connection = new ConfigurationFileService(dataRoot).read().value["connection"];
+  if (typeof connection !== "object" || connection === null) return {};
+  const heartbeat = (connection as Record<string, unknown>)["heartbeat_ms"];
+  if (heartbeat === undefined) return {};
+  if (typeof heartbeat !== "number" || !Number.isSafeInteger(heartbeat) || heartbeat <= 0) {
+    throw new Error(`[connection] heartbeat_ms must be a positive integer, not ${JSON.stringify(heartbeat)}`);
+  }
+  return { heartbeatMs: heartbeat };
+}
+
+/**
+ * The recursion ceilings the document names.
+ *
+ * `docs/views/app-configuration.md` §Configuration file prints `[limits]` with
+ * `max_depth = 4` and `max_invocations = 32`. The host used to serve `3` and `20` from a
+ * literal while writing that file on first run, so the user's own copy stated a ceiling
+ * the host did not honour — and the document is the authority: "a silently dropped setting
+ * is a setting the user believes they changed."
+ *
+ * A value that is not a positive integer is refused rather than replaced by the default,
+ * for the same reason: substituting one would save the user's number and serve another.
+ */
+export function configuredRecursionLimits(dataRoot: string): {
+  maxDepth: number;
+  maxInvocations: number;
+  maxRunnableChildren: number;
+} {
+  const defaults = { maxDepth: 4, maxInvocations: 32, maxRunnableChildren: 4 };
+  const limits = new ConfigurationFileService(dataRoot).read().value["limits"];
+  if (typeof limits !== "object" || limits === null) return defaults;
+  const read = (key: string, fallback: number): number => {
+    const value = (limits as Record<string, unknown>)[key];
+    if (value === undefined) return fallback;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+      throw new Error(`[limits] ${key} must be a positive integer, not ${JSON.stringify(value)}`);
+    }
+    return value;
+  };
+  return {
+    maxDepth: read("max_depth", defaults.maxDepth),
+    maxInvocations: read("max_invocations", defaults.maxInvocations),
+    maxRunnableChildren: read("max_runnable_children", defaults.maxRunnableChildren),
+  };
+}
+
+/**
  * How many diagnostic entries the deployment keeps, or `undefined` for no bound.
  *
  * `docs/storage.md`: "The store is bounded… the bound is deployment configuration rather

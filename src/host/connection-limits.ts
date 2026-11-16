@@ -7,10 +7,12 @@
  * constants of the protocol, so the host states the value it serves instead of
  * leaving each deployment to infer one.
  *
- * `defaultConnectionLimits` is the starting point a host serves when its
- * configuration names no override. A deployment may raise or lower any of them;
- * what it may not do is omit them, because an unlimited value is a decision the
- * host would then be making silently.
+ * `docs/views/app-configuration.md` §Configuration file makes one TOML document the
+ * authority for host settings — "There is no second representation that could disagree
+ * with the file" — so the values arrive as already-read configuration. This module used
+ * to read `OHARA_OBSERVATION_*` from the environment itself: three names no document
+ * records, in a host that wrote `[connection] heartbeat_ms` on first run and then ignored
+ * it. Reading them here was that second representation.
  */
 
 export interface ConnectionLimits {
@@ -50,13 +52,6 @@ export const defaultConnectionLimits: ConnectionLimits = {
   maxBacklogBytes: 8_388_608,
 };
 
-/** The environment variable each limit is configured by. */
-const OVERRIDES: Readonly<Record<keyof ConnectionLimits, string>> = {
-  heartbeatMs: "OHARA_OBSERVATION_HEARTBEAT_MS",
-  maxFrameBytes: "OHARA_OBSERVATION_MAX_FRAME_BYTES",
-  maxBacklogBytes: "OHARA_OBSERVATION_MAX_BACKLOG_BYTES",
-};
-
 /**
  * The limits a deployment configured, falling back to the defaults.
  *
@@ -65,14 +60,13 @@ const OVERRIDES: Readonly<Record<keyof ConnectionLimits, string>> = {
  * ignored, because silently serving the default would make a typo look like a
  * limit the deployment chose.
  */
-export function connectionLimitsFrom(environment: Record<string, string | undefined>): ConnectionLimits {
+export function connectionLimitsFrom(configured: Partial<ConnectionLimits> = {}): ConnectionLimits {
   const limits = { ...defaultConnectionLimits };
-  for (const [name, variable] of Object.entries(OVERRIDES) as [keyof ConnectionLimits, string][]) {
-    const configured = environment[variable];
-    if (configured === undefined) continue;
-    const value = Number(configured);
+  for (const name of ["heartbeatMs", "maxFrameBytes", "maxBacklogBytes"] as const) {
+    const value = configured[name];
+    if (value === undefined) continue;
     if (!Number.isSafeInteger(value) || value <= 0) {
-      throw new Error(`${variable} must be a positive integer, not ${JSON.stringify(configured)}`);
+      throw new Error(`${name} must be a positive integer, not ${JSON.stringify(value)}`);
     }
     limits[name] = value;
   }
