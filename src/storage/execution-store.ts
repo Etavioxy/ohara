@@ -974,12 +974,22 @@ export class ExecutionStore {
     return row?.execution_id ?? undefined;
   }
 
-  readRequest(id: string): { payloadHash: string; resultRef: string } | undefined {
+  readRequest(id: string): { payloadHash: string; resultRef: string; state: string } | undefined {
     const row = this.#database
-      .prepare(`select payload_hash, result_ref from requests where id = ?`)
-      .get(id) as { payload_hash: string; result_ref: string } | undefined;
+      .prepare(`select payload_hash, result_ref, state from requests where id = ?`)
+      .get(id) as { payload_hash: string; result_ref: string; state: string } | undefined;
     if (row === undefined) return undefined;
-    return { payloadHash: row.payload_hash, resultRef: row.result_ref };
+    return { payloadHash: row.payload_hash, resultRef: row.result_ref, state: row.state };
+  }
+
+  /**
+   * Records the outcome of a request whose identity was already claimed.
+   *
+   * The row exists before the effect, so `insert` is not the second step: the claim wrote it
+   * and this fills in what the action came to.
+   */
+  completeRequest(id: string, state: string, resultRef: string): void {
+    this.#database.prepare(`update requests set state = ?, result_ref = ? where id = ?`).run(state, resultRef, id);
   }
 
   /** Releases the database and the host lease. */

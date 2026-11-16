@@ -672,15 +672,20 @@ const dependencies: CliDependencies = {
       },
       requests: {
         read: (requestId) => store.readRequest(requestId),
-        record: (entry) =>
+        // The identity is written before the effect and completed after it: a row written
+        // only once the action returned cannot survive a crash in between, and the replay
+        // would then run the action a second time.
+        claim: (entry) =>
           store.recordRequest({
             id: entry.requestId,
             actorId: entry.actorId,
             payloadRef: entry.requestId,
             payloadHash: entry.payloadHash,
-            state: entry.state,
-            resultRef: entry.resultRef,
+            state: "claimed",
+            // No outcome yet, and the column is filled by `complete`.
+            resultRef: "{}",
           }),
+        complete: (requestId, entry) => store.completeRequest(requestId, entry.state, entry.resultRef),
       },
     });
 

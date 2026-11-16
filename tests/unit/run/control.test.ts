@@ -7,6 +7,24 @@ function service(options: Partial<ControlServiceOptions> = {}): ControlService {
   return new ControlService({ readInput: () => "input", ...options });
 }
 
+/**
+ * The request log as the control service now uses it: claimed before the effect, completed
+ * after. A harness that only wrote on completion could not represent a crash in between,
+ * which is the case the identity exists for.
+ */
+function memoryRequests(entries: Map<string, { payloadHash: string; resultRef: string; state?: string }>) {
+  return {
+    read: (requestId: string) => entries.get(requestId),
+    claim: (entry: { requestId: string; payloadHash: string }) => {
+      entries.set(entry.requestId, { payloadHash: entry.payloadHash, resultRef: "{}", state: "claimed" });
+    },
+    complete: (requestId: string, entry: { resultRef: string }) => {
+      const existing = entries.get(requestId);
+      entries.set(requestId, { payloadHash: existing?.payloadHash ?? "", resultRef: entry.resultRef, state: "completed" });
+    },
+  };
+}
+
 describe("ControlService", () => {
   it("does not overwrite a live identity through host registration", () => {
     const control = service();
@@ -489,12 +507,7 @@ describe("ControlService lifecycle transitions", () => {
 describe("ControlService durable request log", () => {
   it("returns the recorded outcome after a restart instead of creating a second execution", () => {
     const entries = new Map<string, { payloadHash: string; resultRef: string }>();
-    const requests = {
-      read: (requestId: string) => entries.get(requestId),
-      record: (entry: { requestId: string; payloadHash: string; resultRef: string }) => {
-        entries.set(entry.requestId, { payloadHash: entry.payloadHash, resultRef: entry.resultRef });
-      },
-    };
+    const requests = memoryRequests(entries);
     const first = service({ requests });
     const action = {
       requestId: "request-1",
@@ -513,12 +526,7 @@ describe("ControlService durable request log", () => {
 
   it("rejects a replayed request whose payload changed", () => {
     const entries = new Map<string, { payloadHash: string; resultRef: string }>();
-    const requests = {
-      read: (requestId: string) => entries.get(requestId),
-      record: (entry: { requestId: string; payloadHash: string; resultRef: string }) => {
-        entries.set(entry.requestId, { payloadHash: entry.payloadHash, resultRef: entry.resultRef });
-      },
-    };
+    const requests = memoryRequests(entries);
     service({ requests }).submit({
       requestId: "request-1",
       actor,

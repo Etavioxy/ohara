@@ -67,6 +67,8 @@ export type ControlFailureCode =
   | "revision_conflict"
   | "rejected_action"
   | "request_payload_mismatch"
+  /** A request whose identity was claimed but whose outcome was never recorded. */
+  | "unresolved_request"
   | "unreadable_input"
   | "unknown_execution";
 
@@ -199,15 +201,17 @@ export interface ControlServiceOptions {
    * creating a second execution, so the log outlives the process.
    */
   requests?: {
-    read(requestId: string): { payloadHash: string; resultRef: string } | undefined;
-    record(entry: {
-      requestId: string;
-      actorId: string;
-      payloadHash: string;
-      executionId?: string;
-      state: string;
-      resultRef: string;
-    }): void;
+    read(requestId: string): { payloadHash: string; resultRef: string; state?: string } | undefined;
+    /**
+     * Writes the request's identity before its effect.
+     *
+     * `docs/run-lifecycle.md`: "Accepted control actions have durable identities before they
+     * change execution." A row written after `#apply` cannot say so: a crash in between loses
+     * the identity, the replay finds nothing, and the action runs a second time.
+     */
+    claim(entry: { requestId: string; actorId: string; payloadHash: string }): void;
+    /** Records what the claimed request came to. */
+    complete(requestId: string, entry: { state: string; resultRef: string }): void;
   };
 }
 
@@ -273,13 +277,16 @@ export class ControlService {
       return recorded.outcome;
     }
 
-    const outcome = this.#apply(request);
-    this.#requests.set(request.requestId, { payloadHash, outcome });
-    this.#options.requests?.record({
+    // The identity is claimed first: everything after it is the effect the identity exists
+    // to make replayable.
+    this.#options.requests?.claim({
       requestId: request.requestId,
       actorId: request.actor.principalId,
       payloadHash,
-      ...(outcome.executionId === undefined ? {} : { executionId: outcome.executionId }),
+    });
+    const outcome = this.#apply(request);
+    this.#requests.set(request.requestId, { payloadHash, outcome });
+    this.#options.requests?.complete(request.requestId, {
       state: outcome.state,
       resultRef: JSON.stringify(outcome),
     });
@@ -289,6 +296,17 @@ export class ControlService {
   #durableRequest(requestId: string): { payloadHash: string; outcome: ControlOutcome } | undefined {
     const stored = this.#options.requests?.read(requestId);
     if (stored === undefined) return undefined;
+    // A claimed row with no completed outcome is an action that may or may not have taken
+    // effect before the process died. `docs/storage.md`: "A crash between an external effect
+    // and its native result is preserved as an unresolved action, not inferred success." So
+    // the replay is refused rather than re-run: re-running is the duplicate, and answering
+    // the recorded state would be the inferred success.
+    if (stored.state === "claimed") {
+      throw new ControlError(
+        "unresolved_request",
+        `request ${requestId} was accepted but its outcome was never recorded; it stays unresolved`,
+      );
+    }
     return { payloadHash: stored.payloadHash, outcome: JSON.parse(stored.resultRef) as ControlOutcome };
   }
 

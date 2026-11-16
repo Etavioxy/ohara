@@ -860,5 +860,9 @@ function statusOfControlFailure(code: ControlFailureCode): number {
       return 409;
     case "rejected_action":
       return 400;
+    case "unresolved_request":
+      // The action was accepted and its outcome was never recorded: the caller cannot be
+      // told it succeeded, and the request cannot be re-run without duplicating it.
+      return 409;
   }
 }
