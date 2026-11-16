@@ -11,6 +11,16 @@
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { CheckpointService, CheckpointState } from "./checkpoints.js";
 
+export interface CaptureInitialCheckpointInput {
+  checkpoints: CheckpointService;
+  runId: string;
+  generation: string;
+  /** The immutable reference to the resolved user/background/resource inputs. */
+  initialContextRef: string;
+  memoryVersionRef?: string;
+  configurationRef?: string;
+}
+
 export interface CaptureCheckpointInput {
   checkpoints: CheckpointService;
   manager: SessionManager;
@@ -65,6 +75,34 @@ export async function captureCheckpoint(input: CaptureCheckpointInput): Promise<
     pendingActionRefs: input.pendingActionRefs ?? [],
   });
 
+  await input.checkpoints.publish(captured, () => true);
+  return captured;
+}
+
+/**
+ * Records the `initial` checkpoint a start makes before its first delivery.
+ *
+ * `docs/run-lifecycle.md` §Checkpoints: "Before delivering the task's initial input,
+ * the host records an `initial` checkpoint with an immutable `initialContextRef`…
+ * It has no in-flight calls and may have no native session positions; the host never
+ * invents a native leaf for an empty session."
+ *
+ * The empty position list is the whole point: this checkpoint marks where a task was
+ * resolved, not where a conversation reached, so there is no leaf to read and none is
+ * invented. It is published because a fork after a restart needs to find it.
+ */
+export async function captureInitialCheckpoint(input: CaptureInitialCheckpointInput): Promise<CheckpointState> {
+  const captured = input.checkpoints.capture({
+    kind: "initial",
+    runId: input.runId,
+    generation: input.generation,
+    sessionPositions: [],
+    continuationRef: input.initialContextRef,
+    memoryVersionRef: input.memoryVersionRef ?? "ohara://memory_revision/current?revision=1",
+    configurationRef: input.configurationRef ?? "ohara://configuration/runtime?revision=1",
+    pendingActionRefs: [],
+    initialContextRef: input.initialContextRef,
+  });
   await input.checkpoints.publish(captured, () => true);
   return captured;
 }

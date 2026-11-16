@@ -204,7 +204,7 @@ const dependencies: CliDependencies = {
     const { StoredProfileSource } = await import("../pi/stored-profile-source.js");
     const { SessionHost } = await import("../pi/session-host.js");
     const { ExecutionDriver } = await import("../run/execution-driver.js");
-    const { captureCheckpoint } = await import("../run/checkpoint-capture.js");
+    const { captureCheckpoint, captureInitialCheckpoint } = await import("../run/checkpoint-capture.js");
     const { ApplicationToolRegistry } = await import("../pi/application-tools.js");
     // The registry is built before the runtime it will carry: the runtime launches
     // children through the driver, which opens sessions through the port that
@@ -356,10 +356,22 @@ const dependencies: CliDependencies = {
       // An accepted start is what makes the execution run; without this the
       // execution stays running with no session behind it.
       startExecution: (request) => {
-        // A launch that fails must settle the execution as failed, not take the
-        // host down: an unhandled rejection here would kill the process and every
-        // other execution with it.
-        void driver
+        // `docs/run-lifecycle.md` §Checkpoints: "Before delivering the task's initial
+        // input, the host records an `initial` checkpoint". It is published before
+        // the driver opens a session, so a fork taken while the first turn is running
+        // starts from the resolved task rather than from a half-delivered one.
+        void captureInitialCheckpoint({
+          checkpoints,
+          runId: request.executionId,
+          generation: request.generation,
+          // The task was resolved from these two inputs, and nothing has read a
+          // session yet, so the reference names them and no native position.
+          initialContextRef: `ohara://context/${request.executionId}/initial?revision=1`,
+        }).then(() =>
+          // A launch that fails must settle the execution as failed, not take the
+          // host down: an unhandled rejection here would kill the process and every
+          // other execution with it.
+          driver
           .start(
             {
               executionId: request.executionId,
@@ -377,7 +389,14 @@ const dependencies: CliDependencies = {
             const message = error instanceof Error ? error.message : String(error);
             process.stderr.write(`the execution could not start: ${message}\n`);
             control.recordFailure(request.executionId);
-          });
+          }),
+        ).catch((error: unknown) => {
+          // The initial checkpoint could not be published, so the task must not be
+          // delivered: a start without its fork source is a start nothing can fork.
+          const message = error instanceof Error ? error.message : String(error);
+          process.stderr.write(`the initial checkpoint could not be recorded: ${message}\n`);
+          control.recordFailure(request.executionId);
+        });
       },
       invalidateDeliveries: (executionId, generation) =>
         orchestration.invalidateGeneration(executionId, generation),
