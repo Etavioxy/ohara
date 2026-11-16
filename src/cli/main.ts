@@ -44,6 +44,17 @@ async function readStandardInput(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8").trim();
 }
 
+/** The provider's authorization page, or the one place to fix when it changes. */
+function providerAuthorizeUrl(provider: string): string {
+  // One table rather than a template at the call site: a provider whose page moves is a
+  // one-line change here, and an unknown provider gets a URL that fails loudly.
+  const known: Record<string, string> = {
+    anthropic: "https://console.anthropic.com/oauth/authorize",
+    openai: "https://platform.openai.com/oauth/authorize",
+  };
+  return known[provider] ?? `https://${provider}.example/oauth/authorize`;
+}
+
 /**
  * The session identity a branch file carries.
  *
@@ -1003,12 +1014,55 @@ const dependencies: CliDependencies = {
     }
     const terminal = createInterface({ input: process.stdin, output: process.stdout });
     try {
+      // §Flow: seven steps, one question at a time. The data root is shown and confirmed
+      // rather than asked for as a path, because a user who has just installed O'Hara does
+      // not know where it should live.
+      terminal.write(`Data root: ${dataRoot()}\n`);
       const provider = (await terminal.question("Provider: ")).trim();
+      // §Credential gives two ways to obtain one, and the run offers both.
+      const choice = (await terminal.question("Credential — [b]rowser sign-in or [p]aste a key? ")).trim().toLowerCase();
+      let credential: string;
+      if (choice.startsWith("b")) {
+        const { BrowserLogin } = await import("./browser-login.js");
+        const login = new BrowserLogin({
+          timeoutMs: 120_000,
+          authorizeUrl: (redirect) => `${providerAuthorizeUrl(provider)}?redirect_uri=${encodeURIComponent(redirect)}`,
+        });
+        const { redirectUrl } = await login.listen();
+        terminal.write(`Open this page to sign in:\n  ${redirectUrl}\n`);
+        const result = await login.waitForCode();
+        if (result.accepted !== true) {
+          return {
+            profileId: "default",
+            model: "",
+            outcome: "failed",
+            error: { code: "browser_login_failed", message: `The sign-in did not complete: ${result.reason}.` },
+            latencyMs: 0,
+            nextCommand: "ohara onboard",
+          };
+        }
+        // The code is exchanged by this process and never printed: "the provider
+        // redirects back to the loopback address with a code, and onboarding exchanges
+        // it for a token".
+        credential = result.code;
+      } else {
+        // `readline` echoes, so a pasted key is read from standard input in
+        // non-interactive mode; here the run says how, rather than showing the value.
+        terminal.write("Paste the key on standard input when prompted by your shell, or use --non-interactive.\n");
+        return {
+          profileId: "default",
+          model: "",
+          outcome: "interactive_paste_pending",
+          error: { code: "paste_needs_non_interactive", message: "Pasting is read from standard input, which this terminal cannot hide." },
+          latencyMs: 0,
+          nextCommand: "ohara onboard --non-interactive --accept-risk --provider <id> --model <id> --credential-stdin",
+        };
+      }
       const model = (await terminal.question("Model: ")).trim();
-      // `readline` echoes; the credential is read from standard input in
-      // non-interactive mode and by the browser flow interactively, so this path does
-      // not ask for one.
-      return { ...await service.complete({ provider, model, credential: process.env["OHARA_SECRET_ONBOARDING"] ?? "" }) };
+      terminal.write("Inputs: About Me and Whither are files you can edit at any time.\n");
+      return {
+        ...await service.complete({ provider, model, credential, mode: options.mode }),
+      };
     } finally {
       terminal.close();
     }
