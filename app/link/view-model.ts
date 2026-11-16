@@ -116,7 +116,9 @@ export interface WorkspaceViewModel {
    *
    * Named here rather than filtered by the control bar because which frames belong
    * to an execution is a selection rule: presenting another execution's checkpoint
-   * would resume work from a frame recorded somewhere else.
+   * would resume work from a frame recorded somewhere else. The order is capture
+   * order, so the position the control bar prints is one a reader could have
+   * observed.
    */
   resumeChoices: CheckpointChoice[];
   /**
@@ -456,9 +458,12 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
   // modal to a run that never recursed.
   const trajectoryAvailable = selected !== undefined && entries.some((entry) => entry.sessionId === selected.id);
 
-  const checkpoints = [...state.checkpoints.values()]
-    .sort((left, right) => left.id.localeCompare(right.id))
-    .map((checkpoint) => ({
+  // Capture order, not identifier order. A checkpoint id is a random UUID, so
+  // sorting by it produces a sequence with no relation to when the frames were
+  // taken — and a reader choosing "the third one" would be reading a position the
+  // sort invented. The projection inserts in the order the host reports, which is
+  // the order they were captured, and a Map keeps it.
+  const checkpoints = [...state.checkpoints.values()].map((checkpoint) => ({
       id: checkpoint.id,
       executionId: checkpoint.executionId,
       resumable: checkpoint.resumable,

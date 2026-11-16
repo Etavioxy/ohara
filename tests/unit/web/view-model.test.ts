@@ -291,6 +291,29 @@ describe("deriveViewModel", () => {
     expect(view.session.map((turn) => turn.entryRef)).toEqual(["a", "b", "c"]);
   });
 
+  it("keeps checkpoints in capture order rather than identifier order", () => {
+    // A checkpoint id is a random UUID, so sorting by it invents a sequence with
+    // no relation to when the frames were taken — and the control bar labels each
+    // option by its position, which would then be a position nobody took. The
+    // host reports them in capture order and the projection keeps that order.
+    const store = new InMemoryProjectionStore();
+    store.apply({
+      type: "snapshot",
+      runId: "execution-1",
+      cursor: "c",
+      state: {
+        executions: [{ id: "execution-1", role: "main", generation: "1", state: "running", revision: 1 }],
+        checkpoints: [
+          { id: "c9a1", executionId: "execution-1", resumable: true, positionRef: "p1" },
+          { id: "a4f2", executionId: "execution-1", resumable: true, positionRef: "p2" },
+        ],
+        activeEntryRefs: [],
+      },
+    });
+
+    expect(deriveViewModel(store.state(), viewInputs()).checkpoints.map((row) => row.id)).toEqual(["c9a1", "a4f2"]);
+  });
+
   it("marks a row streaming while a delta is open for its execution", () => {
     const store = seeded();
     store.apply({ type: "delta", executionId: "execution-1", streamId: "s1", text: "hel" });

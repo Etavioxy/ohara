@@ -426,7 +426,8 @@ function sendSelectionFrames(frames: SelectionFrame[], attachedRunId: string): v
  * The checkpoint a Fork branches from when the caller names none.
  *
  * A Fork asks a question about the work as it stands, so it starts from the newest
- * resumable frame of the execution it is about; only resume lets the reader pick,
+ * resumable frame of the execution it is about — the last one the host reported,
+ * because the projection keeps capture order. Only resume lets the reader pick,
  * because only resume restarts work from a chosen point. The execution is a
  * parameter rather than a lookup: a Fork branched from another execution's
  * checkpoint would continue the wrong work.
