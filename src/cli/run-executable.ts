@@ -304,7 +304,14 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
               return fail(EXIT_CODES.malformed, "malformed_arguments", "pi add needs <extension-id> and --source <location>");
             }
             const ref = takeFlag(args, "--ref");
-            const kind = /^[a-z]+:\/\//.test(source) ? "github" as const : "local" as const;
+            // The kind is what the location *is*, not what it looks like: a `file://`
+            // URL is local, and a bare path is local too. Inferring "github" from the
+            // presence of a scheme would record a local directory under a source that
+            // claims to be a repository, and the fetch policy would then check a host
+            // that is not there.
+            const kind = source.startsWith("file://") || !/^[a-z][a-z0-9+.-]*:\/\//i.test(source)
+              ? "local" as const
+              : "github" as const;
             return {
               exitCode: EXIT_CODES.accepted,
               stdout: JSON.stringify(await dependencies.extension({

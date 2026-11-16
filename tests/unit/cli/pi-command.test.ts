@@ -323,3 +323,45 @@ describe("fork direction on the command line", () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ code: "malformed_arguments" });
   });
 });
+
+/**
+ * `docs/pi-extensions.md` §Pi Extension: "`source.location` is a repository URL, not a
+ * tarball URL and not a package name… `ref` pins a branch, tag or commit." The `kind`
+ * records what the location is, and the fetch policy is applied to the host a `github`
+ * source names — so a mislabelled source is a mislabelled policy check.
+ */
+describe("a source's kind", () => {
+  it("treats a bare path and a file URL as local", async () => {
+    for (const location of ["/tmp/extensions/fetch", "file:///tmp/extensions/fetch"]) {
+      const calls: { source?: { kind: string } }[] = [];
+      await runExecutable(
+        ["pi", "add", "fetch", "--source", location],
+        {
+          ...dependencies(),
+          extension: async (operation) => {
+            calls.push(operation as { source?: { kind: string } });
+            return {};
+          },
+        },
+      );
+
+      expect(calls[0]?.source?.kind, location).toBe("local");
+    }
+  });
+
+  it("treats an https location as a repository", async () => {
+    const calls: { source?: { kind: string } }[] = [];
+    await runExecutable(
+      ["pi", "add", "fetch", "--source", "https://github.com/x/fetch"],
+      {
+        ...dependencies(),
+        extension: async (operation) => {
+          calls.push(operation as { source?: { kind: string } });
+          return {};
+        },
+      },
+    );
+
+    expect(calls[0]?.source?.kind).toBe("github");
+  });
+});
