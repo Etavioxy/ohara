@@ -53,6 +53,14 @@ export interface ControlOutcome {
   reason?: string;
   /** Present on an accepted fork: the direction it took is part of the answer. */
   direction?: "retain_task" | "release_task";
+  /**
+   * Present on an accepted `wake`: whether its prompt reached a live session.
+   *
+   * `false` says the text was not delivered — there is no session between generations —
+   * so a caller that needs it delivered knows to start the next one rather than assuming
+   * the run picked it up.
+   */
+  delivered?: boolean;
 }
 
 export type ControlFailureCode =
@@ -103,6 +111,14 @@ export interface ControlServiceOptions {
   }): void;
   /** Cancels work owned by an execution when it stops. */
   cancelOwnedWork?(executionId: string): void;
+  /**
+   * Hands a `wake`'s prompt to the work it wakes.
+   *
+   * `activate` asks a waiting execution to start; `follow_up` queues the text at the next
+   * delivery boundary of a running one. `false` means there is no live session to take it,
+   * which the response reports so the caller is not told a delivery happened.
+   */
+  deliver?(executionId: string, prompt: string, mode: "activate" | "follow_up"): boolean | void;
   /** Invalidates pending deliveries from a superseded generation. */
   invalidateDeliveries?(executionId: string, generation: string): void;
   /**
@@ -323,9 +339,21 @@ export class ControlService {
         if (TERMINAL.has(execution.state) || execution.state === "stopping") {
           throw new ControlError("rejected_action", `a ${execution.state} execution rejects wake`);
         }
+        // The prompt is the point of the action: "on a running execution queues a follow-up
+        // at the next delivery boundary; on a waiting execution it activates work"
+        // (`docs/run-lifecycle.md` §Lifecycle). Dropping it moved a state and delivered
+        // nothing, which reads to the caller as a resumed run.
+        const delivered = this.#options.deliver?.(
+          execution.id,
+          action.prompt,
+          execution.state === "waiting" ? "activate" : "follow_up",
+        );
         execution.state = "running";
         execution.revision += 1;
-        return this.#outcome(request, execution);
+        return {
+          ...this.#outcome(request, execution),
+          ...(delivered === undefined ? {} : { delivered }),
+        };
       }
       case "stop": {
         if (TERMINAL.has(execution.state) || execution.state === "stopping") {

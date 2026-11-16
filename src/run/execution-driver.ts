@@ -152,6 +152,27 @@ export class ExecutionDriver {
   }
 
   /**
+   * Delivers a prompt to a running session, or reports that there is none.
+   *
+   * `docs/run-lifecycle.md` §Lifecycle: "`wake` on a running execution queues a follow-up
+   * at the next delivery boundary; on a waiting execution it activates work." A `wake`
+   * that only moved the state dropped the prompt it carried, so the caller was told the
+   * work was resumed and nothing was ever delivered.
+   *
+   * `false` means there is no live session to deliver to: the execution is between
+   * generations, and the prompt belongs to whoever starts the next one rather than to a
+   * queue this driver does not have.
+   */
+  async deliver(executionId: string, prompt: string): Promise<boolean> {
+    const session = this.#sessions.get(executionId);
+    if (session === undefined) return false;
+    // `followUp` rather than `prompt`: the session is mid-turn, and a follow-up is the SDK's
+    // own way to hand it work at the next boundary without interrupting the current one.
+    await session.followUp(prompt);
+    return true;
+  }
+
+  /**
    * Waits for an execution to settle.
    *
    * A recursive caller needs the child's result before it can return its own, so

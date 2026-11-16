@@ -484,6 +484,20 @@ const dependencies: CliDependencies = {
       // failed cancellation into a silent one: the caller has already been told
       // the stop was accepted, and nothing would ever say that the work it named
       // is still running.
+      // `docs/run-lifecycle.md` §Lifecycle: "`wake` on a running execution queues a
+      // follow-up at the next delivery boundary; on a waiting execution it activates
+      // work." The driver holds the live session, so it is what can deliver.
+      deliver: (executionId, prompt) => {
+        // Reported as not-delivered rather than queued somewhere: a queue the host does not
+        // have would be a promise it cannot keep, and the response says which happened.
+        if (!driver.isRunning(executionId)) return false;
+        void driver.deliver(executionId, prompt).catch((error: unknown) => {
+          process.stderr.write(`the wake prompt could not be delivered: ${
+            error instanceof Error ? error.message : String(error)
+          }\n`);
+        });
+        return true;
+      },
       cancelOwnedWork: (executionId) => {
         orchestration.invalidateAllFor(executionId);
         void driver.stop(executionId).catch((error: unknown) => {
@@ -542,6 +556,36 @@ const dependencies: CliDependencies = {
           readPolicies: [],
           state: "running",
         });
+        // `docs/run-lifecycle.md` §Session-branch construction: "The host opens the
+        // resulting file with a separate SessionManager, creates an AgentSession with the
+        // resolved scope/profile/resources, and installs its observation before
+        // activation." A row without a session is a `running` execution nothing will ever
+        // prompt or settle: the resume would be accepted and then hold forever.
+        void driver
+          .start(
+            {
+              executionId,
+              generation,
+              cwd: dataRoot(),
+              agentDir: join(dataRoot(), "agent"),
+              modelProfileRef:
+                process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
+              scopeRef: "ohara://scope/main?revision=1",
+              configurationRef: "ohara://configuration/runtime?revision=1",
+              // The branch is the session: opening it by path is what continues the
+              // conversation rather than starting a second, unrelated one.
+              sourceSessionId: branch.branchSessionPath,
+            },
+            // The task the source generation was working on. Repeating the original
+            // prompt would re-deliver a task the branch already contains, and the session
+            // would answer it a second time.
+            "Continue from the resumed position. Do not repeat work already done.",
+          )
+          .catch((error: unknown) => {
+            const message = error instanceof Error ? error.message : String(error);
+            process.stderr.write(`the resumed generation could not start: ${message}\n`);
+            control.recordFailure(executionId);
+          });
       },
       // `docs/run-lifecycle.md` §Fork: a fork from a continuation checkpoint uses the
       // session-branch construction, a fork from an initial one constructs a fresh

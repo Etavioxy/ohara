@@ -199,3 +199,89 @@ describe("an accepted fork starts its session", () => {
     expect(started).toEqual([]);
   });
 });
+
+/**
+ * `docs/run-lifecycle.md` §Session-branch construction: "The host opens the resulting file
+ * with a separate SessionManager, creates an AgentSession with the resolved
+ * scope/profile/resources, and installs its observation before activation."
+ *
+ * A resume that publishes the generation row and opens nothing leaves a `running`
+ * execution with no session behind it: nothing prompts it, nothing settles it, and the
+ * caller waits on a resume that was accepted. This is the same defect the start path had
+ * before `startExecution` existed, one branch over.
+ */
+describe("an accepted resume starts the new generation", () => {
+  it("reports the branch the generation row was written for", () => {
+    const published: { generation: string; branchSessionPath: string }[] = [];
+    const control = service({
+      resumeCheckpoint: () => ({ branchSessionPath: "/tmp/branch.jsonl" }),
+      publishGeneration: (_executionId, generation, branch) => {
+        published.push({ generation, branchSessionPath: branch.branchSessionPath });
+      },
+    });
+    const parent = control.submit({
+      requestId: "request-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+
+    control.submit({
+      requestId: "request-2",
+      actor,
+      action: { kind: "resume", executionId: parent.executionId!, checkpointId: "checkpoint-1" },
+    });
+
+    // The branch reaches the publisher, which is what opens the session: a publisher that
+    // received only the number would have nothing to open.
+    expect(published).toEqual([{ generation: "2", branchSessionPath: "/tmp/branch.jsonl" }]);
+    expect(control.generationOf(parent.executionId!)).toBe("2");
+  });
+});
+
+/**
+ * `docs/run-lifecycle.md` §Lifecycle: "`wake` on a running execution queues a follow-up at
+ * the next delivery boundary; on a waiting execution it activates work."
+ *
+ * The action carries a `prompt`, and dropping it made `wake` a state change that delivered
+ * nothing: the caller was told the run had been woken and the work never saw the text.
+ */
+describe("a wake delivers its prompt", () => {
+  it("hands the text to the live session and reports that it landed", () => {
+    const delivered: { prompt: string; mode: string }[] = [];
+    const control = service({ deliver: (_executionId, prompt, mode) => { delivered.push({ prompt, mode }); return true; } });
+    const started = control.submit({
+      requestId: "request-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+
+    const outcome = control.submit({
+      requestId: "request-2",
+      actor,
+      action: { kind: "wake", executionId: started.executionId!, prompt: "keep going" },
+    });
+
+    expect(delivered).toEqual([{ prompt: "keep going", mode: "follow_up" }]);
+    expect(outcome.delivered).toBe(true);
+  });
+
+  it("reports a wake that found no session rather than claiming delivery", () => {
+    const control = service({ deliver: () => false });
+    const started = control.submit({
+      requestId: "request-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+
+    const outcome = control.submit({
+      requestId: "request-2",
+      actor,
+      action: { kind: "wake", executionId: started.executionId!, prompt: "keep going" },
+    });
+
+    // The state still moves — the action was accepted — but the answer says the text did
+    // not reach a session, so a caller knows to start the next generation.
+    expect(outcome.state).toBe("running");
+    expect(outcome.delivered).toBe(false);
+  });
+});
