@@ -53,9 +53,19 @@ export type RecordedOutcome = "completed" | "failed";
 
 export class DiagnosticStore {
   readonly #store: ExecutionStore;
+  /**
+   * How many entries the store keeps, when the deployment bounds it.
+   *
+   * `docs/storage.md`: "The store is bounded… the bound is deployment configuration
+   * rather than a fixed number here." So there is no default: a store told nothing
+   * keeps everything, which is the honest reading of a document that refuses to name a
+   * number.
+   */
+  readonly #maxEntries: number | undefined;
 
-  constructor(store: ExecutionStore) {
+  constructor(store: ExecutionStore, options: { maxEntries?: number } = {}) {
     this.#store = store;
+    this.#maxEntries = options.maxEntries;
     this.#store.run(
       `create table if not exists diagnostic_entries (
          entry_id text primary key,
@@ -136,6 +146,37 @@ export class DiagnosticStore {
         ids.push(entry.entryId);
         this.#store.run(`update diagnostic_traces set entry_ids_json = ? where trace_id = ?`, JSON.stringify(ids), entry.traceId);
       }
+    }
+    this.#trim();
+  }
+
+  /**
+   * Drops the oldest rows once the bound is passed.
+   *
+   * "A full store drops its oldest records instead of refusing new ones, because a
+   * diagnostic facility that stops recording under load fails exactly when it is
+   * needed." The trace rows go first only by association: an entry dropped from a trace
+   * is removed from that trace's list, so a reader never sees an identity it cannot
+   * resolve.
+   */
+  #trim(): void {
+    const bound = this.#maxEntries;
+    if (bound === undefined) return;
+    const excess = this.#store.query<{ entry_id: string; trace_id: string | null }>(
+      `select entry_id, trace_id from diagnostic_entries order by recorded_at, entry_id`,
+    );
+    if (excess.length <= bound) return;
+    const dropped = excess.slice(0, excess.length - bound);
+    for (const row of dropped) {
+      this.#store.run(`delete from diagnostic_entries where entry_id = ?`, row.entry_id);
+      if (row.trace_id === null) continue;
+      const [trace] = this.#store.query<{ entry_ids_json: string }>(
+        `select entry_ids_json from diagnostic_traces where trace_id = ?`,
+        row.trace_id,
+      );
+      if (trace === undefined) continue;
+      const kept = (JSON.parse(trace.entry_ids_json) as string[]).filter((id) => id !== row.entry_id);
+      this.#store.run(`update diagnostic_traces set entry_ids_json = ? where trace_id = ?`, JSON.stringify(kept), row.trace_id);
     }
   }
 

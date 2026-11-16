@@ -141,6 +141,28 @@ describe("the diagnostic store", () => {
     expect(trace?.entryIds).toEqual(["e1"]);
   });
 
+  it("drops its oldest rows rather than refusing a new one when it is full", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ohara-diagnostics-"));
+    roots.push(dir);
+    // `docs/storage.md`: "The store is bounded… A full store drops its oldest records
+    // instead of refusing new ones, because a diagnostic facility that stops recording
+    // under load fails exactly when it is needed."
+    const store = await ExecutionStore.open(dir);
+    const diagnostics = new DiagnosticStore(store, { maxEntries: 2 });
+
+    for (const id of ["e1", "e2", "e3"]) {
+      diagnostics.record({
+        entryId: id, at: `2026-01-02T09:00:0${id.slice(1)}.000Z`, source: "host", level: "info",
+        code: "x", message: "m", context: {},
+      });
+    }
+
+    // The newest three were offered; the two newest survive, and the write of `e3` did
+    // not fail.
+    expect(diagnostics.entries().map((entry) => entry.entryId)).toEqual(["e2", "e3"]);
+    await store.close();
+  });
+
   it("carries identifiers and counts, never content", async () => {
     const { diagnostics } = await open();
 
