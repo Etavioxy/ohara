@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat, readdir } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -43,6 +43,25 @@ describe("the credential store", () => {
     // mode is asserted rather than assumed from the umask the process happened to
     // have.
     expect(mode.toString(8)).toBe("600");
+  });
+
+  it("repairs the mode of a file that was already world-readable", async () => {
+    const dataRoot = await root();
+    const store = new CredentialStore(dataRoot);
+    const directory = join(dataRoot, "secrets");
+    await mkdir(directory, { recursive: true });
+    // The case the mode option cannot cover: `writeFile` applies `mode` only when it
+    // creates the file, and a credential that was once world-readable stays that way
+    // through every later write. This is a rotation — the user pastes a new key over
+    // a file whose permissions drifted — and it is exactly when the leak would persist.
+    const path = join(directory, "anthropic.secret");
+    await writeFile(path, "old-value", { encoding: "utf8", mode: 0o644 });
+    expect(((await stat(path)).mode & 0o777).toString(8)).toBe("644");
+
+    await store.write("ohara://credential/anthropic", "new-value");
+
+    expect(((await stat(path)).mode & 0o777).toString(8)).toBe("600");
+    expect(store.resolve("ohara://credential/anthropic", {})).toBe("new-value");
   });
 
   it("reads back what it wrote, under the store rather than the environment", async () => {

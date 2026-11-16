@@ -212,6 +212,56 @@ describe("the extension record", () => {
     expect(ran).toEqual([]);
     await rm(dir, { recursive: true, force: true });
   });
+
+  it("refuses the write at the service when the grant does not authorize it", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ohara-ext-grant-"));
+    roots.push(dir);
+    const { ExtensionService, ExtensionGrantError } = await import("../../../src/pi/extensions.js");
+    const ran: string[] = [];
+    const service = new ExtensionService({
+      dataRoot: dir,
+      fetchPolicy: { allowedHosts: ["github.com"], timeoutMs: 1_000 },
+      runCommand: async (command) => {
+        ran.push(command);
+        return { exitCode: 0, stdout: "" };
+      },
+      // The grant names a different extension: the CLI cannot catch this one, because
+      // at the CLI the `--grant` flag is present and only the host knows what it
+      // authorizes.
+      grantAllows: (grantId, extensionId) => grantId === "g" && extensionId === "other",
+    });
+
+    await service.execute({ kind: "add", extensionId: "fetch", source: { kind: "github", location: "https://github.com/x/fetch" } });
+    await expect(
+      service.execute({ kind: "install", extensionId: "fetch", grantId: "g" }),
+    ).rejects.toBeInstanceOf(ExtensionGrantError);
+
+    // And nothing ran: the grant is checked before a command is chosen, which is the
+    // property the CLI check cannot establish.
+    expect(ran).toEqual([]);
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("refuses a write with no grant manager configured", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ohara-ext-nogrant-"));
+    roots.push(dir);
+    const { ExtensionService, ExtensionGrantError } = await import("../../../src/pi/extensions.js");
+    const service = new ExtensionService({
+      dataRoot: dir,
+      fetchPolicy: { allowedHosts: ["github.com"], timeoutMs: 1_000 },
+      runCommand: async () => ({ exitCode: 0, stdout: "" }),
+    });
+
+    await service.execute({ kind: "add", extensionId: "fetch", source: { kind: "github", location: "https://github.com/x/fetch" } });
+
+    // The absence of a grant manager is not permission: a host that has not been wired
+    // to issue grants must refuse every write, which is the safe default rather than
+    // an open one.
+    await expect(
+      service.execute({ kind: "commands", extensionId: "fetch", grantId: "g", commands: { install: "x", update: "y" } }),
+    ).rejects.toBeInstanceOf(ExtensionGrantError);
+    await rm(dir, { recursive: true, force: true });
+  });
 });
 
 const roots: string[] = [];
