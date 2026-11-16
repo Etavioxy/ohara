@@ -24,6 +24,26 @@ async function shellFiles(directory: string): Promise<string[]> {
     .map((entry) => join(entry.parentPath, entry.name));
 }
 
+describe("reduced motion", () => {
+  it("zeroes the motion tokens and every animation under the media query", async () => {
+    // `docs/app-design-system.md` §Motion: a reader who asks for reduced motion
+    // gets no in-flight transition. The rule is a stylesheet fact, so it is checked
+    // here rather than in a browser: the browser lane pins `reduce` for stable
+    // screenshots, which records the preference without ever exercising the
+    // opposite one.
+    const css = await readFile(stylesheet, "utf8");
+    const block = /@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+
+    expect(block, "the stylesheet declares no reduced-motion rule").not.toBe("");
+    // The tokens first: a component that animates through them stops on its own.
+    expect(block).toMatch(/--motion-fast:\s*0ms/);
+    expect(block).toMatch(/--motion-base:\s*0ms/);
+    // And the properties a component could have set directly.
+    expect(block).toMatch(/animation-duration:\s*0ms\s*!important/);
+    expect(block).toMatch(/transition-duration:\s*0ms\s*!important/);
+  });
+});
+
 describe("the narrow-window breakpoint", () => {
   it("is not restated as a width literal in the stylesheet", async () => {
     const css = await readFile(stylesheet, "utf8");
