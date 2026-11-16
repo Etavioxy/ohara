@@ -113,7 +113,10 @@ describe("scenario 06: the narrow-window composition", () => {
     const wide = await visibleRegions(lane);
     expect(wide, "the default composition was not two regions").toBe(2);
 
-    await lane.page.getByLabel("Split region to the right").first().click();
+    // The control is found by what it does, not by the words it shows: this file
+    // counts regions through `data-region` for the same reason, so renaming a
+    // label cannot decide whether the composition rule holds.
+    await lane.page.locator('[data-action="split-right"]').first().click();
     // The split is a client-side layout change, so the third region appearing is
     // the event to wait for. Waiting for that element is the gate; the count
     // below is then an assertion about what is on screen rather than a question

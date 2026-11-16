@@ -106,6 +106,7 @@
             class="px-1 text-[length:var(--text-sm)]"
             style="color: var(--color-text-muted)"
             aria-label="Split region to the right"
+            data-action="split-right"
             onclick={() => onSplit?.(node.activeViewId ?? node.views[0]?.viewId ?? "", "split-right")}
           >
             <svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">

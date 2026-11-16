@@ -34,7 +34,7 @@ function rootOf(workspace: WorkspaceSnapshot): LayoutNode | undefined {
   return openedWindow(workspace)?.root;
 }
 
-/** The regions of the snapshot's only window. */
+/** The regions of the snapshot's opened window. */
 export function regionsOf(workspace: WorkspaceSnapshot): Extract<LayoutNode, { kind: "tabs" }>[] {
   const root = rootOf(workspace);
   return root === undefined ? [] : savedRegions(root);
