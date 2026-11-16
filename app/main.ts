@@ -445,13 +445,28 @@ function selectedRevision(id: string): number | undefined {
 }
 
 /**
+ * The control a reader asked for, before it becomes a request.
+ *
+ * One field per thing the reader had to supply, and only the ones that action
+ * needs: a stop names nothing else, a resume names the frame, a fork names the
+ * frame and the question. Two optional same-typed positionals would let a fork be
+ * submitted with its question in the checkpoint slot, which the type would not
+ * catch because both are strings.
+ */
+type ControlRequest =
+  | { action: "stop" }
+  | { action: "resume"; checkpointId: string }
+  | { action: "fork"; question: string };
+
+/**
  * Submits one control action and reports a rejection rather than swallowing it.
  *
- * A fork carries the question the user is asking, so it is submitted only when
- * there is one. Submitting an empty question would create an execution with no
- * direction and present it as a Fork the user asked for.
+ * The checkpoint a resume continues from is the reader's choice; the one a Fork
+ * branches at is the newest resumable frame of the same execution, because a Fork
+ * asks about the work as it stands. Both are resolved here so the reference can be
+ * recorded before the submission leaves.
  */
-async function submitControl(action: "stop" | "resume" | "fork", choice?: string, question?: string): Promise<void> {
+async function submitControl(request: ControlRequest): Promise<void> {
   const state = store.state();
   const id = controlledExecutionId(state, readerSelection);
   if (id === undefined) return;
@@ -461,9 +476,11 @@ async function submitControl(action: "stop" | "resume" | "fork", choice?: string
   // are chosen here so the reference can be recorded before the submission leaves:
   // a caller that has to await a response to learn the identity has nothing
   // recorded for the loss the reference exists to survive.
-  const checkpointId = action === "stop" ? undefined : action === "resume" ? choice : firstResumable(state, id);
-  if (action !== "stop" && checkpointId === undefined) return;
-  if (action === "fork" && (question === undefined || question.trim().length === 0)) {
+  const checkpointId = request.action === "stop"
+    ? undefined
+    : request.action === "resume" ? request.checkpointId : firstResumable(state, id);
+  if (request.action !== "stop" && checkpointId === undefined) return;
+  if (request.action === "fork" && request.question.trim().length === 0) {
     // The control is disabled without a question; reaching here means the caller
     // asked for a fork it cannot describe.
     scenarioError = "a fork needs a question";
@@ -483,15 +500,16 @@ async function submitControl(action: "stop" | "resume" | "fork", choice?: string
   pendingRequests.submit({ hostId, requestId, executionId: id, answer: "submitted", answered: false });
 
   try {
+    // The checkpoint is known present for both actions that carry one, so the
+    // request is built where that is checkable rather than asserted away.
+    const target = { executionId: id, expectedRevision: revision, requestId };
     let outcome: ControlOutcome;
-    if (action === "stop") {
-      outcome = await controls.stop({ executionId: id, expectedRevision: revision, requestId });
-    } else if (action === "resume") {
-      outcome = await controls.resume({ executionId: id, expectedRevision: revision, checkpointId: checkpointId!, requestId });
+    if (request.action === "stop") {
+      outcome = await controls.stop(target);
+    } else if (request.action === "resume") {
+      outcome = await controls.resume({ ...target, checkpointId: checkpointId! });
     } else {
-      outcome = await controls.fork({
-        executionId: id, expectedRevision: revision, checkpointId: checkpointId!, question: question!, requestId,
-      });
+      outcome = await controls.fork({ ...target, checkpointId: checkpointId!, question: request.question });
     }
     // Acceptance is not completion, so the reference stays until the host reports
     // what became of it; this records the word the host used about it now.
@@ -653,9 +671,9 @@ const app = mount(App, {
       workspace = { ...workspace, windows: [{ ...window, focusedGroupId: groupId }] };
       refresh();
     },
-    onStop: () => void submitControl("stop"),
-    onResume: (checkpointId: string) => void submitControl("resume", checkpointId),
-    onFork: (question: string) => void submitControl("fork", undefined, question),
+    onStop: () => void submitControl({ action: "stop" }),
+    onResume: (checkpointId: string) => void submitControl({ action: "resume", checkpointId }),
+    onFork: (question: string) => void submitControl({ action: "fork", question }),
     get appearance() { return appearance; },
     onAppearance: (next: Appearance) => {
       appearance = next;
