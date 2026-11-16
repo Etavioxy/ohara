@@ -297,13 +297,25 @@ export interface ViewInputs {
  * because opening a run is looking at it.
  */
 export function controlledExecutionId(state: ProjectionState, reader: ReaderSelection): string | undefined {
-  return reader.heldSelection() ?? defaultExecutionId(state);
+  return heldExecutionIdOf(state, reader.heldSelection());
 }
 
-/** The execution a control falls back to when the reader never held one. */
-function defaultExecutionId(state: ProjectionState): string | undefined {
+/**
+ * The execution a control acts on given what the reader holds.
+ *
+ * One function for the two callers — the composition root supplying a control, and
+ * the derivation deciding whether to offer one — because a second copy of the
+ * fallback is how the bar and the submission end up naming different executions.
+ *
+ * Falling back to the main execution is what a reader that never selected gets,
+ * because opening a run is looking at it.
+ */
+export function heldExecutionIdOf(state: ProjectionState, held: string | undefined): string | undefined {
+  if (held !== undefined && state.executions.has(held)) return held;
   return [...state.executions.values()].find((row) => row.role === "main")?.id;
 }
+
+
 
 /**
  * Derives the view model.
@@ -433,12 +445,11 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
   // are disabled, and the execution state is not implied to have changed.
   const online = state.connection === "live";
   // Controls act on what the connection holds, which outlives the reader's
-  // interest in watching it. Reading the display's selection here would offer a
-  // stop for the execution being shown while submitting against another. An
-  // absent or unknown held identity falls back to the default execution, which is
-  // what `controlledExecutionId` does, so the bar and the submission agree.
-  const held = executions.find((execution) => execution.id === inputs.heldExecutionId)
-    ?? executions.find((execution) => execution.id === defaultExecutionId(state));
+  // interest in watching it: reading the display's selection here would offer a
+  // stop for the execution being shown while submitting against another. The
+  // fallback is `controlledExecutionId`' own, so the bar and the submission cannot
+  // disagree about which execution they mean.
+  const held = executions.find((execution) => execution.id === heldExecutionIdOf(state, inputs.heldExecutionId));
   // A refused run is not observable, so no control is offered for it: a stop
   // submitted here would name a run the principal cannot see.
   const canControl = online && state.unavailable === undefined && held !== undefined && !TERMINAL_EXECUTION_STATES.has(held.state);

@@ -14,10 +14,13 @@
  * account of what the action was against.
  */
 
-export interface PendingRequest {
-  /** The enrolled host that accepted the submission. */
+export interface PendingRequestKey {
+  /** The enrolled host the submission was addressed to. */
   hostId: string;
   requestId: string;
+}
+
+export interface PendingRequest extends PendingRequestKey {
   executionId: string;
   /**
    * The host's word for what became of the submission.
@@ -28,12 +31,6 @@ export interface PendingRequest {
    * as an answer rather than as a failed request.
    */
   answer: string;
-}
-
-/** Identifies one submission without reference to what it acts on. */
-export interface PendingRequestKey {
-  hostId: string;
-  requestId: string;
 }
 
 /** Whether two references name the same submission. */

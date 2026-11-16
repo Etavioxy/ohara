@@ -13,7 +13,7 @@
  * durable rather than remembered.
  */
 
-import type { PendingRequest, PendingRequestKey, PendingRequests } from "./pending-requests.js";
+import type { PendingRequestKey, PendingRequests } from "./pending-requests.js";
 import { TERMINAL_EXECUTION_STATES, type ExecutionState } from "./projection-store.js";
 
 /** What the host answered about one request. */
@@ -46,8 +46,9 @@ export function isSettled(state: string): boolean {
  * The host is a parameter rather than context around the sweep because the
  * transport is addressed to one host: asking it about another host's request
  * would read this host's answer as that one's. Entries addressed elsewhere are
- * left alone — they are still pending, and this client is not the one to settle
- * them.
+ * left alone, and the caller asks that host when it has one: this sweep is one
+ * host's question, not the only question, so skipping an entry is leaving it for
+ * the client that can read it rather than abandoning it.
  *
  * One failure does not stop the rest: a request whose read failed stays pending,
  * and the other answers are still worth having. The caller applies the results,
@@ -69,11 +70,9 @@ export async function reconcileOutstanding(
       continue;
     }
     if (!isSettled(outcome.state)) continue;
-    settled.push({ key: keyOf(entry), outcome });
+    // The entry already carries the pair, so it is its own key: `PendingRequest`
+    // extends `PendingRequestKey` rather than repeating the two fields.
+    settled.push({ key: entry, outcome });
   }
   return settled;
-}
-
-function keyOf(entry: PendingRequest): PendingRequestKey {
-  return { hostId: entry.hostId, requestId: entry.requestId };
 }

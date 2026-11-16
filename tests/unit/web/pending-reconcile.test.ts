@@ -24,7 +24,7 @@ describe("reconciling what the host has not answered", () => {
 
     return expect(reconcileOutstanding(requests, "host-a", async () => ({ requestId: "request-1", state: "stopped" })))
       .resolves.toEqual([
-        { key: { hostId: "host-a", requestId: "request-1" }, outcome: { requestId: "request-1", state: "stopped" } },
+        { key: expect.objectContaining({ hostId: "host-a", requestId: "request-1" }), outcome: { requestId: "request-1", state: "stopped" } },
       ]);
   });
 
@@ -51,7 +51,7 @@ describe("reconciling what the host has not answered", () => {
       if (requestId === "request-1") throw new Error("offline");
       return { requestId, state: "failed" };
     })).resolves.toEqual([
-      { key: { hostId: "host-a", requestId: "request-2" }, outcome: { requestId: "request-2", state: "failed" } },
+      { key: expect.objectContaining({ hostId: "host-a", requestId: "request-2" }), outcome: { requestId: "request-2", state: "failed" } },
     ]);
   });
 
@@ -72,7 +72,7 @@ describe("reconciling what the host has not answered", () => {
 
     return expect(reconcileOutstanding(requests, "host-a", async () => ({ requestId: "request-1", state: "interrupted" })))
       .resolves.toEqual([
-        { key: { hostId: "host-a", requestId: "request-1" }, outcome: { requestId: "request-1", state: "interrupted" } },
+        { key: expect.objectContaining({ hostId: "host-a", requestId: "request-1" }), outcome: { requestId: "request-1", state: "interrupted" } },
       ]);
   });
 
@@ -89,7 +89,7 @@ describe("reconciling what the host has not answered", () => {
       asked.push(requestId);
       return { requestId, state: "stopped" };
     })).resolves.toEqual([
-      { key: { hostId: "host-b", requestId: "request-1" }, outcome: { requestId: "request-1", state: "stopped" } },
+      { key: expect.objectContaining({ hostId: "host-b", requestId: "request-1" }), outcome: { requestId: "request-1", state: "stopped" } },
     ]);
   });
 

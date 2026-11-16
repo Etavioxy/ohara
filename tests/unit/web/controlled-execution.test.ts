@@ -61,7 +61,7 @@ describe("the execution a control acts on", () => {
     expect(controlledExecutionId(projection.state(), new ReaderSelection())).toBeUndefined();
   });
 
-  it("is nothing after a reset forgets the selection", () => {
+  it("falls back to the default execution after a reset forgets the selection", () => {
     // A reset replaces the dataset, so the held selection named an execution the
     // new dataset does not contain. Forgetting it is what stops a control from
     // being aimed at a stale identity.
