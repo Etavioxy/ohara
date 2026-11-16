@@ -34,7 +34,24 @@ describe("the journal a settlement writes", () => {
       kind: "request_settled", hostId: "host-1", requestId: "request-1",
     }, { at: "2026-01-02T09:02:00.000Z", operationId: "op-2" });
 
-    expect(operation).toMatchObject({ kind: "request_settled", requestId: "request-1" });
+    // Both halves, because the request identity is the pair: a settlement that
+    // recorded only the id could not be read back against the host that issued
+    // it, and two hosts may hold the same one.
+    expect(operation).toMatchObject({ kind: "request_settled", hostId: "host-1", requestId: "request-1" });
+  });
+
+  it("records the host on both halves of a pair", () => {
+    const submitted = applyIntent(emptyWorkspace("profile-1"), {
+      kind: "request_submitted", hostId: "host-1", requestId: "request-1",
+    }, AT).snapshot;
+    const settled = applyIntent(submitted, {
+      kind: "request_settled", hostId: "host-1", requestId: "request-1",
+    }, { at: "2026-01-02T09:02:00.000Z", operationId: "op-2" });
+
+    // A journal is read back after a reload, which is the only reason to write
+    // one. An entry carrying half the pair names a request only by accident.
+    expect(settled.operation?.hostId).toBe("host-1");
+    expect(settled.operation?.requestId).toBe("request-1");
   });
 
   it("still writes a submission for a submission", () => {
@@ -43,6 +60,6 @@ describe("the journal a settlement writes", () => {
       kind: "request_submitted", hostId: "host-1", requestId: "request-1",
     }, AT);
 
-    expect(operation).toMatchObject({ kind: "request_submitted", requestId: "request-1" });
+    expect(operation).toMatchObject({ kind: "request_submitted", hostId: "host-1", requestId: "request-1" });
   });
 });

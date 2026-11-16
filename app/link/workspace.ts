@@ -131,6 +131,14 @@ export interface WorkspaceOperation {
   kind: WorkspaceOperationKind;
   viewId?: string;
   subjectRef?: string;
+  /**
+   * The host the request was submitted to.
+   *
+   * Carried beside `requestId` because the journal is what a replay reads back,
+   * and a settlement replayed by request id alone could name another host's
+   * request — the pair is the identity, so the record has to be able to hold it.
+   */
+  hostId?: string;
   requestId?: string;
 }
 
@@ -380,7 +388,7 @@ function recordRequest(
     : [...snapshot.pendingRequestRefs, { hostId, requestId }];
   return {
     snapshot: { ...snapshot, revision: snapshot.revision + 1, pendingRequestRefs },
-    operation: { ...operation(context, "request_submitted"), requestId },
+    operation: { ...operation(context, "request_submitted"), hostId, requestId },
   };
 }
 
@@ -407,7 +415,7 @@ function settleRequest(
     snapshot: { ...snapshot, revision: snapshot.revision + 1, pendingRequestRefs },
     // A settlement is named for itself. Journalling it as a submission would
     // make replaying the journal present the host's answer as a new action.
-    operation: { ...operation(context, "request_settled"), requestId },
+    operation: { ...operation(context, "request_settled"), hostId, requestId },
   };
 }
 

@@ -22,7 +22,7 @@ describe("pending request references", () => {
     }, AT);
 
     expect(snapshot.pendingRequestRefs).toEqual([{ hostId: "http://127.0.0.1:4600", requestId: "request-1" }]);
-    expect(operation).toMatchObject({ kind: "request_submitted", requestId: "request-1" });
+    expect(operation).toMatchObject({ kind: "request_submitted", hostId: "http://127.0.0.1:4600", requestId: "request-1" });
   });
 
   it("keeps the reference across an unrelated layout change", () => {
