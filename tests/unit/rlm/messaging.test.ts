@@ -6,6 +6,7 @@ describe("Messaging", () => {
     const messaging = new Messaging({
       authorizeRecipient: () => true,
       authorizeSource: () => true,
+      authenticateSender: () => true,
     });
 
     const accepted = messaging.send({
@@ -23,6 +24,7 @@ describe("Messaging", () => {
     const messaging = new Messaging({
       authorizeRecipient: () => true,
       authorizeSource: (_recipient, sourceRef) => !sourceRef.includes("restricted"),
+      authenticateSender: () => true,
     });
 
     expect(() =>
@@ -40,6 +42,7 @@ describe("Messaging", () => {
     const messaging = new Messaging({
       authorizeRecipient: () => true,
       authorizeSource: () => undefined,
+      authenticateSender: () => true,
     });
 
     expect(() =>
@@ -54,12 +57,13 @@ describe("Messaging", () => {
   });
 
   it("delivers at a settled input boundary without interrupting a tool call", () => {
-    const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true });
+    const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true, authenticateSender: () => true });
     messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
       sourceRefs: [],
+      derivesFromNothing: true,
       content: "progress",
     });
 
@@ -68,12 +72,13 @@ describe("Messaging", () => {
   });
 
   it("prevents duplicate injection through the delivery ID", () => {
-    const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true });
+    const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true, authenticateSender: () => true });
     messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
       sourceRefs: [],
+      derivesFromNothing: true,
       content: "progress",
     });
 
@@ -85,7 +90,7 @@ describe("Messaging", () => {
   });
 
   it("cannot resolve an invocation result slot or merge a fork", () => {
-    const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true });
+    const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true, authenticateSender: () => true });
 
     expect(() =>
       messaging.send({
@@ -93,6 +98,7 @@ describe("Messaging", () => {
         senderId: "agent-1",
         recipientId: "agent-2",
         sourceRefs: [],
+        derivesFromNothing: true,
         content: "x",
         resolvesInvocation: "invocation-1",
       } as never),
@@ -104,12 +110,14 @@ describe("Messaging", () => {
     const messaging = new Messaging({
       authorizeRecipient: () => allowed,
       authorizeSource: () => true,
+      authenticateSender: () => true,
     });
     messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
       sourceRefs: [],
+      derivesFromNothing: true,
       content: "x",
     });
 
@@ -122,6 +130,7 @@ describe("Messaging", () => {
     const messaging = new Messaging({
       authorizeRecipient: () => true,
       authorizeSource: () => false,
+      authenticateSender: () => true,
     });
 
     let message = "";
@@ -139,5 +148,106 @@ describe("Messaging", () => {
 
     expect(message).not.toContain("200k");
     expect(message).not.toContain("secret-salary");
+  });
+});
+
+describe("Messaging sender authentication", () => {
+  function messagingWith(options: {
+    authenticatedSenders: string[];
+    authenticateSender?: (senderId: string) => boolean;
+    authorizeSource?: (recipient: string, source: string) => boolean | undefined;
+  }): Messaging {
+    return new Messaging({
+      authorizeRecipient: () => true,
+      authorizeSource: options.authorizeSource ?? (() => true),
+      authenticateSender: options.authenticateSender ?? ((senderId) => options.authenticatedSenders.includes(senderId)),
+    });
+  }
+
+  it("authenticates the sender before it accepts the message", () => {
+    // The recipient is authorized and the provenance is readable, so nothing
+    // else in the check would refuse a message claiming to be from an execution
+    // that does not exist.
+    const messaging = messagingWith({ authenticatedSenders: [] });
+
+    expect(() =>
+      messaging.send({
+        messageId: "message-1",
+        senderId: "agent-impersonated",
+        recipientId: "agent-2",
+        sourceRefs: ["ohara://probe/visa?revision=1"],
+        content: "x",
+      }),
+    ).toThrow(/sender/);
+  });
+
+  it("rejects a message with no source references", () => {
+    // An empty source list passes every per-source check, so content derived
+    // from restricted material travels with no provenance at all.
+    const messaging = messagingWith({ authenticatedSenders: ["agent-1"] });
+
+    expect(() =>
+      messaging.send({
+        messageId: "message-1",
+        senderId: "agent-1",
+        recipientId: "agent-2",
+        sourceRefs: [],
+        content: "the salary is 200k",
+      }),
+    ).toThrow(/provenance/);
+  });
+
+  it("refuses a message whose content names material outside its sources", () => {
+    // The readable source is public, so the per-source check on it passes; the
+    // content was actually derived from a restricted reference. Without the
+    // derivation check a sender satisfies the rule with one harmless reference
+    // and sends anything.
+    const messaging = messagingWith({
+      authenticatedSenders: ["agent-1"],
+      authorizeSource: (_recipient, sourceRef) => !sourceRef.includes("restricted"),
+    });
+
+    expect(() =>
+      messaging.send({
+        messageId: "message-1",
+        senderId: "agent-1",
+        recipientId: "agent-2",
+        sourceRefs: ["ohara://probe/public?revision=1"],
+        content: "x",
+        derivedFrom: ["ohara://probe/restricted?revision=1"],
+      } as never),
+    ).toThrow(/derived/);
+  });
+
+  it("accepts a message whose derivation the recipient can read", () => {
+    // The same shape without the restriction is a legitimate disclosure: the
+    // check is about access, not about naming a second reference.
+    const messaging = messagingWith({ authenticatedSenders: ["agent-1"] });
+
+    const accepted = messaging.send({
+      messageId: "message-1",
+      senderId: "agent-1",
+      recipientId: "agent-2",
+      sourceRefs: ["ohara://probe/public?revision=1"],
+      content: "x",
+      derivedFrom: ["ohara://probe/other-public?revision=1"],
+    } as never);
+
+    expect(accepted.state).toBe("accepted");
+  });
+
+  it("refuses a duplicate message ID rather than injecting it twice", () => {
+    const messaging = messagingWith({ authenticatedSenders: ["agent-1"] });
+    const request = {
+      messageId: "message-1",
+      senderId: "agent-1",
+      recipientId: "agent-2",
+      sourceRefs: ["ohara://probe/visa?revision=1"],
+      content: "progress",
+    };
+
+    messaging.send(request);
+
+    expect(() => messaging.send(request)).toThrow(/messageId/);
   });
 });

@@ -7,6 +7,11 @@
  * material inherits its restriction. Unknown provenance is rejected rather than
  * treated as public.
  *
+ * An empty source list is not a statement that the content derives from nothing.
+ * Leaving it out would make `sourceRefs: []` a way to pass every per-source
+ * check, so a sender states that it derives from no retained material explicitly,
+ * and a message that states neither is rejected as unknown provenance.
+ *
  * Accepted messages enter a durable recipient inbox and are delivered at a
  * settled input boundary without interrupting a tool call. Messages cannot
  * resolve an invocation result slot or merge a Fork.
@@ -20,6 +25,21 @@ export interface MessageRequest {
   recipientId: string;
   sourceRefs: string[];
   content: string;
+  /**
+   * The references the content was derived from, when they are wider than what
+   * the message carries as readable sources. Each is checked against the
+   * recipient's access, so a message cannot name one readable source and derive
+   * its content from a restricted one.
+   */
+  derivedFrom?: string[];
+  /**
+   * States that the content derives from no retained material at all.
+   *
+   * Required when `sourceRefs` is empty: an omitted list and a list that is
+   * genuinely empty are the same value otherwise, and treating them alike lets a
+   * sender disclose derived content with nothing to check.
+   */
+  derivesFromNothing?: boolean;
 }
 
 export interface AcceptedMessage extends MessageRequest {
@@ -35,6 +55,14 @@ export interface MessagingOptions {
    * provenance is unknown, which is rejected rather than treated as public.
    */
   authorizeSource(recipientId: string, sourceRef: string): boolean | undefined;
+  /**
+   * Reports whether the sender is an execution that exists and may send.
+   *
+   * Required, not optional: an optional check is skipped by every caller that
+   * omits it, and an unauthenticated sender is exactly the endpoint the contract
+   * says the host verifies.
+   */
+  authenticateSender(senderId: string): boolean;
 }
 
 export class MessagingError extends Error {
@@ -48,6 +76,7 @@ export class Messaging {
   readonly #options: MessagingOptions;
   readonly #inbox = new Map<string, AcceptedMessage[]>();
   readonly #delivered = new Set<string>();
+  readonly #acceptedMessageIds = new Set<string>();
 
   constructor(options: MessagingOptions) {
     this.#options = options;
@@ -56,7 +85,8 @@ export class Messaging {
   /**
    * Accepts a message into the recipient's durable inbox.
    *
-   * A rejection error names neither the restricted source nor its content.
+   * Both endpoints are authenticated, the provenance is checked, and a rejection
+   * error names neither the restricted source nor its content.
    */
   send(request: MessageRequest & Record<string, unknown>): AcceptedMessage {
     if ("resolvesInvocation" in request) {
@@ -65,17 +95,30 @@ export class Messaging {
     if ("mergesFork" in request) {
       throw new MessagingError("a message cannot merge a Fork");
     }
+    if (!this.#options.authenticateSender(request.senderId)) {
+      throw new MessagingError("the sender is not an authenticated execution");
+    }
     if (!this.#options.authorizeRecipient(request.recipientId)) {
       throw new MessagingError("the recipient is not authorized to receive messages");
     }
+    if (request.sourceRefs.length === 0 && request.derivedFrom === undefined && request.derivesFromNothing !== true) {
+      throw new MessagingError("the message has unknown provenance and is rejected");
+    }
+    if (this.#acceptedMessageIds.has(request.messageId)) {
+      throw new MessagingError(`the messageId ${request.messageId} was already accepted`);
+    }
 
-    for (const sourceRef of request.sourceRefs) {
+    for (const sourceRef of [...request.sourceRefs, ...(request.derivedFrom ?? [])]) {
       const allowed = this.#options.authorizeSource(request.recipientId, sourceRef);
       if (allowed === undefined) {
         throw new MessagingError("the message has unknown provenance and is rejected");
       }
       if (!allowed) {
-        throw new MessagingError("the recipient cannot read the message's provenance");
+        throw new MessagingError(
+          request.derivedFrom?.includes(sourceRef) === true
+            ? "the message content is derived from material the recipient cannot read"
+            : "the recipient cannot read the message's provenance",
+        );
       }
     }
 
@@ -84,6 +127,7 @@ export class Messaging {
       deliveryId: randomUUID(),
       state: "accepted",
     };
+    this.#acceptedMessageIds.add(request.messageId);
     const inbox = this.#inbox.get(request.recipientId) ?? [];
     inbox.push(accepted);
     this.#inbox.set(request.recipientId, inbox);
