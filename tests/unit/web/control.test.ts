@@ -20,11 +20,11 @@ describe("control client", () => {
     const wire = transport([{ status: 202, body: { requestId: "r1", state: "stopping", revision: 4 } }]);
     const client = new ControlClient(wire);
 
-    const outcome = await client.stop({ executionId: "execution-1", expectedRevision: 3 });
+    const outcome = await client.stop({ executionId: "execution-1", expectedRevision: 3, requestId: "r1" });
 
     expect(outcome).toEqual({ requestId: "r1", state: "stopping", revision: 4 });
     expect(JSON.parse(wire.sent[0]!.body!)).toEqual({
-      requestId: expect.any(String),
+      requestId: "r1",
       expectedRevision: 3,
       action: { kind: "stop", executionId: "execution-1" },
     });
@@ -52,8 +52,10 @@ describe("control client", () => {
     ]);
     const client = new ControlClient(wire);
 
-    await client.stop({ executionId: "execution-1", expectedRevision: 3 });
-    await client.stop({ executionId: "execution-1", expectedRevision: 4 });
+    // The caller mints each identity, so the client cannot produce two equals on
+    // its own — what it can do is send what it was given, one per submission.
+    await client.stop({ executionId: "execution-1", expectedRevision: 3, requestId: client.newRequestId() });
+    await client.stop({ executionId: "execution-1", expectedRevision: 4, requestId: client.newRequestId() });
 
     const ids = wire.sent.map((entry) => (JSON.parse(entry.body!) as { requestId: string }).requestId);
     expect(new Set(ids).size).toBe(2);
@@ -65,7 +67,7 @@ describe("control client", () => {
     const wire = transport([{ status: 202, body: { requestId: "r1", state: "stopping", revision: 4 } }]);
     const client = new ControlClient(wire);
 
-    const outcome = await client.stop({ executionId: "execution-1", expectedRevision: 3 });
+    const outcome = await client.stop({ executionId: "execution-1", expectedRevision: 3, requestId: "r1" });
 
     expect(outcome.state).toBe("stopping");
   });
@@ -76,7 +78,7 @@ describe("control client", () => {
 
     // A refusal is distinguishable from a transport failure, because one settles
     // the submission and the other leaves it outstanding for reconciliation.
-    await expect(client.stop({ executionId: "execution-1", expectedRevision: 1 }))
+    await expect(client.stop({ executionId: "execution-1", expectedRevision: 1, requestId: "r1" }))
       .rejects.toMatchObject({ name: "ControlRefusal", message: "revision_conflict" });
   });
 
@@ -86,10 +88,10 @@ describe("control client", () => {
     const refusal = transport([{ status: 503, body: { code: "host_unavailable" } }]);
     const lost = { request: () => Promise.reject(new Error("socket closed")) };
 
-    const refused = await new ControlClient(refusal).stop({ executionId: "execution-1", expectedRevision: 1 })
+    const refused = await new ControlClient(refusal).stop({ executionId: "execution-1", expectedRevision: 1, requestId: "r1" })
       .catch((error: unknown) => error);
     const unreachable = await new ControlClient({ request: lost.request as ControlTransport["request"] })
-      .stop({ executionId: "execution-1", expectedRevision: 1 }).catch((error: unknown) => error);
+      .stop({ executionId: "execution-1", expectedRevision: 1, requestId: "r2" }).catch((error: unknown) => error);
 
     expect(refused).toBeInstanceOf(ControlRefusal);
     expect(unreachable).not.toBeInstanceOf(ControlRefusal);
@@ -99,7 +101,7 @@ describe("control client", () => {
     const wire = transport([{ status: 503, body: { code: "host_unavailable" } }]);
     const client = new ControlClient(wire);
 
-    await expect(client.stop({ executionId: "execution-1", expectedRevision: 3 })).rejects.toThrow("host_unavailable");
+    await expect(client.stop({ executionId: "execution-1", expectedRevision: 3, requestId: "r1" })).rejects.toThrow("host_unavailable");
   });
 
   it("reconciles a submission by its request identity", async () => {

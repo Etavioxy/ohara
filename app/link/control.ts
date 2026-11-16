@@ -54,11 +54,11 @@ export class ControlClient {
     return this.#newRequestId();
   }
 
-  stop(target: ControlTarget & { requestId?: string }): Promise<ControlOutcome> {
+  stop(target: ControlTarget & { requestId: string }): Promise<ControlOutcome> {
     return this.#submit({ kind: "stop", executionId: target.executionId }, target.expectedRevision, target.requestId);
   }
 
-  resume(target: ControlTarget & { checkpointId: string; requestId?: string }): Promise<ControlOutcome> {
+  resume(target: ControlTarget & { checkpointId: string; requestId: string }): Promise<ControlOutcome> {
     return this.#submit(
       { kind: "resume", executionId: target.executionId, checkpointId: target.checkpointId },
       target.expectedRevision,
@@ -66,7 +66,7 @@ export class ControlClient {
     );
   }
 
-  fork(target: ControlTarget & { checkpointId: string; question: string; requestId?: string }): Promise<ControlOutcome> {
+  fork(target: ControlTarget & { checkpointId: string; question: string; requestId: string }): Promise<ControlOutcome> {
     return this.#submit(
       { kind: "fork", executionId: target.executionId, checkpointId: target.checkpointId, question: target.question },
       target.expectedRevision,
@@ -80,10 +80,10 @@ export class ControlClient {
     return outcomeOf(response);
   }
 
-  async #submit(action: ControlAction, expectedRevision: number, requestId?: string): Promise<ControlOutcome> {
+  async #submit(action: ControlAction, expectedRevision: number, requestId: string): Promise<ControlOutcome> {
     const response = await this.#transport.request("/api/requests", {
       method: "POST",
-      body: JSON.stringify({ requestId: requestId ?? this.#newRequestId(), expectedRevision, action }),
+      body: JSON.stringify({ requestId, expectedRevision, action }),
     });
     return outcomeOf(response);
   }

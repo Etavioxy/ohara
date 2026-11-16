@@ -433,7 +433,7 @@ function sendSelectionFrames(frames: SelectionFrame[], attachedRunId: string): v
  * parameter rather than a lookup: a Fork branched from another execution's
  * checkpoint would continue the wrong work.
  */
-function firstResumable(state: ProjectionState, executionId: string): string | undefined {
+function newestResumable(state: ProjectionState, executionId: string): string | undefined {
   return executionCheckpoints([...state.checkpoints.values()], executionId, (row) => row.resumable)
     .map((row) => row.id)
     .at(-1);
@@ -478,7 +478,7 @@ async function submitControl(request: ControlRequest): Promise<void> {
   // recorded for the loss the reference exists to survive.
   const checkpointId = request.action === "stop"
     ? undefined
-    : request.action === "resume" ? request.checkpointId : firstResumable(state, id);
+    : request.action === "resume" ? request.checkpointId : newestResumable(state, id);
   if (request.action !== "stop" && checkpointId === undefined) return;
   if (request.action === "fork" && request.question.trim().length === 0) {
     // The control is disabled without a question; reaching here means the caller
@@ -500,16 +500,19 @@ async function submitControl(request: ControlRequest): Promise<void> {
   pendingRequests.submit({ hostId, requestId, executionId: id, answer: "submitted", answered: false });
 
   try {
-    // The checkpoint is known present for both actions that carry one, so the
-    // request is built where that is checkable rather than asserted away.
     const target = { executionId: id, expectedRevision: revision, requestId };
     let outcome: ControlOutcome;
     if (request.action === "stop") {
       outcome = await controls.stop(target);
+    } else if (checkpointId === undefined) {
+      // Unreachable: a non-stop action returns above when no frame was found. It
+      // is stated as a return rather than an assertion so the types agree without
+      // a `!` claiming what the code did not check.
+      return;
     } else if (request.action === "resume") {
-      outcome = await controls.resume({ ...target, checkpointId: checkpointId! });
+      outcome = await controls.resume({ ...target, checkpointId });
     } else {
-      outcome = await controls.fork({ ...target, checkpointId: checkpointId!, question: request.question });
+      outcome = await controls.fork({ ...target, checkpointId, question: request.question });
     }
     // Acceptance is not completion, so the reference stays until the host reports
     // what became of it; this records the word the host used about it now.

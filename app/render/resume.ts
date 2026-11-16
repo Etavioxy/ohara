@@ -29,7 +29,12 @@ export interface ResumeIntent {
  * a chosen but unacknowledged one has not been agreed to.
  */
 export function resumeReady(intent: ResumeIntent): boolean {
-  return intent.checkpointId !== undefined && intent.checkpointId !== "" && intent.acknowledged;
+  // "No choice" has one spelling here. A select reports its placeholder as `""`
+  // and a caller that never read it reports nothing at all, so the two are
+  // normalized to the same empty string before the question is asked — three
+  // spellings of "not chosen" is how one of them slips through.
+  const chosen = intent.checkpointId ?? "";
+  return chosen.length > 0 && intent.acknowledged;
 }
 
 /**

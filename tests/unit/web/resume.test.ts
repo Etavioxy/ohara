@@ -33,10 +33,20 @@ describe("the checkpoints a resume may start from", () => {
     expect(resumable(checkpoints, "execution-3")).toEqual([]);
   });
 
-  it("does not silently collapse to one choice either way", () => {
-    // Even a single candidate has to be chosen: the reader is confirming which
-    // frame work restarts from, and a preselected one would confirm it for them.
-    expect(resumable(checkpoints, "execution-2").every((row) => row.resumable)).toBe(true);
+  it("still offers the single candidate, and still requires choosing it", () => {
+    // One candidate is still a choice: the reader is confirming which frame work
+    // restarts from. Offering it is the filter's job and requires no assertion
+    // beyond the case above; what this pins is that having exactly one does not
+    // make a submission ready on its own.
+    expect(resumable(checkpoints, "execution-2").map((row) => row.id)).toEqual(["checkpoint-c"]);
+    expect(resumeReady({ checkpointId: undefined, acknowledged: true })).toBe(false);
+  });
+
+  it("treats the placeholder option and an unset choice as the same absence", () => {
+    // A select reports its placeholder as `""` and a caller that never touched it
+    // reports nothing. Both mean "not chosen", and a rule that only recognized
+    // one of them would let the other submit a resume with no frame.
+    expect(resumeReady({ checkpointId: "", acknowledged: true })).toBe(false);
     expect(resumeReady({ checkpointId: undefined, acknowledged: true })).toBe(false);
   });
 });

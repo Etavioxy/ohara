@@ -279,7 +279,7 @@ export interface ViewInputs {
   workspace: WorkspaceSnapshot | undefined;
   /** The development surface's state, when the host exposes one. */
   simulated: SimulatedSource | undefined;
-  /** Actions the host accepted but has not reported finished. */
+  /** Actions that have been sent and have not been reported finished. */
   pending: PendingRequest[];
   /** The overlay the shell is showing, when it is showing one. */
   overlay: Overlay | undefined;

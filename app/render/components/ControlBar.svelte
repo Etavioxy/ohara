@@ -22,7 +22,7 @@
      * saying which execution each belongs to.
      */
     executions: WorkspaceViewModel["executions"];
-    /** Actions the host accepted but has not reported finished. */
+    /** Actions that have been sent and have not been reported finished. */
     pending: WorkspaceViewModel["pending"];
     onStop?: () => void;
     onResume?: (checkpointId: string) => void;
@@ -34,12 +34,21 @@
   let question: string = $state("");
   let checkpointId: string = $state("");
   let acknowledged: boolean = $state(false);
+  // A held execution can change under the control bar — a child finishes, the
+  // reader presses Escape, a reset replaces the run — and the choices are that
+  // execution's. Keeping the old id would leave the select showing its
+  // placeholder while the bound value still named a frame from the execution the
+  // reader was on, and Resume would submit that frame against the new one. The
+  // derivation cannot prevent it: the control bar is where the choice lives.
+  $effect(() => {
+    const offered = new Set(resumeChoices.map((row) => row.id));
+    if (checkpointId !== "" && !offered.has(checkpointId)) checkpointId = "";
+  });
   const buttonClass = "rounded border px-3 py-1 text-[length:var(--text-sm)]";
   const buttonStyle = "border-color: var(--color-border); color: var(--color-text)";
   const canFork = $derived(controls.fork && question.trim().length > 0);
   const offers = $derived(resumeChoices);
   const canResume = $derived(controls.resume && resumeReady({ checkpointId, acknowledged }));
-  /** What a reader calls the execution a pending action is about. */
   /**
    * The derived name of the execution a pending row acts on.
    *

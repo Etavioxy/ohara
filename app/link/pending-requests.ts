@@ -4,7 +4,7 @@
  * `docs/app-workspace.md` records the durable form as
  * `pendingRequestRefs: { hostId: string; requestId: string }[]` and requires the
  * lookup by that pair, because a request id is only meaningful against the host
- * it was submitted to: two enrolled hosts may hold the same one. Everything here
+ * it was submitted to: two hosts may hold the same one. Everything here
  * therefore takes the pair, and compares it field by field rather than joining
  * the halves into one string — `("a b", "c")` and `("a", "b c")` are different
  * submissions, and a joined key cannot tell them apart.
@@ -15,7 +15,13 @@
  */
 
 export interface PendingRequestKey {
-  /** The enrolled host the submission was addressed to. */
+  /**
+   * The host the submission was addressed to.
+   *
+   * `docs/app-workspace.md`: the identity is an enrolled host where one exists,
+   * and the serving origin until it does. This module only needs it to be stable
+   * across a request's life, which both are.
+   */
   hostId: string;
   requestId: string;
 }

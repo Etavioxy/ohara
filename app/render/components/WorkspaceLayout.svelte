@@ -26,7 +26,13 @@
   }
 </script>
 
-{#snippet region(node: LayoutViewModel, isRoot: boolean)}
+<!--
+  `folds` is the product rule rather than a tree position: this branch is the one
+  that disappears when the window is narrow, and it is the second branch of the
+  window's own split because that is where the default composition puts the
+  documents column.
+-->
+{#snippet region(node: LayoutViewModel, folds: boolean)}
   {#if node.kind === "split"}
     {#if node.axis === "horizontal"}
       <div class="flex min-h-0 min-w-0 flex-1 gap-2">
@@ -37,7 +43,7 @@
           The default composition's documents column is the one that folds away
           when the window narrows. That column is the second branch of the window's
           own split, and only that one: a column the reader creates with Split to
-          the right is nested inside the focused region, so it is never `isRoot`,
+          the right is nested inside the focused region, so it never folds,
           and narrowing the window does not take away a column the reader asked
           for. `docs/app-experience.md` §Default composition names the side rather
           than the reader's focus for the same reason: focusing the documents
@@ -45,7 +51,7 @@
         -->
         <div
           class="flex min-h-0 min-w-0"
-          class:max-lg:hidden={isRoot}
+          class:max-lg:hidden={folds}
           style={`flex:${1 - node.ratio} 1 0`}
         >
           {@render region(node.second, false)}
