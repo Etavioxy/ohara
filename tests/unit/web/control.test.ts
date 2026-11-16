@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ControlClient, type ControlTransport } from "../../../app/link/control.js";
+import { ControlClient, ControlRefusal, type ControlTransport } from "../../../app/link/control.js";
 
 function transport(responses: { status: number; body: unknown }[]): ControlTransport & { sent: { path: string; body?: string }[] } {
   const sent: { path: string; body?: string }[] = [];
@@ -74,7 +74,25 @@ describe("control client", () => {
     const wire = transport([{ status: 409, body: { code: "revision_conflict" } }]);
     const client = new ControlClient(wire);
 
-    await expect(client.stop({ executionId: "execution-1", expectedRevision: 1 })).rejects.toThrow("revision_conflict");
+    // A refusal is distinguishable from a transport failure, because one settles
+    // the submission and the other leaves it outstanding for reconciliation.
+    await expect(client.stop({ executionId: "execution-1", expectedRevision: 1 }))
+      .rejects.toMatchObject({ name: "ControlRefusal", status: 409, message: "revision_conflict" });
+  });
+
+  it("tells a refusal apart from a failure that never reached the host", async () => {
+    // The two are both exceptions and are not both answers: a refusal ends the
+    // submission, and a lost response is the reason the reference exists.
+    const refusal = transport([{ status: 503, body: { code: "host_unavailable" } }]);
+    const lost = { request: () => Promise.reject(new Error("socket closed")) };
+
+    const refused = await new ControlClient(refusal).stop({ executionId: "execution-1", expectedRevision: 1 })
+      .catch((error: unknown) => error);
+    const unreachable = await new ControlClient({ request: lost.request as ControlTransport["request"] })
+      .stop({ executionId: "execution-1", expectedRevision: 1 }).catch((error: unknown) => error);
+
+    expect(refused).toBeInstanceOf(ControlRefusal);
+    expect(unreachable).not.toBeInstanceOf(ControlRefusal);
   });
 
   it("surfaces an unavailable host rather than pretending the action happened", async () => {

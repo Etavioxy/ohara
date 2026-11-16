@@ -89,12 +89,30 @@ export class ControlClient {
   }
 }
 
+/**
+ * A request the host answered with no, rather than one it never answered.
+ *
+ * The distinction decides what happens to the reference: a refusal is an answer and
+ * settles the submission, while a transport failure is the case the reference
+ * exists for. Both arrive as exceptions, so the status is carried rather than
+ * flattened into a message.
+ */
+export class ControlRefusal extends Error {
+  readonly status: number;
+
+  constructor(code: string, status: number) {
+    super(code);
+    this.name = "ControlRefusal";
+    this.status = status;
+  }
+}
+
 function outcomeOf(response: { status: number; body: unknown }): ControlOutcome {
   if (response.status !== 200 && response.status !== 202) {
     const code = typeof response.body === "object" && response.body !== null && "code" in response.body
       ? String((response.body as { code: unknown }).code)
       : "control_failed";
-    throw new Error(code);
+    throw new ControlRefusal(code, response.status);
   }
   if (typeof response.body !== "object" || response.body === null) throw new Error("control_response_malformed");
   const body = response.body as Record<string, unknown>;

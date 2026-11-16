@@ -23,7 +23,7 @@ import { isSettled, reconcileOutstanding } from "./link/pending-reconcile.ts";
 import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentCommand } from "./link/development.ts";
-import { ControlClient, type ControlOutcome } from "./link/control.ts";
+import { ControlClient, ControlRefusal, type ControlOutcome } from "./link/control.ts";
 import { applyAppearance, readAppearance, writeAppearance, type Appearance } from "./link/appearance.ts";
 import {
   applyIntent, emptyWorkspace, openView,
@@ -342,11 +342,15 @@ void (async () => {
       if (main !== undefined && attachedRunId !== undefined) {
         sendSelectionFrames(readerSelection.observeDefault(main.id), attachedRunId);
       }
-      // A snapshot is the one moment this client learns that a reattach has
-      // succeeded, so it is where an unanswered submission is read again: the
-      // host kept the answer while the link was down, and the reader is still
-      // owed it. Asking on the same tick would repeat a question already
-      // answered; asking nowhere would leave the action pending forever.
+    }
+    if (frame.type === "snapshot" || frame.type === "caught_up") {
+      // A snapshot or the moment a replay catches up is when this client learns
+      // that an attachment has succeeded, so it is where an unanswered submission
+      // is read again: the host kept the answer while the link was down, and the
+      // reader is still owed it. Both frames are needed, because a reattach that
+      // sends its saved cursor is answered with the events after it and
+      // `caught_up`, never with a snapshot — asking only on a snapshot would leave
+      // an action pending forever across exactly the loss the sweep is for.
       void readOutstandingAnswers();
     }
     // Every applied frame publishes a new view model; without this the shell
@@ -466,7 +470,7 @@ async function submitControl(action: "stop" | "resume" | "fork", choice?: string
   const requestId = controls.newRequestId();
   const hostId = servingHost();
   dispatch({ kind: "request_submitted", hostId, requestId });
-  pendingRequests.submit({ hostId, requestId, executionId: id, answer: "submitted" });
+  pendingRequests.submit({ hostId, requestId, executionId: id, answer: "submitted", answered: false });
 
   try {
     let outcome: ControlOutcome;
@@ -484,9 +488,17 @@ async function submitControl(action: "stop" | "resume" | "fork", choice?: string
     applyAnswer({ hostId, requestId }, outcome.state);
     scenarioError = undefined;
   } catch (error) {
-    // A lost response is the case the reference exists for, so it stays pending
-    // rather than being reported as a failed action: the host may have recorded it
-    // and acted. The next snapshot asks again.
+    // Two failures, two outcomes. A refusal is an answer — the host read the
+    // request and declined it — so the reference is dropped like any settled one,
+    // and the reader is told why. A transport failure is the case the reference
+    // exists for: the host may have recorded the request and acted, so it stays
+    // pending and the next caught-up replay asks again.
+    if (error instanceof ControlRefusal) {
+      // A refusal is not an execution state, so the row is dropped rather than
+      // recorded: the answer is that this submission will not happen.
+      pendingRequests.settle({ hostId, requestId });
+      dispatch({ kind: "request_settled", hostId, requestId });
+    }
     scenarioError = error instanceof Error ? error.message : "control_failed";
   }
   refresh();

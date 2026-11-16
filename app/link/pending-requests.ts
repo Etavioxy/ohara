@@ -23,14 +23,17 @@ export interface PendingRequestKey {
 export interface PendingRequest extends PendingRequestKey {
   executionId: string;
   /**
-   * The host's word for what became of the submission.
+   * What is known about the submission: the host's word once it has one.
    *
-   * Not typed as `ExecutionState`: this is the host's answer, and a client that
-   * rejected a word it did not know would break against a host that grew one. The
-   * status line shows the word the host used, so an unfamiliar answer still reads
-   * as an answer rather than as a failed request.
+   * Before the host answers, the row reads `submitted` — a word this client wrote,
+   * and the reason the field is not typed as an execution state: the host may
+   * report a word no state machine here knows, and a client that rejected it would
+   * break against a host that grew one. `answered` says which of the two the row
+   * holds, so the status line never presents the client's own word as the host's.
    */
   answer: string;
+  /** Whether `answer` came from the host or is this client's record of sending. */
+  answered: boolean;
 }
 
 /** Whether two references name the same submission. */
@@ -42,7 +45,7 @@ export function sameRequest(left: PendingRequestKey, right: PendingRequestKey): 
 export class PendingRequests {
   readonly #entries: PendingRequest[] = [];
 
-  /** Records a submission the host accepted. */
+  /** Records a submission this client is sending, before the host answers. */
   submit(entry: PendingRequest): void {
     this.#entries.push(entry);
   }
@@ -64,6 +67,7 @@ export class PendingRequests {
     const existing = this.get(key);
     if (existing === undefined) return;
     existing.answer = answer;
+    existing.answered = true;
   }
 
   /**

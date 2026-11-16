@@ -130,7 +130,7 @@
   {#if pending.length > 0}
     <span role="status" style="color: var(--color-text-muted)">
       Pending: {#each pending as entry, index}
-        {#if index > 0}; {/if}{labelOf(entry.executionId)} {entry.answer}
+        {#if index > 0}; {/if}{labelOf(entry.executionId)} {entry.answer}{#if !entry.answered} (sent, not answered){/if}
       {/each}
     </span>
   {/if}

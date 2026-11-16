@@ -14,7 +14,7 @@ import { PendingRequests } from "../../../app/link/pending-requests.js";
  */
 function pending(): PendingRequests {
   const requests = new PendingRequests();
-  requests.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", answer: "stopping" });
+  requests.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", answer: "stopping", answered: true });
   return requests;
 }
 
@@ -42,8 +42,8 @@ describe("reconciling what the host has not answered", () => {
     // A failed read is the case a reconnect is recovering from; giving up on the
     // rest would leave every other action pending for the same reason.
     const requests = new PendingRequests();
-    requests.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", answer: "stopping" });
-    requests.submit({ hostId: "host-a", requestId: "request-2", executionId: "execution-b", answer: "stopping" });
+    requests.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", answer: "stopping", answered: true });
+    requests.submit({ hostId: "host-a", requestId: "request-2", executionId: "execution-b", answer: "stopping", answered: true });
     const asked: string[] = [];
 
     return expect(reconcileOutstanding(requests, "host-a", async (requestId) => {
@@ -81,8 +81,8 @@ describe("reconciling what the host has not answered", () => {
     // another is not this client's to settle: reading it through this host would
     // pair one host's answer with another host's identity.
     const requests = new PendingRequests();
-    requests.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", answer: "stopping" });
-    requests.submit({ hostId: "host-b", requestId: "request-1", executionId: "execution-b", answer: "stopping" });
+    requests.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", answer: "stopping", answered: true });
+    requests.submit({ hostId: "host-b", requestId: "request-1", executionId: "execution-b", answer: "stopping", answered: true });
     const asked: string[] = [];
 
     return expect(reconcileOutstanding(requests, "host-b", async (requestId) => {
