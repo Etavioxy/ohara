@@ -332,12 +332,20 @@ void (async () => {
       // socket restates it with the subscription it renews.
       forgetReadBodies();
     }
-    if (frame.type === "snapshot") {
+    if (frame.type === "snapshot" || frame.type === "caught_up") {
       // Opening a run is looking at it: the workspace displays the run's main
       // execution, so a reader that has clicked nothing is already reading one.
       // The claim names that execution rather than the run, because the run
       // identity is not an execution identity — a child or fork link displays an
       // execution of its own.
+      //
+      // `caught_up` is here because a cursor does not imply the claim was made:
+      // a snapshot that arrived before the run had a main execution sets the
+      // cursor and claims nothing, and the reattach that follows is answered with
+      // events and `caught_up` rather than with another snapshot. Claiming only on
+      // a snapshot would leave that reader with no recipient until they clicked.
+      // A reader who did state a selection is unaffected: `observeDefault` returns
+      // nothing once a statement exists, and the socket restates it itself.
       const main = [...store.state().executions.values()].find((row) => row.role === "main");
       const attachedRunId = store.state().runId;
       if (main !== undefined && attachedRunId !== undefined) {

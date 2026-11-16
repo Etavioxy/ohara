@@ -130,12 +130,12 @@ export interface WorkspaceViewModel {
   controlExecutionId?: string;
   controls: { stop: boolean; resume: boolean; fork: boolean };
   /**
-   * Actions the host accepted but has not reported finished.
+   * Actions that have been sent and have not been reported finished.
    *
-   * Acceptance is not completion: a stop the host accepted is shown as pending
-   * until the host reports what became of it. The host is part of the identity,
-   * because a request id is chosen by the host and two hosts may issue the same
-   * one.
+   * Sending is not completion: a stop is shown as pending from the moment it
+   * leaves until the host reports what became of it, and the row then says whether
+   * its word came from the host. The host is part of the identity because two
+   * hosts may answer to the same request id.
    */
   pending: PendingRequest[];
   /**

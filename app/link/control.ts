@@ -94,8 +94,9 @@ export class ControlClient {
  *
  * The distinction decides what happens to the reference: a refusal is an answer and
  * settles the submission, while a transport failure is the case the reference
- * exists for. Both arrive as exceptions, so the status is carried rather than
- * flattened into a message.
+ * exists for. Both arrive as exceptions, so the class is what the caller branches
+ * on and the host's own code is the message: a status number beside it would be
+ * carried by nobody, and a message composed from one could not be shown.
  */
 export class ControlRefusal extends Error {
   constructor(code: string) {
