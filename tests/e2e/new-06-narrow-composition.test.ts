@@ -19,8 +19,8 @@ import { builtAssets, openBrowserLane, type BrowserLane } from "./browser-lane.j
 /**
  * A region of the saved arrangement, holding views or not.
  *
- * Each region carries `data-region` naming what it is
- * ([`WorkspaceLayout.svelte`](../../../app/render/components/WorkspaceLayout.svelte)),
+ * Each region marks itself as one with a bare `data-region`
+ * ([`WorkspaceLayout.svelte`](../../app/render/components/WorkspaceLayout.svelte)),
  * so this lane counts regions without depending on the human-readable label a
  * region happens to show. Renaming that label is a copy change and must not
  * decide whether the narrow composition holds.
@@ -55,7 +55,7 @@ describe("scenario 06: the narrow-window composition", () => {
    * The tab regions on screen.
    *
    * Each region marks itself `data-region`
-   * ([`WorkspaceLayout.svelte`](../../../app/render/components/WorkspaceLayout.svelte)),
+   * ([`WorkspaceLayout.svelte`](../../app/render/components/WorkspaceLayout.svelte)),
    * so the count is of regions and nothing else — the session surface and the
    * trajectory dialog are sections too, and a count of sections would include
    * them.
@@ -80,7 +80,8 @@ describe("scenario 06: the narrow-window composition", () => {
     lane.record("wide window", { regions: wide });
     await lane.capture("wide-both-columns");
 
-    // Chromium's `lg` breakpoint is 64rem, so 720px is below it. A viewport width
+    // The width's one home is `docs/app-design-system.md` §Spacing, radius and
+    // elevation: the narrow composition flips at the breakpoint named there. A viewport width
     // reaches the page as a media query, and reading visibility flushes style, so
     // the count below is of the layout the new width produced — the collapse is
     // not an application state change that could arrive later.

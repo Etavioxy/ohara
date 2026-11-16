@@ -18,10 +18,20 @@ export function savedRegions(node: LayoutNode): Extract<LayoutNode, { kind: "tab
   return node.kind === "tabs" ? [node] : [...savedRegions(node.first), ...savedRegions(node.second)];
 }
 
-/** The root of the snapshot's only window, or nothing when it has none. */
+/**
+ * The window a check reads, which is the one the workspace opened.
+ *
+ * Named rather than inlined because the assumption is real: every check below reads
+ * a single window, and this build opens one. A second window is a change to that
+ * assumption, not something these helpers should silently ignore.
+ */
+function openedWindow(workspace: WorkspaceSnapshot): WindowLayout | undefined {
+  return workspace.windows[0];
+}
+
+/** The root of the snapshot's opened window, or nothing when it has none. */
 function rootOf(workspace: WorkspaceSnapshot): LayoutNode | undefined {
-  const window: WindowLayout | undefined = workspace.windows[0];
-  return window?.root;
+  return openedWindow(workspace)?.root;
 }
 
 /** The regions of the snapshot's only window. */
