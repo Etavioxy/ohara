@@ -23,6 +23,7 @@ import { configuredProfile } from "./configured-profile.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
 import type { ExtensionOperation } from "../pi/extensions.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
+import { AuditLog } from "../storage/audit-log.js";
 import {
   configuredConnectionSettings,
   configuredDiagnosticRetention,
@@ -199,6 +200,11 @@ const dependencies: CliDependencies = {
     // generation with nothing behind it.
     const records = new RecordService(store, new ContentObjectStore(join(dataRoot(), "objects")));
     const policies = new PolicyStore(store);
+    // `docs/storage.md` §Audit log: "An audit log is an append-only record of who changed
+    // what and when." Constructed here so the table exists before anything writes to it and
+    // so the server can record a configuration save; the policy and probe-tag subjects are
+    // written where those changes happen.
+    const audit = new AuditLog(store);
     const { ensureExecutionPolicy, rootRunOf } = await import("../host/execution-policy.js");
     const { parseReference } = await import("../storage/reference.js");
     // A managed document belongs to a collection and carries its own policy; the
@@ -695,6 +701,19 @@ const dependencies: CliDependencies = {
       // same file, so there is no second representation to disagree with.
       configuration: new ConfigurationFileService(dataRoot()),
       configurationRevision: () => configurationRevision(new ConfigurationFileService(dataRoot()).read().text),
+      // `docs/storage.md` §Audit log: `configuration` is a subject kind, and the entry
+      // commits with the change. The panel's save is a change to a durable record, so it is
+      // recorded rather than left to be inferred from the file.
+      auditConfigurationSave: ({ revision, previousRevision }) => {
+        audit.append({
+          subjectKind: "configuration",
+          subjectId: "config.toml",
+          revision,
+          actorId: "host-user",
+          at: new Date().toISOString(),
+          change: { previousRevision },
+        });
+      },
       // The durable identity, written down once so a restart reports the same host
       // with a new instance rather than a new host.
       hostId: hostIdentity(dataRoot()),

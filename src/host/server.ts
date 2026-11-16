@@ -93,6 +93,14 @@ export interface HostServerOptions {
    * does not exist.
    */
   configuration?: ConfigurationFileService;
+  /**
+   * Records a configuration save in the audit log.
+   *
+   * `docs/storage.md` §Audit log lists `configuration` as a subject kind and requires that
+   * the entry commit with the change: a save the panel performed is a change to a durable
+   * record, and the log is what answers who changed it.
+   */
+  auditConfigurationSave?(input: { revision: string; previousRevision: string }): void;
 }
 
 /** One-time pairing tokens, consumed atomically on exchange. */
@@ -451,6 +459,13 @@ export class HostServer {
 
     const result = configuration.save(expectedRevision, text);
     if (result.ok) {
+      // Recorded after the write succeeded and before the answer: an entry for a save that
+      // did not happen would be a log of a change nobody made, and an answer without one
+      // would be a change the log cannot account for.
+      this.#options.auditConfigurationSave?.({
+        revision: result.revision,
+        previousRevision: expectedRevision,
+      });
       this.#json(response, 200, { requestId, revision: result.revision });
       return;
     }
