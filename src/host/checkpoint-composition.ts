@@ -28,6 +28,7 @@ import { CheckpointService } from "../run/checkpoints.js";
 import { ensureExecutionPolicy } from "./execution-policy.js";
 import { buildPrefixVerifier } from "./native-prefix.js";
 import { buildSessionBranchConstructor } from "./session-branch.js";
+import { buildLeafChecker } from "./resumable-leaf.js";
 import { parseReference } from "../storage/reference.js";
 import type { NativePrefixDescriptor } from "../run/checkpoint-capture.js";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -81,6 +82,11 @@ export function buildCheckpointService(dependencies: CheckpointServiceDependenci
     // and uses its SessionManager's `createBranchedSession(resumeEntryId)` to create a new
     // native session file and identity."
     constructBranch: buildSessionBranchConstructor(store),
+    // `docs/run-lifecycle.md` §Checkpoints: "An entry with a tool call still awaiting a
+    // result is not a resumable model-context leaf." Without a value here the service
+    // compares `isResumableLeaf !== undefined` and skips, so a checkpoint taken mid-call was
+    // published as resumable.
+    isResumableLeaf: buildLeafChecker((sessionId) => dependencies.liveSessionManager(sessionId)?.getEntries()),
   });
 }
 

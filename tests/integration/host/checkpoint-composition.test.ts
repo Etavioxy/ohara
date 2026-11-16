@@ -178,3 +178,63 @@ describe("the host's checkpoint composition", () => {
     await store.close();
   });
 });
+
+/**
+ * `docs/run-lifecycle.md` §Checkpoints: "An entry with a tool call still awaiting a result is
+ * not a resumable model-context leaf." The rule was an option with no production value, so
+ * the service's own guard compared against `undefined` and passed: a checkpoint captured
+ * mid-call reported itself resumable.
+ */
+describe("a checkpoint taken mid-tool-call", () => {
+  it("refuses the position rather than publishing it", async () => {
+    const { root, store, records, policies } = await open();
+    const manager = SessionManager.create(root, join(root, "sessions"));
+    manager.appendMessage(userMessage("run the thing"));
+    manager.appendMessage({
+      role: "assistant",
+      content: [{ type: "toolCall", id: "call-1", name: "bash", arguments: {} }],
+      api: "openai-completions",
+      provider: "stub",
+      model: "stub",
+      usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+      stopReason: "toolUse",
+      timestamp: 1_760_000_000_000,
+    });
+    const leafId = manager.getLeafId()!;
+    for (const [position, entry] of manager.getEntries().entries()) {
+      store.recordNativeEntry({
+        sessionId: manager.getSessionId(), entryId: entry.id, position,
+        sessionLocator: manager.getSessionFile()!,
+        ...(entry.parentId === null ? {} : { parentEntryId: entry.parentId }),
+      });
+    }
+    await publishReferenced(store, records);
+    const checkpoints = buildCheckpointService({
+      store,
+      records,
+      policies,
+      liveSessionManager: (id) => (id === manager.getSessionId() ? manager : undefined),
+    });
+
+    // The capture is refused: the resume would start a context whose tool call has no result.
+    expect(() =>
+      checkpoints.capture({
+        kind: "continuation",
+        runId: "execution-1",
+        generation: "1",
+        sessionPositions: [{
+          executionId: "execution-1",
+          sessionId: manager.getSessionId(),
+          observedEntryId: leafId,
+          resumeEntryId: leafId,
+          snapshotRef: "ohara://context/run?revision=1",
+        }],
+        continuationRef: "ohara://context/run?revision=1",
+        memoryVersionRef: "ohara://memory_revision/current?revision=1",
+        configurationRef: "ohara://configuration/runtime?revision=1",
+        pendingActionRefs: [],
+      }),
+    ).toThrow(/resumable model-context leaf/);
+    await store.close();
+  });
+});
