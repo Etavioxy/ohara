@@ -21,7 +21,12 @@ import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
 import type { ExtensionOperation } from "../pi/extensions.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
-import { configuredPort, configuredRcloneRemote, DEFAULT_PORT } from "./host-settings.js";
+import {
+  configuredDiagnosticRetention,
+  configuredPort,
+  configuredRcloneRemote,
+  DEFAULT_PORT,
+} from "./host-settings.js";
 import { resolveDataRoot } from "../storage/layout.js";
 import { CredentialStore } from "../storage/credentials.js";
 import { publishStoredEvents } from "../host/observation-events.js";
@@ -172,7 +177,11 @@ const dependencies: CliDependencies = {
     // errors, failed reads and rejected writes. The host is the only writer that
     // observes them, so the store is constructed here and handed to the server.
     const { DiagnosticStore } = await import("../storage/diagnostics.js");
-    const diagnostics = new DiagnosticStore(store);
+    // The bound is deployment configuration, not a number invented here: a deployment
+    // that configures `[diagnostics] max_entries` keeps that many, and one that does not
+    // keeps everything, which is what `docs/storage.md` describes.
+    const retention = configuredDiagnosticRetention(dataRoot());
+    const diagnostics = new DiagnosticStore(store, retention === undefined ? {} : { maxEntries: retention });
     // Stop and resume invalidate the superseded generation's pending deliveries;
     // without this the scheduler would keep delivering to a generation that no
     // longer owns the execution.

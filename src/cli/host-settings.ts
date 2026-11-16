@@ -40,3 +40,19 @@ export function configuredRcloneRemote(dataRoot: string): string | undefined {
   const remote = (backup as Record<string, unknown>)["rclone_remote"];
   return typeof remote === "string" && remote.length > 0 ? remote : undefined;
 }
+
+/**
+ * How many diagnostic entries the deployment keeps, or `undefined` for no bound.
+ *
+ * `docs/storage.md`: "The store is bounded… the bound is deployment configuration rather
+ * than a fixed number here." The document refuses to name a number, so this reader does
+ * too: a deployment that configures one gets a bound, and one that does not keeps
+ * everything, which is the state the document describes rather than silently inventing a
+ * limit the user never chose.
+ */
+export function configuredDiagnosticRetention(dataRoot: string): number | undefined {
+  const diagnostics = new ConfigurationFileService(dataRoot).read().value["diagnostics"];
+  if (typeof diagnostics !== "object" || diagnostics === null) return undefined;
+  const entries = (diagnostics as Record<string, unknown>)["max_entries"];
+  return typeof entries === "number" && Number.isSafeInteger(entries) && entries > 0 ? entries : undefined;
+}

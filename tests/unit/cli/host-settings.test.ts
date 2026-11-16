@@ -2,7 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_PORT, configuredPort, configuredRcloneRemote } from "../../../src/cli/host-settings.js";
+import { DEFAULT_PORT, configuredDiagnosticRetention, configuredPort, configuredRcloneRemote } from "../../../src/cli/host-settings.js";
 
 const roots: string[] = [];
 
@@ -90,5 +90,36 @@ describe("the configured rclone remote", () => {
     await writeFile(join(dataRoot, "config.toml"), '[backup]\nrclone_remote = ""\n', "utf8");
 
     expect(configuredRcloneRemote(dataRoot)).toBeUndefined();
+  });
+});
+
+/**
+ * `docs/storage.md`: "The store is bounded… the bound is deployment configuration rather
+ * than a fixed number here. A full store drops its oldest records instead of refusing new
+ * ones."
+ */
+describe("the configured diagnostic retention", () => {
+  it("is read from the document", async () => {
+    const dataRoot = await root();
+    await writeFile(join(dataRoot, "config.toml"), "[diagnostics]\nmax_entries = 5000\n", "utf8");
+
+    expect(configuredDiagnosticRetention(dataRoot)).toBe(5000);
+  });
+
+  it("is absent when the deployment does not configure one", async () => {
+    const dataRoot = await root();
+    await writeFile(join(dataRoot, "config.toml"), "[connection]\nport = 4511\n", "utf8");
+
+    // The document refuses to name a number, so an unconfigured deployment keeps
+    // everything rather than being silently bounded by a constant this code picked.
+    expect(configuredDiagnosticRetention(dataRoot)).toBeUndefined();
+  });
+
+  it("refuses a value that is not a positive integer", async () => {
+    for (const value of ["0", "-1", "1.5", '"many"']) {
+      const dataRoot = await root();
+      await writeFile(join(dataRoot, "config.toml"), `[diagnostics]\nmax_entries = ${value}\n`, "utf8");
+      expect(configuredDiagnosticRetention(dataRoot), value).toBeUndefined();
+    }
   });
 });
