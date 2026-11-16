@@ -167,6 +167,19 @@ const dependencies: CliDependencies = {
     // to edit.
     seedInputs(dataRoot());
     seedConfiguration(dataRoot());
+    // `docs/views/app-configuration.md` §Configuration file: "A ﬁle that fails to parse is
+    // reported rather than replaced with defaults." Serving defaults silently is the same
+    // silent substitution as clamping: the user believes they changed something and the
+    // host serves what it would have served anyway. The run stops with the parser's own
+    // line and column instead.
+    const seeded = new ConfigurationFileService(dataRoot()).read();
+    if (seeded.parseErrors.length > 0) {
+      const first = seeded.parseErrors[0]!;
+      throw Object.assign(
+        new Error(`${seeded.path}:${first.line}:${first.column}: ${first.message}`),
+        { code: "configuration_invalid" },
+      );
+    }
     const store = await ExecutionStore.open(dataRoot());
     // `docs/storage.md` §Diagnostic records: `source: "host"` covers the host's own
     // errors, failed reads and rejected writes. The host is the only writer that

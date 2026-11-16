@@ -16,15 +16,23 @@ export const DEFAULT_PORT = 4511;
 /**
  * The port the document names, or `undefined` when it names none.
  *
- * A value outside the valid TCP range is refused rather than clamped: a clamped port
- * would be served as though the user had chosen it, and the next save would record the
- * clamped number as their choice.
+ * A value outside the valid TCP range is refused rather than clamped:
+ * `docs/views/app-configuration.md` §Configuration file — "A value outside its declared
+ * range is rejected rather than clamped, because a clamped value would be saved as if the
+ * user had chosen it." `undefined` therefore means "the document names no port", and a
+ * value that is present but unusable throws instead of falling back to the default: a host
+ * that served `4511` while the file said `70000` would be the silent substitution the same
+ * paragraph rules out.
  */
 export function configuredPort(dataRoot: string): number | undefined {
   const connection = new ConfigurationFileService(dataRoot).read().value["connection"];
   if (typeof connection !== "object" || connection === null) return undefined;
   const port = (connection as Record<string, unknown>)["port"];
-  return typeof port === "number" && Number.isInteger(port) && port > 0 && port < 65_536 ? port : undefined;
+  if (port === undefined) return undefined;
+  if (typeof port !== "number" || !Number.isInteger(port) || port <= 0 || port >= 65_536) {
+    throw new Error(`[connection] port must be a port number, not ${JSON.stringify(port)}`);
+  }
+  return port;
 }
 
 /**

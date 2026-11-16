@@ -53,14 +53,12 @@ describe("the configured port", () => {
     const dataRoot = await root();
     // "A value outside its declared range is rejected rather than clamped, because a
     // clamped value would be saved as if the user had chosen it."
-    await writeFile(join(dataRoot, "config.toml"), "[connection]\nport = 70000\n", "utf8");
-    expect(configuredPort(dataRoot)).toBeUndefined();
-
-    await writeFile(join(dataRoot, "config.toml"), "[connection]\nport = 0\n", "utf8");
-    expect(configuredPort(dataRoot)).toBeUndefined();
-
-    await writeFile(join(dataRoot, "config.toml"), "[connection]\nport = 4511.5\n", "utf8");
-    expect(configuredPort(dataRoot)).toBeUndefined();
+    // Rejected, not clamped: serving 4511 while the file says 70000 is the silent
+    // substitution the paragraph rules out, and it would look like the host had read it.
+    for (const value of ["70000", "0", "4511.5", '"4511"']) {
+      await writeFile(join(dataRoot, "config.toml"), `[connection]\nport = ${value}\n`, "utf8");
+      expect(() => configuredPort(dataRoot), value).toThrow("port");
+    }
   });
 
   it("ignores a missing document rather than failing the host", async () => {
