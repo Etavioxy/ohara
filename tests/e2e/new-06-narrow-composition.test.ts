@@ -16,8 +16,16 @@ import { builtAssets, openBrowserLane, type BrowserLane } from "./browser-lane.j
  * inside a region, so narrowing the window must leave it alone — an arrangement
  * the reader asked for is not one the shell may take away.
  */
-/** A saved arrangement's region, whether or not it holds a view. */
-const REGION_SELECTOR = 'section[aria-label^="Region with"], section[aria-label="Empty region"]';
+/**
+ * A region of the saved arrangement, holding views or not.
+ *
+ * Each region carries `data-region` naming what it is
+ * ([`WorkspaceLayout.svelte`](../../../app/render/components/WorkspaceLayout.svelte)),
+ * so this lane counts regions without depending on the human-readable label a
+ * region happens to show. Renaming that label is a copy change and must not
+ * decide whether the narrow composition holds.
+ */
+const REGION_SELECTOR = "[data-region]";
 
 describe("scenario 06: the narrow-window composition", () => {
   const hosts: ScenarioHost[] = [];
@@ -37,9 +45,8 @@ describe("scenario 06: the narrow-window composition", () => {
       url: host.workspaceUrl(), directory: "new-06-narrow-composition", viewport: { width: 1280, height: 800 },
     });
     lanes.push(lane);
-    // Wait for what the checks count, not for any labelled section: the session
-    // surface and the trajectory dialog carry labels too, and they are not
-    // regions of the saved arrangement.
+    // Wait for what the checks count: a region of the saved arrangement, which
+    // names itself as one rather than being recognised by its text.
     await lane.page.waitForSelector(REGION_SELECTOR, { timeout: 10_000 });
     return lane;
   }
@@ -47,10 +54,11 @@ describe("scenario 06: the narrow-window composition", () => {
   /**
    * The tab regions on screen.
    *
-   * A region names itself "Region with N views" or "Empty region"
+   * Each region marks itself `data-region`
    * ([`WorkspaceLayout.svelte`](../../../app/render/components/WorkspaceLayout.svelte)),
-   * so the count is of those and nothing else — a bare `section[aria-label]`
-   * would also count the session surface and the trajectory dialog.
+   * so the count is of regions and nothing else — the session surface and the
+   * trajectory dialog are sections too, and a count of sections would include
+   * them.
    */
   function visibleRegions(lane: BrowserLane): Promise<number> {
     return lane.page.locator(REGION_SELECTOR).evaluateAll(
@@ -67,8 +75,9 @@ describe("scenario 06: the narrow-window composition", () => {
     // about nothing.
     const lane = await arrangeNarrow();
 
-    expect(await visibleRegions(lane), "the wide window did not show both columns").toBe(2);
-    lane.record("wide window", { regions: 2 });
+    const wide = await visibleRegions(lane);
+    expect(wide, "the wide window did not show both columns").toBe(2);
+    lane.record("wide window", { regions: wide });
     await lane.capture("wide-both-columns");
 
     // Chromium's `lg` breakpoint is 64rem, so 720px is below it. A viewport width
@@ -76,13 +85,15 @@ describe("scenario 06: the narrow-window composition", () => {
     // the count below is of the layout the new width produced — the collapse is
     // not an application state change that could arrive later.
     await lane.resize({ width: 720, height: 800 });
-    expect(await visibleRegions(lane), "the narrow window did not collapse to one column").toBe(1);
-    lane.record("narrow window", { regions: 1 });
+    const narrow = await visibleRegions(lane);
+    expect(narrow, "the narrow window did not collapse to one column").toBe(1);
+    lane.record("narrow window", { regions: narrow });
     await lane.capture("narrow-single-column");
 
     await lane.resize({ width: 1280, height: 800 });
-    expect(await visibleRegions(lane), "the widened window did not restore the column").toBe(2);
-    lane.record("widened again", { regions: 2 });
+    const widened = await visibleRegions(lane);
+    expect(widened, "the widened window did not restore the column").toBe(2);
+    lane.record("widened again", { regions: widened });
     await lane.capture("widened-restored");
 
     await lane.flush();
@@ -98,7 +109,8 @@ describe("scenario 06: the narrow-window composition", () => {
     // narrowing takes one away. Both numbers are stated rather than read from the
     // page first: an expectation computed from the page under test is satisfied by
     // a page that never rendered anything.
-    expect(await visibleRegions(lane), "the default composition was not two regions").toBe(2);
+    const wide = await visibleRegions(lane);
+    expect(wide, "the default composition was not two regions").toBe(2);
 
     await lane.page.getByLabel("Split region to the right").first().click();
     // The split is a client-side layout change, so the third region appearing is
@@ -106,15 +118,17 @@ describe("scenario 06: the narrow-window composition", () => {
     // below is then an assertion about what is on screen rather than a question
     // asked until the answer happens to be right.
     await lane.page.locator(REGION_SELECTOR).nth(2).waitFor({ state: "visible", timeout: 10_000 });
-    expect(await visibleRegions(lane), "the split did not add a region").toBe(3);
-    lane.record("split a column off", { regions: 3 });
+    const split = await visibleRegions(lane);
+    expect(split, "the split did not add a region").toBe(3);
+    lane.record("split a column off", { regions: split });
     await lane.capture("split-three-columns");
 
     await lane.resize({ width: 720, height: 800 });
     // The reader's column is still there; what folded away is the default
     // composition's documents column, which is one region.
-    expect(await visibleRegions(lane), "narrowing took the reader's column as well").toBe(2);
-    lane.record("narrow after the split", { regions: 2 });
+    const narrowed = await visibleRegions(lane);
+    expect(narrowed, "narrowing took the reader's column as well").toBe(2);
+    lane.record("narrow after the split", { regions: narrowed });
     await lane.capture("narrow-keeps-the-split");
 
     await lane.flush();
