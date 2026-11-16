@@ -69,12 +69,20 @@ export interface BrowserLane {
    */
   resize(viewport: { width: number; height: number }): Promise<void>;
   /**
-   * Writes one screenshot and records its viewport in the trace.
+   * Writes one screenshot and records what a later comparison would need.
    *
    * `docs/testing/agent-scenario-generator.md` requires a golden screenshot to
-   * pin viewport, theme, font availability and logical time. Of those, the trace
-   * records the viewport and the picture carries the theme and the fonts as
-   * rendered; logical time is not yet pinned, which the plan records as a gap.
+   * pin viewport, theme, font availability and logical time. Each is read from the
+   * page at capture time, so the trace describes this picture rather than the
+   * lane's defaults: the viewport, the theme the document set, and the font
+   * families the document actually resolved — a font that failed to load shows up
+   * as the family that was used instead.
+   *
+   * Logical time is recorded and reads `unpinned`, which is the truth: the shell
+   * does not publish the scenario clock to the document, so nothing here can read
+   * it. Recording the absence is what keeps the gap visible in the artifact
+   * instead of only in a comment. The comparison against a baseline is also still
+   * missing — these runs produce pictures and a trace, and nothing diffs them.
    */
   capture(name: string): Promise<string>;
   /** Writes the accumulated trace beside the screenshots. */
@@ -94,13 +102,14 @@ export async function openBrowserLane(options: {
   url: string;
   directory: string;
   viewport?: { width: number; height: number };
+  colorScheme?: "light" | "dark";
 }): Promise<BrowserLane> {
   const directory = join(artifactsRoot(), options.directory);
   await mkdir(directory, { recursive: true });
   const browser: Browser = await chromium.launch();
   const context: BrowserContext = await browser.newContext({
     viewport: options.viewport ?? { width: 1280, height: 800 },
-    colorScheme: "light",
+    colorScheme: options.colorScheme ?? "light",
     reducedMotion: "reduce",
     deviceScaleFactor: 1,
   });
@@ -127,11 +136,34 @@ export async function openBrowserLane(options: {
       const path = join(directory, `${name}.png`);
       await page.screenshot({ path, animations: "disabled", caret: "hide" });
       const viewport = page.viewportSize();
+      // The four facts a baseline comparison needs. Reading them at capture time
+      // is what makes the trace describe this picture rather than the lane's
+      // defaults: a font that failed to load shows up here as the family the
+      // document resolved.
+      // Evaluated from strings rather than closures: this file compiles under the
+      // repository's Node library, which has no DOM globals, and adding them here
+      // to describe a function that runs in the browser would trade one mismatch
+      // for another.
+      const theme = await page.evaluate<string>('document.documentElement.dataset.theme ?? "system"');
+      const fonts = await page.evaluate<{ ui: string; reading: string }>(`(() => {
+        const style = getComputedStyle(document.documentElement);
+        const read = (name) => style.getPropertyValue(name).trim();
+        return { ui: read("--font-ui"), reading: read("--font-reading") };
+      })()`);
+      const logicalTime = await page.evaluate<string>('document.documentElement.dataset.logicalTime ?? "unpinned"');
       step += 1;
       trace.push({
         at: `step-${step}`,
         action: `capture ${name}`,
-        observed: { screenshot: `${name}.png`, width: viewport?.width, height: viewport?.height },
+        observed: {
+          screenshot: `${name}.png`,
+          width: viewport?.width,
+          height: viewport?.height,
+          colorScheme: options.colorScheme ?? "light",
+          theme,
+          fonts,
+          logicalTime,
+        },
       });
       return path;
     },
