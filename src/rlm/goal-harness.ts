@@ -76,18 +76,26 @@ export class GoalHarness {
   /**
    * Settles the staged assessment at the end of the turn.
    *
-   * An unfulfilled goal consumes one persisted round; a fulfilled one does not.
+   * Settlement decides what the agent claimed; it does not decide whether
+   * another round follows. A round is consumed by the continuation that
+   * delivers it, in `next`, because a settled unfulfilled turn at the ceiling
+   * produces no continuation and must not have spent budget for one.
    */
   settleTurn(): void {
     const staged = this.#staged;
     this.#staged = undefined;
-    if (staged === undefined) return;
+    if (staged === undefined) {
+      // A turn that staged nothing is not a request for another round, so the
+      // direction from an earlier turn is not handed out as if the agent had
+      // just proposed it.
+      this.#pendingDirection = undefined;
+      return;
+    }
     if (staged.outcome === "fulfilled") {
       this.#fulfilled = true;
       this.#pendingDirection = undefined;
       return;
     }
-    this.#roundsConsumed += 1;
     this.#pendingDirection = staged.nextDirection;
   }
 
@@ -95,16 +103,21 @@ export class GoalHarness {
    * Reports what the host should do next.
    *
    * A settled unfulfilled assessment is what asks for another round, so the
-   * direction it proposed is carried into the continuation.
+   * direction it proposed is carried into the continuation. The direction is
+   * consumed here: handing the same one out twice would deliver a direction the
+   * agent already followed as if it were a fresh decision.
    * */
   next(): GoalNext {
     if (this.#fulfilled) return { kind: "fulfilled" };
+    const direction = this.#pendingDirection;
+    if (direction === undefined) return { kind: "waiting", reason: "no_assessment" };
+    // The ceiling bounds how many continuations are delivered, so it is checked
+    // before one is counted. Counting first made a ceiling of N deliver N-1.
     if (this.#roundsConsumed >= this.#roundCeiling) {
       return { kind: "exhausted", roundsConsumed: this.#roundsConsumed, roundCeiling: this.#roundCeiling };
     }
-    if (this.#pendingDirection !== undefined) {
-      return { kind: "continue", round: this.#roundsConsumed + 1, nextDirection: this.#pendingDirection };
-    }
-    return { kind: "waiting", reason: "no_assessment" };
+    this.#pendingDirection = undefined;
+    this.#roundsConsumed += 1;
+    return { kind: "continue", round: this.#roundsConsumed, nextDirection: direction };
   }
 }
