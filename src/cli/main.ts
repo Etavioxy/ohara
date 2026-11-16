@@ -20,31 +20,11 @@ import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest } from "./run-executable.js";
 import { resolveDataRoot } from "../storage/layout.js";
+import { CredentialStore } from "../storage/credentials.js";
 import { publishStoredEvents } from "../host/observation-events.js";
 
 function dataRoot(): string {
   return resolveDataRoot(process.env, homedir(), process.env["OHARA_DATA_ROOT"]);
-}
-
-/**
- * The environment variable a credential reference names.
- *
- * A credential reference is an opaque `ohara://` URI; the host maps it to a
- * variable name so the value never enters a profile record, a prompt or a viewer
- * payload.
- *
- * The reference's own `credential` segment is dropped: it names the kind of
- * thing being referenced, and repeating it in the variable name produces
- * `OHARA_CREDENTIAL_CREDENTIAL_ANTHROPIC` for a reference that already says
- * `credential`.
- */
-function credentialVariable(credentialRef: string): string {
-  const name = credentialRef
-    .replace(/^ohara:\/\//, "")
-    .replace(/^credential\//, "")
-    .replace(/[^A-Za-z0-9]+/g, "_")
-    .toUpperCase();
-  return `OHARA_SECRET_${name}`;
 }
 
 function runtimeDirectory(): string {
@@ -226,9 +206,15 @@ const dependencies: CliDependencies = {
       // there is a subcommand for writing one into the store.
       readFromEnvironment: (profileId) => process.env[`OHARA_PROFILE_${profileId.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`],
     });
+    // `docs/onboarding.md` §Credential: the store is `<data root>/secrets/` and it
+    // wins over an environment variable of the derived name. Both paths go through
+    // the store so the precedence is decided in one place: a resolver that read
+    // `process.env` directly would make the user's chosen credential the weaker of
+    // the two.
+    const credentials = new CredentialStore(dataRoot());
     const sessionPort = new PiSessionPort({
       profiles,
-      credentials: { isAvailable: (ref) => process.env[credentialVariable(ref)] !== undefined },
+      credentials: { isAvailable: (ref) => credentials.isAvailable(ref, process.env) },
       providers: {
         read: (providerId) => {
           const raw = process.env[`OHARA_PROVIDER_${providerId.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`];
@@ -246,7 +232,7 @@ const dependencies: CliDependencies = {
         tools: ["read", "bash", "edit", "write"],
       }),
       sessionsDir: join(dataRoot(), "sessions"),
-      readCredential: (ref) => process.env[credentialVariable(ref)],
+      readCredential: (ref) => credentials.resolve(ref, process.env),
       // The registry is built before the runtime it will carry, because the
       // runtime launches children through the driver that opens sessions through
       // this port. The tool is registered once the runtime exists.
