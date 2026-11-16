@@ -3,8 +3,9 @@ import { reconcileOutstanding, isSettled } from "../../../app/link/pending-recon
 import { PendingRequests } from "../../../app/link/pending-requests.js";
 
 /**
- * `docs/views/run-workspace.md`: "A control is visibly pending until durable
- * acceptance; after network loss it reconciles by request ID."
+ * `docs/views/run-workspace.md`: a control is visibly pending until durable
+ * acceptance, and after a network loss it is reconciled by the `(hostId,
+ * requestId)` pair.
  *
  * The answer that was lost is the one no local callback ever sees, so the sweep
  * is the only thing that can end the pending state after a reconnect. These
@@ -21,7 +22,7 @@ describe("reconciling what the host has not answered", () => {
   it("reports the submission a terminal answer settles", () => {
     const requests = pending();
 
-    return expect(reconcileOutstanding(requests, async () => ({ requestId: "request-1", state: "stopped" })))
+    return expect(reconcileOutstanding(requests, "host-a", async () => ({ requestId: "request-1", state: "stopped" })))
       .resolves.toEqual([
         { key: { hostId: "host-a", requestId: "request-1" }, outcome: { requestId: "request-1", state: "stopped" } },
       ]);
@@ -33,7 +34,7 @@ describe("reconciling what the host has not answered", () => {
     // still in flight.
     const requests = pending();
 
-    return expect(reconcileOutstanding(requests, async () => ({ requestId: "request-1", state: "stopping" })))
+    return expect(reconcileOutstanding(requests, "host-a", async () => ({ requestId: "request-1", state: "stopping" })))
       .resolves.toEqual([]);
   });
 
@@ -45,7 +46,7 @@ describe("reconciling what the host has not answered", () => {
     requests.submit({ hostId: "host-a", requestId: "request-2", executionId: "execution-b", answer: "stopping" });
     const asked: string[] = [];
 
-    return expect(reconcileOutstanding(requests, async (requestId) => {
+    return expect(reconcileOutstanding(requests, "host-a", async (requestId) => {
       asked.push(requestId);
       if (requestId === "request-1") throw new Error("offline");
       return { requestId, state: "failed" };
@@ -57,7 +58,7 @@ describe("reconciling what the host has not answered", () => {
   it("asks about nothing when nothing is pending", () => {
     const asked: string[] = [];
 
-    return expect(reconcileOutstanding(new PendingRequests(), async (requestId) => {
+    return expect(reconcileOutstanding(new PendingRequests(), "host-a", async (requestId) => {
       asked.push(requestId);
       return { requestId, state: "stopped" };
     })).resolves.toEqual([]);
@@ -69,10 +70,27 @@ describe("reconciling what the host has not answered", () => {
     // for an execution the run itself says is finished.
     const requests = pending();
 
-    return expect(reconcileOutstanding(requests, async () => ({ requestId: "request-1", state: "interrupted" })))
+    return expect(reconcileOutstanding(requests, "host-a", async () => ({ requestId: "request-1", state: "interrupted" })))
       .resolves.toEqual([
         { key: { hostId: "host-a", requestId: "request-1" }, outcome: { requestId: "request-1", state: "interrupted" } },
       ]);
+  });
+
+  it("leaves another host's submissions to that host", () => {
+    // The transport is addressed to one host, so a request recorded against
+    // another is not this client's to settle: reading it through this host would
+    // pair one host's answer with another host's identity.
+    const requests = new PendingRequests();
+    requests.submit({ hostId: "host-a", requestId: "request-1", executionId: "execution-a", answer: "stopping" });
+    requests.submit({ hostId: "host-b", requestId: "request-1", executionId: "execution-b", answer: "stopping" });
+    const asked: string[] = [];
+
+    return expect(reconcileOutstanding(requests, "host-b", async (requestId) => {
+      asked.push(requestId);
+      return { requestId, state: "stopped" };
+    })).resolves.toEqual([
+      { key: { hostId: "host-b", requestId: "request-1" }, outcome: { requestId: "request-1", state: "stopped" } },
+    ]);
   });
 
   it("does not settle an action on a word that only describes progress", () => {

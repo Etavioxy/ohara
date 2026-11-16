@@ -473,14 +473,18 @@ async function submitControl(action: "stop" | "resume" | "fork", question?: stri
 /**
  * Reads every submission this client still holds an answer for.
  *
- * `docs/views/run-workspace.md` §Controls and view forms: "A control is visibly
- * pending until durable acceptance; after network loss it reconciles by request
- * ID." The loss is what makes this a sweep rather than a follow-up: the answer
- * that was lost is exactly the one no local callback will ever see, so nothing
- * else asks again.
+ * `docs/views/run-workspace.md` §Controls and view forms: a control is visibly
+ * pending until durable acceptance, and after a network loss it is reconciled by
+ * the `(hostId, requestId)` pair. The loss is what makes this a sweep rather than
+ * a follow-up: the answer that was lost is exactly the one no local callback will
+ * ever see, so nothing else asks again.
  */
 async function readOutstandingAnswers(): Promise<void> {
-  const settled = await reconcileOutstanding(pendingRequests, (requestId) => controls.reconcile(requestId));
+  const settled = await reconcileOutstanding(
+    pendingRequests,
+    servingHost(),
+    (requestId) => controls.reconcile(requestId),
+  );
   for (const entry of settled) applyAnswer(entry.key, entry.outcome.state);
   refresh();
 }

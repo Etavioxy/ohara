@@ -2,9 +2,10 @@
  * Reading again what the host has not answered yet.
  *
  * `docs/views/run-workspace.md` §Controls and view forms: "A control is visibly
- * pending until durable acceptance; after network loss it reconciles by request
- * ID." The loss is what makes this a sweep rather than a follow-up: the answer
- * that was lost is exactly the one no local callback will ever see.
+ * pending until durable acceptance; after network loss it reconciles by the
+ * `(hostId, requestId)` pair." The loss is what makes this a sweep rather than a
+ * follow-up: the answer that was lost is exactly the one no local callback will
+ * ever see.
  *
  * The client only asks about submissions it recorded. A reference the workspace
  * journal kept but this session never saw — a reload — has no execution to
@@ -13,6 +14,7 @@
  */
 
 import type { PendingRequest, PendingRequestKey, PendingRequests } from "./pending-requests.js";
+import { TERMINAL_EXECUTION_STATES, type ExecutionState } from "./projection-store.js";
 
 /** What the host answered about one request. */
 export interface ReconciledOutcome {
@@ -27,21 +29,25 @@ export interface SettledSubmission {
 }
 
 /**
- * Which of the host's states end a submission rather than extending it.
+ * Whether an answer ends the action it reports on.
  *
- * The same set the run itself calls terminal, `interrupted` included: a host that
- * reports an interrupted execution has no further work to answer about, so
- * treating that word as progress would leave the row pending forever.
+ * The host's word is compared against the same terminal set the run uses, so an
+ * `interrupted` execution settles its request the way a `stopped` one does. A
+ * second set here would be a second answer to "is this finished?", and the two
+ * would drift a state apart without anything reporting it.
  */
-const TERMINAL_STATES: ReadonlySet<string> = new Set(["stopped", "completed", "failed", "interrupted"]);
-
-/** Whether an answer ends the action it reports on. */
 export function isSettled(state: string): boolean {
-  return TERMINAL_STATES.has(state);
+  return TERMINAL_EXECUTION_STATES.has(state as ExecutionState);
 }
 
 /**
- * Asks the host about every submission still pending, returning what it answered.
+ * Asks one host about the submissions addressed to it, returning what it answered.
+ *
+ * The host is a parameter rather than context around the sweep because the
+ * transport is addressed to one host: asking it about another host's request
+ * would read this host's answer as that one's. Entries addressed elsewhere are
+ * left alone — they are still pending, and this client is not the one to settle
+ * them.
  *
  * One failure does not stop the rest: a request whose read failed stays pending,
  * and the other answers are still worth having. The caller applies the results,
@@ -50,10 +56,12 @@ export function isSettled(state: string): boolean {
  */
 export async function reconcileOutstanding(
   pending: PendingRequests,
+  hostId: string,
   ask: (requestId: string) => Promise<ReconciledOutcome>,
 ): Promise<SettledSubmission[]> {
   const settled: SettledSubmission[] = [];
   for (const entry of pending.entries()) {
+    if (entry.hostId !== hostId) continue;
     let outcome: ReconciledOutcome;
     try {
       outcome = await ask(entry.requestId);

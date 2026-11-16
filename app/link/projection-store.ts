@@ -23,6 +23,24 @@ export type ExecutionState =
   | "failed"
   | "interrupted";
 
+/**
+ * The states no further work follows from.
+ *
+ * One set within this package, shared by everything that asks "is this execution
+ * finished?": the control bar deciding whether a stop can act, and the pending
+ * list deciding whether an answer settles an action. Two lists here, one state
+ * apart, is how an interrupted run ends up controllable and a settled request
+ * stays pending.
+ *
+ * `src/run/control.ts` keeps its own copy on purpose: the application reaches the
+ * host over HTTP and does not import host source, so the two copies are the price
+ * of that boundary. It states the same members, and a host that grew a state would
+ * have to grow it in both.
+ */
+export const TERMINAL_EXECUTION_STATES: ReadonlySet<ExecutionState> = new Set([
+  "stopped", "completed", "failed", "interrupted",
+]);
+
 export type ExecutionRole = "main" | "child" | "fork";
 
 export interface ExecutionRow {

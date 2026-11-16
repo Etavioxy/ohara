@@ -9,6 +9,7 @@
  * This module is the only thing the render layer may import from `app/link/`.
  */
 
+import { TERMINAL_EXECUTION_STATES } from "./projection-store.js";
 import type { ExecutionRole, ExecutionRow, ExecutionState, ProjectionState } from "./projection-store.js";
 import type { DevelopmentState } from "./development.js";
 import type { LayoutNode, ViewDescriptor, WorkspaceSnapshot } from "./workspace.js";
@@ -213,8 +214,6 @@ const VIEW_TITLES: Record<ViewDescriptor["kind"], string> = {
   search: "Search", toolset: "Tools", storage: "Storage", configuration: "Configuration",
   presentation: "Report", editor: "Editor",
 };
-
-const TERMINAL: ReadonlySet<ExecutionState> = new Set(["stopped", "completed", "failed", "interrupted"]);
 
 /**
  * How one execution state is carried.
@@ -433,7 +432,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
     ?? executions.find((execution) => execution.id === defaultExecutionId(state));
   // A refused run is not observable, so no control is offered for it: a stop
   // submitted here would name a run the principal cannot see.
-  const canControl = online && state.unavailable === undefined && held !== undefined && !TERMINAL.has(held.state);
+  const canControl = online && state.unavailable === undefined && held !== undefined && !TERMINAL_EXECUTION_STATES.has(held.state);
 
   // A checkpoint belongs to the execution it was captured from, so resume and
   // fork are available only when the held execution has a resumable one.
