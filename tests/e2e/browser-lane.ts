@@ -62,9 +62,20 @@ export interface BrowserLane {
    * The narrow composition is a rule about the window's width, so a lane that
    * never changes the width cannot see it. The caller states the width the
    * contract's breakpoint is on either side of, and reads the result itself.
+   *
+   * This resolves when the browser has applied the size. It does not wait for the
+   * layout the new width produces: what counts as the settled composition is the
+   * caller's to name, and it names it by waiting for the elements the rule moves.
    */
   resize(viewport: { width: number; height: number }): Promise<void>;
-  /** Writes one screenshot at the viewport currently in force. */
+  /**
+   * Writes one screenshot, recording the viewport it was taken at.
+   *
+   * `docs/testing/agent-scenario-generator.md` requires a golden screenshot to
+   * pin its viewport: a narrow composition and a wide one differ only in width, so
+   * a picture without the width beside it cannot be compared to an earlier one.
+   * The trace carries it, because the picture cannot.
+   */
   capture(name: string): Promise<string>;
   /** Writes the accumulated trace beside the screenshots. */
   flush(): Promise<string>;
@@ -115,6 +126,13 @@ export async function openBrowserLane(options: {
     async capture(name) {
       const path = join(directory, `${name}.png`);
       await page.screenshot({ path, animations: "disabled", caret: "hide" });
+      const viewport = page.viewportSize();
+      step += 1;
+      trace.push({
+        at: `step-${step}`,
+        action: `capture ${name}`,
+        observed: { screenshot: `${name}.png`, width: viewport?.width, height: viewport?.height },
+      });
       return path;
     },
     async flush() {
