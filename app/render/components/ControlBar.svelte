@@ -66,20 +66,29 @@
     `RESUME_IMPLICATIONS` rather than prose here, so the explanation a reader
     confirms is the same text a check can assert on.
   -->
-  <label class="flex items-center gap-1">
-    <span class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">Resume from</span>
-    <select
-      class="rounded border px-2 py-1 text-[length:var(--text-sm)]"
-      style="border-color: var(--color-border); background: var(--color-surface); color: var(--color-text)"
-      bind:value={checkpointId}
-      aria-label="Checkpoint to resume from"
-      disabled={!controls.resume || offers.length === 0}
-    >
-      <option value="">Choose a checkpoint</option>
-      {#each offers as checkpoint (checkpoint.id)}
-        <option value={checkpoint.id}>{checkpoint.id}</option>
-      {/each}
-    </select>
+  <fieldset class="flex flex-wrap items-center gap-2 rounded border px-2 py-1" style="border-color: var(--color-border)">
+    <legend class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">Resume</legend>
+    <label class="flex items-center gap-1">
+      <span class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">Resume from</span>
+      <select
+        class="rounded border px-2 py-1 text-[length:var(--text-sm)]"
+        style="border-color: var(--color-border); background: var(--color-surface); color: var(--color-text)"
+        bind:value={checkpointId}
+        aria-label="Checkpoint to resume from"
+        disabled={!controls.resume || offers.length === 0}
+      >
+        <option value="">Choose a checkpoint</option>
+        {#each offers as checkpoint, index (checkpoint.id)}
+          <!--
+            The frame is named by position, not by its identifier: a reader
+            choosing between `eed1f0c8` and `4a7b2e01` cannot tell which is later,
+            and `docs/app-experience.md` keeps internal identifiers collapsed until
+            expanded. The identifier stays the value; the label is the order.
+          -->
+          <option value={checkpoint.id}>Checkpoint {index + 1} of {offers.length}</option>
+        {/each}
+      </select>
+    </label>
     <div class="flex flex-col gap-1">
       <ul
         class="list-disc ps-4 text-[length:var(--text-sm)]"
@@ -98,7 +107,7 @@
     <button type="button" class={buttonClass} style={buttonStyle} disabled={!canResume} onclick={() => onResume?.(checkpointId)}>
       Resume
     </button>
-  </label>
+  </fieldset>
 
   <label class="flex items-center gap-1">
     <span class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">Fork asking</span>
