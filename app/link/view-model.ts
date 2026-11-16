@@ -306,16 +306,11 @@ export function controlledExecutionId(state: ProjectionState, reader: ReaderSele
  * One function for the two callers — the composition root supplying a control, and
  * the derivation deciding whether to offer one — because a second copy of the
  * fallback is how the bar and the submission end up naming different executions.
- *
- * Falling back to the main execution is what a reader that never selected gets,
- * because opening a run is looking at it.
  */
 export function heldExecutionIdOf(state: ProjectionState, held: string | undefined): string | undefined {
   if (held !== undefined && state.executions.has(held)) return held;
   return [...state.executions.values()].find((row) => row.role === "main")?.id;
 }
-
-
 
 /**
  * Derives the view model.

@@ -37,7 +37,7 @@ export interface PendingRequest extends PendingRequestKey {
 }
 
 /** Whether two references name the same submission. */
-export function sameRequest(left: PendingRequestKey, right: PendingRequestKey): boolean {
+function sameRequest(left: PendingRequestKey, right: PendingRequestKey): boolean {
   return left.hostId === right.hostId && left.requestId === right.requestId;
 }
 

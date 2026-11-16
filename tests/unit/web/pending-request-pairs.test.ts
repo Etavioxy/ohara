@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PendingRequests, sameRequest } from "../../../app/link/pending-requests.js";
+import { PendingRequests } from "../../../app/link/pending-requests.js";
 
 /**
  * `docs/app-workspace.md` §State and meaningful operations: the durable record is
@@ -91,8 +91,6 @@ describe("pending submissions", () => {
     // A host id and a request id are each arbitrary text, so a key that joins
     // them cannot tell `("a b", "c")` from `("a", "b c")`. The pair is compared
     // field by field for that reason.
-    expect(sameRequest({ hostId: "a b", requestId: "c" }, { hostId: "a", requestId: "b c" })).toBe(false);
-
     const pending = new PendingRequests();
     pending.submit({ hostId: "a b", requestId: "c", executionId: "execution-a", answer: "stopping", answered: true });
     pending.submit({ hostId: "a", requestId: "b c", executionId: "execution-b", answer: "stopping", answered: true });

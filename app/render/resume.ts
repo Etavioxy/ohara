@@ -21,7 +21,22 @@ type Checkpoint = WorkspaceViewModel["checkpoints"][number];
  * resume this execution from a frame recorded in a different one.
  */
 export function resumableCheckpoints(checkpoints: readonly Checkpoint[], executionId: string): Checkpoint[] {
-  return checkpoints.filter((checkpoint) => checkpoint.resumable && checkpoint.executionId === executionId);
+  return executionCheckpoints(checkpoints, executionId, (checkpoint) => checkpoint.resumable);
+}
+
+/**
+ * One execution's checkpoints that satisfy `usable`.
+ *
+ * The filter is stated once because three callers ask it — this module's two
+ * controls and the composition root choosing where a Fork branches — and a third
+ * copy is how one of them starts offering another execution's frame.
+ */
+export function executionCheckpoints(
+  checkpoints: readonly Checkpoint[],
+  executionId: string,
+  usable: (checkpoint: Checkpoint) => boolean,
+): Checkpoint[] {
+  return checkpoints.filter((checkpoint) => checkpoint.executionId === executionId && usable(checkpoint));
 }
 
 /** What a resume will do, in the words the reader confirms. */

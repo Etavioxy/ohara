@@ -20,6 +20,7 @@ import {
 import { controlledExecutionId, deriveViewModel, type ViewInputs } from "./link/view-model.ts";
 import { PendingRequests, type PendingRequestKey } from "./link/pending-requests.ts";
 import { isSettled, reconcileOutstanding } from "./link/pending-reconcile.ts";
+import { executionCheckpoints } from "./render/resume.ts";
 import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentCommand } from "./link/development.ts";
@@ -423,8 +424,7 @@ function sendSelectionFrames(frames: SelectionFrame[], attachedRunId: string): v
  * checkpoint would continue the wrong work.
  */
 function firstResumable(state: ProjectionState, executionId: string): string | undefined {
-  return [...state.checkpoints.values()]
-    .filter((row) => row.resumable && row.executionId === executionId)
+  return executionCheckpoints([...state.checkpoints.values()], executionId, (row) => row.resumable)
     .map((row) => row.id)
     .at(-1);
 }
