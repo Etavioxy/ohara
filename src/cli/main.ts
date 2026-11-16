@@ -898,7 +898,12 @@ const dependencies: CliDependencies = {
    */
   async extension(operation: ExtensionOperation): Promise<Record<string, unknown>> {
     const { ExtensionService } = await import("../pi/extensions.js");
+    const { GrantRegistry } = await import("../pi/installation-grant.js");
     const { readFetchPolicy } = await import("./extension-policy.js");
+    // One registry per process, and no issuer: a CLI run can drain grants another
+    // component of the same process issued, but nothing in this process issues any. That
+    // is the honest shape while the application's assisted flow is unbuilt.
+    const grants = new GrantRegistry({ clock: () => new Date().toISOString() });
     const service = new ExtensionService({
       dataRoot: dataRoot(),
       // The policy is "configured explicitly in the configuration file, not inherited
@@ -908,17 +913,16 @@ const dependencies: CliDependencies = {
       // No grant survives the CLI process: a grant "lives for the conversation that
       // requested it and is discarded when that conversation ends", so a write from a
       // shell has nothing to present and is refused.
-      // `docs/pi-extensions.md` §Installation credential: "The grant is issued when
-      // the application opens the assisted-installation conversation and is injected
-      // into that conversation's prompt… It lives for the conversation that requested
-      // it and is discarded when that conversation ends."
+      // `docs/pi-extensions.md` §Installation credential: "The grant is issued when the
+      // application opens the assisted-installation conversation… It lives for the
+      // conversation that requested it and is discarded when that conversation ends."
       //
-      // A shell is not that conversation, so a CLI write presents a grant this process
-      // has no way to have been given. The refusal is the contract working, not a gap:
-      // the assisted path is the app's, and it does not exist yet (recorded in the
-      // plan). The one thing this must not do is answer `true`, which would make every
-      // write succeed and the grant decorative.
-      grantAllows: () => false,
+      // The registry is process-local for that reason: an `ohara pi` invocation is not the
+      // conversation, so it has no grant to present and the write is refused. The assisted
+      // path is the application's, and its UI does not exist yet (recorded in the plan);
+      // what exists is the issue/expire/scoped-authorization rule itself, so the refusal
+      // is the rule working rather than a hardcoded `false` wearing its name.
+      grantAllows: (grantId, extensionId, field) => grants.allows(grantId, extensionId, field),
       runCommand: async (command) => {
         const { spawn } = await import("node:child_process");
         return await new Promise((resolve) => {
