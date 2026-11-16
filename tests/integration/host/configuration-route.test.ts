@@ -19,7 +19,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-async function start(): Promise<{
+async function start(audit?: { revision: string; previousRevision: string }[]): Promise<{
   origin: string;
   credential: string;
   dataRoot: string;
@@ -31,6 +31,7 @@ async function start(): Promise<{
     port: 0,
     control: new ControlService({ readInput: () => "input" }),
     configuration: new ConfigurationFileService(dataRoot),
+    ...(audit === undefined ? {} : { auditConfigurationSave: (input) => { audit.push(input); } }),
   });
   const published = await server.listen();
   return {
@@ -119,6 +120,32 @@ describe("the configuration route", () => {
       const saved = (await response.json()) as Record<string, unknown>;
       expect(saved["revision"]).not.toBe(view["revision"]);
       expect(await readFile(join(host.dataRoot, CONFIGURATION_FILENAME), "utf8")).toBe("[connection]\nport = 4599\n");
+    } finally {
+      await host.close();
+    }
+  });
+
+  it("records an audit entry for a save and none for a refusal", async () => {
+    const audit: { revision: string; previousRevision: string }[] = [];
+    const host = await start(audit);
+    try {
+      const view = (await (await request(host)).json()) as Record<string, unknown>;
+      await request(host, {
+        method: "PUT",
+        body: JSON.stringify({ requestId: "request-1", expectedRevision: view["revision"], text: "[connection]\nport = 4599\n" }),
+      });
+      // A stale save is refused, so nothing changed and nothing may be logged: an entry
+      // for a change that did not happen is as wrong as a change without one.
+      await request(host, {
+        method: "PUT",
+        body: JSON.stringify({ requestId: "request-2", expectedRevision: view["revision"], text: "[connection]\nport = 4600\n" }),
+      });
+
+      // `docs/storage.md` §Audit log: "A change that commits without its entry, or an entry
+      // without its change, is a defect rather than a recoverable state."
+      expect(audit).toHaveLength(1);
+      expect(audit[0]?.previousRevision).toBe(view["revision"]);
+      expect(audit[0]?.revision).not.toBe(view["revision"]);
     } finally {
       await host.close();
     }
