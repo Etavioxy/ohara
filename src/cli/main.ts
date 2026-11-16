@@ -19,6 +19,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { providerConfigurationOf } from "./provider-configuration.js";
+import { configuredProfile } from "./configured-profile.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
 import type { ExtensionOperation } from "../pi/extensions.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
@@ -256,8 +257,13 @@ const dependencies: CliDependencies = {
     const profiles = new StoredProfileSource({
       store,
       readPayload: (payloadRef) => store.readRecordLocator(payloadRef, "1"),
-      // A host configured through its environment can resolve a profile before
-      // there is a subcommand for writing one into the store.
+      // The document is the authority for host configuration, so a profile onboarding
+      // wrote to `[profiles.default]` resolves here. Without this a completed onboarding
+      // reported success and the first real run resolved nothing: the check called the
+      // provider directly rather than through the path a launch uses.
+      readFromDocument: (profileId) => configuredProfile(dataRoot(), profileId),
+      // A host configured through its environment can still resolve a profile, which is
+      // what a scenario needs before there is a document to read.
       readFromEnvironment: (profileId) => process.env[`OHARA_PROFILE_${profileId.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`],
     });
     // `docs/onboarding.md` §Credential: the store is `<data root>/secrets/` and it

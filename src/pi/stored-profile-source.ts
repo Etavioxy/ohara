@@ -19,6 +19,15 @@ export interface StoredProfileSourceOptions {
   /** Reads the payload a configuration row names. */
   readPayload(payloadRef: string): string | undefined;
   /**
+   * Reads a profile from the configuration document.
+   *
+   * `docs/views/app-configuration.md` §Configuration file: "The panel edits it; the host
+   * reads it. There is no second representation that could disagree with the file." A
+   * profile onboarding writes to `[profiles.default]` therefore has to resolve from there,
+   * or the run that follows a successful onboarding finds no profile at all.
+   */
+  readFromDocument?(profileId: string): ModelProfileRecord | undefined;
+  /**
    * Reads a profile from the host's environment.
    *
    * A host that has not been given a configuration store entry can still be
@@ -54,7 +63,13 @@ export class StoredProfileSource implements ModelProfileSource {
     }
 
     const row = this.#options.store.readConfiguration(id, revision);
-    // A profile the store does not hold may still be configured on the host.
+    // A profile the store does not hold may still be configured on the host: the document
+    // first, because that is the one the panel and onboarding write, then the environment,
+    // which is what a scenario uses before a document exists.
+    const fromDocument = row === undefined || row.kind !== "model_profile"
+      ? this.#options.readFromDocument?.(id)
+      : undefined;
+    if (fromDocument !== undefined) return fromDocument;
     const payload =
       row === undefined || row.kind !== "model_profile"
         ? this.#options.readFromEnvironment?.(id)

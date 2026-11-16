@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -9,6 +9,7 @@ import { ApplicationToolRegistry } from "../../../src/pi/application-tools.js";
 import { Type } from "typebox";
 import type { SessionLaunch } from "../../../src/pi/session-host.js";
 import type { ModelProfileRecord } from "../../../src/pi/model-profile.js";
+import { configuredProfile } from "../../../src/cli/configured-profile.js";
 
 const temporaryRoots: string[] = [];
 
@@ -200,4 +201,49 @@ describe("PiSessionPort construction", () => {
       session.dispose();
     }
   }, 30_000);
+});
+
+/**
+ * The end-to-end shape of the gap: onboarding writes `[profiles.default]`, and a session
+ * launched with the reference the host uses has to resolve it. The old resolution path
+ * read a store row and an environment variable, so this reference resolved to nothing on a
+ * host that had only been onboarded.
+ */
+describe("a profile the document carries", () => {
+  it("opens a session for the reference the host launches with", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "ohara-document-profile-"));
+    try {
+      await writeFile(
+        join(dir, "config.toml"),
+        [
+          "[profiles.default]",
+          'provider = "ohara-stub"',
+          'model = "stub-model"',
+          'credential_ref = "credential://stub"',
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+      const port = portFor(dir, {
+        profiles: {
+          readProfile: (ref) => {
+            const id = new URL(ref).pathname.replace(/^\//, "");
+            return configuredProfile(dir, id);
+          },
+        },
+      });
+
+      const session = await port.open({
+        ...launch,
+        modelProfileRef: "ohara://configuration/default?revision=1",
+      });
+
+      // A real session, opened from the profile the document carries rather than refused
+      // for an unresolvable reference.
+      expect(session.sessionManager.getSessionId().length).toBeGreaterThan(0);
+      session.dispose();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
