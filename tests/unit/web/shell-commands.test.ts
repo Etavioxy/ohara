@@ -64,6 +64,24 @@ describe("shortcut matching", () => {
     expect(matchShellCommand([command("Mod+T")], press("z", { mod: true }))).toBeUndefined();
   });
 
+  it("matches a shifted punctuation shortcut by its physical key", () => {
+    // A browser reports `Shift+\\` as `key === "|"`, so a declaration matched
+    // against `key` alone is unreachable in a real window. The event below is what
+    // the browser sends, not what the declaration spells.
+    const split = command("Mod+Shift+\\");
+    const event = { key: "|", code: "Backslash", metaKey: true, ctrlKey: false, shiftKey: true, altKey: false };
+
+    expect(matchShellCommand([split], event)?.id).toBe(split.id);
+  });
+
+  it("does not fire a punctuation shortcut from a different physical key", () => {
+    // Matching by `code` must not become "any key with the right modifiers".
+    const split = command("Mod+Shift+\\");
+    const event = { key: "|", code: "Backslash2", metaKey: true, ctrlKey: false, shiftKey: true, altKey: false };
+
+    expect(matchShellCommand([split], event)).toBeUndefined();
+  });
+
   it("agrees with the table the view model derives", () => {
     // The shell matches against the derived list, so every declared shortcut has
     // to be matchable by the same spelling the palette shows. The event is built

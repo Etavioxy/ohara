@@ -510,6 +510,16 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
  */
 export interface ShellKeyEvent {
   key: string;
+  /**
+   * The physical key, when the caller has one.
+   *
+   * A shifted punctuation key reports the shifted character: `Shift+\` arrives as
+   * `key === "|"`, so matching the declaration's `\` against `key` alone would make
+   * the shortcut unreachable while a check that built the event from the
+   * declaration's own spelling passed. `code` is the layout-independent name of the
+   * key the reader pressed, which is what a punctuation shortcut is about.
+   */
+  code?: string;
   metaKey: boolean;
   ctrlKey: boolean;
   shiftKey: boolean;
@@ -529,6 +539,16 @@ export function matchShellCommand(commands: readonly ShellCommand[], event: Shel
   return commands.find((command) => matchesShortcut(command.shortcut, event));
 }
 
+/** The physical key a declared punctuation shortcut names. */
+const KEY_CODES: Readonly<Record<string, string>> = {
+  "\\": "Backslash",
+  "/": "Slash",
+  "[": "BracketLeft",
+  "]": "BracketRight",
+  ",": "Comma",
+  ".": "Period",
+};
+
 function matchesShortcut(shortcut: string, event: ShellKeyEvent): boolean {
   const parts = shortcut.split("+");
   const key = parts.pop();
@@ -546,6 +566,10 @@ function matchesShortcut(shortcut: string, event: ShellKeyEvent): boolean {
   if (key.length === 1 && /[a-z]/i.test(key)) return event.key.toLowerCase() === key.toLowerCase();
 
   if (wants.has("Shift") !== event.shiftKey) return false;
+  // Punctuation is matched by its physical key when the caller reports one, because
+  // holding shift changes the character and not the key.
+  const code = KEY_CODES[key];
+  if (code !== undefined && event.code !== undefined) return event.code === code;
   return event.key === key;
 }
 
