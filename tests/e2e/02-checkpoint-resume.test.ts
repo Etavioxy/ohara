@@ -1,21 +1,28 @@
 /**
- * Scenario 02: a checkpoint resume keeps the source generation's later history.
+ * Scenario 02: a stop in flight is settled as `stopped`, not as `completed`.
  *
- * The scenario stops a running execution, resumes from the checkpoint the stop
- * captured, and reads the source generation back. The point is that resuming does
- * not delete or overwrite what the source generation produced after the
- * checkpoint.
+ * The scenario starts a run whose answer streams slowly, stops it while it is still going,
+ * and reads the state it settles to. A run the user stopped did not reach its goal, so
+ * `completed` would be a false report — and it is the report the host produced before the
+ * settle guard compared against `stopping` instead of `stopped`.
+ *
+ * The model is scripted over HTTP (`scripted-model.ts`): the host process registers an
+ * OpenAI-compatible endpoint on loopback, so the session is a real Pi session driven by a
+ * real transport. The previous version handed a `fauxProvider`'s `streamSimple` through an
+ * environment variable, which cannot survive `JSON.stringify`, so the host answered "No API
+ * provider registered" and settled in under 50ms — the stop could never arrive in flight.
  */
 
 import { afterAll, describe, expect, it } from "vitest";
-import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { startHost, type HostProcess } from "./host-process.js";
-import { stubProvider } from "./stub-provider.js";
+import { scriptedModel } from "./scripted-model.js";
 
 const hosts: HostProcess[] = [];
+const models: { close(): Promise<void> }[] = [];
 
 afterAll(async () => {
   await Promise.all(hosts.splice(0).map((host) => host.stop()));
+  await Promise.all(models.splice(0).map((model) => model.close()));
 });
 
 async function post(host: HostProcess, path: string, body: unknown): Promise<Response> {
@@ -26,46 +33,13 @@ async function post(host: HostProcess, path: string, body: unknown): Promise<Res
   });
 }
 
-async function get(host: HostProcess, path: string): Promise<Response> {
-  return fetch(new URL(path, host.origin), {
-    headers: { authorization: `Bearer ${host.credential}`, origin: host.origin },
-  });
-}
-
 describe("old set 02: a checkpoint resume keeps later history", () => {
-  it.skip("stops an execution and reports it stopped rather than completed", async () => {
-    // Blocked: the scripted provider never reaches the session, so the execution
-    // is `completed` before a stop can arrive. `stubProvider` puts
-    // `streamSimple` in the configuration object that becomes an environment
-    // variable, and a function does not survive `JSON.stringify`: the key is gone
-    // before the host parses it. The remaining `api` is a random id owned by the
-    // one provider instance, so nothing is registered under it. The session
-    // records the refusal it then receives, verbatim:
-    //
-    //   stopReason: "error"
-    //   errorMessage: "No API provider registered for api: faux:<timestamp>:<id>"
-    //
-    // An error settles the execution in under 50ms as `completed`, because a
-    // session that never called a model is not an abort. Pacing is not the
-    // problem: `fauxProvider` does pace by `tokensPerSecond` — `scheduleChunk`
-    // waits `estimateTokens(chunk) / tokensPerSecond` per chunk — so the missing
-    // state is a wiring failure, not a speed one.
-    //
-    // Scenario 01 of the new set is not a counterexample: it drives the scripted
-    // *session*, because `ScenarioHost` builds a `ScriptedSessionPort`
-    // (`src/scenarios/scenario-kernel.ts`) and never registers a provider. That is
-    // the session-replacing seam, which
-    // [docs/testing/AGENTS.md](../../docs/testing/AGENTS.md) keeps distinct from
-    // the model-response seam a native continuation test needs: "a scripted
-    // session adapter replaces the session; a scripted model source replaces the
-    // model response beneath a real session." `ScriptedModelSource` exists and is
-    // exercised by `tests/integration/pi/scripted-model-source.test.ts`, but no
-    // host composes it, so no lane can stop a real Pi session here.
-    const stub = stubProvider({
-      tokensPerSecond: 1,
-      responses: [fauxAssistantMessage([fauxText("working ".repeat(200))])],
-    });
-    const host = await startHost({ env: stub.environment() });
+  it("stops an execution and reports it stopped rather than completed", async () => {
+    // Slow enough that the stop arrives while the answer is still streaming: one word per
+    // 120ms over a long answer.
+    const model = await scriptedModel({ text: "working ".repeat(120), chunkDelayMs: 120 });
+    models.push(model);
+    const host = await startHost({ env: model.environment() });
     hosts.push(host);
 
     const started = await post(host, "/api/requests", {
@@ -90,10 +64,11 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
     });
     expect(stopped.status).toBe(202);
 
-    // A stop settles as `stopped`, not as `completed`: the run did not reach its
-    // goal, it was told to stop.
-    const body = await waitForState(host, executionId, "stopping");
-    expect(body.state).toBe("stopping");
+    // A stop settles as `stopped`, not as `completed`: the run did not reach its goal, it
+    // was told to stop. `stopping` is the state in between and may be too brief to observe,
+    // so the assertion is on the settlement — which is what the host used to get wrong.
+    const body = await waitForState(host, executionId, "stopped");
+    expect(body.state).toBe("stopped");
   }, 30_000);
 });
 
