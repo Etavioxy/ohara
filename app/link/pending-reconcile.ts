@@ -26,8 +26,14 @@ export interface SettledSubmission {
   outcome: ReconciledOutcome;
 }
 
-/** Which of the host's states end a submission rather than extending it. */
-const TERMINAL_STATES: ReadonlySet<string> = new Set(["stopped", "completed", "failed"]);
+/**
+ * Which of the host's states end a submission rather than extending it.
+ *
+ * The same set the run itself calls terminal, `interrupted` included: a host that
+ * reports an interrupted execution has no further work to answer about, so
+ * treating that word as progress would leave the row pending forever.
+ */
+const TERMINAL_STATES: ReadonlySet<string> = new Set(["stopped", "completed", "failed", "interrupted"]);
 
 /** Whether an answer ends the action it reports on. */
 export function isSettled(state: string): boolean {

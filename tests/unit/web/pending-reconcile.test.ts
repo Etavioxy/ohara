@@ -63,11 +63,21 @@ describe("reconciling what the host has not answered", () => {
     })).resolves.toEqual([]);
   });
 
-  it("names the three states that end an action", () => {
-    // The set is stated here rather than inferred from an execution's state
-    // machine: a request is settled by what the host says about *it*, and the
-    // failing execution is one of the outcomes a control can produce.
-    expect(["stopped", "completed", "failed"].every(isSettled)).toBe(true);
+  it("settles an interrupted execution's submission", () => {
+    // `interrupted` is terminal to the run as well (`app/link/view-model.ts`
+    // carries the same set). Leaving it out here would keep an action pending
+    // for an execution the run itself says is finished.
+    const requests = pending();
+
+    return expect(reconcileOutstanding(requests, async () => ({ requestId: "request-1", state: "interrupted" })))
+      .resolves.toEqual([
+        { key: { hostId: "host-a", requestId: "request-1" }, outcome: { requestId: "request-1", state: "interrupted" } },
+      ]);
+  });
+
+  it("does not settle an action on a word that only describes progress", () => {
+    // The failing case is what the reader sees: a row that never leaves the
+    // status line reads as an action the host never finished.
     expect(["stopping", "running", "accepted"].some(isSettled)).toBe(false);
   });
 });
