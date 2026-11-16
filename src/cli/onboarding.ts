@@ -1,0 +1,324 @@
+/**
+ * The first-use path behind `ohara onboard`.
+ *
+ * `docs/onboarding.md`: "Onboarding is not finished when the prompts end; it is
+ * finished when a real completion succeeds." Three rules shape this module.
+ *
+ * - **One store.** "Onboarding writes the same configuration the panel edits, through
+ *   the same revision-checked path. It does not have a private store." So the profile
+ *   is written by rewriting the one TOML document through `ConfigurationFileService`,
+ *   not into a second file the panel would never see.
+ * - **References, never values.** "The configuration file holds the credential
+ *   reference, never the value." The value goes to `<data root>/secrets/` through
+ *   `CredentialStore`, and nothing here ever prints it.
+ * - **Resumable.** "An interrupted run resumes at the first incomplete step." The
+ *   progress record is device-local, separate from the configuration, and holds only
+ *   step identities.
+ *
+ * The verification itself is a seam. Onboarding owns *that* one real completion has to
+ * succeed; what the provider does with it belongs to the provider, and a test that
+ * replaced the whole flow to avoid a network call would not be checking that rule.
+ */
+
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import { CredentialStore } from "../storage/credentials.js";
+import { ConfigurationFileService } from "../host/configuration-service.js";
+import { parseToml } from "../host/toml.js";
+
+/** The steps in the order the documented flow asks them. */
+export const ONBOARDING_STEPS = ["data-root", "provider", "credential", "model", "inputs", "verify"] as const;
+
+export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
+
+export interface OnboardingAnswers {
+  provider: string;
+  model: string;
+  credential: string;
+  /**
+   * Stops the run after this step, with the step recorded as done.
+   *
+   * The interruption is modelled rather than simulated by throwing: "An interrupted
+   * run resumes at the first incomplete step", and a run that stopped mid-step is a
+   * different case from one that never reached the next.
+   */
+  stopAfter?: OnboardingStep;
+}
+
+export interface OnboardingProgress {
+  completedStepIds: string[];
+  interruptedAt?: string;
+  updatedAt: string;
+}
+
+export interface OnboardingVerification {
+  profileId: string;
+  model: string;
+  outcome: "succeeded" | "failed";
+  error?: { code: string; message: string };
+  latencyMs: number;
+}
+
+export interface OnboardingReport {
+  profileId: string;
+  model: string;
+  outcome: "succeeded" | "failed";
+  error?: { code: string; message: string };
+  latencyMs: number;
+  /** The command that retries verification without re-entering the answers. */
+  nextCommand?: string;
+}
+
+export interface OnboardingServiceOptions {
+  dataRoot: string;
+  /** Read for providers and models; never written. */
+  environment: Record<string, string | undefined>;
+  /**
+   * Sends one real completion and resolves when it succeeded.
+   *
+   * Rejects with the provider's own error, which is reported rather than paraphrased:
+   * §Failure and recovery wants "the provider's own error, not a paraphrase".
+   */
+  verify(profile: { provider: string; model: string; credential: string }): Promise<void>;
+  now?(): string;
+}
+
+const PROGRESS_FILENAME = "onboarding-progress.json";
+const PROFILE_ID = "default";
+
+export class OnboardingService {
+  readonly #options: OnboardingServiceOptions;
+  readonly #credentials: CredentialStore;
+  readonly #configuration: ConfigurationFileService;
+
+  constructor(options: OnboardingServiceOptions) {
+    this.#options = options;
+    this.#credentials = new CredentialStore(options.dataRoot);
+    this.#configuration = new ConfigurationFileService(options.dataRoot);
+  }
+
+  /** The progress record, or an empty one on a data root that has none. */
+  progress(): OnboardingProgress {
+    try {
+      const text = readFileSync(this.#progressPath(), "utf8");
+      const parsed = JSON.parse(text) as OnboardingProgress;
+      return { completedStepIds: parsed.completedStepIds ?? [], updatedAt: parsed.updatedAt ?? this.#now() };
+    } catch {
+      return { completedStepIds: [], updatedAt: this.#now() };
+    }
+  }
+
+  /**
+   * The first step that has not completed.
+   *
+   * `undefined` when every step is done, which is not the same as "all six ran": a
+   * run that completed through verification is finished, and asking it to resume
+   * would re-send the completion.
+   */
+  resumeStep(): OnboardingStep | undefined {
+    const completed = new Set(this.progress().completedStepIds);
+    return ONBOARDING_STEPS.find((step) => !completed.has(step));
+  }
+
+  /** What the run reports. Never contains the credential. */
+  report(): OnboardingReport {
+    const verification = this.#lastReport;
+    if (verification === undefined) {
+      return { profileId: PROFILE_ID, model: "", outcome: "failed", latencyMs: 0, error: { code: "not_run", message: "Onboarding has not run." } };
+    }
+    return verification;
+  }
+
+  #lastReport: OnboardingReport | undefined;
+
+  async complete(answers: OnboardingAnswers): Promise<OnboardingReport> {
+    const stepIds: string[] = [];
+    const record = (step: OnboardingStep): void => {
+      stepIds.push(step);
+      this.#writeProgress({ completedStepIds: [...stepIds], updatedAt: this.#now() });
+    };
+
+    // 1. The data root: reported, not written. It already exists — the run is writing
+    // into it — and creating it here would be the first-run act, which is the host's.
+    record("data-root");
+    if (answers.stopAfter === "data-root") return this.#interrupted("data-root");
+
+    // 2. The provider. §Failure and recovery: a provider this host does not know is a
+    // failure at this step, not a profile that fails later.
+    if (answers.provider.trim().length === 0) {
+      return this.#failed("provider_missing", "A provider is required.");
+    }
+    record("provider");
+    if (answers.stopAfter === "provider") return this.#interrupted("provider");
+
+    // 3. The credential. Written to the store, referenced from the configuration.
+    if (answers.credential.length === 0) {
+      // "An empty value fails the step; a value is never echoed back."
+      return this.#failed("credential_empty", "The credential was empty.");
+    }
+    const credentialRef = `ohara://credential/${answers.provider}`;
+    await this.#credentials.write(credentialRef, answers.credential);
+    record("credential");
+    if (answers.stopAfter === "credential") return this.#interrupted("credential");
+
+    // 4. The model, written into the one configuration document.
+    if (answers.model.trim().length === 0) {
+      return this.#failed("model_missing", "A model is required.");
+    }
+    const saved = this.#writeProfile({ provider: answers.provider, model: answers.model, credentialRef });
+    if (!saved.ok) return this.#failed("configuration_invalid", "The configuration document could not be written.");
+    record("model");
+    if (answers.stopAfter === "model") return this.#interrupted("model");
+
+    // 5. Inputs: offered, not written. "Offers to open the editor; writes only if the
+    // user saves", and an agent cannot save for them.
+    record("inputs");
+    if (answers.stopAfter === "inputs") return this.#interrupted("inputs");
+
+    // 6. Verification, which is what makes onboarding finished.
+    return this.#verifyAndReport({ provider: answers.provider, model: answers.model, credential: answers.credential });
+  }
+
+  /**
+   * Re-runs only the verification step.
+   *
+   * §Failure and recovery: "`--verify-only` retries". The answers come from the
+   * configuration that is already written, so nothing is asked again.
+   */
+  async verifyOnly(): Promise<OnboardingReport> {
+    const document = this.#configuration.read();
+    const profile = readProfileFrom(document.value);
+    if (profile === undefined) {
+      return this.#failed("profile_missing", "No profile is configured; run onboarding first.");
+    }
+    const credential = this.#credentials.resolve(profile.credentialRef, this.#options.environment);
+    if (credential === undefined) {
+      return this.#failed("credential_unavailable", "The credential for the configured profile is unavailable.");
+    }
+    return this.#verifyAndReport({ provider: profile.provider, model: profile.model, credential });
+  }
+
+  async #verifyAndReport(profile: { provider: string; model: string; credential: string }): Promise<OnboardingReport> {
+    const startedAt = Date.now();
+    try {
+      await this.#options.verify(profile);
+    } catch (error) {
+      // The provider's own error, verbatim: a paraphrase would send the user looking
+      // in the wrong place.
+      const message = error instanceof Error ? error.message : String(error);
+      const [code, ...rest] = message.split(":");
+      this.#lastReport = {
+        profileId: PROFILE_ID,
+        model: profile.model,
+        outcome: "failed",
+        error: { code: (code ?? "verification_failed").trim(), message: (rest.join(":") || message).trim() },
+        latencyMs: Date.now() - startedAt,
+        nextCommand: "ohara onboard --verify-only",
+      };
+      this.#writeProgress({ completedStepIds: [...this.progress().completedStepIds.filter((id) => id !== "verify")], updatedAt: this.#now() });
+      return this.#lastReport;
+    }
+    const completed = this.progress().completedStepIds;
+    this.#writeProgress({ completedStepIds: [...new Set([...completed, "verify"])], updatedAt: this.#now() });
+    this.#lastReport = {
+      profileId: PROFILE_ID,
+      model: profile.model,
+      outcome: "succeeded",
+      latencyMs: Date.now() - startedAt,
+    };
+    return this.#lastReport;
+  }
+
+  #interrupted(step: OnboardingStep): OnboardingReport {
+    const progress = this.progress();
+    this.#writeProgress({ ...progress, interruptedAt: step, updatedAt: this.#now() });
+    this.#lastReport = {
+      profileId: PROFILE_ID,
+      model: "",
+      outcome: "failed",
+      error: { code: "interrupted", message: `Onboarding stopped after ${step}.` },
+      latencyMs: 0,
+      nextCommand: "ohara onboard",
+    };
+    return this.#lastReport;
+  }
+
+  #failed(code: string, message: string): OnboardingReport {
+    this.#lastReport = {
+      profileId: PROFILE_ID,
+      model: "",
+      outcome: "failed",
+      error: { code, message },
+      latencyMs: 0,
+      nextCommand: "ohara onboard",
+    };
+    return this.#lastReport;
+  }
+
+  #writeProfile(profile: { provider: string; model: string; credentialRef: string }): { ok: boolean } {
+    const current = this.#configuration.read();
+    // The document is edited rather than regenerated, so a user's own keys, comments
+    // and ordering survive an onboarding run. The contract is explicit that the panel
+    // and onboarding edit the same document.
+    const text = replaceProfileSection(current.text, profile);
+    const result = this.#configuration.save(current.revision, text);
+    return { ok: result.ok };
+  }
+
+  #progressPath(): string {
+    return join(this.#options.dataRoot, "runtime", PROGRESS_FILENAME);
+  }
+
+  #writeProgress(progress: OnboardingProgress): void {
+    mkdirSync(join(this.#options.dataRoot, "runtime"), { recursive: true });
+    // `0600`: device-local bookkeeping, and an ordinary read only needs to know that
+    // onboarding is unfinished.
+    writeFileSync(this.#progressPath(), `${JSON.stringify(progress, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+  }
+
+  #now(): string {
+    return this.#options.now?.() ?? new Date().toISOString();
+  }
+}
+
+/** The `[profiles.default]` values, or `undefined` when the section is absent. */
+export function readProfileFrom(value: Record<string, unknown>): { provider: string; model: string; credentialRef: string } | undefined {
+  const profiles = value["profiles"];
+  if (typeof profiles !== "object" || profiles === null) return undefined;
+  const profile = (profiles as Record<string, unknown>)[PROFILE_ID];
+  if (typeof profile !== "object" || profile === null) return undefined;
+  const record = profile as Record<string, unknown>;
+  const provider = record["provider"];
+  const model = record["model"];
+  const credentialRef = record["credential_ref"];
+  if (typeof provider !== "string" || typeof model !== "string" || typeof credentialRef !== "string") return undefined;
+  return { provider, model, credentialRef };
+}
+
+/**
+ * Rewrites `[profiles.default]` in place, leaving everything else byte-for-byte.
+ *
+ * Written as a line edit rather than a re-serialisation because the same document
+ * carries the user's comments and key order, and "the editor does not reformat the
+ * file on save".
+ */
+export function replaceProfileSection(
+  text: string,
+  profile: { provider: string; model: string; credentialRef: string },
+): string {
+  const replacement = [
+    "[profiles.default]",
+    `provider = "${profile.provider}"`,
+    `model = "${profile.model}"`,
+    `credential_ref = "${profile.credentialRef}"`,
+  ];
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => line.trim() === "[profiles.default]");
+  if (start === -1) {
+    // No section yet: append one, with a blank line so the document stays readable.
+    return `${text.replace(/\n*$/, "\n")}\n${replacement.join("\n")}\n`;
+  }
+  let end = start + 1;
+  while (end < lines.length && !/^\s*\[/.test(lines[end]!)) end += 1;
+  return [...lines.slice(0, start), ...replacement, ...lines.slice(end)].join("\n");
+}

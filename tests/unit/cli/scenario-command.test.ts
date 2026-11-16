@@ -12,6 +12,7 @@ function dependencies(overrides: Partial<CliDependencies> = {}): CliDependencies
     archive: async () => ({}),
     tool: async () => ({ exitCode: 0, stdout: "{}" }),
     scenario: async () => ({}),
+    onboard: async () => ({}),
     ...overrides,
   };
 }

@@ -18,13 +18,44 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
-import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest } from "./run-executable.js";
+import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
 import { resolveDataRoot } from "../storage/layout.js";
 import { CredentialStore } from "../storage/credentials.js";
 import { publishStoredEvents } from "../host/observation-events.js";
 
 function dataRoot(): string {
   return resolveDataRoot(process.env, homedir(), process.env["OHARA_DATA_ROOT"]);
+}
+
+/**
+ * Reads a credential from standard input without echoing it.
+ *
+ * `docs/onboarding.md` §Non-interactive mode: "`--credential-stdin` reads the value
+ * from standard input, so a script passes it without putting it in an argument list
+ * where the process table would expose it."
+ */
+async function readStandardInput(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString("utf8").trim();
+}
+
+/**
+ * The provider configuration the host holds for one provider id.
+ *
+ * Read from the environment for the same reason the session port reads it there: a
+ * host that has not been given a configuration entry yet is still configured by its
+ * environment, and onboarding's verification must send the call the way the first
+ * real run will.
+ */
+function providerConfiguration(providerId: string): Record<string, unknown> | undefined {
+  const raw = process.env[`OHARA_PROVIDER_${providerId.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}`];
+  if (raw === undefined) return undefined;
+  try {
+    return JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    return undefined;
+  }
 }
 
 function runtimeDirectory(): string {
@@ -737,6 +768,99 @@ const dependencies: CliDependencies = {
       return { reference: entry.reference, bundleLocator: entry.bundleLocator, state: entry.state };
     } finally {
       await store.close();
+    }
+  },
+
+  /**
+   * The first-use path.
+   *
+   * `docs/run-lifecycle.md` §Run Executable: "`onboard` does not submit a control
+   * action: it writes configuration and verifies it." The interactive flow asks one
+   * question at a time; `--non-interactive` takes every answer from a flag, and the
+   * credential arrives on standard input so it never appears in the process table.
+   */
+  async onboard(options: OnboardOptions): Promise<Record<string, unknown>> {
+    const { OnboardingService } = await import("./onboarding.js");
+    const { createInterface } = await import("node:readline/promises");
+
+    const service = new OnboardingService({
+      dataRoot: dataRoot(),
+      environment: process.env,
+      // "One real completion on the chosen model", through the same runtime an
+      // ordinary session uses. §Non-interactive mode wants a stub to be able to stand
+      // in for the provider, and the runtime's own provider registry is exactly that
+      // seam: a test registers a faux provider there instead of replacing this
+      // function, so the request still goes through the real code path.
+      verify: async (profile) => {
+        const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
+        const runtime = await ModelRuntime.create({ modelsPath: null, refreshOnCreate: false });
+        const providerConfig = providerConfiguration(profile.provider);
+        if (providerConfig === undefined) {
+          throw new Error(`provider_not_configured: ${profile.provider} is not configured on this host`);
+        }
+        runtime.registerProvider(profile.provider, { ...providerConfig, apiKey: profile.credential });
+        const model = runtime.getModel(profile.provider, profile.model);
+        if (model === undefined) {
+          throw new Error(`model_unavailable: ${profile.model} is not served by ${profile.provider}`);
+        }
+        try {
+          const message = await runtime.completeSimple(model, {
+            messages: [{ role: "user", content: "Reply with the single word: ready", timestamp: Date.now() }],
+          });
+          // A failure reported inside the response is still a failure: the provider
+          // answered, and what it answered was that the call did not work.
+          if (message.stopReason === "error") {
+            throw new Error(`verification_failed: ${message.errorMessage ?? "the provider reported an error"}`);
+          }
+        } catch (error) {
+          // The provider's own message, rethrown rather than paraphrased: the whole
+          // point of step 6 is that the user sees what the provider said.
+          if (error instanceof Error) throw error;
+          throw new Error(`verification_failed: ${String(error)}`);
+        }
+      },
+    });
+
+    if (options.verifyOnly) {
+      return { ...await service.verifyOnly() };
+    }
+
+    if (options.nonInteractive) {
+      const credential = options.credentialStdin === true
+        ? await readStandardInput()
+        : process.env[options.credentialEnv ?? ""] ?? "";
+      return {
+        ...await service.complete({
+          provider: options.provider ?? "",
+          model: options.model ?? "",
+          credential,
+        }),
+      };
+    }
+
+    // The interactive flow: one question at a time, and nothing written until the
+    // answers are complete. A terminal that is not interactive cannot answer, so the
+    // run says so instead of blocking on a prompt nobody will see.
+    if (!process.stdin.isTTY) {
+      return {
+        profileId: "default",
+        model: "",
+        outcome: "failed",
+        error: { code: "not_interactive", message: "No terminal is attached; use --non-interactive." },
+        latencyMs: 0,
+        nextCommand: "ohara onboard --non-interactive --accept-risk --provider <id> --model <id> --credential-stdin",
+      };
+    }
+    const terminal = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      const provider = (await terminal.question("Provider: ")).trim();
+      const model = (await terminal.question("Model: ")).trim();
+      // `readline` echoes; the credential is read from standard input in
+      // non-interactive mode and by the browser flow interactively, so this path does
+      // not ask for one.
+      return { ...await service.complete({ provider, model, credential: process.env["OHARA_SECRET_ONBOARDING"] ?? "" }) };
+    } finally {
+      terminal.close();
     }
   },
 

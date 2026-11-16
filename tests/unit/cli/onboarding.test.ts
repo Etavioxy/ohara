@@ -1,0 +1,180 @@
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { OnboardingService, type OnboardingAnswers } from "../../../src/cli/onboarding.js";
+import { CredentialStore } from "../../../src/storage/credentials.js";
+import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
+
+const roots: string[] = [];
+
+async function root(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "ohara-onboarding-"));
+  roots.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+const answers: OnboardingAnswers = {
+  provider: "anthropic",
+  model: "claude-sonnet-4",
+  credential: "sk-test-value",
+};
+
+function service(
+  dataRoot: string,
+  overrides: { verify?: () => Promise<void> } = {},
+): OnboardingService {
+  return new OnboardingService({
+    dataRoot,
+    environment: {},
+    // The verification is a seam: onboarding owns "one real completion on the chosen
+    // model", and what the provider does with it belongs to the provider.
+    verify: overrides.verify ?? (async () => undefined),
+  });
+}
+
+/**
+ * `docs/onboarding.md`: "Onboarding is not finished when the prompts end; it is
+ * finished when a real completion succeeds." §What it writes: "One Model Profile, and
+ * one credential file under `<data root>/secrets/`" and "The configuration file holds
+ * the credential reference, never the value."
+ */
+describe("onboarding", () => {
+  it("writes the profile, the credential file and a reference, and reports success", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    const result = await service(dataRoot).complete(answers);
+
+    expect(result.outcome).toBe("succeeded");
+    const configuration = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
+    // The reference, never the value: the whole reason the credential store exists.
+    expect(configuration).toContain("ohara://credential/anthropic");
+    expect(configuration).not.toContain("sk-test-value");
+    // And the value is where the contract puts it.
+    const credentials = new CredentialStore(dataRoot);
+    expect(credentials.resolve("ohara://credential/anthropic", {})).toBe("sk-test-value");
+  });
+
+  it("does not report success when the completion fails", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    const result = await service(dataRoot, {
+      verify: async () => {
+        throw new Error("invalid_api_key: the key was rejected");
+      },
+    }).complete(answers);
+
+    expect(result.outcome).toBe("failed");
+    // "A failed verification does not roll back the configuration. The profile stays
+    // written and inactive." The provider's own error is reported, split into the
+    // stable code and the human message rather than flattened into one string.
+    expect(result.error?.code).toBe("invalid_api_key");
+    expect(result.error?.message).toBe("the key was rejected");
+    const configuration = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
+    expect(configuration).toContain("ohara://credential/anthropic");
+  });
+
+  it("resumes at the first incomplete step instead of starting over", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    const first = service(dataRoot);
+
+    // The run stops after the credential is stored: the step that follows it is the
+    // model choice, and that is where an interruption leaves the record.
+    await first.complete({ ...answers, stopAfter: "credential" });
+    const progress = first.progress();
+    expect(progress.completedStepIds).toEqual(["data-root", "provider", "credential"]);
+
+    const second = service(dataRoot);
+    expect(second.resumeStep()).toBe("model");
+    // Progress is device-local and separate from the configuration it writes.
+    expect(second.progress().completedStepIds).toEqual(["data-root", "provider", "credential"]);
+  });
+
+  it("survives a restart, so an interrupted run does not ask again", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    await service(dataRoot).complete({ ...answers, stopAfter: "provider" });
+
+    // A second service over the same data root is the later process: the progress is
+    // a file, not a field in memory.
+    expect(service(dataRoot).resumeStep()).toBe("credential");
+  });
+
+  it("keeps the credential out of the progress record", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    const run = service(dataRoot);
+
+    await run.complete(answers);
+
+    // §Observable checks: "A credential is never present in the written configuration
+    // file, in stdout, or in the progress record."
+    const progress = await readFile(join(dataRoot, "runtime", "onboarding-progress.json"), "utf8");
+    expect(progress).not.toContain("sk-test-value");
+    expect(JSON.stringify(run.report())).not.toContain("sk-test-value");
+  });
+
+  it("reports the retry command when verification failed, without re-asking", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    const result = await service(dataRoot, {
+      verify: async () => {
+        throw new Error("timed out");
+      },
+    }).complete(answers);
+
+    // §Failure and recovery: "Verification failed | Configuration stays written and
+    // inactive; `--verify-only` retries".
+    expect(result.nextCommand).toContain("--verify-only");
+  });
+
+  it("verifies an already-written profile without asking again", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    await service(dataRoot).complete(answers);
+    const callCount: string[] = [];
+
+    const result = await service(dataRoot, {
+      verify: async () => {
+        callCount.push("verified");
+      },
+    }).verifyOnly();
+
+    expect(result.outcome).toBe("succeeded");
+    expect(callCount).toEqual(["verified"]);
+  });
+
+  it("reports a verify-only run that has nothing to verify", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    const result = await service(dataRoot).verifyOnly();
+
+    // The defaults ship a profile but no credential, so the honest answer is that the
+    // credential is missing — not success, which is the failure the contract warns
+    // about, and not "no profile", which would send the user to the wrong step.
+    expect(result.outcome).toBe("failed");
+    expect(result.error?.code).toBe("credential_unavailable");
+  });
+
+  it("prefers the credential it wrote over an environment variable of the same name", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    const store = new CredentialStore(dataRoot);
+
+    await store.write("ohara://credential/anthropic", "stored-value");
+
+    // §Credential: "The store wins over the environment." The user chose this one and
+    // did not choose the shell's.
+    expect(store.resolve("ohara://credential/anthropic", { OHARA_SECRET_ANTHROPIC: "shell-value" }))
+      .toBe("stored-value");
+  });
+});

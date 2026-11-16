@@ -15,8 +15,38 @@ export interface CliRequest {
   expectedRevision?: number;
 }
 
+/**
+ * How much onboarding asks, and whether it only re-checks an existing profile.
+ *
+ * `docs/onboarding.md` §Modes: "`manual` is an alias of `advanced`." The alias is
+ * resolved to one value here rather than at each call site, because two names for
+ * one mode are only harmless if they cannot diverge.
+ */
+export type OnboardingMode = "quickstart" | "manual" | "local";
+
+export interface OnboardOptions {
+  mode: OnboardingMode;
+  verifyOnly: boolean;
+  nonInteractive: boolean;
+  /** Present for a non-interactive run, which cannot prompt for them. */
+  provider?: string;
+  model?: string;
+  /** Reads the credential from standard input, so it never appears in the process table. */
+  credentialStdin?: boolean;
+  /** Names an existing environment variable holding the credential. */
+  credentialEnv?: string;
+  acceptRisk?: boolean;
+}
+
 export interface CliDependencies {
   submit(request: CliRequest): Promise<Record<string, unknown>>;
+  /**
+   * Runs the first-use path and verifies it.
+   *
+   * `docs/run-lifecycle.md` §Run Executable: "`onboard` does not submit a control
+   * action: it writes configuration and verifies it."
+   */
+  onboard(options: OnboardOptions): Promise<Record<string, unknown>>;
   status(executionId: string): Promise<Record<string, unknown>>;
   serve(options: { port?: number }): Promise<Record<string, unknown>>;
   /** Exports a backup bundle to a local directory. */
@@ -156,6 +186,70 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         const port = takeFlag(rest, "--port");
         const published = await dependencies.serve(port === undefined ? {} : { port: Number(port) });
         return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(published) };
+      }
+      case "onboard": {
+        const rawMode = takeFlag(rest, "--mode") ?? "local";
+        // "`manual` is an alias of `advanced`" and `local` is the default; anything
+        // else is refused with the accepted values named, because a mode the
+        // command does not know would silently take some other amount of asking.
+        const mode = rawMode === "advanced" ? "manual" : rawMode;
+        if (mode !== "quickstart" && mode !== "manual" && mode !== "local") {
+          return fail(
+            EXIT_CODES.malformed,
+            "malformed_arguments",
+            `--mode accepts quickstart, manual (alias advanced) or local, not ${rawMode}`,
+          );
+        }
+        const nonInteractive = rest.includes("--non-interactive");
+        const acceptRisk = rest.includes("--accept-risk");
+        const verifyOnly = rest.includes("--verify-only");
+        const provider = takeFlag(rest, "--provider");
+        const model = takeFlag(rest, "--model");
+        const credentialEnv = takeFlag(rest, "--credential-env");
+        const credentialStdin = rest.includes("--credential-stdin");
+
+        if (nonInteractive) {
+          // "is required and is not implied by `--non-interactive`". Checked before
+          // anything is written: a run that granted the capability and then
+          // complained would already have done the thing the flag is about.
+          if (!acceptRisk) {
+            return fail(
+              EXIT_CODES.malformed,
+              "malformed_arguments",
+              "--non-interactive requires --accept-risk: an agent with full system access is a real capability",
+            );
+          }
+          // "A missing required flag fails with the flag named, rather than falling
+          // back to a default the caller did not choose."
+          for (const [flag, value] of [["--provider", provider], ["--model", model]] as const) {
+            if (value === undefined) {
+              return fail(EXIT_CODES.malformed, "malformed_arguments", `${flag} is required with --non-interactive`);
+            }
+          }
+          if (!credentialStdin && credentialEnv === undefined) {
+            return fail(
+              EXIT_CODES.malformed,
+              "malformed_arguments",
+              "one of --credential-stdin or --credential-env is required with --non-interactive",
+            );
+          }
+        }
+
+        const outcome = await dependencies.onboard({
+          mode,
+          verifyOnly,
+          nonInteractive,
+          ...(provider === undefined ? {} : { provider }),
+          ...(model === undefined ? {} : { model }),
+          ...(credentialStdin ? { credentialStdin: true } : {}),
+          ...(credentialEnv === undefined ? {} : { credentialEnv }),
+          ...(acceptRisk ? { acceptRisk: true } : {}),
+        });
+        // "Reporting success without a successful completion would mean the user
+        // discovers the problem on their first real run." A failed verification is a
+        // rejected action, not an accepted one with a sad field inside.
+        const exitCode = outcome["outcome"] === "failed" ? EXIT_CODES.rejected : EXIT_CODES.accepted;
+        return { exitCode, stdout: JSON.stringify(outcome) };
       }
       case "scenario": {
         const packId = takeFlag(rest, "--pack");
