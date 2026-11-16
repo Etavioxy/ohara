@@ -587,7 +587,40 @@ const dependencies: CliDependencies = {
               "control",
             ),
         });
-        return { executionId: forked.executionId, direction: forked.direction };
+        return {
+          executionId: forked.executionId,
+          direction: forked.direction,
+          ...(forked.branchSessionPath === undefined ? {} : { branchSessionPath: forked.branchSessionPath }),
+        };
+      },
+      // `docs/run-lifecycle.md` §Fork: "Each Fork has its own session, control revision and
+      // state, a source link and no parent-result slot." Opening that session is what makes
+      // the Fork a running execution rather than a row.
+      startForked: (request) => {
+        void driver
+          .start(
+            {
+              executionId: request.executionId,
+              generation: "1",
+              cwd: dataRoot(),
+              agentDir: join(dataRoot(), "agent"),
+              modelProfileRef:
+                process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
+              scopeRef: "ohara://scope/main?revision=1",
+              configurationRef: "ohara://configuration/runtime?revision=1",
+              // A continuation fork continues the branch; an initial fork starts a fresh
+              // session, which is the absence of a source.
+              ...(request.branchSessionPath === undefined ? {} : { sourceSessionId: request.branchSessionPath }),
+            },
+            request.question,
+          )
+          .catch((error: unknown) => {
+            // A Fork that could not start is a failed execution, not a silent one: the
+            // caller was told the Fork was accepted.
+            const message = error instanceof Error ? error.message : String(error);
+            process.stderr.write(`the fork could not start: ${message}\n`);
+            control.recordFailure(request.executionId);
+          });
       },
       requests: {
         read: (requestId) => store.readRequest(requestId),

@@ -125,7 +125,22 @@ export interface ControlServiceOptions {
     checkpointId: string,
     actor: ControlActor,
     request: { question: string; direction?: "retain_task" | "release_task" },
-  ): { executionId: string; direction: "retain_task" | "release_task" };
+  ): { executionId: string; direction: "retain_task" | "release_task"; branchSessionPath?: string };
+  /**
+   * Starts the Fork's session.
+   *
+   * `docs/run-lifecycle.md` §Fork: "Fork creates an independently identified execution
+   * without stopping or changing its source… Each Fork has its own session, control
+   * revision and state." Registering a `running` row without opening that session leaves
+   * an execution nothing will ever prompt or settle — the same defect the start path had
+   * before `startExecution` existed.
+   */
+  startForked?(request: {
+    executionId: string;
+    question: string;
+    direction: "retain_task" | "release_task";
+    branchSessionPath?: string;
+  }): void;
   /**
    * Resumes from a checkpoint, and returns the native branch that continues it.
    *
@@ -352,6 +367,14 @@ export class ControlService {
           revision: 1,
           generation: "1",
         });
+        // The row is a record, not work: the session has to be opened or the caller waits
+        // on an execution that will never do anything.
+        this.#options.startForked?.({
+          executionId: forked.executionId,
+          question: action.question,
+          direction: forked.direction,
+          ...(forked.branchSessionPath === undefined ? {} : { branchSessionPath: forked.branchSessionPath }),
+        });
         return {
           requestId: request.requestId,
           accepted: true,
@@ -401,7 +424,7 @@ export class ControlService {
     executionId: string,
     action: { checkpointId: string; question: string; direction?: "retain_task" | "release_task" },
     actor: ControlActor,
-  ): { executionId: string; direction: "retain_task" | "release_task" } {
+  ): { executionId: string; direction: "retain_task" | "release_task"; branchSessionPath?: string } {
     const fork = this.#options.forkCheckpoint;
     if (fork === undefined) {
       // No checkpoint service: nothing can say whether this is an initial checkpoint or

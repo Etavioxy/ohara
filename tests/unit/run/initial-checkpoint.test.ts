@@ -178,3 +178,52 @@ describe("fork direction", () => {
     expect(failure?.code).toBe("release_task_requires_initial_checkpoint");
   });
 });
+
+/**
+ * `docs/run-lifecycle.md` §Fork: "Fork creates an independently identified execution
+ * without stopping or changing its source. A continuation checkpoint uses the
+ * session-branch construction above; an initial checkpoint constructs a fresh Pi
+ * session from its validated context manifest, not `createBranchedSession` with a
+ * fabricated empty leaf."
+ *
+ * A Fork that returns an identity and registers a `running` row but never opens a
+ * session is a row with nothing behind it: no prompt is delivered, nothing settles, and
+ * the caller waits for an execution that will never do anything.
+ */
+describe("a fork starts the session it names", () => {
+  it("reports the branch a continuation fork was constructed from", () => {
+    const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
+    const checkpoint = checkpoints.capture({
+      kind: "continuation",
+      runId: "execution-1",
+      generation: "2",
+      sessionPositions: [{
+        executionId: "execution-1", sessionId: "session-1",
+        observedEntryId: "entry-2", resumeEntryId: "entry-2",
+        snapshotRef: "ohara://session_entry/session-1/entry-2?revision=1",
+      }],
+      continuationRef: "ohara://context/run",
+      memoryVersionRef: "ohara://memory_revision/current?revision=1",
+      configurationRef: "ohara://configuration/runtime?revision=1",
+      pendingActionRefs: [],
+    });
+
+    const forked = checkpoints.fork({ checkpointId: checkpoint.checkpointId, authorize: () => true, question: "q" });
+
+    // The branch is what the new generation's session is. Returning only an execution id
+    // would leave the host unable to open a session on it without constructing a second
+    // branch, which is a different conversation.
+    expect(forked.branchSessionPath).toBe("/tmp/branch.jsonl");
+  });
+
+  it("reports no branch for an initial fork, which starts a fresh session", () => {
+    const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
+    const checkpoint = checkpoints.capture(initial);
+
+    const forked = checkpoints.fork({ checkpointId: checkpoint.checkpointId, authorize: () => true, question: "q" });
+
+    // "not `createBranchedSession` with a fabricated empty leaf": there is nothing to
+    // branch from, so the absence is the correct answer and a fresh session is started.
+    expect(forked.branchSessionPath).toBeUndefined();
+  });
+});

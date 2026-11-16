@@ -139,6 +139,16 @@ export interface ForkResult {
    * on who read it.
    */
   direction: ForkDirection;
+  /**
+   * The native session file the Fork continues from.
+   *
+   * Present for a continuation fork, where the branch *is* the new session, and absent
+   * for an initial fork, which "constructs a fresh Pi session from its validated context
+   * manifest, not `createBranchedSession` with a fabricated empty leaf"
+   * (`docs/run-lifecycle.md` §Fork). The caller needs it to open the session: a Fork that
+   * reported only an identity would be a `running` row with nothing behind it.
+   */
+  branchSessionPath?: string;
   parentResultSlot?: undefined;
 }
 
@@ -536,8 +546,9 @@ export class CheckpointService {
     if (this.#options.constructBranch === undefined) {
       throw new CheckpointError("no session-branch constructor is configured; fork cannot start");
     }
-    if (this.#options.constructBranch(position.sessionId, position.resumeEntryId) === undefined) {
-      throw new CheckpointError("session-branch construction failed; no fork was started");
+    const branchSessionPath = this.#options.constructBranch(position.sessionId, position.resumeEntryId);
+    if (branchSessionPath === undefined) {
+      throw new CheckpointError("session-branch construction failed; no fork was started", "fork_branch_unavailable");
     }
 
     return {
@@ -547,6 +558,7 @@ export class CheckpointService {
       revision: 1,
       question: request.question,
       direction,
+      branchSessionPath,
     };
   }
 }
