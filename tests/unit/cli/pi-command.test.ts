@@ -272,3 +272,54 @@ const roots: string[] = [];
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
+
+/**
+ * `docs/run-lifecycle.md` §Fork: "The CLI can pass `--direction
+ * retain_task|release_task`; `--checkpoint initial` resolves the source Run's recorded
+ * initial checkpoint before action submission."
+ */
+describe("fork direction on the command line", () => {
+  it("passes retain_task through when it is asked for", async () => {
+    const submitted: unknown[] = [];
+    await runExecutable(
+      ["fork", "execution-1", "--checkpoint", "c1", "--question", "q", "--direction", "retain_task"],
+      dependencies({
+        async submit(request) {
+          submitted.push(request);
+          return { requestId: "r", accepted: true, state: "running" };
+        },
+      }),
+    );
+
+    expect(submitted[0]).toMatchObject({
+      action: { kind: "fork", direction: "retain_task" },
+    });
+  });
+
+  it("omits the direction when none was given, so the host applies the default", async () => {
+    const submitted: { action?: Record<string, unknown> }[] = [];
+    await runExecutable(
+      ["fork", "execution-1", "--checkpoint", "c1", "--question", "q"],
+      dependencies({
+        async submit(request) {
+          submitted.push(request as { action?: Record<string, unknown> });
+          return { requestId: "r", accepted: true, state: "running" };
+        },
+      }),
+    );
+
+    // Two places applying "omitted means retain" would let the CLI and the host
+    // disagree about a Fork's direction; the host is the one that records it.
+    expect(submitted[0]?.action?.["direction"]).toBeUndefined();
+  });
+
+  it("refuses a direction the contract does not name", async () => {
+    const result = await runExecutable(
+      ["fork", "execution-1", "--checkpoint", "c1", "--question", "q", "--direction", "sideways"],
+      dependencies(),
+    );
+
+    expect(result.exitCode).toBe(EXIT_CODES.malformed);
+    expect(JSON.parse(result.stdout)).toMatchObject({ code: "malformed_arguments" });
+  });
+});

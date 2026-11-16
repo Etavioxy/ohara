@@ -104,9 +104,22 @@ export interface ResumeRequest {
   startGeneration(branchSessionPath: string): void;
 }
 
+/**
+ * Whether a Fork keeps its source task as an active instruction.
+ *
+ * `docs/run-lifecycle.md` §Fork: "`direction` defaults to `retain_task`; explicit
+ * `release_task` is allowed only at an initial checkpoint." Release omits the source
+ * assignment, the source Goal Harness continuation and pending orchestration
+ * deliveries, so it is meaningful exactly where those are still unformed: before the
+ * first delivery.
+ */
+export type ForkDirection = "retain_task" | "release_task";
+
 export interface ForkRequest {
   checkpointId: string;
   question: string;
+  /** Defaults to `retain_task`; `release_task` needs an initial checkpoint. */
+  direction?: ForkDirection;
   /** Reports whether the caller may read the checkpoint it forks from. */
   authorize(): boolean;
   stopSource?(): void;
@@ -118,6 +131,14 @@ export interface ForkResult {
   sourceExecutionId: string;
   revision: number;
   question: string;
+  /**
+   * Which direction the Fork took, resolved rather than omitted.
+   *
+   * A caller that had to apply the default itself would have two places where "omitted
+   * means retain" lives, and the store would then record a Fork whose direction depends
+   * on who read it.
+   */
+  direction: ForkDirection;
   parentResultSlot?: undefined;
 }
 
@@ -478,6 +499,17 @@ export class CheckpointService {
   /** Starts an independent inquiry from a checkpoint without touching the source. */
   fork(request: ForkRequest): ForkResult {
     const checkpoint = this.resolve(request.checkpointId, () => request.authorize());
+    // "explicit `release_task` is allowed only at an initial checkpoint": release omits
+    // the source task and its continuation, and a continuation checkpoint exists
+    // precisely to carry those. Refused with a code rather than downgraded, because a
+    // silently retained task would be a Fork the caller did not ask for.
+    const direction = request.direction ?? "retain_task";
+    if (direction === "release_task" && checkpoint.kind !== "initial") {
+      throw new CheckpointError(
+        `checkpoint ${checkpoint.checkpointId} is a continuation; release_task needs an initial checkpoint`,
+        "release_task_requires_initial_checkpoint",
+      );
+    }
     // An `initial` checkpoint is "a root Fork source" (`docs/run-lifecycle.md`
     // §Checkpoints) and by definition may carry no session positions: it marks the
     // position before the first delivery. A fork from it therefore starts with no
@@ -490,6 +522,7 @@ export class CheckpointService {
         sourceExecutionId: checkpoint.runId,
         revision: 1,
         question: request.question,
+        direction,
       };
     }
 
@@ -513,6 +546,7 @@ export class CheckpointService {
       sourceExecutionId: checkpoint.runId,
       revision: 1,
       question: request.question,
+      direction,
     };
   }
 }

@@ -806,7 +806,21 @@ function parseExecutionAction(payload: Record<string, unknown>): ExecutionAction
       if (typeof executionId !== "string" || typeof checkpointId !== "string" || typeof question !== "string") {
         return undefined;
       }
-      return { kind: "fork", executionId, checkpointId, question };
+      // `docs/run-lifecycle.md` §Fork: "`direction` defaults to `retain_task`". A value
+      // outside the two the contract names is rejected rather than defaulted, because a
+      // caller who asked for something else would get a Fork that quietly retained the
+      // task they asked to release.
+      const direction = payload["direction"];
+      if (direction !== undefined && direction !== "retain_task" && direction !== "release_task") {
+        return undefined;
+      }
+      return {
+        kind: "fork",
+        executionId,
+        checkpointId,
+        question,
+        ...(direction === undefined ? {} : { direction }),
+      };
     }
     default:
       return undefined;

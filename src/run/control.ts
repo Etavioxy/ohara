@@ -24,7 +24,14 @@ export type ExecutionAction =
   | { kind: "wake"; executionId: string; prompt: string }
   | { kind: "stop"; executionId: string }
   | { kind: "resume"; executionId: string; checkpointId: string }
-  | { kind: "fork"; executionId: string; checkpointId: string; question: string };
+  | {
+    kind: "fork";
+    executionId: string;
+    checkpointId: string;
+    question: string;
+    /** Defaults to `retain_task`; `release_task` needs an initial checkpoint. */
+    direction?: "retain_task" | "release_task";
+  };
 
 export interface ControlActor {
   principalId: string;
@@ -44,6 +51,8 @@ export interface ControlOutcome {
   executionId?: string;
   revision?: number;
   reason?: string;
+  /** Present on an accepted fork: the direction it took is part of the answer. */
+  direction?: "retain_task" | "release_task";
 }
 
 export type ControlFailureCode =
@@ -103,8 +112,20 @@ export interface ControlServiceOptions {
    * the checkpoint, rather than only whether the checkpoint exists.
    */
   preflightResume?(executionId: string, checkpointId: string, actor: ControlActor): void;
-  /** Preflights a fork against the checkpoint service. */
-  preflightFork?(executionId: string, checkpointId: string, actor: ControlActor): void;
+  /**
+   * Runs the checkpoint service's fork.
+   *
+   * Like `resumeCheckpoint`, this is the service's own operation rather than a
+   * preflight: the direction rule ("explicit `release_task` is allowed only at an
+   * initial checkpoint") and the branch construction both live there, and a second
+   * copy here would be the weaker one.
+   */
+  forkCheckpoint?(
+    executionId: string,
+    checkpointId: string,
+    actor: ControlActor,
+    request: { question: string; direction?: "retain_task" | "release_task" },
+  ): { executionId: string; direction: "retain_task" | "release_task" };
   /**
    * Resumes from a checkpoint, and returns the native branch that continues it.
    *
@@ -321,10 +342,24 @@ export class ControlService {
         return this.#outcome(request, execution);
       }
       case "fork": {
-        this.#options.preflightFork?.(execution.id, action.checkpointId, request.actor);
-        const id = randomUUID();
-        this.#executions.set(id, { id, state: "running", revision: 1, generation: "1" });
-        return { requestId: request.requestId, accepted: true, state: "running", executionId: id, revision: 1 };
+        const forked = this.#forkExecution(execution.id, action, request.actor);
+        // The Fork is an independently identified execution: its own session, control
+        // revision and state, and no parent-result slot. Registering it here is what
+        // makes its later stop/resume ordinary.
+        this.#executions.set(forked.executionId, {
+          id: forked.executionId,
+          state: "running",
+          revision: 1,
+          generation: "1",
+        });
+        return {
+          requestId: request.requestId,
+          accepted: true,
+          state: "running",
+          executionId: forked.executionId,
+          revision: 1,
+          direction: forked.direction,
+        };
       }
     }
   }
@@ -358,6 +393,30 @@ export class ControlService {
         throw new ControlError("rejected_action", message);
       }
       throw new ControlError("rejected_action", message);
+    }
+  }
+
+  /** Runs the checkpoint service's fork, reporting a refusal as a refused action. */
+  #forkExecution(
+    executionId: string,
+    action: { checkpointId: string; question: string; direction?: "retain_task" | "release_task" },
+    actor: ControlActor,
+  ): { executionId: string; direction: "retain_task" | "release_task" } {
+    const fork = this.#options.forkCheckpoint;
+    if (fork === undefined) {
+      // No checkpoint service: nothing can say whether this is an initial checkpoint or
+      // build the session a continuation fork needs. That is a refusal.
+      throw new ControlError("rejected_action", "no checkpoint service is configured; the fork cannot start");
+    }
+    try {
+      return fork(executionId, action.checkpointId, actor, {
+        question: action.question,
+        ...(action.direction === undefined ? {} : { direction: action.direction }),
+      });
+    } catch (error) {
+      // The checkpoint codes are the contract's, and crossing this boundary without
+      // translating would report a refused fork as an internal failure.
+      throw new ControlError("rejected_action", error instanceof Error ? error.message : String(error));
     }
   }
 

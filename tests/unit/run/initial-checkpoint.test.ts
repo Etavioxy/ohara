@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { CheckpointError, CheckpointService } from "../../../src/run/checkpoints.js";
 
+const initial = {
+  kind: "initial" as const,
+  runId: "execution-1",
+  generation: "1",
+  sessionPositions: [],
+  continuationRef: "ohara://context/initial",
+  memoryVersionRef: "ohara://memory_revision/current?revision=1",
+  configurationRef: "ohara://configuration/runtime?revision=1",
+  pendingActionRefs: [],
+  initialContextRef: "ohara://context/initial",
+};
+
 const resumable = {
   resolveReference: (reference: string) => reference,
   pendingEffectsReconciled: () => true,
@@ -21,18 +33,6 @@ const resumable = {
  * capture that invented one would record a position the session never reached.
  */
 describe("initial checkpoints", () => {
-  const initial = {
-    kind: "initial" as const,
-    runId: "execution-1",
-    generation: "1",
-    sessionPositions: [],
-    continuationRef: "ohara://context/initial",
-    memoryVersionRef: "ohara://memory_revision/current?revision=1",
-    configurationRef: "ohara://configuration/runtime?revision=1",
-    pendingActionRefs: [],
-    initialContextRef: "ohara://context/initial",
-  };
-
   it("captures with no session positions rather than inventing one", () => {
     const checkpoints = new CheckpointService(resumable);
 
@@ -112,5 +112,69 @@ describe("initial checkpoints", () => {
     // both ways or it is only a name.
     expect(checkpoint.kind).toBe("continuation");
     expect(checkpoint.resumable).toBe(true);
+  });
+});
+
+/**
+ * `docs/run-lifecycle.md` §Fork: "`direction` defaults to `retain_task`; explicit
+ * `release_task` is allowed only at an initial checkpoint."
+ *
+ * The restriction is not arbitrary: release omits "the source assignment as an active
+ * instruction, source Goal Harness continuation and pending orchestration deliveries",
+ * and a continuation checkpoint's whole content is that continuation. Allowing release
+ * there would produce a Fork that silently discarded the thing it was forked from.
+ */
+describe("fork direction", () => {
+  it("defaults to retain_task", () => {
+    const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
+    const checkpoint = checkpoints.capture(initial);
+
+    const forked = checkpoints.fork({ checkpointId: checkpoint.checkpointId, authorize: () => true, question: "why?" });
+
+    expect(forked.direction).toBe("retain_task");
+  });
+
+  it("releases the source task only from an initial checkpoint", () => {
+    const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
+    const checkpoint = checkpoints.capture(initial);
+
+    const released = checkpoints.fork({
+      checkpointId: checkpoint.checkpointId,
+      authorize: () => true,
+      question: "why?",
+      direction: "release_task",
+    });
+
+    expect(released.direction).toBe("release_task");
+  });
+
+  it("refuses a released fork from a continuation checkpoint", () => {
+    const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
+    const checkpoint = checkpoints.capture({
+      kind: "continuation",
+      runId: "execution-1",
+      generation: "2",
+      sessionPositions: [{
+        executionId: "execution-1", sessionId: "session-1",
+        observedEntryId: "entry-2", resumeEntryId: "entry-2",
+        snapshotRef: "ohara://session_entry/session-1/entry-2?revision=1",
+      }],
+      continuationRef: "ohara://context/run",
+      memoryVersionRef: "ohara://memory_revision/current?revision=1",
+      configurationRef: "ohara://configuration/runtime?revision=1",
+      pendingActionRefs: [],
+    });
+
+    // "explicit `release_task` is allowed only at an initial checkpoint" — so this is a
+    // refusal with a code a caller can act on, not a silent downgrade.
+    const failure = (() => {
+      try {
+        checkpoints.fork({ checkpointId: checkpoint.checkpointId, authorize: () => true, question: "q", direction: "release_task" });
+        return undefined;
+      } catch (error) {
+        return error as CheckpointError;
+      }
+    })();
+    expect(failure?.code).toBe("release_task_requires_initial_checkpoint");
   });
 });

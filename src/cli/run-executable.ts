@@ -223,9 +223,23 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
             "fork needs an execution ID, --checkpoint and --question",
           );
         }
+        // `docs/run-lifecycle.md` §Fork: "The CLI can pass `--direction
+        // retain_task|release_task`", and "`--checkpoint initial` resolves the source
+        // Run's recorded initial checkpoint before action submission" — so `initial` is
+        // an alias for that checkpoint, not an id the host would look up and fail.
+        const rawDirection = takeFlag(rest, "--direction");
+        if (rawDirection !== undefined && rawDirection !== "retain_task" && rawDirection !== "release_task") {
+          return fail(EXIT_CODES.malformed, "malformed_arguments", "--direction accepts retain_task or release_task");
+        }
         return await submitAndReport(dependencies, {
           requestId: requestIdOf(rest),
-          action: { kind: "fork", executionId, checkpointId, question },
+          action: {
+            kind: "fork",
+            executionId,
+            checkpointId,
+            question,
+            ...(rawDirection === undefined ? {} : { direction: rawDirection }),
+          },
           ...(expectedRevision === undefined ? {} : { expectedRevision }),
         });
       }

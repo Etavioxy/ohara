@@ -523,10 +523,24 @@ const dependencies: CliDependencies = {
           state: "running",
         });
       },
-      preflightFork: (executionId, checkpointId, actor) => {
-        checkpoints.resolve(checkpointId, (policyRef) =>
-          policies.authorizes(policyRef, actor.principalId, executionId, "control"),
-        );
+      // `docs/run-lifecycle.md` §Fork: a fork from a continuation checkpoint uses the
+      // session-branch construction, a fork from an initial one constructs a fresh
+      // session from its context manifest — and `release_task` is allowed only at an
+      // initial checkpoint. All three live in the service, so the service runs.
+      forkCheckpoint: (executionId, checkpointId, actor, request) => {
+        const forked = checkpoints.fork({
+          checkpointId,
+          question: request.question,
+          ...(request.direction === undefined ? {} : { direction: request.direction }),
+          authorize: () =>
+            policies.authorizes(
+              checkpoints.policyRefOf(checkpointId),
+              actor.principalId,
+              executionId,
+              "control",
+            ),
+        });
+        return { executionId: forked.executionId, direction: forked.direction };
       },
       requests: {
         read: (requestId) => store.readRequest(requestId),

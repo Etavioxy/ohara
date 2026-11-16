@@ -354,7 +354,10 @@ describe("ControlService landing points", () => {
     const preflights: string[] = [];
     const control = service({
       preflightResume: (_executionId, checkpointId) => preflights.push(`resume:${checkpointId}`),
-      preflightFork: (_executionId, checkpointId) => preflights.push(`fork:${checkpointId}`),
+      forkCheckpoint: (_executionId, checkpointId) => {
+        preflights.push(`fork:${checkpointId}`);
+        return { executionId: "fork-1", direction: "retain_task" as const };
+      },
       // A resume refuses when it cannot build a native branch, so the service that
       // handles one has to be able to. This check is about the order of the two
       // preflights, and the branch is the minimum a resume needs to be accepted.
