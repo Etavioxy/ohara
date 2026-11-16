@@ -29,6 +29,7 @@ import { ensureExecutionPolicy } from "./execution-policy.js";
 import { buildPrefixVerifier } from "./native-prefix.js";
 import { buildSessionBranchConstructor } from "./session-branch.js";
 import { parseReference } from "../storage/reference.js";
+import type { NativePrefixDescriptor } from "../run/checkpoint-capture.js";
 import type { SessionManager } from "@earendil-works/pi-coding-agent";
 
 export interface CheckpointServiceDependencies {
@@ -81,4 +82,40 @@ export function buildCheckpointService(dependencies: CheckpointServiceDependenci
     // native session file and identity."
     constructBranch: buildSessionBranchConstructor(store),
   });
+}
+
+/**
+ * Publishes the native prefix descriptor a checkpoint's `snapshotRef` names.
+ *
+ * `docs/run-lifecycle.md` §Checkpoints: "`snapshotRef` resolves an immutable descriptor of
+ * the source session, complete-entry byte length and prefix hash." The capture used to
+ * compose the reference string itself, which parsed, named nothing, and still reported the
+ * checkpoint resumable — so the contract's own check ("references resolve") passed against
+ * a reference nothing published.
+ *
+ * The id is the reference's path, because the resolver reads a record by what the
+ * reference names: a publisher that chose a different id would publish a descriptor the
+ * checkpoint then fails to resolve. This lives here rather than at the call site for the
+ * same reason the service does — a composition nothing constructs is a composition nothing
+ * verifies.
+ */
+export function buildSnapshotPublisher(dependencies: {
+  records: RecordService;
+  policyOfExecution(executionId: string): string;
+  now(): string;
+}): (executionId: string, descriptor: NativePrefixDescriptor) => Promise<string> {
+  return async (executionId, descriptor) => {
+    await dependencies.records.publish(
+      {
+        id: `${descriptor.sessionId}/${descriptor.entryId}`,
+        revision: "1",
+        kind: "session_entry",
+        content: JSON.stringify(descriptor),
+        policyRef: dependencies.policyOfExecution(executionId),
+        recordedAt: dependencies.now(),
+      },
+      () => true,
+    );
+    return `ohara://session_entry/${descriptor.sessionId}/${descriptor.entryId}?revision=1`;
+  };
 }

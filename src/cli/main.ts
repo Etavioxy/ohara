@@ -234,7 +234,9 @@ const dependencies: CliDependencies = {
     // and resume through it: the inline version was missing `constructBranch` and every
     // resume died on the service's own guard while the tests, each injecting its own
     // constructor, stayed green.
-    const { buildCheckpointService } = await import("../host/checkpoint-composition.js");
+    const { buildCheckpointService, buildSnapshotPublisher } = await import(
+      "../host/checkpoint-composition.js"
+    );
     const checkpoints = buildCheckpointService({
       store,
       records,
@@ -315,6 +317,11 @@ const dependencies: CliDependencies = {
     // captured here had no native position to branch from and a trajectory read found no
     // entries. The recorders are per execution and per generation, replaced when a resume
     // moves the execution onto its branch.
+    const publishSnapshot = buildSnapshotPublisher({
+      records,
+      policyOfExecution: (id) => ensureExecutionPolicy(policies, id),
+      now: () => new Date().toISOString(),
+    });
     const history = new SessionHistory({
       store,
       records,
@@ -352,6 +359,11 @@ const dependencies: CliDependencies = {
         await captureCheckpoint({
           checkpoints,
           manager: session.sessionManager,
+          // `docs/run-lifecycle.md` §Checkpoints: "`snapshotRef` resolves an immutable
+          // descriptor of the source session, complete-entry byte length and prefix hash."
+          // The descriptor is published and the reference it answers with is the one the
+          // checkpoint names — a reference composed at the call site named nothing.
+          publishSnapshot: (descriptor) => publishSnapshot(executionId, descriptor),
           runId: executionId,
           generation,
           continuationRef: `ohara://context/${executionId}?revision=${generation}`,
