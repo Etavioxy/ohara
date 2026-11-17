@@ -186,3 +186,77 @@ describe("hostScopeResolution", () => {
     expect(resolution.callerScopeOf("no-such-execution")).toBeUndefined();
   });
 });
+
+/**
+ * `docs/tool-execution.md` §Capability enforcement: "Scope controls both Pi
+ * model-side tools and permitted resource operations."
+ *
+ * The host's registry answered `true` for every tool name, so `toolNames` was a
+ * declaration nothing consulted and a narrowed child still reached every tool.
+ * The authority now reads the session's own scope.
+ */
+describe("the tool authority the host composes", () => {
+  /** The authority `main.ts` builds, over the same scope resolution. */
+  function authorityOf(scopes: ScopeStore, resolution: ReturnType<typeof hostScopeResolution>) {
+    return (scope: { executionId: string }) => ({
+      permits: (toolName: string) => {
+        const scopeRef = resolution.callerScopeOf(scope.executionId);
+        if (scopeRef === undefined) return false;
+        try {
+          return scopes.require(scopeRef).toolNames.includes(toolName);
+        } catch {
+          return false;
+        }
+      },
+    });
+  }
+
+  it("permits a tool the session's scope names", async () => {
+    const { store, scopes, resolution } = await composition();
+    await executionWithScope(store, scopes, {
+      executionId: "execution-1",
+      scopeRef: "ohara://scope/main?revision=1",
+    });
+    scopes.publish("ohara://scope/main?revision=1", mainScope());
+
+    expect(authorityOf(scopes, resolution)({ executionId: "execution-1" }).permits("rlm")).toBe(true);
+  });
+
+  it("refuses a tool the session's scope does not name", async () => {
+    const { store, scopes, resolution } = await composition();
+    await executionWithScope(store, scopes, {
+      executionId: "execution-1",
+      scopeRef: "ohara://scope/main?revision=1",
+    });
+    scopes.publish("ohara://scope/main?revision=1", mainScope());
+
+    // `presentation` is not in the scope's toolNames, so a session under it
+    // cannot reach the tool by asking.
+    expect(authorityOf(scopes, resolution)({ executionId: "execution-1" }).permits("presentation")).toBe(false);
+  });
+
+  it("refuses every tool for an execution the host never launched", async () => {
+    const { scopes, resolution } = await composition();
+
+    // An unknown execution has no scope, and an empty scope authorizes nothing.
+    expect(authorityOf(scopes, resolution)({ executionId: "no-such-execution" }).permits("rlm")).toBe(false);
+  });
+
+  it("refuses every tool when the scope reference resolves to nothing", async () => {
+    const { store, scopes, resolution } = await composition();
+    // The generation names a scope the host never published: the reference
+    // resolves, but to nothing.
+    store.recordExecution({
+      id: "execution-1", rootRunId: "execution-1", role: "main",
+      activeGeneration: "1", state: "running", revision: 1,
+    });
+    store.recordGeneration({
+      executionId: "execution-1", generation: "1", sessionId: "session-execution-1",
+      scopeRef: "ohara://scope/absent?revision=1",
+      configurationRef: "ohara://configuration/runtime?revision=1",
+      readPolicies: [], state: "running",
+    });
+
+    expect(authorityOf(scopes, resolution)({ executionId: "execution-1" }).permits("rlm")).toBe(false);
+  });
+});

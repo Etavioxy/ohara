@@ -271,11 +271,48 @@ const dependencies: CliDependencies = {
     const { ExecutionDriver } = await import("../run/execution-driver.js");
     const { captureCheckpoint, captureInitialCheckpoint } = await import("../run/checkpoint-capture.js");
     const { ApplicationToolRegistry } = await import("../pi/application-tools.js");
+    const { ScopeStore } = await import("../storage/scopes.js");
+    const { hostScopeResolution } = await import("../host/scope-resolution.js");
+    const scopes = new ScopeStore(store);
+    // The main scope is the one the host's own launches name. It is published
+    // here so a reference in a launch names a scope the host can resolve, rather
+    // than a string the host compares against itself.
+    const mainScopeRef = "ohara://scope/main?revision=1";
+    scopes.publish(mainScopeRef, {
+      id: mainScopeRef,
+      principalId: "host-user",
+      toolNames: ["rlm", "context", "goal", "message", "alias"],
+      commandPaths: [],
+      resources: [],
+      mayInvoke: true,
+      messageRecipientIds: [],
+      presentationRecipientIds: [],
+    });
+    const scopeResolution = hostScopeResolution({ store, scopes });
     // The registry is built before the runtime it will carry: the runtime launches
     // children through the driver, which opens sessions through the port that
     // carries this registry.
+    //
+    // The authority reads the session's own scope rather than permitting
+    // everything. `docs/tool-execution.md` §Capability enforcement: "Scope
+    // controls both Pi model-side tools and permitted resource operations." A
+    // registry that answered `true` for every name made `toolNames` a declaration
+    // nothing consulted, so a narrowed child still reached every tool.
     const tools = new ApplicationToolRegistry({
-      authority: () => ({ permits: () => true }),
+      authority: (scope) => ({
+        permits: (toolName) => {
+          const scopeRef = scopeResolution.callerScopeOf(scope.executionId);
+          if (scopeRef === undefined) return false;
+          try {
+            return scopes.require(scopeRef).toolNames.includes(toolName);
+          } catch {
+            // A reference that resolves to nothing authorizes nothing; an empty
+            // scope would report "denied" where the real answer is "the host
+            // holds no such scope", and both are refusals here.
+            return false;
+          }
+        },
+      }),
     });
     const profiles = new StoredProfileSource({
       store,
@@ -427,24 +464,6 @@ const dependencies: CliDependencies = {
     // The recursive runtime launches children through the driver, which is built
     // below; the resolver keeps the two from having to be constructed in order.
     const { buildRlmRuntime } = await import("../rlm/services.js");
-    const { ScopeStore } = await import("../storage/scopes.js");
-    const { hostScopeResolution } = await import("../host/scope-resolution.js");
-    const scopes = new ScopeStore(store);
-    // The main scope is the one the host's own launches name. It is published
-    // here so a reference in a launch names a scope the host can resolve, rather
-    // than a string the host compares against itself.
-    const mainScopeRef = "ohara://scope/main?revision=1";
-    scopes.publish(mainScopeRef, {
-      id: mainScopeRef,
-      principalId: "host-user",
-      toolNames: ["rlm", "context", "goal", "message", "alias"],
-      commandPaths: [],
-      resources: [],
-      mayInvoke: true,
-      messageRecipientIds: [],
-      presentationRecipientIds: [],
-    });
-    const scopeResolution = hostScopeResolution({ store, scopes });
     const rlm = buildRlmRuntime({
       // The ceilings the configuration document prints, not a literal beside them: the
       // host writes `[limits] max_depth = 4` on first run, and serving `3` made the user's
