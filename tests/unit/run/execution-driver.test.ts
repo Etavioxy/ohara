@@ -21,6 +21,7 @@ class FakeSession implements ControllableSession {
   readonly sessionFile = "/tmp/sessions/session-1.jsonl";
   readonly sessionManager = SessionManager.inMemory();
   aborted = false;
+  readonly followUps: string[] = [];
   private listeners = new Set<(event: AgentSessionEvent) => void>();
 
   getAllTools(): { name: string }[] {
@@ -35,7 +36,9 @@ class FakeSession implements ControllableSession {
   }
   async prompt(): Promise<void> {}
   async steer(): Promise<void> {}
-  async followUp(): Promise<void> {}
+  async followUp(text: string): Promise<void> {
+    this.followUps.push(text);
+  }
   async abort(): Promise<void> {
     this.aborted = true;
   }
@@ -159,6 +162,7 @@ describe("ExecutionDriver", () => {
       control: () => control,
       onTurnSettled: (settledExecutionId) => {
         observed.push(`settled:${settledExecutionId}:${control.stateOf(settledExecutionId)}`);
+        return undefined;
       },
     });
 
@@ -184,7 +188,10 @@ describe("ExecutionDriver", () => {
     const driver = new ExecutionDriver({
       host: new SessionHost({ async open() { return session; } }),
       control: () => control,
-      onTurnSettled: (settledExecutionId) => observed.push(settledExecutionId),
+      onTurnSettled: (settledExecutionId) => {
+        observed.push(settledExecutionId);
+        return undefined;
+      },
     });
 
     await driver.start({ ...launch, executionId }, "do the thing");
@@ -193,5 +200,55 @@ describe("ExecutionDriver", () => {
     session.emit({ type: "agent_end", messages: [], willRetry: false });
 
     expect(observed).toEqual([]);
+  });
+
+  it("delivers the continuation a settled turn asks for instead of settling", async () => {
+    // `docs/rlm-runtime.md` §Goal Harness: "For an unfulfilled goal, automatic
+    // continuation consumes a persisted goal round before delivering the next
+    // prompt." Settling here would end an execution whose goal is still
+    // unfulfilled, and the round it spent would buy nothing.
+    const session = new FakeSession();
+    const control = new ControlService({ readInput: () => "input" });
+    const started = control.submit({
+      requestId: "r1",
+      actor: { principalId: "user-1" },
+      action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
+    });
+    const executionId = started.executionId!;
+    const driver = new ExecutionDriver({
+      host: new SessionHost({ async open() { return session; } }),
+      control: () => control,
+      onTurnSettled: () => "read the second source",
+    });
+
+    await driver.start({ ...launch, executionId }, "do the thing");
+    session.emit({ type: "agent_settled", aborted: false });
+    await Promise.resolve();
+
+    expect(session.followUps).toEqual(["read the second source"]);
+    expect(control.stateOf(executionId)).toBe("running");
+    expect(driver.isRunning(executionId)).toBe(true);
+  });
+
+  it("settles when no continuation is pending", async () => {
+    const session = new FakeSession();
+    const control = new ControlService({ readInput: () => "input" });
+    const started = control.submit({
+      requestId: "r1",
+      actor: { principalId: "user-1" },
+      action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
+    });
+    const executionId = started.executionId!;
+    const driver = new ExecutionDriver({
+      host: new SessionHost({ async open() { return session; } }),
+      control: () => control,
+      onTurnSettled: () => undefined,
+    });
+
+    await driver.start({ ...launch, executionId }, "do the thing");
+    session.emit({ type: "agent_settled", aborted: false });
+
+    expect(session.followUps).toEqual([]);
+    expect(control.stateOf(executionId)).toBe("completed");
   });
 });

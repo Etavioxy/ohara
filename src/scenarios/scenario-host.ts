@@ -42,6 +42,8 @@ export class ScenarioHost {
   #kernel: ScenarioKernel;
   #packId: string;
   #seed: string;
+  /** Which dataset generation is serving; a reset starts a new one. */
+  #dataset = 0;
   readonly #origin: string;
   #closed = false;
   /** Settlements in flight, so a caller can await one instead of polling. */
@@ -187,6 +189,13 @@ export class ScenarioHost {
    * lease, so the previous kernel must release it first. A failed load leaves the
    * previous dataset serving: a host with no kernel would answer every request
    * with an internal error.
+   *
+   * Each load gets its own dataset directory. `docs/testing/agent-scenario-generator.md`
+   * §Development controller: "Reset cancels only owned fixture work and replaces
+   * only that fixture's isolated state." Reopening the same directory kept every
+   * persisted row, so a reset replayed the program against the previous run's
+   * invocations and goals — the fixture's state was not replaced, and a replay
+   * could not reach the position the first run had.
    */
   async #load(packId: string, seed: string): Promise<void> {
     if (this.#closed) throw new ScenarioError("scenario_closed");
@@ -195,18 +204,28 @@ export class ScenarioHost {
     loadScenarioPack(packId, { seed });
     const previous = this.#kernel;
     await previous.close();
+    this.#dataset += 1;
     try {
-      this.#kernel = await ScenarioKernel.open({ root: this.#root, packId, seed });
+      this.#kernel = await ScenarioKernel.open({ root: this.#datasetRoot(), packId, seed });
     } catch (error) {
       // The previous kernel is already closed; reopen it so the host keeps
       // serving something rather than failing every later request.
-      this.#kernel = await ScenarioKernel.open({ root: this.#root, packId: this.#packId, seed: this.#seed });
+      this.#kernel = await ScenarioKernel.open({
+        root: this.#datasetRoot(),
+        packId: this.#packId,
+        seed: this.#seed,
+      });
       this.#wireEvents(this.#kernel);
       throw error;
     }
     this.#wireEvents(this.#kernel);
     this.#packId = packId;
     this.#seed = seed;
+  }
+
+  /** The directory one dataset generation owns. */
+  #datasetRoot(): string {
+    return join(this.#root, `dataset-${this.#dataset}`);
   }
 
   /**

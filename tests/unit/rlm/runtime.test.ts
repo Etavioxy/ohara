@@ -24,6 +24,7 @@ const request = {
   modelProfileRef: "profile-child",
   selectedMaterialRefs: [],
   requestedScopeRef: "scope-child",
+  parentToolCallId: "call-1",
 };
 
 describe("RlmRuntime", () => {
@@ -201,6 +202,48 @@ describe("RlmRuntime", () => {
     expect(rlm.status(invocation.invocationId, "execution-1").state).toBe("retained");
   });
 
+  it("persists a retained result so a restart can still inspect it", async () => {
+    const recorded: string[] = [];
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async () => ({ childExecutionId: "child", probeRecordRefs: [], unresolved: [] }),
+      recordInvocation: (record) => recorded.push(record.state),
+    });
+    const invocation = rlm.begin(request);
+    rlm.supersedeCaller("execution-1");
+
+    rlm.settle(invocation.invocationId, "execution-1", { outcome: "completed" });
+
+    // A retained result is kept for inspection, so it has to survive the process
+    // that retained it; otherwise the retention rule only holds in memory.
+    expect(recorded).toEqual(["pending", "retained"]);
+  });
+
+  it("persists a settled result so a restart can deliver it", async () => {
+    const recorded: string[] = [];
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async () => ({ childExecutionId: "child", probeRecordRefs: [], unresolved: [] }),
+      recordInvocation: (record) => recorded.push(record.state),
+    });
+    const invocation = rlm.begin(request);
+
+    rlm.settle(invocation.invocationId, "execution-1", { outcome: "completed" });
+
+    // `docs/rlm-runtime.md` §Invocation Interface: a persisted result is
+    // delivered to the reconstructed caller after a restart. A settled slot that
+    // was never written has nothing to deliver.
+    expect(recorded).toEqual(["pending", "settled"]);
+  });
+
   it("refuses to launch a child for a superseded caller", async () => {
     // Retaining a late result is what happens to work that already ran. A
     // superseded generation that is still allowed to start new work keeps acting
@@ -336,7 +379,7 @@ describe("RlmRuntime caller authority", () => {
     expect(seen).toEqual(["scope-of-caller->scope-child"]);
   });
 
-  it("persists the invocation record when the slot is decided", async () => {
+  it("persists the invocation record before the launch and again when the slot is decided", async () => {
     const recorded: string[] = [];
     const rlm = new RlmRuntime({
       limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
@@ -350,7 +393,10 @@ describe("RlmRuntime caller authority", () => {
 
     await rlm.invoke(request);
 
-    expect(recorded).toEqual(["settled"]);
+    // `pending` first: a record written only once the child has run cannot stop
+    // a restart from launching a second one, because the restart has nothing to
+    // reconcile against until the first launch returns.
+    expect(recorded).toEqual(["pending", "settled"]);
   });
 
   it("records the resolved profile with the invocation", async () => {

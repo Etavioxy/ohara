@@ -25,6 +25,8 @@ export interface RlmServicesOptions {
   launchChild(request: Parameters<RlmRuntimeOptions["launchChild"]>[0]): Promise<ChildLaunch>;
   /** Persists an invocation record so a restart can reconcile it. */
   recordInvocation?(record: InvocationRecord): void;
+  /** Reads a persisted invocation by its request identity, so a restart adopts it. */
+  findInvocation?(requestId: string): InvocationRecord | undefined;
 }
 
 export function buildRlmRuntime(options: RlmServicesOptions): RlmRuntime {
@@ -36,5 +38,6 @@ export function buildRlmRuntime(options: RlmServicesOptions): RlmRuntime {
     parentChainOf: options.parentChainOf,
     launchChild: options.launchChild,
     ...(options.recordInvocation === undefined ? {} : { recordInvocation: options.recordInvocation }),
+    ...(options.findInvocation === undefined ? {} : { findInvocation: options.findInvocation }),
   });
 }

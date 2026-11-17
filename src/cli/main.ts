@@ -338,8 +338,14 @@ const dependencies: CliDependencies = {
     // The goal harness is per execution, and its round ceiling is the one the
     // configuration document prints. A literal here would make the user's own
     // `[limits] goal_round_ceiling` a number the host ignored.
+    //
+    // Spent rounds are read back from the store, so a restart resumes the budget
+    // the goal had already used rather than handing it a fresh ceiling.
     const { GoalHarnesses } = await import("../host/goal-harnesses.js");
-    const goalHarnesses = new GoalHarnesses({ roundCeiling: configuredGoalRoundCeiling(dataRoot()) });
+    const goalHarnesses = new GoalHarnesses({
+      roundCeiling: configuredGoalRoundCeiling(dataRoot()),
+      store,
+    });
     const driver = new ExecutionDriver({
       host: sessions,
       control: () => control,
@@ -360,8 +366,19 @@ const dependencies: CliDependencies = {
       // A settled turn is the Goal Harness's boundary: the assessment the agent
       // staged during the turn is settled here, before the execution's state
       // moves, so a continuation is decided against the turn that just ended.
+      //
+      // A continuation the harness decides on is returned as the prompt to
+      // deliver, and the round it spent is written before the prompt goes out:
+      // a round recorded after delivery would be lost by a crash between the two,
+      // and the goal would get the same round twice.
       onTurnSettled: (executionId) => {
-        goalHarnesses.find(executionId)?.settleTurn();
+        const harness = goalHarnesses.find(executionId);
+        if (harness === undefined) return undefined;
+        harness.settleTurn();
+        const next = harness.next();
+        if (next.kind !== "continue") return undefined;
+        goalHarnesses.persist(executionId);
+        return next.nextDirection;
       },
       // A stop is the observable task transition the checkpoint hook listens for.
       // The capture runs before the abort, so the position it records is one the
@@ -437,6 +454,51 @@ const dependencies: CliDependencies = {
       callerScopeOf: scopeResolution.callerScopeOf,
       intersectScope: scopeResolution.intersectScope,
       parentChainOf: scopeResolution.parentChainOf,
+      // `docs/rlm-runtime.md` §Invocation Interface: "After host restart, the old
+      // tool callback no longer exists. Reconciliation ... delivers a persisted
+      // result to the reconstructed caller as ordinary follow-up input." A record
+      // that only lives in this process cannot be reconciled against, so every
+      // state the runtime reaches is written to the store.
+      //
+      // The row is written before the result payload is published, and its
+      // `result_ref` is filled in only once the payload exists. A row that says
+      // `settled` with no reference is therefore a result a restart must
+      // reconcile rather than one it can deliver.
+      recordInvocation: (record) => {
+        const row = {
+          invocationId: record.invocationId,
+          requestId: record.requestId,
+          callerExecutionId: record.callerExecutionId,
+          ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }),
+          depth: record.depth,
+          state: record.state,
+          parentToolCallId: record.parentToolCallId,
+        };
+        store.recordInvocation(row);
+        store.updateInvocation({ invocationId: record.invocationId, state: record.state, ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }) });
+        if (record.result === undefined) return;
+        const resultRef = `ohara://invocation/${record.invocationId}?revision=1`;
+        void records
+          .publish(
+            {
+              id: `ohara://invocation/${record.invocationId}`,
+              revision: "1",
+              kind: "invocation",
+              content: JSON.stringify(record.result),
+              policyRef: ensureExecutionPolicy(policies, record.callerExecutionId),
+              recordedAt: new Date().toISOString(),
+            },
+            () => true,
+          )
+          .then(() => {
+            store.updateInvocation({ invocationId: record.invocationId, state: record.state, resultRef });
+          })
+          .catch(() => {
+            // The payload could not be published, so the row keeps no reference:
+            // a restart then reconciles the invocation instead of delivering a
+            // result that resolves to nothing.
+          });
+      },
       launchChild: async (request) => {
         const childExecutionId = randomUUID();
         store.recordExecution({

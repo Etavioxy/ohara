@@ -44,6 +44,20 @@ export class GoalHarness {
     return this.#roundsConsumed;
   }
 
+  /**
+   * Carries spent rounds over from a persisted record.
+   *
+   * `docs/rlm-runtime.md` §Goal Harness: "automatic continuation consumes a
+   * persisted goal round before delivering the next prompt." A restart that
+   * began at zero would hand a goal that had spent its ceiling a fresh one.
+   */
+  restoreRounds(roundsConsumed: number): void {
+    if (!Number.isSafeInteger(roundsConsumed) || roundsConsumed < 0) {
+      throw new Error(`a restored round count must be a non-negative integer, not ${String(roundsConsumed)}`);
+    }
+    this.#roundsConsumed = roundsConsumed;
+  }
+
   get fulfilled(): boolean {
     return this.#fulfilled;
   }

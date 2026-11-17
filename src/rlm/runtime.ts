@@ -25,6 +25,14 @@ export interface InvocationRequest {
   requestedScopeRef: string;
   reuseAssessmentRef?: string;
   requiredCapabilities?: string[];
+  /**
+   * The tool call this invocation answers.
+   *
+   * `docs/storage.md` §Schema makes the column non-null: a persisted invocation
+   * that cannot name the call it belongs to cannot be paired with a native tool
+   * result after a restart, which is the whole reason the row exists.
+   */
+  parentToolCallId: string;
 }
 
 export interface InvocationResult {
@@ -72,6 +80,16 @@ export interface RlmRuntimeOptions {
   launchChild(request: InvocationRequest & { depth: number; scopeRef: string }): Promise<ChildLaunch>;
   /** Persists an invocation record so a restart can reconcile it. */
   recordInvocation?(record: InvocationRecord): void;
+  /**
+   * Reads a persisted invocation by its request identity.
+   *
+   * `docs/rlm-runtime.md` §Invocation Interface: "After host restart, the old
+   * tool callback no longer exists. Reconciliation ... delivers a persisted
+   * result to the reconstructed caller as ordinary follow-up input." A runtime
+   * that only consulted its own map would launch a second child for a request
+   * the previous process had already run.
+   */
+  findInvocation?(requestId: string): InvocationRecord | undefined;
 }
 
 export type InvocationState = "pending" | "settled" | "cancelled" | "retained" | "failed";
@@ -83,6 +101,8 @@ export interface InvocationRecord {
   childExecutionId?: string;
   depth: number;
   state: InvocationState;
+  /** The tool call this invocation answers; a restart pairs its result with it. */
+  parentToolCallId: string;
   /** The resolved provider, model and settings the call ran under. */
   profile?: ResolvedProfile;
   /** The reuse assessment the caller recorded before expanding the inquiry. */
@@ -145,16 +165,38 @@ export class RlmRuntime {
       );
     }
 
+    // A request the previous process already ran is adopted rather than started
+    // again. Without this a restart would launch a second child for the same
+    // request, which is the duplicate side effect the persisted row exists to
+    // prevent.
+    const persisted = this.#options.findInvocation?.(request.requestId);
+    if (persisted !== undefined) {
+      if (persisted.callerExecutionId !== request.callerExecutionId) {
+        throw new RlmError(
+          "request_id_conflict",
+          `request ${request.requestId} belongs to another caller`,
+        );
+      }
+      this.#invocations.set(persisted.invocationId, persisted);
+      this.#invocationIdByRequest.set(request.requestId, persisted.invocationId);
+      return persisted;
+    }
+
     const record: InvocationRecord = {
       invocationId: randomUUID(),
       requestId: request.requestId,
       callerExecutionId: request.callerExecutionId,
       depth: this.#limits.depthOf(this.#options.parentChainOf(request.callerExecutionId)),
       state: "pending",
+      parentToolCallId: request.parentToolCallId,
       ...(request.reuseAssessmentRef === undefined ? {} : { reuseAssessmentRef: request.reuseAssessmentRef }),
     };
     this.#invocations.set(record.invocationId, record);
     this.#invocationIdByRequest.set(request.requestId, record.invocationId);
+    // Persisted before the launch, not after it: a record written once the child
+    // has run cannot stop a restart from launching a second one, because the
+    // restart has nothing to reconcile against until the first launch returns.
+    this.#options.recordInvocation?.(record);
     return record;
   }
 
@@ -171,6 +213,9 @@ export class RlmRuntime {
       throw new RlmError("unknown_invocation", `unknown invocation: ${invocationId}`);
     }
     record.childExecutionId = childExecutionId;
+    // The child identity is what cancellation propagates over after a restart,
+    // so it is persisted when it is learned rather than at settlement.
+    this.#options.recordInvocation?.(record);
   }
 
   /**
@@ -449,11 +494,15 @@ export class RlmRuntime {
     if (this.#supersededCallers.has(record.callerExecutionId)) {
       record.state = "retained";
       record.result = settled;
+      this.#options.recordInvocation?.(record);
       return record;
     }
 
     record.state = "settled";
     record.result = settled;
+    // A settled slot is what a restart delivers to the reconstructed caller, so
+    // it is persisted here rather than only when the invocation failed.
+    this.#options.recordInvocation?.(record);
     return record;
   }
 

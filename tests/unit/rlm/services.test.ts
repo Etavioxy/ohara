@@ -50,6 +50,7 @@ describe("buildRlmRuntime", () => {
       modelProfileRef: "profile-child",
       selectedMaterialRefs: [],
       requestedScopeRef: "scope-child",
+      parentToolCallId: "call-1",
     });
 
     expect(result.outcome).toBe("limited");
@@ -80,6 +81,7 @@ describe("buildRlmRuntime", () => {
       modelProfileRef: "profile-child",
       selectedMaterialRefs: [],
       requestedScopeRef: "scope-child",
+      parentToolCallId: "call-1",
     });
 
     expect(result.outcome).toBe("failed");

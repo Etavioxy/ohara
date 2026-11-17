@@ -123,6 +123,45 @@ export interface CheckpointRow {
   eventSeq: number;
 }
 
+/**
+ * A recursive invocation row.
+ *
+ * The row is what a restart reconciles against: the request identity, the caller
+ * that owns the result slot, the child it launched and the state the slot
+ * reached. `resultRef` names the published result record rather than carrying
+ * the result, so a retained result stays addressable after its caller is gone.
+ */
+export interface InvocationRow {
+  invocationId: string;
+  requestId: string;
+  callerExecutionId: string;
+  childExecutionId?: string;
+  depth: number;
+  state: string;
+  resultRef?: string;
+  parentToolCallId: string;
+}
+
+/** A goal harness row: the rounds one execution has spent and its ceiling. */
+export interface GoalRow {
+  executionId: string;
+  assessmentRef?: string;
+  roundsConsumed: number;
+  roundCeiling: number;
+}
+
+/** An accepted message waiting in a recipient's inbox. */
+export interface InboxRow {
+  id: string;
+  recipientId: string;
+  senderId?: string;
+  kind: string;
+  payloadRef: string;
+  sourceRefs: string[];
+  state: string;
+  nativeInputEntryId?: string;
+}
+
 const SCHEMA = `
 create table if not exists executions (
   id text primary key,
@@ -871,6 +910,173 @@ export class ExecutionStore {
       generation: String(row["generation"]),
       stateRef: String(row["state_ref"]),
       eventSeq: Number(row["event_seq"]),
+    }));
+  }
+
+  /**
+   * Records an invocation so a restart can reconcile it.
+   *
+   * The request identity is unique, so a repeated request cannot create a second
+   * row: the first claim is the one a restart finds. A later state update goes
+   * through `updateInvocation`, which is why this insert does not overwrite.
+   */
+  recordInvocation(row: InvocationRow): void {
+    this.#database
+      .prepare(
+        `insert into invocations
+           (id, request_id, caller_id, child_id, depth, state, result_ref, parent_tool_call_id)
+         values (?, ?, ?, ?, ?, ?, ?, ?)
+         on conflict(id) do nothing`,
+      )
+      .run(
+        row.invocationId,
+        row.requestId,
+        row.callerExecutionId,
+        row.childExecutionId ?? null,
+        row.depth,
+        row.state,
+        row.resultRef ?? null,
+        row.parentToolCallId,
+      );
+  }
+
+  /**
+   * Moves an invocation's slot to its current state.
+   *
+   * A decided slot is not rewritten: the first terminal state is the one a
+   * restart reconciles against, and a late result must not overwrite it.
+   */
+  updateInvocation(row: {
+    invocationId: string;
+    state: string;
+    childExecutionId?: string;
+    resultRef?: string;
+  }): void {
+    this.#database
+      .prepare(
+        `update invocations set state = ?,
+           child_id = coalesce(?, child_id),
+           result_ref = coalesce(?, result_ref)
+         where id = ?`,
+      )
+      .run(row.state, row.childExecutionId ?? null, row.resultRef ?? null, row.invocationId);
+  }
+
+  readInvocation(invocationId: string): InvocationRow | undefined {
+    const row = this.#database.prepare(`select * from invocations where id = ?`).get(invocationId) as
+      | Record<string, unknown>
+      | undefined;
+    return row === undefined ? undefined : this.#toInvocationRow(row);
+  }
+
+  /** Reads an invocation by the request identity a restart reconciles against. */
+  readInvocationByRequest(requestId: string): InvocationRow | undefined {
+    const row = this.#database.prepare(`select * from invocations where request_id = ?`).get(requestId) as
+      | Record<string, unknown>
+      | undefined;
+    return row === undefined ? undefined : this.#toInvocationRow(row);
+  }
+
+  /** Reads the invocations one caller owns, which is what cancellation propagates over. */
+  readInvocationsOf(callerExecutionId: string): InvocationRow[] {
+    const rows = this.#database
+      .prepare(`select * from invocations where caller_id = ? order by id`)
+      .all(callerExecutionId) as Record<string, unknown>[];
+    return rows.map((row) => this.#toInvocationRow(row));
+  }
+
+  #toInvocationRow(row: Record<string, unknown>): InvocationRow {
+    return {
+      invocationId: String(row["id"]),
+      requestId: String(row["request_id"]),
+      callerExecutionId: String(row["caller_id"]),
+      ...(row["child_id"] === null ? {} : { childExecutionId: String(row["child_id"]) }),
+      depth: Number(row["depth"]),
+      state: String(row["state"]),
+      ...(row["result_ref"] === null ? {} : { resultRef: String(row["result_ref"]) }),
+      parentToolCallId: String(row["parent_tool_call_id"]),
+    };
+  }
+
+  /**
+   * Records the rounds a goal harness has spent.
+   *
+   * The ceiling is stored with the count because a restart has to know both: a
+   * count without its ceiling cannot tell an exhausted goal from a fresh one.
+   */
+  recordGoal(row: GoalRow): void {
+    this.#database
+      .prepare(
+        `insert into goals (execution_id, assessment_ref, rounds_consumed, round_ceiling)
+         values (?, ?, ?, ?)
+         on conflict(execution_id) do update set
+           assessment_ref = excluded.assessment_ref,
+           rounds_consumed = excluded.rounds_consumed,
+           round_ceiling = excluded.round_ceiling`,
+      )
+      .run(row.executionId, row.assessmentRef ?? null, row.roundsConsumed, row.roundCeiling);
+  }
+
+  readGoal(executionId: string): GoalRow | undefined {
+    const row = this.#database.prepare(`select * from goals where execution_id = ?`).get(executionId) as
+      | Record<string, unknown>
+      | undefined;
+    if (row === undefined) return undefined;
+    return {
+      executionId: String(row["execution_id"]),
+      ...(row["assessment_ref"] === null ? {} : { assessmentRef: String(row["assessment_ref"]) }),
+      roundsConsumed: Number(row["rounds_consumed"]),
+      roundCeiling: Number(row["round_ceiling"]),
+    };
+  }
+
+  /**
+   * Accepts a message into a recipient's inbox.
+   *
+   * The message identity is the primary key, so a repeated send is refused by the
+   * database rather than by a check the caller could forget.
+   */
+  recordInboxEntry(row: InboxRow): void {
+    this.#database
+      .prepare(
+        `insert into inbox
+           (id, recipient_id, sender_id, kind, payload_ref, source_refs_json, state, native_input_entry_id)
+         values (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        row.id,
+        row.recipientId,
+        row.senderId ?? null,
+        row.kind,
+        row.payloadRef,
+        JSON.stringify(row.sourceRefs),
+        row.state,
+        row.nativeInputEntryId ?? null,
+      );
+  }
+
+  /** Marks an inbox entry delivered, so a second delivery boundary does not repeat it. */
+  markInboxDelivered(id: string, nativeInputEntryId?: string): void {
+    this.#database
+      .prepare(`update inbox set state = 'delivered', native_input_entry_id = coalesce(?, native_input_entry_id) where id = ?`)
+      .run(nativeInputEntryId ?? null, id);
+  }
+
+  readInbox(recipientId: string): InboxRow[] {
+    const rows = this.#database
+      .prepare(`select * from inbox where recipient_id = ? order by id`)
+      .all(recipientId) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      id: String(row["id"]),
+      recipientId: String(row["recipient_id"]),
+      ...(row["sender_id"] === null ? {} : { senderId: String(row["sender_id"]) }),
+      kind: String(row["kind"]),
+      payloadRef: String(row["payload_ref"]),
+      sourceRefs: JSON.parse(String(row["source_refs_json"])) as string[],
+      state: String(row["state"]),
+      ...(row["native_input_entry_id"] === null
+        ? {}
+        : { nativeInputEntryId: String(row["native_input_entry_id"]) }),
     }));
   }
 

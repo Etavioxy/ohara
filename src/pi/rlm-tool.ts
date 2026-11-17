@@ -52,6 +52,9 @@ export function rlmTool(options: RlmToolOptions): ApplicationTool {
       modelProfileRef: options.childProfileRef,
       selectedMaterialRefs: [],
       requestedScopeRef: request.scopeRef ?? "",
+      // The native tool call this invocation answers. A restart pairs the
+      // persisted result with this call rather than inventing a second one.
+      parentToolCallId: context.toolCallId,
     });
 
     if (result.outcome === "limited") {

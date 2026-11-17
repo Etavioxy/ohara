@@ -47,8 +47,14 @@ export interface ExecutionDriverOptions {
    * The Goal Harness stages an assessment during the turn and settles it at the
    * end of one: this is that boundary. It runs before the state transition so a
    * continuation it produces is decided against the turn that just ended.
+   *
+   * A returned prompt is the continuation the goal asked for. It is delivered as
+   * a follow-up and the execution is not settled, because the goal is not done:
+   * `docs/rlm-runtime.md` §Goal Harness, "automatic continuation consumes a
+   * persisted goal round before delivering the next prompt". Returning nothing
+   * means no continuation is pending, and the ordinary settlement runs.
    */
-  onTurnSettled?(executionId: string, generation: string): void;
+  onTurnSettled?(executionId: string, generation: string): string | undefined;
 }
 
 export interface StartedExecution {
@@ -85,32 +91,21 @@ export class ExecutionDriver {
       if (event.kind === "settled") {
         // The Goal Harness settles the assessment it staged during the turn here,
         // because a settled turn is what decides whether another round follows.
-        this.#options.onTurnSettled?.(launch.executionId, launch.generation);
-        // An abort settles the run, but what it settles to depends on why it was aborted:
-        // a stop the user asked for is `stopped`, not `failed`.
-        //
-        // The state to compare against is `stopping`, not `stopped`: at the moment an abort
-        // settles, an accepted stop is still `stopping` — `stopped` is what `settleStop`
-        // produces afterwards, and that function returns early when the state is no longer
-        // `stopping`. Comparing against `stopped` therefore let this branch mark a
-        // user-requested stop as `failed`, and the later settlement then had nothing left
-        // to do. `docs/run-lifecycle.md` §Lifecycle: `running / waiting ──stop──→ stopping
-        // ──settle──→ stopped`.
-        const control = this.#options.control();
-        const state = control.stateOf(launch.executionId);
-        this.#sessions.delete(launch.executionId);
-        if (state === "stopping") {
-          // The caller asked for this. `settleStop` owns the transition so the revision
-          // advances once, in one place.
-          control.settleStop(launch.executionId);
+        const continuation = this.#options.onTurnSettled?.(launch.executionId, launch.generation);
+        if (continuation !== undefined) {
+          // The goal asked for another round, so this turn is not the execution's
+          // last one. Delivering the continuation as a follow-up keeps the
+          // session alive; settling here would end an execution whose goal is
+          // still unfulfilled.
+          void session.followUp(continuation).catch(() => {
+            // A follow-up that cannot be delivered leaves the goal unfulfilled
+            // with no continuation pending, which the ordinary settlement below
+            // then records rather than reporting a round that never ran.
+            this.#settle(launch, event);
+          });
           return;
         }
-        // An execution that is already terminal has been settled by whichever site got
-        // there first — the driver's own `stop`, or a host that settled the stop before
-        // aborting the session. Overwriting it would turn a stop the user asked for into a
-        // failure, which is exactly the bug this branch used to have in a different form.
-        if (state === undefined || TERMINAL_STATES.has(state)) return;
-        control.settleExecution(launch.executionId, event.aborted ? "failed" : "completed");
+        this.#settle(launch, event);
       }
     });
 
@@ -122,6 +117,38 @@ export class ExecutionDriver {
       sessionId: session.sessionId,
       sessionFile: session.sessionFile,
     };
+  }
+
+  /**
+   * Settles an execution whose turn ended with no continuation pending.
+   *
+   * An abort settles the run, but what it settles to depends on why it was
+   * aborted: a stop the user asked for is `stopped`, not `failed`.
+   *
+   * The state to compare against is `stopping`, not `stopped`: at the moment an
+   * abort settles, an accepted stop is still `stopping` — `stopped` is what
+   * `settleStop` produces afterwards, and that function returns early when the
+   * state is no longer `stopping`. Comparing against `stopped` therefore let this
+   * branch mark a user-requested stop as `failed`, and the later settlement then
+   * had nothing left to do. `docs/run-lifecycle.md` §Lifecycle: `running /
+   * waiting ──stop──→ stopping ──settle──→ stopped`.
+   */
+  #settle(launch: SessionLaunch, event: { aborted: boolean }): void {
+    const control = this.#options.control();
+    const state = control.stateOf(launch.executionId);
+    this.#sessions.delete(launch.executionId);
+    if (state === "stopping") {
+      // The caller asked for this. `settleStop` owns the transition so the revision
+      // advances once, in one place.
+      control.settleStop(launch.executionId);
+      return;
+    }
+    // An execution that is already terminal has been settled by whichever site got
+    // there first — the driver's own `stop`, or a host that settled the stop before
+    // aborting the session. Overwriting it would turn a stop the user asked for into a
+    // failure, which is exactly the bug this branch used to have in a different form.
+    if (state === undefined || TERMINAL_STATES.has(state)) return;
+    control.settleExecution(launch.executionId, event.aborted ? "failed" : "completed");
   }
 
   /**

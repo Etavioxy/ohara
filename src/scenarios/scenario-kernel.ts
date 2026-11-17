@@ -500,6 +500,27 @@ export class ScenarioKernel {
     const snapshot = structuredClone(record);
     const recordedAt = this.#player.inspect().logicalTime;
     const policyRef = this.#policyOf(record.callerExecutionId);
+    // The reconciliation row is written on every state, because a restart has to
+    // find the invocation before it can decide what to do with it.
+    this.store.recordInvocation({
+      invocationId: snapshot.invocationId,
+      requestId: snapshot.requestId,
+      callerExecutionId: snapshot.callerExecutionId,
+      ...(snapshot.childExecutionId === undefined ? {} : { childExecutionId: snapshot.childExecutionId }),
+      depth: snapshot.depth,
+      state: snapshot.state,
+      parentToolCallId: snapshot.parentToolCallId,
+    });
+    this.store.updateInvocation({
+      invocationId: snapshot.invocationId,
+      state: snapshot.state,
+      ...(snapshot.childExecutionId === undefined ? {} : { childExecutionId: snapshot.childExecutionId }),
+    });
+    // The published record is the result a restart delivers, so it is written
+    // once there is a result. Publishing the pending snapshot under the same
+    // revision would freeze the record at `pending`, because a revision is
+    // published once and a later write to it is refused.
+    if (snapshot.result === undefined) return;
     this.#journal = this.#journal.then(async () => {
       await this.#records.publish({
         id: snapshot.invocationId, revision: "1", kind: "invocation", content: JSON.stringify(snapshot),
