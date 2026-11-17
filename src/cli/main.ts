@@ -14,7 +14,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
@@ -34,6 +34,7 @@ import {
   DEFAULT_PORT,
 } from "./host-settings.js";
 import { resolveDataRoot } from "../storage/layout.js";
+import { parseReference } from "../storage/reference.js";
 import { CredentialStore } from "../storage/credentials.js";
 import { publishStoredEvents } from "../host/observation-events.js";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -578,6 +579,85 @@ const dependencies: CliDependencies = {
     });
     const { messageTool } = await import("../pi/message-tool.js");
     tools.register(messageTool({ messaging }));
+
+    // The context tool reads retained material through the host's own record
+    // service and policy store, so a handle resolves a revision the host holds
+    // and a read is authorized against the caller's policy rather than against
+    // the reference string.
+    const { ContextTool } = await import("../rlm/context-tool.js");
+    const contextToolInstance = new ContextTool({
+      readMaterial: (reference) => {
+        const parsed = parseReferenceOrUndefined(reference);
+        if (parsed === undefined) return undefined;
+        const row = store.readRecord(parsed.id, parsed.revision, () => true);
+        if (row === undefined) return undefined;
+        const locator = store.readRecordLocator(parsed.id, parsed.revision);
+        if (locator === undefined) return undefined;
+        try {
+          return { content: readFileSync(join(dataRoot(), locator), "utf8"), format: "text/plain" };
+        } catch {
+          return undefined;
+        }
+      },
+      authorize: (reference) => {
+        const parsed = parseReferenceOrUndefined(reference);
+        if (parsed === undefined) return false;
+        return authorizesReference(store, policies, "host-user", reference) === true;
+      },
+      // The computation capability is injected separately from AgentSession
+      // construction, and an in-process SDK session is not a sandbox. Until a
+      // capability that can enforce the requested scope exists, the tool refuses
+      // rather than falling back to unrestricted execution.
+      compute: async () => {
+        throw new Error("the host provides no computation capability that can enforce the requested scope");
+      },
+    });
+    const { contextTool } = await import("../pi/context-tool.js");
+    tools.register(contextTool({ context: contextToolInstance }));
+
+    // The alias tool reads the catalog the same root `_` reads, so the two entry
+    // points cannot disagree about what is registered. A catalog that cannot be
+    // read is reported rather than served as an empty one.
+    const { AliasTool } = await import("../tools/alias.js");
+    const { loadCatalogView } = await import("../tools/catalog-view.js");
+    const toolsetRoot = process.env["OHARA_TOOLSET_ROOT"] ?? join(dataRoot(), "toolset");
+    const aliasToolInstance = (() => {
+      try {
+        const view = loadCatalogView(toolsetRoot);
+        return new AliasTool(
+          {
+            nodes: [...view.executables].map((path) => ({
+              id: path,
+              cliId: path,
+              classificationPath: path.split("/"),
+              desc: {
+                purpose: `the managed CLI at ${path}`,
+                usage: `_ ${path} [arguments]`,
+                inputs: "the arguments the CLI accepts",
+                outputs: "the CLI's own output",
+                dependencies: [],
+                sideEffects: [],
+                failureBehavior: "exits non-zero on failure",
+              },
+              traits: view.traits.get(path) ?? { effects: [], resourceClasses: [] },
+              revision: "1",
+            })),
+            bindings: [],
+            revision: "1",
+          },
+          // Catalog registration is a host-user configuration write, so an Agent
+          // identity cannot introduce a command description or its traits.
+          { mayConfigureToolset: false },
+        );
+      } catch {
+        // No catalog is not an empty catalog: an entry point that silently
+        // resolves nothing looks like a working one while every path is
+        // unavailable.
+        return undefined;
+      }
+    })();
+    const { aliasTool } = await import("../pi/alias-tool.js");
+    tools.register(aliasTool({ aliasOf: () => aliasToolInstance }));
 
     control = new ControlService({
       readInput: readInputFor(dataRoot()),
@@ -1369,3 +1449,18 @@ const result = await runExecutable(process.argv.slice(2), dependencies).catch((e
 
 process.stdout.write(`${result.stdout}\n`);
 process.exitCode = result.exitCode;
+
+/**
+ * Parses a record reference, or reports that it names nothing.
+ *
+ * A reference that does not parse is not an error to report to the model: it
+ * names no record, which is the same answer as a reference to a record the host
+ * does not hold.
+ */
+function parseReferenceOrUndefined(reference: string): { id: string; revision: string } | undefined {
+  try {
+    return parseReference(reference);
+  } catch {
+    return undefined;
+  }
+}

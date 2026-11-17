@@ -159,10 +159,18 @@ export class ContextTool {
       }
       const slice = bytes.subarray(start, end);
       const bounded = alignedPrefix(slice, limit);
+      const truncated = slice.byteLength > bounded.byteLength;
+      // `docs/rlm-runtime.md` §Model Input: "Oversized output reports truncation
+      // and a continuation handle rather than silently dropping evidence." A
+      // range that was cut without a handle reports where the rest is and then
+      // gives the caller no way to reach it.
       return {
         text: bounded.toString("utf8"),
         matches: [],
-        truncated: slice.byteLength > bounded.byteLength,
+        truncated,
+        ...(truncated
+          ? { continuationHandle: this.#issueContinuation(handle, start + bounded.byteLength) }
+          : {}),
       };
     }
 

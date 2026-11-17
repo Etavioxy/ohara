@@ -1,0 +1,121 @@
+/**
+ * The `context` tool: programmatic inspection of retained material.
+ *
+ * The tool is the model-side entry to `ContextTool`; it carries no authority of
+ * its own. Every reference is authorized by the host's own policy before the
+ * material is read, and the tool re-checks on use rather than trusting the
+ * handle it was given.
+ *
+ * `docs/rlm-runtime.md` §Model Input: "`open` accepts only concrete content
+ * references of kind `material`, `probe`, `report`, `memory_revision` or
+ * `session_entry`". An undeclared operation is refused rather than passed
+ * through.
+ */
+
+import { Type } from "typebox";
+import type { ApplicationTool, ApplicationToolContext, ApplicationToolResult } from "./application-tools.js";
+import type { ContextTool } from "../rlm/context-tool.js";
+
+const DECLARED_OPERATIONS = ["open", "inspect", "compute", "continue"] as const;
+
+export interface ContextToolOptions {
+  context: ContextTool;
+}
+
+interface ContextToolArguments {
+  operation?: string;
+  reference?: string;
+  handleId?: string;
+  handleIds?: string[];
+  continuationHandle?: string;
+  range?: { start: number; end: number };
+  terms?: string[];
+  maxBytes?: number;
+  program?: string;
+  maxOutputBytes?: number;
+}
+
+export function contextTool(options: ContextToolOptions): ApplicationTool {
+  return {
+    name: "context",
+    label: "Context inspection",
+    description:
+      "Open a retained material reference, inspect a handle by byte range or literal terms, compute over handles, or continue a truncated result.",
+    parameters: Type.Object({
+      operation: Type.Union(DECLARED_OPERATIONS.map((operation) => Type.Literal(operation))),
+      reference: Type.Optional(Type.String({ description: "The concrete content reference open resolves." })),
+      handleId: Type.Optional(Type.String({ description: "The handle inspect addresses." })),
+      handleIds: Type.Optional(Type.Array(Type.String(), { description: "The handles compute reads." })),
+      continuationHandle: Type.Optional(
+        Type.String({ description: "The handle a truncated inspection or computation issued." }),
+      ),
+      range: Type.Optional(
+        Type.Object(
+          { start: Type.Number(), end: Type.Number() },
+          { description: "A UTF-8 aligned byte range of the material." },
+        ),
+      ),
+      terms: Type.Optional(Type.Array(Type.String(), { description: "Literal match terms; offsets refer to original bytes." })),
+      maxBytes: Type.Optional(Type.Number({ description: "The most bytes the inspection returns." })),
+      program: Type.Optional(Type.String({ description: "The TypeScript program compute runs." })),
+      maxOutputBytes: Type.Optional(Type.Number({ description: "The output ceiling compute honours." })),
+    }),
+    async execute(context: ApplicationToolContext, params): Promise<ApplicationToolResult> {
+      const request = params as ContextToolArguments;
+      const operation = request.operation ?? "";
+      if (!(DECLARED_OPERATIONS as readonly string[]).includes(operation)) {
+        return failure(`the context tool does not declare the operation ${operation}`);
+      }
+
+      try {
+        switch (operation) {
+          case "open": {
+            if (request.reference === undefined) return failure("open needs the reference it resolves");
+            const handle = options.context.open(request.reference);
+            return { content: JSON.stringify(handle), details: handle };
+          }
+          case "inspect": {
+            if (request.handleId === undefined) return failure("inspect needs the handleId it addresses");
+            const inspected = options.context.inspect({
+              handleId: request.handleId,
+              ...(request.range === undefined ? {} : { range: request.range }),
+              ...(request.terms === undefined ? {} : { terms: request.terms }),
+              ...(request.maxBytes === undefined ? {} : { maxBytes: request.maxBytes }),
+            });
+            return { content: JSON.stringify(inspected), details: inspected };
+          }
+          case "compute": {
+            if (request.handleIds === undefined) return failure("compute needs the handleIds it reads");
+            if (request.program === undefined) return failure("compute needs the program it runs");
+            if (request.maxOutputBytes === undefined) {
+              // A computation with no ceiling is the unbounded result the
+              // contract forbids, so the caller states one rather than the tool
+              // inventing a number the caller never chose.
+              return failure("compute needs the output ceiling it honours");
+            }
+            const computed = await options.context.compute({
+              handleIds: request.handleIds,
+              program: request.program,
+              maxOutputBytes: request.maxOutputBytes,
+            });
+            return { content: JSON.stringify(computed), details: computed };
+          }
+          default: {
+            if (request.continuationHandle === undefined) {
+              return failure("continue needs the continuationHandle it opens");
+            }
+            const handle = options.context.openContinuation(request.continuationHandle);
+            return { content: JSON.stringify(handle), details: handle };
+          }
+        }
+      } catch (error) {
+        // A refusal names the rule, never the material it refused to read.
+        return failure(error instanceof Error ? error.message : String(error));
+      }
+    },
+  };
+}
+
+function failure(message: string): ApplicationToolResult {
+  return { content: message, isError: true };
+}
