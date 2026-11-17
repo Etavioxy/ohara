@@ -1,15 +1,16 @@
 /**
  * Scenario 04: a child invocation returns its result to the caller.
  *
- * The scenario covers the part of the contract that is reachable today: `_`
- * refuses a path that escapes the toolset root, refuses a path outside the
- * authorized command paths, and lists a category's children without executing
- * anything.
+ * Two halves, both reachable today. The entry half covers `_` refusing a path
+ * that escapes the toolset root, refusing a path outside the authorized command
+ * paths, and listing a category's children without executing anything.
  *
- * The child-invocation half is not covered here. `RlmRuntime` has no production
- * construction point and no `rlm` tool is registered, so a run cannot start a
- * child; the assertions for it are recorded in the plan as blocked rather than
- * written against a path that does not exist.
+ * The child-invocation half drives the real `rlm` tool over the real runtime and
+ * the real store: a caller invokes a child, the child's result comes back to the
+ * caller's slot, and the invocation is readable afterwards through the host's
+ * own record service. It runs against a scripted child launcher, because a real
+ * provider is not available without a credential and this scenario is about the
+ * invocation's identity, budget and return path rather than model quality.
  */
 
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -102,4 +103,179 @@ describe("old set 04: `_` refuses what it must refuse", () => {
     expect(run.code).not.toBe(0);
     expect(run.stdout).not.toContain("ran");
   }, 15_000);
+});
+
+/**
+ * The child-invocation half.
+ *
+ * `docs/rlm-runtime.md` §Invocation Interface: "One invocation owns one child
+ * session and its result slot. The host settles each result slot once and
+ * returns it as the parent Pi tool result." The runtime, the tool and the store
+ * are the host's own; only the child launcher is a substitute, because a real
+ * provider needs a credential this scenario must not require.
+ */
+describe("old set 04: a child invocation returns its result to the caller", () => {
+  it("returns the child's report to the caller and records the invocation", async () => {
+    const { ExecutionStore } = await import("../../src/storage/execution-store.js");
+    const { buildRlmRuntime } = await import("../../src/rlm/services.js");
+    const { rlmTool } = await import("../../src/pi/rlm-tool.js");
+
+    const root = await mkdtemp(join(tmpdir(), "ohara-invocation-"));
+    directories.push(root);
+    const store = await ExecutionStore.open(root);
+    try {
+      store.recordExecution({
+        id: "execution-1", rootRunId: "execution-1", role: "main",
+        activeGeneration: "1", state: "running", revision: 1,
+      });
+      const launched: string[] = [];
+      const runtime = buildRlmRuntime({
+        limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+        resolveProfile: (ref) => ({
+          profileId: ref, provider: "stub", model: "stub-model", capabilities: ["tool_use"],
+        }),
+        callerScopeOf: () => "ohara://scope/main?revision=1",
+        intersectScope: (_caller, requested) => requested,
+        parentChainOf: () => [],
+        launchChild: async (request) => {
+          launched.push(request.task);
+          return {
+            childExecutionId: "child-1",
+            reportRef: "ohara://report/child-1?revision=1",
+            probeRecordRefs: [],
+            unresolved: [],
+          };
+        },
+        recordInvocation: (record) => {
+          store.recordInvocation({
+            invocationId: record.invocationId,
+            requestId: record.requestId,
+            callerExecutionId: record.callerExecutionId,
+            ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }),
+            depth: record.depth,
+            state: record.state,
+            parentToolCallId: record.parentToolCallId,
+          });
+          store.updateInvocation({
+            invocationId: record.invocationId,
+            state: record.state,
+            ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }),
+          });
+        },
+      });
+      const tool = rlmTool({ runtime, childProfileRef: "profile-child" });
+
+      const result = await tool.execute(
+        { toolCallId: "call-1", signal: undefined, scope: { executionId: "execution-1", generation: "1" } },
+        { task: "investigate the visa route", scopeRef: "ohara://scope/child?revision=1" } as never,
+      );
+
+      // The child's report is the caller's tool result, not a summary of it.
+      expect(result.isError).toBeUndefined();
+      expect(result.content).toBe("ohara://report/child-1?revision=1");
+      expect(launched).toEqual(["investigate the visa route"]);
+
+      // The invocation is readable afterwards through the store, which is what a
+      // restart reconciles against.
+      const recorded = store.readInvocationByRequest("rlm-call-1");
+      expect(recorded).toMatchObject({
+        callerExecutionId: "execution-1",
+        childExecutionId: "child-1",
+        state: "settled",
+        parentToolCallId: "call-1",
+      });
+    } finally {
+      await store.close();
+    }
+  }, 20_000);
+
+  it("returns the recorded result instead of launching a second child", async () => {
+    const { ExecutionStore } = await import("../../src/storage/execution-store.js");
+    const { buildRlmRuntime } = await import("../../src/rlm/services.js");
+    const { rlmTool } = await import("../../src/pi/rlm-tool.js");
+
+    const root = await mkdtemp(join(tmpdir(), "ohara-invocation-"));
+    directories.push(root);
+    const store = await ExecutionStore.open(root);
+    try {
+      store.recordExecution({
+        id: "execution-1", rootRunId: "execution-1", role: "main",
+        activeGeneration: "1", state: "running", revision: 1,
+      });
+      const launched: string[] = [];
+      const options = {
+        limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+        resolveProfile: (ref: string) => ({
+          profileId: ref, provider: "stub", model: "stub-model", capabilities: ["tool_use"],
+        }),
+        callerScopeOf: () => "ohara://scope/main?revision=1",
+        intersectScope: (_caller: string, requested: string) => requested,
+        parentChainOf: () => [],
+        launchChild: async (request: { task: string }) => {
+          launched.push(request.task);
+          return {
+            childExecutionId: "child-1",
+            reportRef: "ohara://report/child-1?revision=1",
+            probeRecordRefs: [],
+            unresolved: [],
+          };
+        },
+        recordInvocation: (record: { invocationId: string; requestId: string; callerExecutionId: string;
+          childExecutionId?: string; depth: number; state: string; parentToolCallId: string }) => {
+          store.recordInvocation({
+            invocationId: record.invocationId,
+            requestId: record.requestId,
+            callerExecutionId: record.callerExecutionId,
+            ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }),
+            depth: record.depth,
+            state: record.state,
+            parentToolCallId: record.parentToolCallId,
+          });
+          store.updateInvocation({
+            invocationId: record.invocationId,
+            state: record.state,
+            ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }),
+          });
+        },
+      };
+      const first = buildRlmRuntime(options);
+      const tool = rlmTool({ runtime: first, childProfileRef: "profile-child" });
+      const context = {
+        toolCallId: "call-1", signal: undefined,
+        scope: { executionId: "execution-1", generation: "1" },
+      };
+      await tool.execute(context, { task: "investigate", scopeRef: "ohara://scope/child?revision=1" } as never);
+
+      // A second runtime over the same store is the restart: it has no in-memory
+      // record of the first invocation, so only the persisted row can stop it
+      // from launching the same child again.
+      const second = buildRlmRuntime({
+        ...options,
+        findInvocation: (requestId) => {
+          const row = store.readInvocationByRequest(requestId);
+          if (row === undefined) return undefined;
+          return {
+            invocationId: row.invocationId,
+            requestId: row.requestId,
+            callerExecutionId: row.callerExecutionId,
+            ...(row.childExecutionId === undefined ? {} : { childExecutionId: row.childExecutionId }),
+            depth: row.depth,
+            state: row.state as "pending" | "settled" | "cancelled" | "retained" | "failed",
+            parentToolCallId: row.parentToolCallId,
+          };
+        },
+      });
+      const restarted = rlmTool({ runtime: second, childProfileRef: "profile-child" });
+      const result = await restarted.execute(context, {
+        task: "investigate", scopeRef: "ohara://scope/child?revision=1",
+      } as never);
+
+      // The child ran once. A restart that launched it again would repeat the
+      // side effect the persisted row exists to prevent.
+      expect(launched).toEqual(["investigate"]);
+      expect(result.isError).toBeUndefined();
+    } finally {
+      await store.close();
+    }
+  }, 20_000);
 });

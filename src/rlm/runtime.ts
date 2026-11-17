@@ -230,6 +230,23 @@ export class RlmRuntime {
       return record.result;
     }
 
+    // An adopted record whose slot is already decided is not launched again.
+    // `docs/rlm-runtime.md` §Invocation Interface: "After host restart, the old
+    // tool callback no longer exists. Reconciliation ... delivers a persisted
+    // result to the reconstructed caller as ordinary follow-up input." The
+    // result itself is delivered by reconciliation; what matters here is that
+    // the child is not started a second time.
+    if (DECIDED.has(record.state)) {
+      return (
+        record.result ?? {
+          invocationId: record.invocationId,
+          outcome: record.state === "failed" ? "failed" : "completed",
+          probeRecordRefs: [],
+          unresolved: [],
+        }
+      );
+    }
+
     // A superseded generation that could still launch would keep acting after
     // the host replaced it. The retention rule governs work that already ran, so
     // it is checked before the reservation rather than after the launch.
