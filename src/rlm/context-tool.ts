@@ -57,6 +57,44 @@ export interface ComputeRequest {
   maxOutputBytes: number;
 }
 
+/**
+ * What a computation may do.
+ *
+ * `docs/rlm-runtime.md` §Model Input: "Computation delegates to an execution
+ * capability satisfying [tool-execution], with immutable inputs and explicit
+ * `context.read(handle, range)` / `rlm.invoke(request)` callbacks." The
+ * capability therefore receives callbacks rather than a pre-loaded copy of the
+ * material: a program that was handed every input at once has already read more
+ * than the range it asked for, and there is nothing left to enforce.
+ */
+export interface ComputeCapabilityRequest {
+  program: string;
+  /**
+   * The handles this computation was given, in the order the caller named them.
+   *
+   * The list is the immutable input set: a program may read these and nothing
+   * else, so naming a handle it was not given is refused rather than resolved.
+   */
+  handleIds: string[];
+  /**
+   * Reads one of the handles the caller named, optionally over a byte range.
+   *
+   * A handle the caller did not name is refused, so a program cannot reach
+   * material the request did not include.
+   */
+  read(handleId: string, range?: { start: number; end: number }): string;
+  /**
+   * Invokes a child through the same runtime the `rlm` tool uses.
+   *
+   * A child call initiated by a program creates the same invocation record as a
+   * direct tool call, so replay reuses the recorded result instead of launching
+   * a duplicate.
+   */
+  invoke(request: { task: string; requestedScopeRef: string }): Promise<{ reportRef?: string; unresolved: string[] }>;
+}
+
+export type ComputeCapability = (request: ComputeCapabilityRequest) => Promise<{ output: string; outputRef: string }>;
+
 export interface ComputeResult {
   output: string;
   outputRef: string;
@@ -68,7 +106,7 @@ export interface ComputeResult {
 export interface ContextToolOptions {
   readMaterial(reference: string): { content: string; format: string } | undefined;
   authorize(reference: string): boolean;
-  compute(input: { program: string; inputs: string[] }): Promise<{ output: string; outputRef: string }>;
+  compute: ComputeCapability;
 }
 
 export class ContextError extends Error {
@@ -280,9 +318,35 @@ export class ContextTool {
       }
     }
 
+    // The capability receives callbacks, not a pre-loaded copy: a program handed
+    // every input at once has already read more than the range it asked for, and
+    // there is nothing left for the host to enforce.
+    const named = new Set(request.handleIds);
     const computed = await this.#options.compute({
       program: request.program,
-      inputs: handles.map((handle) => handle.content),
+      handleIds: [...request.handleIds],
+      read: (handleId, range) => {
+        if (!named.has(handleId)) {
+          throw new ContextError(`the computation did not name the handle ${handleId}`);
+        }
+        const handle = this.#handle(handleId);
+        // Rechecked on every read: access can be withdrawn while a program runs.
+        if (!this.#options.authorize(handle.reference)) {
+          throw new ContextError("access to the referenced material is no longer permitted");
+        }
+        const bytes = Buffer.from(handle.content, "utf8");
+        if (range === undefined) return handle.content;
+        if (range.start < 0 || range.end < range.start || range.end > bytes.byteLength) {
+          throw new ContextError(`the byte range ${range.start}..${range.end} is outside the material`);
+        }
+        if (!isUtf8Aligned(bytes, range.start) || !isUtf8Aligned(bytes, range.end)) {
+          throw new ContextError(`the byte range ${range.start}..${range.end} is not UTF-8 aligned`);
+        }
+        return bytes.subarray(range.start, range.end).toString("utf8");
+      },
+      invoke: async () => {
+        throw new ContextError("the host provides no recursive-call bridge to this computation");
+      },
     });
 
     const outputBytes = Buffer.from(computed.output, "utf8");

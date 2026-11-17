@@ -10,7 +10,10 @@ function tool(): ContextTool {
   return new ContextTool({
     readMaterial: (ref) => materials.get(ref),
     authorize: () => true,
-    compute: async ({ program, inputs }) => ({ output: `${program}:${inputs.length}`, outputRef: "ohara://context/out?revision=1" }),
+    compute: async ({ program, read, handleIds }) => ({
+      output: `${program}:${handleIds.length}`,
+      outputRef: "ohara://context/out?revision=1",
+    }),
   });
 }
 
@@ -164,5 +167,108 @@ describe("ContextTool", () => {
     await expect(
       context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 10, allowShell: true } as never),
     ).rejects.toThrow(/command execution/);
+  });
+});
+
+/**
+ * `docs/rlm-runtime.md` §Model Input: "Computation delegates to an execution
+ * capability satisfying [tool-execution], with immutable inputs and explicit
+ * `context.read(handle, range)` / `rlm.invoke(request)` callbacks."
+ *
+ * The capability receives callbacks rather than a pre-loaded copy: a program
+ * handed every input at once has already read more than the range it asked for,
+ * and there is nothing left for the host to enforce.
+ */
+describe("the computation bridge", () => {
+  function bridge(reads: string[]) {
+    return new ContextTool({
+      readMaterial: (ref) => materials.get(ref),
+      authorize: () => true,
+      compute: async ({ handleIds, read }) => {
+        for (const handleId of handleIds) reads.push(read(handleId, { start: 0, end: 4 }));
+        return { output: "done", outputRef: "ohara://context/out?revision=1" };
+      },
+    });
+  }
+
+  it("reads through the callback rather than receiving the whole material", async () => {
+    const reads: string[] = [];
+    const context = bridge(reads);
+    const handle = context.open("ohara://material/doc-1?revision=1");
+
+    await context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64 });
+
+    // The range the program asked for, not the whole 16-byte source.
+    expect(reads).toEqual(["0123"]);
+  });
+
+  it("refuses a read of a handle the computation was not given", async () => {
+    const context = new ContextTool({
+      readMaterial: (ref) => materials.get(ref),
+      authorize: () => true,
+      compute: async ({ read }) => {
+        read("some-other-handle");
+        return { output: "", outputRef: "r" };
+      },
+    });
+    const handle = context.open("ohara://material/doc-1?revision=1");
+
+    await expect(
+      context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64 }),
+    ).rejects.toThrow(/did not name the handle/);
+  });
+
+  it("rechecks access on every read, not only before the program starts", async () => {
+    let permitted = true;
+    const context = new ContextTool({
+      readMaterial: (ref) => materials.get(ref),
+      authorize: () => permitted,
+      compute: async ({ read, handleIds }) => {
+        // Access is withdrawn while the program runs.
+        permitted = false;
+        read(handleIds[0]!);
+        return { output: "", outputRef: "r" };
+      },
+    });
+    const handle = context.open("ohara://material/doc-1?revision=1");
+
+    await expect(
+      context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64 }),
+    ).rejects.toThrow(/no longer permitted/);
+  });
+
+  it("refuses a byte range that is not UTF-8 aligned", async () => {
+    const context = new ContextTool({
+      readMaterial: () => ({ content: "é", format: "text/plain" }),
+      authorize: () => true,
+      compute: async ({ read, handleIds }) => {
+        read(handleIds[0]!, { start: 0, end: 1 });
+        return { output: "", outputRef: "r" };
+      },
+    });
+    const handle = context.open("ohara://material/doc-1?revision=1");
+
+    // `é` is two bytes; cutting at 1 lands mid-character.
+    await expect(
+      context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64 }),
+    ).rejects.toThrow(/not UTF-8 aligned/);
+  });
+
+  it("refuses a recursive call when the host provides no bridge", async () => {
+    const context = new ContextTool({
+      readMaterial: (ref) => materials.get(ref),
+      authorize: () => true,
+      compute: async ({ invoke }) => {
+        await invoke({ task: "investigate", requestedScopeRef: "scope-child" });
+        return { output: "", outputRef: "r" };
+      },
+    });
+    const handle = context.open("ohara://material/doc-1?revision=1");
+
+    // A computation that could launch children without the runtime's own
+    // accounting would create invocations no record describes.
+    await expect(
+      context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64 }),
+    ).rejects.toThrow(/no recursive-call bridge/);
   });
 });

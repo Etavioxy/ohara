@@ -24,7 +24,10 @@ function tool(options: { readable?: string[]; content?: string } = {}) {
   const inner = new ContextTool({
     readMaterial: (reference) => (readable.has(reference) ? { content, format: "text/plain" } : undefined),
     authorize: (reference) => readable.has(reference),
-    compute: async ({ inputs }) => ({ output: inputs.join(""), outputRef: "ohara://context/computed?revision=1" }),
+    compute: async ({ read, handleIds }) => ({
+      output: handleIds.map((handleId) => read(handleId)).join(""),
+      outputRef: "ohara://context/computed?revision=1",
+    }),
   });
   return { inner, tool: contextTool({ context: inner }) };
 }
