@@ -224,4 +224,59 @@ describe("InvocationEntry failure reporting", () => {
 
     await expect(entry.run("ops/unknown", [])).rejects.toThrow(/unavailable/);
   });
+
+  it("bounds the child's output and says it was cut", async () => {
+    // `docs/tool-execution.md` §Capability enforcement: "Output limits,
+    // truncation flags and authorized result references apply to native tool
+    // results as well as application tools." A result that was cut without
+    // saying so reports a complete output that is not the child's.
+    const dir = await temporaryDirectory();
+    const toolsetRoot = join(dir, "toolset");
+    await mkdir(join(toolsetRoot, "ops"), { recursive: true });
+    await writeFile(join(toolsetRoot, "ops", "chatty"), "#!/bin/sh\nprintf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'\n", {
+      mode: 0o700,
+    });
+    await chmod(join(toolsetRoot, "ops", "chatty"), 0o700);
+
+    const entry = new InvocationEntry({
+      root: toolsetRoot,
+      commandPaths: ["ops/*"],
+      categories: new Set(["ops"]),
+      executables: new Set(["ops/chatty"]),
+      traits: new Map([["ops/chatty", { effects: ["read"], resourceClasses: [] }]]),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
+      outputBytes: 8,
+    });
+
+    const result = await entry.run("ops/chatty", []);
+
+    expect(result.stdout).toBe("aaaaaaaa");
+    expect(result.truncated).toBe(true);
+  });
+
+  it("does not split a character when the ceiling lands mid-character", async () => {
+    const dir = await temporaryDirectory();
+    const toolsetRoot = join(dir, "toolset");
+    await mkdir(join(toolsetRoot, "ops"), { recursive: true });
+    // `é` is two bytes, so a ceiling of 1 lands inside it.
+    await writeFile(join(toolsetRoot, "ops", "accented"), "#!/bin/sh\nprintf '\\303\\251\\303\\251'\n", { mode: 0o700 });
+    await chmod(join(toolsetRoot, "ops", "accented"), 0o700);
+
+    const entry = new InvocationEntry({
+      root: toolsetRoot,
+      commandPaths: ["ops/*"],
+      categories: new Set(["ops"]),
+      executables: new Set(["ops/accented"]),
+      traits: new Map([["ops/accented", { effects: ["read"], resourceClasses: [] }]]),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
+      outputBytes: 1,
+    });
+
+    const result = await entry.run("ops/accented", []);
+
+    // Cutting at the byte boundary would produce a replacement character, which
+    // is not the child's output.
+    expect(result.stdout).toBe("");
+    expect(result.truncated).toBe(true);
+  });
 });
