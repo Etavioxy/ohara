@@ -50,6 +50,50 @@ describe("ResourcePolicyResolver", () => {
     ).toThrow(ResourcePolicyError);
   });
 
+  it("loads the Web Search extension through the same loader as any other extension", () => {
+    // `docs/tool-execution.md` §Web Search extension: "Load the existing
+    // pi-web-access extension through the SDK resource loader." Naming it here
+    // rather than copying its declarations keeps the schemas the extension's.
+    const policy = resolver.resolve({
+      cwd: "/tmp/work",
+      agentDir: "/tmp/agent",
+      tools: ["read", "web_search"],
+      webSearch: { extensionPath: "/tmp/node_modules/pi-web-access/dist" },
+    });
+
+    expect(policy.loaderOptions.additionalExtensionPaths).toEqual(["/tmp/node_modules/pi-web-access/dist"]);
+    expect(policy.extensions).toEqual(["/tmp/node_modules/pi-web-access/dist"]);
+    // The extension kind stays disabled: enabling it would also load whatever
+    // the SDK discovers on its own.
+    expect(policy.loaderOptions.noExtensions).toBe(true);
+  });
+
+  it("adds the Web Search extension beside the extensions the caller named", () => {
+    const policy = resolver.resolve({
+      cwd: "/tmp/work",
+      agentDir: "/tmp/agent",
+      tools: ["read"],
+      extensions: ["/tmp/ext/other.ts"],
+      webSearch: { extensionPath: "/tmp/node_modules/pi-web-access/dist" },
+    });
+
+    expect(policy.loaderOptions.additionalExtensionPaths).toEqual([
+      "/tmp/ext/other.ts",
+      "/tmp/node_modules/pi-web-access/dist",
+    ]);
+  });
+
+  it("rejects a relative Web Search extension path", () => {
+    expect(() =>
+      resolver.resolve({
+        cwd: "/tmp/work",
+        agentDir: "/tmp/agent",
+        tools: ["read"],
+        webSearch: { extensionPath: "node_modules/pi-web-access/dist" },
+      }),
+    ).toThrow(ResourcePolicyError);
+  });
+
   it("rejects an empty tool list rather than falling back to defaults", () => {
     expect(() => resolver.resolve({ cwd: "/tmp/work", agentDir: "/tmp/agent", tools: [] })).toThrow(ResourcePolicyError);
   });

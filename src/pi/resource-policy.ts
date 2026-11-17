@@ -19,6 +19,18 @@ export interface ResourceRequest {
   settings?: Record<string, unknown>;
   /** The application's own system prompt; the SDK default is a coding assistant. */
   systemPrompt?: string;
+  /**
+   * Load the Web Search extension.
+   *
+   * `docs/tool-execution.md` §Web Search extension: "Load the existing
+   * pi-web-access extension through the SDK resource loader. Its native tools
+   * are `web_search`, `fetch_content`, `get_search_content` and `source_check`;
+   * their parameter and response schemas remain owned by the extension."
+   *
+   * The extension is named by its installed package directory rather than by a
+   * copy of its tool declarations, so the schemas stay the extension's.
+   */
+  webSearch?: { extensionPath: string };
 }
 
 export interface ResourceLoaderOptions {
@@ -144,6 +156,9 @@ export class ResourcePolicyResolver {
     for (const path of [...instructions, ...extensions]) {
       assertAbsolute("resource path", path);
     }
+    if (request.webSearch !== undefined) {
+      assertAbsolute("web search extension path", request.webSearch.extensionPath);
+    }
 
     const loaderOptions: ResourceLoaderOptions = {
       cwd: request.cwd,
@@ -158,6 +173,15 @@ export class ResourcePolicyResolver {
     };
     if (extensions.length > 0) {
       loaderOptions.additionalExtensionPaths = [...extensions];
+    }
+    // The Web Search extension is loaded through the same loader as any other
+    // extension, so its tools enter the same authorization path. Naming it here
+    // rather than copying its declarations keeps the schemas the extension's.
+    if (request.webSearch !== undefined) {
+      loaderOptions.additionalExtensionPaths = [
+        ...(loaderOptions.additionalExtensionPaths ?? []),
+        request.webSearch.extensionPath,
+      ];
     }
     if (instructions.length > 0) {
       // The loader resolves each entry as a file path when one exists and as
@@ -175,7 +199,10 @@ export class ResourcePolicyResolver {
       agentDir: request.agentDir,
       instructions: [...instructions],
       tools: [...request.tools],
-      extensions: [...extensions],
+      extensions: [
+        ...extensions,
+        ...(request.webSearch === undefined ? [] : [request.webSearch.extensionPath]),
+      ],
       settings: { ...(request.settings ?? {}) },
       loaderOptions,
     };

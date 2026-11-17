@@ -295,6 +295,13 @@ const dependencies: CliDependencies = {
     // `process.env` directly would make the user's chosen credential the weaker of
     // the two.
     const credentials = new CredentialStore(dataRoot());
+    // `docs/tool-execution.md` §Web Search extension: "Before loading the
+    // extension, host startup sets `PI_WEB_ACCESS_CACHE_ROOT` to a private cache
+    // directory for that host instance under runtime storage." The setting is
+    // process-wide, so it is set once here rather than per session.
+    const webSearchCacheRoot = join(dataRoot(), "runtime", "web-access-cache");
+    process.env["PI_WEB_ACCESS_CACHE_ROOT"] = webSearchCacheRoot;
+    const webSearchExtensionPath = resolveWebSearchExtension();
     const sessionPort = new PiSessionPort({
       profiles,
       credentials: { isAvailable: (ref) => credentials.isAvailable(ref, process.env) },
@@ -306,6 +313,14 @@ const dependencies: CliDependencies = {
         cwd: launch.cwd,
         agentDir: launch.agentDir,
         tools: ["read", "bash", "edit", "write"],
+        // `docs/tool-execution.md` §Web Search extension: "Load the existing
+        // pi-web-access extension through the SDK resource loader." The
+        // extension is named by its installed directory rather than by a copy of
+        // its tool declarations, so its schemas stay its own. A deployment
+        // without the package loads no extension rather than a stub.
+        ...(webSearchExtensionPath === undefined
+          ? {}
+          : { webSearch: { extensionPath: webSearchExtensionPath } }),
       }),
       sessionsDir: join(dataRoot(), "sessions"),
       readCredential: (ref) => credentials.resolve(ref, process.env),
@@ -1463,4 +1478,17 @@ function parseReferenceOrUndefined(reference: string): { id: string; revision: s
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The installed Web Search extension's directory, or `undefined` when absent.
+ *
+ * `docs/tool-execution.md` §Web Search extension names `pi-web-access` as the
+ * upstream extension. A deployment without the package loads no extension
+ * rather than a stub: a stub would report the tool as present and then fail
+ * every call, which is the "absent tool" the contract says not to report.
+ */
+function resolveWebSearchExtension(): string | undefined {
+  const candidate = join(process.cwd(), "node_modules", "pi-web-access", "dist");
+  return existsSync(candidate) ? candidate : undefined;
 }
