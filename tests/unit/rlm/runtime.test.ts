@@ -273,11 +273,90 @@ describe("RlmRuntime", () => {
   it("records the reuse assessment a caller passes before expanding an inquiry", async () => {
     // The contract has the caller assess reuse before it launches; an assessment
     // that reaches no record cannot be checked against what the child was told.
-    const rlm = runtime();
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async () => ({ childExecutionId: "child", probeRecordRefs: [], unresolved: [] }),
+      reuseAssessmentOf: () => ({ outcome: "investigate_new" }),
+    });
 
     await rlm.invoke({ ...request, reuseAssessmentRef: "ohara://assessment/a?revision=1" });
 
     expect(rlm.invocations()[0]?.reuseAssessmentRef).toBe("ohara://assessment/a?revision=1");
+  });
+
+  it("launches no child when the reuse assessment says the findings answer the request", async () => {
+    // `docs/rlm-runtime.md` §Invocation Interface: "a direct-reuse result needs
+    // no new child". An assessment that is recorded and then ignored spends a
+    // child on a question the retained findings already answer.
+    const launched: string[] = [];
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async (childRequest) => {
+        launched.push(childRequest.task);
+        return { childExecutionId: "child", probeRecordRefs: [], unresolved: [] };
+      },
+      reuseAssessmentOf: () => ({ outcome: "reuse" }),
+    });
+
+    const result = await rlm.invoke({ ...request, reuseAssessmentRef: "ohara://assessment/a?revision=1" });
+
+    expect(launched).toEqual([]);
+    expect(result.outcome).toBe("completed");
+    expect(result.probeRecordRefs).toEqual(["ohara://assessment/a?revision=1"]);
+  });
+
+  it("launches a child when the reuse assessment says the inquiry must expand", async () => {
+    const launched: string[] = [];
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async (childRequest) => {
+        launched.push(childRequest.task);
+        return { childExecutionId: "child", probeRecordRefs: [], unresolved: [] };
+      },
+      reuseAssessmentOf: () => ({ outcome: "supplement" }),
+    });
+
+    await rlm.invoke({ ...request, reuseAssessmentRef: "ohara://assessment/a?revision=1" });
+
+    // `supplement` adds the missing questions without discarding the supported
+    // findings, so the inquiry does expand.
+    expect(launched).toEqual(["investigate the visa route"]);
+  });
+
+  it("refuses a reuse assessment the host cannot resolve rather than treating it as a fresh inquiry", async () => {
+    const launched: string[] = [];
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async (childRequest) => {
+        launched.push(childRequest.task);
+        return { childExecutionId: "child", probeRecordRefs: [], unresolved: [] };
+      },
+      reuseAssessmentOf: () => undefined,
+    });
+
+    const result = await rlm.invoke({ ...request, reuseAssessmentRef: "ohara://assessment/missing?revision=1" });
+
+    // An unreadable assessment is not a fresh inquiry: launching here would
+    // expand an inquiry whose reuse decision nobody can check.
+    expect(launched).toEqual([]);
+    expect(result.outcome).toBe("failed");
+    expect(result.error?.code).toBe("unknown_reuse_assessment");
   });
 
   it("queues work at concurrency capacity instead of refusing it", async () => {

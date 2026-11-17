@@ -90,6 +90,19 @@ export interface RlmRuntimeOptions {
    * the previous process had already run.
    */
   findInvocation?(requestId: string): InvocationRecord | undefined;
+  /**
+   * Resolves the reuse assessment a caller recorded before expanding an inquiry.
+   *
+   * `docs/rlm-runtime.md` §Invocation Interface: "Before expanding an unresolved
+   * inquiry, the calling Agent searches retained Probes and assesses reuse
+   * through [probe-retrieval]. It passes the assessment reference and supported
+   * findings when supplementation or new investigation is required; a
+   * direct-reuse result needs no new child."
+   *
+   * `undefined` means the reference names no assessment the host holds, which is
+   * refused rather than treated as a fresh inquiry.
+   */
+  reuseAssessmentOf?(reference: string): { outcome: "reuse" | "supplement" | "investigate_new" } | undefined;
 }
 
 export type InvocationState = "pending" | "settled" | "cancelled" | "retained" | "failed";
@@ -258,6 +271,36 @@ export class RlmRuntime {
         unresolved: [],
         error: { code: "superseded_caller", message: "the caller's generation was superseded" },
       });
+    }
+
+    // A recorded reuse assessment is consumed here rather than only stored. A
+    // `reuse` outcome means the retained findings answer the request, so no
+    // child is launched: `docs/rlm-runtime.md` §Invocation Interface, "a
+    // direct-reuse result needs no new child". A reference the host cannot
+    // resolve is refused, because an unreadable assessment is not a fresh
+    // inquiry.
+    if (request.reuseAssessmentRef !== undefined) {
+      const assessment = this.#options.reuseAssessmentOf?.(request.reuseAssessmentRef);
+      if (assessment === undefined) {
+        return this.#decide(record, {
+          invocationId: record.invocationId,
+          outcome: "failed",
+          probeRecordRefs: [],
+          unresolved: [],
+          error: {
+            code: "unknown_reuse_assessment",
+            message: `the reuse assessment does not resolve: ${request.reuseAssessmentRef}`,
+          },
+        });
+      }
+      if (assessment.outcome === "reuse") {
+        return this.#decide(record, {
+          invocationId: record.invocationId,
+          outcome: "completed",
+          probeRecordRefs: [request.reuseAssessmentRef],
+          unresolved: [],
+        });
+      }
     }
 
     let reservation: Reservation;
