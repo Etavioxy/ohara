@@ -35,8 +35,46 @@ export interface DeliveryRecord {
   state: DeliveryState;
 }
 
+/**
+ * Where deliveries are kept.
+ *
+ * `docs/storage.md` §Schema names the `orchestration` table, so a delivery that
+ * lived only in this process would be lost by the restart that has to decide
+ * whether it still fires.
+ */
+export interface OrchestrationStore {
+  recordOrchestration(row: {
+    id: string;
+    executionId: string;
+    generation: string;
+    conditionJson: string;
+    promptRef: string;
+    state: string;
+    requestId?: string;
+  }): void;
+  updateOrchestrationState(id: string, state: string): void;
+  readOrchestrationOf(executionId: string): {
+    id: string;
+    executionId: string;
+    generation: string;
+    conditionJson: string;
+    promptRef: string;
+    state: string;
+  }[];
+}
+
+export interface OrchestrationServiceOptions {
+  /** Where deliveries are kept; omitted only where nothing survives the process. */
+  store?: OrchestrationStore;
+}
+
 export class OrchestrationService {
   readonly #deliveries = new Map<string, DeliveryRecord>();
+  readonly #options: OrchestrationServiceOptions;
+
+  constructor(options: OrchestrationServiceOptions = {}) {
+    this.#options = options;
+  }
 
   schedule(request: ScheduleRequest & { predicate?: unknown }): DeliveryRecord {
     if ("predicate" in request && request.predicate !== undefined) {
@@ -51,6 +89,16 @@ export class OrchestrationService {
       state: "pending",
     };
     this.#deliveries.set(record.deliveryId, record);
+    // Written when it is scheduled rather than when it fires: a restart has to
+    // know a delivery was pending in order to decide whether it still should be.
+    this.#options.store?.recordOrchestration({
+      id: record.deliveryId,
+      executionId: record.executionId,
+      generation: record.generation,
+      conditionJson: JSON.stringify(record.condition),
+      promptRef: record.promptRef,
+      state: record.state,
+    });
     return record;
   }
 
@@ -67,7 +115,10 @@ export class OrchestrationService {
   markDelivered(deliveryId: string): DeliveryRecord {
     const record = this.#deliveries.get(deliveryId);
     if (record === undefined) throw new Error(`unknown delivery: ${deliveryId}`);
-    if (record.state === "pending") record.state = "delivered";
+    if (record.state === "pending") {
+      record.state = "delivered";
+      this.#options.store?.updateOrchestrationState(deliveryId, record.state);
+    }
     return record;
   }
 
@@ -75,7 +126,10 @@ export class OrchestrationService {
   cancel(deliveryId: string): DeliveryRecord {
     const record = this.#deliveries.get(deliveryId);
     if (record === undefined) throw new Error(`unknown delivery: ${deliveryId}`);
-    if (record.state === "pending") record.state = "cancelled";
+    if (record.state === "pending") {
+      record.state = "cancelled";
+      this.#options.store?.updateOrchestrationState(deliveryId, record.state);
+    }
     return record;
   }
 
@@ -84,6 +138,7 @@ export class OrchestrationService {
     for (const record of this.#deliveries.values()) {
       if (record.executionId === executionId && record.generation === generation && record.state === "pending") {
         record.state = "invalidated";
+        this.#options.store?.updateOrchestrationState(record.deliveryId, record.state);
       }
     }
   }
@@ -99,6 +154,7 @@ export class OrchestrationService {
     for (const record of this.#deliveries.values()) {
       if (record.executionId === executionId && record.state === "pending") {
         record.state = "invalidated";
+        this.#options.store?.updateOrchestrationState(record.deliveryId, record.state);
       }
     }
   }

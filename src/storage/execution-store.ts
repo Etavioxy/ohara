@@ -162,6 +162,23 @@ export interface InboxRow {
   nativeInputEntryId?: string;
 }
 
+/**
+ * A scheduled prompt delivery.
+ *
+ * `docs/storage.md` §Schema names the `orchestration` table, so a delivery that
+ * lived only in the process would be lost by the restart that has to decide
+ * whether it still fires.
+ */
+export interface OrchestrationRow {
+  id: string;
+  executionId: string;
+  generation: string;
+  conditionJson: string;
+  promptRef: string;
+  state: string;
+  requestId?: string;
+}
+
 const SCHEMA = `
 create table if not exists executions (
   id text primary key,
@@ -1078,6 +1095,64 @@ export class ExecutionStore {
         ? {}
         : { nativeInputEntryId: String(row["native_input_entry_id"]) }),
     }));
+  }
+
+  /**
+   * Records a scheduled prompt delivery.
+   *
+   * The row is written when the delivery is scheduled rather than when it fires:
+   * a restart has to know a delivery was pending in order to decide whether it
+   * still should be.
+   */
+  recordOrchestration(row: OrchestrationRow): void {
+    this.#database
+      .prepare(
+        `insert into orchestration
+           (id, execution_id, generation, condition_json, prompt_ref, state, request_id)
+         values (?, ?, ?, ?, ?, ?, ?)
+         on conflict(id) do nothing`,
+      )
+      .run(
+        row.id,
+        row.executionId,
+        row.generation,
+        row.conditionJson,
+        row.promptRef,
+        row.state,
+        row.requestId ?? null,
+      );
+  }
+
+  /** Moves a delivery to its current state. */
+  updateOrchestrationState(id: string, state: string): void {
+    this.#database.prepare(`update orchestration set state = ? where id = ?`).run(state, id);
+  }
+
+  readOrchestration(id: string): OrchestrationRow | undefined {
+    const row = this.#database.prepare(`select * from orchestration where id = ?`).get(id) as
+      | Record<string, unknown>
+      | undefined;
+    return row === undefined ? undefined : this.#toOrchestrationRow(row);
+  }
+
+  /** Reads the deliveries one execution owns, which is what a stop invalidates. */
+  readOrchestrationOf(executionId: string): OrchestrationRow[] {
+    const rows = this.#database
+      .prepare(`select * from orchestration where execution_id = ? order by id`)
+      .all(executionId) as Record<string, unknown>[];
+    return rows.map((row) => this.#toOrchestrationRow(row));
+  }
+
+  #toOrchestrationRow(row: Record<string, unknown>): OrchestrationRow {
+    return {
+      id: String(row["id"]),
+      executionId: String(row["execution_id"]),
+      generation: String(row["generation"]),
+      conditionJson: String(row["condition_json"]),
+      promptRef: String(row["prompt_ref"]),
+      state: String(row["state"]),
+      ...(row["request_id"] === null ? {} : { requestId: String(row["request_id"]) }),
+    };
   }
 
   putRecord(row: RecordInput): void {

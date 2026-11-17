@@ -315,3 +315,92 @@ describe("inbox records", () => {
     }
   });
 });
+
+describe("orchestration records", () => {
+  it("survives a reopen with its condition", async () => {
+    const dir = await root();
+    const first = await ExecutionStore.open(dir);
+    first.recordExecution({
+      id: "execution-1", rootRunId: "execution-1", role: "main",
+      activeGeneration: "1", state: "running", revision: 1,
+    });
+    first.recordOrchestration({
+      id: "delivery-1",
+      executionId: "execution-1",
+      generation: "1",
+      conditionJson: JSON.stringify({ kind: "time", at: "2026-01-02T00:00:00.000Z" }),
+      promptRef: "ohara://material/prompt-1?revision=1",
+      state: "pending",
+    });
+    await first.close();
+
+    const second = await ExecutionStore.open(dir);
+    try {
+      // A delivery that lived only in the first process would fire again after
+      // the restart, or never fire at all.
+      expect(second.readOrchestration("delivery-1")).toMatchObject({
+        executionId: "execution-1",
+        generation: "1",
+        promptRef: "ohara://material/prompt-1?revision=1",
+        state: "pending",
+      });
+    } finally {
+      await second.close();
+    }
+  });
+
+  it("moves a delivery to the state it reached", async () => {
+    const dir = await root();
+    const store = await ExecutionStore.open(dir);
+    try {
+      store.recordExecution({
+        id: "execution-1", rootRunId: "execution-1", role: "main",
+        activeGeneration: "1", state: "running", revision: 1,
+      });
+      store.recordOrchestration({
+        id: "delivery-1",
+        executionId: "execution-1",
+        generation: "1",
+        conditionJson: JSON.stringify({ kind: "initial" }),
+        promptRef: "p",
+        state: "pending",
+      });
+      store.updateOrchestrationState("delivery-1", "invalidated");
+
+      expect(store.readOrchestration("delivery-1")?.state).toBe("invalidated");
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("reads the deliveries one execution owns, which a stop invalidates", async () => {
+    const dir = await root();
+    const store = await ExecutionStore.open(dir);
+    try {
+      for (const executionId of ["execution-1", "execution-1", "execution-2"]) {
+        store.recordExecution({
+          id: executionId, rootRunId: executionId, role: "main",
+          activeGeneration: "1", state: "running", revision: 1,
+        });
+      }
+      store.recordOrchestration({
+        id: "delivery-1", executionId: "execution-1", generation: "1",
+        conditionJson: "{}", promptRef: "p", state: "pending",
+      });
+      store.recordOrchestration({
+        id: "delivery-2", executionId: "execution-1", generation: "2",
+        conditionJson: "{}", promptRef: "p", state: "pending",
+      });
+      store.recordOrchestration({
+        id: "delivery-3", executionId: "execution-2", generation: "1",
+        conditionJson: "{}", promptRef: "p", state: "pending",
+      });
+
+      // A stop cancels the work the execution owns, and that work is not
+      // confined to one generation.
+      expect(store.readOrchestrationOf("execution-1").map((row) => row.id)).toEqual(["delivery-1", "delivery-2"]);
+    } finally {
+      await store.close();
+    }
+  });
+});

@@ -196,7 +196,7 @@ const dependencies: CliDependencies = {
     // Stop and resume invalidate the superseded generation's pending deliveries;
     // without this the scheduler would keep delivering to a generation that no
     // longer owns the execution.
-    const orchestration = new OrchestrationService();
+    const orchestration = new OrchestrationService({ store });
     // Resume and fork preflight against the checkpoint service, so a request that
     // names a checkpoint that does not exist is refused instead of starting a
     // generation with nothing behind it.

@@ -111,3 +111,79 @@ describe("OrchestrationService", () => {
     ).toThrow(/predicate/);
   });
 });
+
+/**
+ * `docs/storage.md` §Schema names the `orchestration` table. A delivery that
+ * lived only in the process would be lost by the restart that has to decide
+ * whether it still fires.
+ */
+describe("persisted deliveries", () => {
+  function recordingStore() {
+    const rows = new Map<string, { id: string; state: string; conditionJson: string }>();
+    return {
+      rows,
+      recordOrchestration: (row: { id: string; state: string; conditionJson: string }) => {
+        rows.set(row.id, { id: row.id, state: row.state, conditionJson: row.conditionJson });
+      },
+      updateOrchestrationState: (id: string, state: string) => {
+        const row = rows.get(id);
+        if (row !== undefined) row.state = state;
+      },
+      readOrchestrationOf: () => [...rows.values()].map((row) => ({
+        id: row.id, executionId: "execution-1", generation: "1",
+        conditionJson: row.conditionJson, promptRef: "p", state: row.state,
+      })),
+    };
+  }
+
+  it("writes a delivery when it is scheduled", () => {
+    const store = recordingStore();
+    const orchestration = new OrchestrationService({ store });
+
+    const delivery = orchestration.schedule({
+      executionId: "execution-1",
+      generation: "1",
+      promptRef: "ohara://material/prompt-1?revision=1",
+      condition: { kind: "time", at: "2026-01-02T00:00:00.000Z" },
+      expectedRevision: 1,
+    });
+
+    // Written when scheduled, not when it fires: a restart has to know a
+    // delivery was pending in order to decide whether it still should be.
+    expect(store.rows.get(delivery.deliveryId)).toMatchObject({ state: "pending" });
+    expect(store.rows.get(delivery.deliveryId)?.conditionJson).toContain("2026-01-02");
+  });
+
+  it("writes the state a delivery reaches", () => {
+    const store = recordingStore();
+    const orchestration = new OrchestrationService({ store });
+    const delivery = orchestration.schedule({
+      executionId: "execution-1",
+      generation: "1",
+      promptRef: "p",
+      condition: { kind: "initial" },
+      expectedRevision: 1,
+    });
+
+    orchestration.markDelivered(delivery.deliveryId);
+
+    expect(store.rows.get(delivery.deliveryId)?.state).toBe("delivered");
+  });
+
+  it("writes the invalidation a stop causes", () => {
+    const store = recordingStore();
+    const orchestration = new OrchestrationService({ store });
+    const delivery = orchestration.schedule({
+      executionId: "execution-1",
+      generation: "1",
+      promptRef: "p",
+      condition: { kind: "hook", eventKind: "turn_settled" },
+      expectedRevision: 1,
+    });
+
+    orchestration.invalidateAllFor("execution-1");
+
+    // A delivery invalidated only in memory would fire after the restart.
+    expect(store.rows.get(delivery.deliveryId)?.state).toBe("invalidated");
+  });
+});
