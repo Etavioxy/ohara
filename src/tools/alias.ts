@@ -29,6 +29,16 @@ export interface CliCatalogNode {
   desc: CliDescription;
   traits: { effects: ("read" | "write" | "network" | "process")[]; resourceClasses: string[] };
   revision: string;
+  /**
+   * Whether the executable is present in the actual execution environment.
+   *
+   * `docs/tool-execution.md` §CLI descriptions: "Dependencies and availability
+   * are resolved in the actual execution environment without exposing credential
+   * values or private installation paths." `list` reports it, so a caller can
+   * tell "not granted" from "not installed" — the two answers the contract says
+   * must stay distinct.
+   */
+  available?: boolean;
 }
 
 export interface AliasBinding {

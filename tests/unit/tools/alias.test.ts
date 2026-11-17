@@ -50,6 +50,22 @@ describe("AliasTool", () => {
     expect(listed[0]?.desc.purpose).toBe("Submit a tax return");
   });
 
+  it("reports a node's availability so a caller can tell it from a denial", () => {
+    // `docs/tool-execution.md` §CLI descriptions: "Dependencies and availability
+    // are resolved in the actual execution environment without exposing
+    // credential values or private installation paths." `list` reports it, so
+    // "not installed" and "not granted" stay distinct answers.
+    const alias = new AliasTool({
+      ...catalog(),
+      nodes: [
+        { ...catalog().nodes[0]!, available: true },
+        { ...catalog().nodes[1]!, available: false },
+      ],
+    });
+
+    expect(alias.list().map((node) => node.available)).toEqual([true, false]);
+  });
+
   it("describes only the selected node rather than the whole catalog", () => {
     const alias = new AliasTool(catalog());
 

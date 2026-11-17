@@ -675,6 +675,11 @@ const dependencies: CliDependencies = {
               },
               traits: view.traits.get(path) ?? { effects: [], resourceClasses: [] },
               revision: "1",
+              // The catalog view lists only files that exist under the toolset
+              // root, so a listed node is present. A node whose traits cannot be
+              // resolved is still unavailable, which is the distinction `list`
+              // has to report.
+              available: view.traits.has(path),
             })),
             bindings: [],
             revision: "1",
