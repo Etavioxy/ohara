@@ -27,6 +27,7 @@ import { AuditLog } from "../storage/audit-log.js";
 import {
   configuredConnectionSettings,
   configuredDiagnosticRetention,
+  configuredGoalRoundCeiling,
   configuredPort,
   configuredRcloneRemote,
   configuredRecursionLimits,
@@ -205,7 +206,7 @@ const dependencies: CliDependencies = {
     // so the server can record a configuration save; the policy and probe-tag subjects are
     // written where those changes happen.
     const audit = new AuditLog(store);
-    const { ensureExecutionPolicy, rootRunOf } = await import("../host/execution-policy.js");
+    const { authorizesReference, ensureExecutionPolicy, rootRunOf } = await import("../host/execution-policy.js");
     const { parseReference } = await import("../storage/reference.js");
     // A managed document belongs to a collection and carries its own policy; the
     // effective access is the intersection of both with the execution scope. The
@@ -334,6 +335,11 @@ const dependencies: CliDependencies = {
       policies,
       now: () => new Date().toISOString(),
     });
+    // The goal harness is per execution, and its round ceiling is the one the
+    // configuration document prints. A literal here would make the user's own
+    // `[limits] goal_round_ceiling` a number the host ignored.
+    const { GoalHarnesses } = await import("../host/goal-harnesses.js");
+    const goalHarnesses = new GoalHarnesses({ roundCeiling: configuredGoalRoundCeiling(dataRoot()) });
     const driver = new ExecutionDriver({
       host: sessions,
       control: () => control,
@@ -351,6 +357,12 @@ const dependencies: CliDependencies = {
         policyRef: ensureExecutionPolicy(policies, session.executionId),
         manager: session.sessionManager,
       }),
+      // A settled turn is the Goal Harness's boundary: the assessment the agent
+      // staged during the turn is settled here, before the execution's state
+      // moves, so a continuation is decided against the turn that just ended.
+      onTurnSettled: (executionId) => {
+        goalHarnesses.find(executionId)?.settleTurn();
+      },
       // A stop is the observable task transition the checkpoint hook listens for.
       // The capture runs before the abort, so the position it records is one the
       // session actually reached.
@@ -475,6 +487,35 @@ const dependencies: CliDependencies = {
           process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
       }),
     );
+
+    // The goal harness is per execution, and its round ceiling is the one the
+    // configuration document prints. A literal here would make the user's own
+    // `[limits] goal_round_ceiling` a number the host ignored.
+    const { goalTool } = await import("../pi/goal-tool.js");
+    tools.register(
+      goalTool({
+        harnessOf: (context) => {
+          // The harness belongs to a live session: an execution the host did not
+          // launch has no turns to assess, and handing it a fresh harness would
+          // reset a ceiling by being asked about the wrong execution.
+          if (!sessions.isLive(context.scope.executionId)) return undefined;
+          return goalHarnesses.for(context.scope.executionId);
+        },
+      }),
+    );
+
+    // Messaging authenticates both endpoints against the host's own records and
+    // checks provenance against the recipient's read policy, so the tool carries
+    // no authorization of its own.
+    const { Messaging } = await import("../rlm/messaging.js");
+    const messaging = new Messaging({
+      authenticateSender: (senderId) => sessions.isLive(senderId),
+      authorizeRecipient: (recipientId) => sessions.isLive(recipientId),
+      authorizeSource: (recipientId, sourceRef) =>
+        authorizesReference(store, policies, recipientId, sourceRef),
+    });
+    const { messageTool } = await import("../pi/message-tool.js");
+    tools.register(messageTool({ messaging }));
 
     control = new ControlService({
       readInput: readInputFor(dataRoot()),

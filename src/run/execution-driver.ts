@@ -41,6 +41,14 @@ export interface ExecutionDriverOptions {
    * the session actually reached.
    */
   captureCheckpoint?(executionId: string, generation: string, session: LaunchedSession): Promise<void>;
+  /**
+   * Called when a turn settles, before the execution's own state moves.
+   *
+   * The Goal Harness stages an assessment during the turn and settles it at the
+   * end of one: this is that boundary. It runs before the state transition so a
+   * continuation it produces is decided against the turn that just ended.
+   */
+  onTurnSettled?(executionId: string, generation: string): void;
 }
 
 export interface StartedExecution {
@@ -75,6 +83,9 @@ export class ExecutionDriver {
     session.subscribe((event) => {
       this.#options.recordEvent?.(launch.executionId, launch.generation, event);
       if (event.kind === "settled") {
+        // The Goal Harness settles the assessment it staged during the turn here,
+        // because a settled turn is what decides whether another round follows.
+        this.#options.onTurnSettled?.(launch.executionId, launch.generation);
         // An abort settles the run, but what it settles to depends on why it was aborted:
         // a stop the user asked for is `stopped`, not `failed`.
         //

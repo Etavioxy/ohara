@@ -139,4 +139,59 @@ describe("ExecutionDriver", () => {
     expect(session.aborted).toBe(true);
     expect(control.stateOf(executionId)).toBe("stopped");
   });
+
+  it("settles the turn before the execution's own state moves", async () => {
+    // `docs/rlm-runtime.md` §Goal Harness: "`assess` stages the agent's goal
+    // judgment for settlement at the end of the turn." The end of the turn is the
+    // settled event, and the assessment has to be settled before the state
+    // transition so a continuation is decided against the turn that just ended.
+    const session = new FakeSession();
+    const control = new ControlService({ readInput: () => "input" });
+    const started = control.submit({
+      requestId: "r1",
+      actor: { principalId: "user-1" },
+      action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
+    });
+    const executionId = started.executionId!;
+    const observed: string[] = [];
+    const driver = new ExecutionDriver({
+      host: new SessionHost({ async open() { return session; } }),
+      control: () => control,
+      onTurnSettled: (settledExecutionId) => {
+        observed.push(`settled:${settledExecutionId}:${control.stateOf(settledExecutionId)}`);
+      },
+    });
+
+    await driver.start({ ...launch, executionId }, "do the thing");
+    session.emit({ type: "agent_settled", aborted: false });
+
+    // Still `running` when the hook runs: the hook is the boundary, not a
+    // notification after the fact.
+    expect(observed).toEqual([`settled:${executionId}:running`]);
+    expect(control.stateOf(executionId)).toBe("completed");
+  });
+
+  it("does not settle a turn on an event that is not terminal", async () => {
+    const session = new FakeSession();
+    const control = new ControlService({ readInput: () => "input" });
+    const started = control.submit({
+      requestId: "r1",
+      actor: { principalId: "user-1" },
+      action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
+    });
+    const executionId = started.executionId!;
+    const observed: string[] = [];
+    const driver = new ExecutionDriver({
+      host: new SessionHost({ async open() { return session; } }),
+      control: () => control,
+      onTurnSettled: (settledExecutionId) => observed.push(settledExecutionId),
+    });
+
+    await driver.start({ ...launch, executionId }, "do the thing");
+    // `agent_end` is not terminal: Pi may still retry or continue, so a turn that
+    // has not settled must not settle its assessment.
+    session.emit({ type: "agent_end", messages: [], willRetry: false });
+
+    expect(observed).toEqual([]);
+  });
 });

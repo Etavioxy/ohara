@@ -14,6 +14,7 @@
 
 import type { PolicyStore } from "../storage/policies.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
+import { parseReference } from "../storage/reference.js";
 
 const PREFIX = "ohara://policy/execution/";
 
@@ -59,4 +60,47 @@ export function ensureExecutionPolicy(policies: PolicyStore, executionId: string
  */
 export function rootRunOf(store: ExecutionStore, executionId: string): string {
   return store.readExecution(executionId)?.rootRunId ?? executionId;
+}
+
+/**
+ * Whether a principal may read the material a reference names.
+ *
+ * Used where a message's provenance is checked against its recipient's access.
+ * Three answers, and the difference matters:
+ *
+ * - `true`  — the record exists and the principal's policy grants `read`;
+ * - `false` — the record exists and the grant is absent;
+ * - `undefined` — the reference names no record the host holds, which a caller
+ *   must treat as unknown provenance rather than as public.
+ *
+ * The policy is the record's own, evaluated for the given principal: authorizing
+ * by the record's existence alone would let any reader see any published
+ * material by naming it. The resource a grant names is the execution the policy
+ * governs, not the record's own identity — the same evaluation the observation
+ * reader performs, so a record readable there is readable here.
+ */
+export function authorizesReference(
+  store: ExecutionStore,
+  policies: PolicyStore,
+  principalId: string,
+  reference: string,
+): boolean | undefined {
+  let parsed;
+  try {
+    parsed = parseReference(reference);
+  } catch {
+    // A reference that does not parse names nothing, which is unknown rather
+    // than readable.
+    return undefined;
+  }
+  const rows = store.query<{ policy_ref: string }>(
+    `select policy_ref from records where id = ? and revision = ?`,
+    parsed.id,
+    parsed.revision,
+  );
+  const row = rows[0];
+  if (row === undefined) return undefined;
+  const owner = executionOfPolicy(row.policy_ref);
+  if (owner === undefined) return false;
+  return policies.authorizes(row.policy_ref, principalId, owner, "read");
 }

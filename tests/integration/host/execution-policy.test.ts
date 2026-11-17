@@ -7,7 +7,7 @@ import { ContentObjectStore } from "../../../src/storage/content-objects.js";
 import { RecordService } from "../../../src/storage/records.js";
 import { PolicyStore } from "../../../src/storage/policies.js";
 import { CheckpointService } from "../../../src/run/checkpoints.js";
-import { ensureExecutionPolicy } from "../../../src/host/execution-policy.js";
+import { ensureExecutionPolicy, authorizesReference } from "../../../src/host/execution-policy.js";
 import { buildHostObservationReader } from "../../../src/host/host-observation-reader.js";
 
 /**
@@ -187,6 +187,105 @@ describe("a published checkpoint is readable through the policy that governs it"
       expect(readerFor(store, policies).snapshot("host-user", "root")?.checkpoints).toEqual([
         { id: captured.checkpointId, executionId: "child", resumable: false, positionRef: expect.any(String) },
       ]);
+    } finally {
+      await store.close();
+    }
+  });
+});
+
+/**
+ * `docs/rlm-runtime.md` §Agent Messaging: "The host authenticates both endpoints
+ * and verifies content provenance against recipient access; content derived from
+ * restricted material inherits its restriction. Unknown provenance is rejected
+ * rather than treated as public."
+ *
+ * The three answers have to stay distinct: a reference that names no record is
+ * unknown, not readable, and a record whose policy grants nothing is refused
+ * rather than reported as missing.
+ */
+describe("authorizesReference", () => {
+  async function published(dir: string, executionId: string) {
+    const store = await ExecutionStore.open(dir);
+    const records = new RecordService(store, new ContentObjectStore(join(dir, "objects")));
+    const policies = new PolicyStore(store);
+    store.recordExecution({
+      id: executionId, rootRunId: executionId, role: "main",
+      activeGeneration: "1", state: "running", revision: 1,
+    });
+    const policyRef = ensureExecutionPolicy(policies, executionId);
+    await records.publish(
+      {
+        id: "material-1", revision: "1", kind: "material",
+        content: "the route is guarded", policyRef, recordedAt: "2026-01-01T00:00:00.000Z",
+      },
+      () => true,
+    );
+    return { store, policies };
+  }
+
+  it("grants a reference whose record the principal may read", async () => {
+    const dir = await root();
+    const { store, policies } = await published(dir, "execution-1");
+    try {
+      expect(authorizesReference(store, policies, "host-user", "ohara://material/material-1?revision=1")).toBe(true);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("refuses a reference whose record the principal may not read", async () => {
+    const dir = await root();
+    const { store, policies } = await published(dir, "execution-1");
+    try {
+      // A different principal holds no grant under this execution's policy.
+      expect(authorizesReference(store, policies, "someone-else", "ohara://material/material-1?revision=1")).toBe(
+        false,
+      );
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("reports a reference that names no record as unknown rather than readable", async () => {
+    const dir = await root();
+    const { store, policies } = await published(dir, "execution-1");
+    try {
+      // `undefined`, not `false`: unknown provenance is rejected by a different
+      // rule than a denied one, and collapsing them would make a typo look like
+      // a revocation.
+      expect(authorizesReference(store, policies, "host-user", "ohara://material/missing?revision=1")).toBeUndefined();
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("reports a reference that does not parse as unknown", async () => {
+    const dir = await root();
+    const { store, policies } = await published(dir, "execution-1");
+    try {
+      expect(authorizesReference(store, policies, "host-user", "not a reference")).toBeUndefined();
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("refuses a record whose policy this host never published", async () => {
+    const dir = await root();
+    const store = await ExecutionStore.open(dir);
+    try {
+      const records = new RecordService(store, new ContentObjectStore(join(dir, "objects")));
+      const policies = new PolicyStore(store);
+      // Published under a policy reference no policy row backs: the record
+      // exists, so this is a denial rather than unknown provenance.
+      await records.publish(
+        {
+          id: "material-2", revision: "1", kind: "material",
+          content: "unbacked", policyRef: "ohara://policy/execution/absent", recordedAt: "2026-01-01T00:00:00.000Z",
+        },
+        () => true,
+      );
+
+      expect(authorizesReference(store, policies, "host-user", "ohara://material/material-2?revision=1")).toBe(false);
     } finally {
       await store.close();
     }

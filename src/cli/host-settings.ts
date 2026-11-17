@@ -105,6 +105,26 @@ export function configuredRecursionLimits(dataRoot: string): {
 }
 
 /**
+ * The Goal Harness round ceiling from the deployment configuration.
+ *
+ * `docs/rlm-runtime.md`: "The ceiling is configured separately from recursive
+ * limits." It is read from the same `[limits]` table the recursive limits come
+ * from, under its own key, so the number the printed file states is the one the
+ * harness honours.
+ */
+export function configuredGoalRoundCeiling(dataRoot: string): number {
+  const limits = new ConfigurationFileService(dataRoot).read().value["limits"];
+  const fallback = 12;
+  if (typeof limits !== "object" || limits === null) return fallback;
+  const value = (limits as Record<string, unknown>)["goal_round_ceiling"];
+  if (value === undefined) return fallback;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new Error(`[limits] goal_round_ceiling must be a positive integer, not ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+/**
  * How many diagnostic entries the deployment keeps, or `undefined` for no bound.
  *
  * `docs/storage.md`: "The store is bounded… the bound is deployment configuration rather

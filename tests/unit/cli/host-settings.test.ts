@@ -6,6 +6,7 @@ import {
   DEFAULT_PORT,
   configuredConnectionSettings,
   configuredDiagnosticRetention,
+  configuredGoalRoundCeiling,
   configuredPort,
   configuredRcloneRemote,
   configuredRecursionLimits,
@@ -181,5 +182,44 @@ describe("the limits the document names", () => {
     await writeFile(join(dataRoot, "config.toml"), '[connection]\nheartbeat_ms = "soon"\n', "utf8");
 
     expect(() => configuredConnectionSettings(dataRoot)).toThrow("heartbeat_ms");
+  });
+});
+
+/**
+ * `docs/rlm-runtime.md` §Goal Harness: "The ceiling is configured separately from
+ * recursive limits." `docs/views/app-configuration.md` prints `goal_round_ceiling = 12`
+ * in the `[limits]` table the host writes on first run, so the number the user's own
+ * file states has to be the number the harness honours.
+ */
+describe("the goal round ceiling", () => {
+  it("serves the ceiling the seeded file prints", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    expect(configuredGoalRoundCeiling(dataRoot)).toBe(12);
+  });
+
+  it("serves an edited ceiling", async () => {
+    const dataRoot = await root();
+    await writeFile(join(dataRoot, "config.toml"), "[limits]\ngoal_round_ceiling = 5\n", "utf8");
+
+    expect(configuredGoalRoundCeiling(dataRoot)).toBe(5);
+  });
+
+  it("falls back when the document names no ceiling", async () => {
+    const dataRoot = await root();
+    await writeFile(join(dataRoot, "config.toml"), "[limits]\nmax_depth = 4\n", "utf8");
+
+    // The recursive limits and the goal ceiling are separate settings; a file
+    // that names one does not name the other.
+    expect(configuredGoalRoundCeiling(dataRoot)).toBe(12);
+  });
+
+  it("refuses a ceiling that is not a positive integer rather than substituting one", async () => {
+    const dataRoot = await root();
+    await writeFile(join(dataRoot, "config.toml"), "[limits]\ngoal_round_ceiling = 0\n", "utf8");
+
+    // A substituted default would be saved as though the user had chosen it.
+    expect(() => configuredGoalRoundCeiling(dataRoot)).toThrow("goal_round_ceiling");
   });
 });
