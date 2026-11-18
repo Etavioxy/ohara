@@ -14,6 +14,7 @@
  */
 
 import { afterAll, describe, expect, it } from "vitest";
+import { join } from "node:path";
 import { WebSocket } from "ws";
 import { startHost, type HostProcess } from "./host-process.js";
 import { scriptedModel } from "./scripted-model.js";
@@ -151,6 +152,17 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
       headers: { authorization: `Bearer ${host.credential}`, origin: host.origin },
     })).json() as { generation?: string };
     expect(after.generation, "the resume did not move the execution onto a new generation").not.toBe("1");
+
+    // `docs/run-lifecycle.md` §Session-branch construction: the host "uses its
+    // SessionManager's `createBranchedSession(resumeEntryId)` to create a new native session
+    // file and identity… The referenced native parent file remains resolvable." Two files on
+    // disk with the source still readable is that, seen from outside: a missing source file
+    // would mean the branch replaced what it branched from.
+    const { readdirSync } = await import("node:fs");
+    const sessions = readdirSync(join(host.dataRoot, "sessions")).filter((name) => name.endsWith(".jsonl"));
+    expect(sessions.length, "the resume did not produce a second native session file").toBe(2);
+    const source = (await snapshotOf(host, executionId))?.checkpoints.find((candidate) => candidate.resumable === true);
+    expect(source, "the resumable checkpoint disappeared after the resume").toBeDefined();
     model.release();
   }, 45_000);
 });
