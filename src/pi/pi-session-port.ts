@@ -227,7 +227,12 @@ export class PiSessionPort implements SessionPort {
       agentDir: policy.agentDir,
       modelRuntime,
       model,
-      tools: policy.tools,
+      // The SDK treats `tools` as an allowlist: a definition it was handed is refused at
+      // call time unless its name is listed here, and the refusal reads `Tool <name> not
+      // found` — which says the tool does not exist when it exists and was not named. A
+      // host that registers an application tool has therefore to name it, and the names
+      // come from the definitions themselves so the two cannot drift.
+      tools: [...policy.tools, ...customTools.map((tool) => tool.name)],
       resourceLoader: loader,
       sessionManager,
       settingsManager,

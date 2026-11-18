@@ -45,6 +45,12 @@ export function hostScopeResolution(options: HostScopeResolutionOptions): HostSc
 
     intersectScope: (callerScopeRef, requestedScopeRef) => {
       const caller = scopes.require(callerScopeRef);
+      // `docs/rlm-runtime.md` §Invocation Interface: a requested scope "may narrow, never
+      // widen". A caller that names none is not asking for the empty scope — that is
+      // authority nobody granted — it is asking for nothing narrower than its own, so the
+      // answer is the caller's scope. The empty string used to be read as a reference,
+      // which made every invocation that omitted `scopeRef` fail as `launch_rejected`.
+      if (requestedScopeRef.length === 0) return callerScopeRef;
       const requested = scopes.read(requestedScopeRef);
       // A requested reference the host holds no scope for is not a narrowing of
       // anything: it names authority the host never granted, so the child is
