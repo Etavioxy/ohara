@@ -239,7 +239,16 @@ export class MemoryRepository {
       // The candidate is pinned before publication, so recovery reproduces the
       // same commit identity from Git alone.
       await this.#git(["update-ref", candidateRef(request.requestId), commit]);
-      await this.#git(["update-ref", PUBLISHED_REF, commit]);
+      // The publication is a compare-and-swap on the published ref: two writers
+      // that both passed the revision check cannot both advance it — the second
+      // update-ref fails because the ref no longer names the base it expected,
+      // which is the conflict the contract returns instead of a silent
+      // overwrite. An unpublished base is guarded with the empty old value.
+      if (published === undefined) {
+        await this.#git(["update-ref", PUBLISHED_REF, commit, ""]);
+      } else {
+        await this.#git(["update-ref", PUBLISHED_REF, commit, published]);
+      }
       return { repositoryRevision: commit };
     } finally {
       rmSync(indexFile, { force: true });
@@ -247,7 +256,7 @@ export class MemoryRepository {
   }
 
   /** The document's content at the current published revision. */
-  async read(documentId: string): Promise<string> {
+  async #readPublished(documentId: string): Promise<string> {
     const published = await this.#publishedRevision();
     if (published === undefined) {
       throw new Error(`no published revision holds ${documentId}`);

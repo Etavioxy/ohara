@@ -19,6 +19,15 @@ export interface MemoryServicesOptions {
   authorize(documentId: string, repositoryRevision?: string): boolean;
 }
 
+/**
+ * The shared Memory collection's policy: `docs/memory.md` §Access Interface —
+ * "An absent `policyRef` means ordinary shared Memory, still subject to
+ * execution scope" — so a principal the collection grants may read and write
+ * its documents.
+ */
+export const MEMORY_POLICY_REF = "ohara://policy/memory?revision=1";
+export const MEMORY_RESOURCE = "memory";
+
 export interface MemoryServices {
   store: MemoryStore;
   links: MemoryLinks;

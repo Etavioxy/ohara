@@ -107,11 +107,20 @@ export class MemoryLinks {
     };
   }
 
-  /** The links a document carries, in document order. */
-  async outgoing(documentId: string, repositoryRevision?: string): Promise<MemoryLink[]> {
-    const source = await this.#store.read({ documentId, repositoryRevision });
+  /**
+   * The links a document carries whose targets the caller may read.
+   *
+   * `docs/memory.md` §Documents and links: "Queries authorize the source and
+   * target before exposing link metadata or counts." A link whose target the
+   * caller cannot read is omitted rather than named.
+   */
+  async outgoing(
+    documentId: string,
+    options: { repositoryRevision?: string; authorize(targetDocumentId: string): boolean },
+  ): Promise<MemoryLink[]> {
+    const source = await this.#store.read({ documentId, repositoryRevision: options.repositoryRevision });
     if (!source.available || source.markdown === undefined) return [];
-    return memoryLinksOf(source.markdown);
+    return memoryLinksOf(source.markdown).filter((link) => options.authorize(link.documentId));
   }
 
   /**

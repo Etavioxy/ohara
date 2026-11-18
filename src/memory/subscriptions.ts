@@ -62,16 +62,25 @@ export class MemorySubscriptions {
   }
 
   /**
-   * Removes a subscription, so it delivers no further batch.
+   * Removes a subscription the caller owns, so it delivers no further batch.
    *
    * `docs/memory.md` §Access Interface: the `memory` tool exposes
-   * `unsubscribe`, which "takes the subscription ID". A subscription that no
-   * longer exists is refused by name rather than silently ignored, so a caller
-   * that unsubscribes twice learns the second time that nothing is subscribed.
+   * `unsubscribe`, which "takes the subscription ID", and the authenticated
+   * identity is supplied by the host — a subscription belongs to the execution
+   * that created it, so removing one by ID alone would let any caller that
+   * learned the ID remove another execution's subscription. A subscription
+   * that no longer exists is refused by name rather than silently ignored, so
+   * a caller that unsubscribes twice learns the second time that nothing is
+   * subscribed.
    */
-  unsubscribe(subscriptionId: string): void {
-    if (this.#subscriptions.delete(subscriptionId)) return;
-    throw new MemoryError("unknown_subscription", `unknown subscription: ${subscriptionId}`);
+  unsubscribe(subscriptionId: string, executionId: string): void {
+    const subscription = this.#subscriptions.get(subscriptionId);
+    if (subscription === undefined || subscription.executionId !== executionId) {
+      // The same refusal for unknown and foreign: a caller that names another
+      // execution's subscription learns nothing about whether it exists.
+      throw new MemoryError("unknown_subscription", `unknown subscription: ${subscriptionId}`);
+    }
+    this.#subscriptions.delete(subscriptionId);
   }
 
   positionOf(subscriptionId: string): string | undefined {

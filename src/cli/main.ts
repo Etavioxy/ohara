@@ -238,7 +238,7 @@ const dependencies: CliDependencies = {
     // still subject to execution scope" — so a principal the collection grants
     // may read and write its documents, and a restricted document's own policy
     // tightens that per document when one exists.
-    const memoryPolicyRef = "ohara://policy/memory?revision=1";
+    const { MEMORY_POLICY_REF: memoryPolicyRef, MEMORY_RESOURCE } = await import("../memory/services.js");
     if (policies.current(memoryPolicyRef) === undefined) {
       policies.publish({
         id: memoryPolicyRef,
@@ -253,7 +253,7 @@ const dependencies: CliDependencies = {
       // document identity matters when a document carries its own policy, which
       // the Identity Gate checks beside this grant.
       authorize: (_documentId, revision) =>
-        policies.authorizes(memoryPolicyRef, "host-user", "memory", revision === undefined ? "write" : "read"),
+        policies.authorizes(memoryPolicyRef, "host-user", MEMORY_RESOURCE, revision === undefined ? "write" : "read"),
     });
     // One composition function rather than an inline literal, so a check can build this
     // and resume through it: the inline version was missing `constructBranch` and every
@@ -1164,7 +1164,7 @@ const dependencies: CliDependencies = {
         authorizeDocument: (context, _documentId, action) => {
           const principalId = principalOfExecution(context.scope.executionId);
           if (principalId === undefined) return false;
-          return policies.authorizes(memoryPolicyRef, principalId, "memory", action);
+          return policies.authorizes(memoryPolicyRef, principalId, MEMORY_RESOURCE, action);
         },
       }),
     );
@@ -1218,7 +1218,7 @@ const dependencies: CliDependencies = {
         })),
         ...[...memory.store
           .documentsAt(memory.store.currentRevision(), (documentId) =>
-            policies.authorizes(memoryPolicyRef, "host-user", "memory", "read"),
+            policies.authorizes(memoryPolicyRef, "host-user", MEMORY_RESOURCE, "read"),
           )
           .entries()].map(([documentId, document]) => ({
           kind: "memory",
@@ -1227,7 +1227,7 @@ const dependencies: CliDependencies = {
           title: document.markdown.split("\n")[0]?.replace(/^#\s*/, "") ?? documentId,
           body: document.markdown,
           recordedAt: memory.store.currentRevision(),
-          authorize: () => policies.authorizes(memoryPolicyRef, "host-user", "memory", "read"),
+          authorize: () => policies.authorizes(memoryPolicyRef, "host-user", MEMORY_RESOURCE, "read"),
         })),
         ...[...loadCatalogView(process.env["OHARA_TOOLSET_ROOT"] ?? join(dataRoot(), "toolset")).executables].map(
           (path) => ({
@@ -1726,7 +1726,12 @@ const dependencies: CliDependencies = {
           throw new Error("memory links needs a document ID");
         }
         return {
-          outgoing: await memory.links.outgoing(documentId),
+          outgoing: await memory.links.outgoing(documentId, {
+            authorize: (targetId) =>
+              policies === undefined
+                ? true
+                : policies.authorizes("ohara://policy/memory?revision=1", "host-user", "memory", "read"),
+          }),
           incoming: await memory.links.incoming(documentId, {
             authorize: (sourceId) =>
               policies === undefined ? true : policies.authorizes("memory-policy", "host-user", sourceId, "read"),

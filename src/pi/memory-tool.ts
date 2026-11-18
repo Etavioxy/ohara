@@ -133,7 +133,10 @@ export function memoryTool(options: MemoryToolOptions): ApplicationTool {
               });
               return { content: JSON.stringify(incoming), details: { incoming } };
             }
-            const outgoing = await memory.links.outgoing(request.documentId, request.repositoryRevision);
+            const outgoing = await memory.links.outgoing(request.documentId, {
+              ...(request.repositoryRevision === undefined ? {} : { repositoryRevision: request.repositoryRevision }),
+              authorize: (targetId) => options.authorizeDocument(context, targetId, "read"),
+            });
             return { content: JSON.stringify(outgoing), details: { outgoing } };
           }
           case "subscribe": {
@@ -155,7 +158,10 @@ export function memoryTool(options: MemoryToolOptions): ApplicationTool {
             if (request.subscriptionId === undefined) {
               return toolFailure("memory unsubscribe needs the subscription it removes");
             }
-            memory.subscriptions.unsubscribe(request.subscriptionId);
+            // A subscription belongs to the execution that created it: removing
+            // it by ID alone would let any caller that learned the ID remove
+            // another execution's subscription.
+            memory.subscriptions.unsubscribe(request.subscriptionId, context.scope.executionId);
             return { content: `the subscription ${request.subscriptionId} was removed` };
           }
         }

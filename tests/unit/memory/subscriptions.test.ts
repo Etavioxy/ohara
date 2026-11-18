@@ -189,16 +189,34 @@ describe("MemorySubscriptions", () => {
     expect(subscriptions.all()).toHaveLength(0);
   });
 
-  it("removes a subscription when it is unsubscribed", async () => {
+  it("removes a subscription when its owner unsubscribes", async () => {
     const memory = await seeded();
     const subscriptions = new MemorySubscriptions(memory);
     const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
 
-    subscriptions.unsubscribe(subscription.subscriptionId);
+    subscriptions.unsubscribe(subscription.subscriptionId, "execution-1");
 
     // The subscription is gone: no further delivery, and a second unsubscribe
     // names what no longer exists.
     expect(subscriptions.deliver(subscription.subscriptionId)).toBeUndefined();
-    expect(() => subscriptions.unsubscribe(subscription.subscriptionId)).toThrow(/unknown subscription/);
+    expect(() => subscriptions.unsubscribe(subscription.subscriptionId, "execution-1")).toThrow(
+      /unknown subscription/,
+    );
+  });
+
+  it("refuses to remove another execution's subscription by id alone", async () => {
+    // The authenticated identity is supplied by the host: removing a
+    // subscription by ID alone would let any caller that learned the ID remove
+    // another execution's subscription. The refusal does not say whether the
+    // ID names anything.
+    const memory = await seeded();
+    const subscriptions = new MemorySubscriptions(memory);
+    const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
+
+    expect(() => subscriptions.unsubscribe(subscription.subscriptionId, "execution-2")).toThrow(
+      /unknown subscription/,
+    );
+    expect(subscriptions.deliver(subscription.subscriptionId)).toBeDefined();
+    void subscription;
   });
 });
