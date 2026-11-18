@@ -513,7 +513,12 @@ export class ScenarioKernel {
    */
   async #settleInvocation(record: InvocationRecord): Promise<void> {
     const snapshot = structuredClone(record);
-    this.#writeInvocationRow(snapshot);
+    // The reference is what a restart reads the result back through, so the
+    // settled row carries it even though the publication lands through the
+    // journal: a row settled without its reference names a result nothing can
+    // resolve.
+    const resultRef = formatReference({ kind: "invocation", id: snapshot.invocationId, revision: "1" });
+    this.#writeInvocationRow(snapshot, resultRef);
     if (snapshot.result === undefined) return;
     const recordedAt = this.#player.inspect().logicalTime;
     const policyRef = this.#policyOf(snapshot.callerExecutionId);
@@ -531,7 +536,7 @@ export class ScenarioKernel {
     }).catch(() => { this.#journalFailed = true; }));
   }
 
-  #writeInvocationRow(record: InvocationRecord): void {
+  #writeInvocationRow(record: InvocationRecord, resultRef?: string): void {
     // The reconciliation row is written on every state, because a restart has to
     // find the invocation before it can decide what to do with it.
     this.store.recordInvocation({
@@ -543,11 +548,13 @@ export class ScenarioKernel {
       state: record.state,
       parentToolCallId: record.parentToolCallId,
       payloadHash: record.payloadHash,
+      ...(resultRef === undefined ? {} : { resultRef }),
     });
     this.store.updateInvocation({
       invocationId: record.invocationId,
       state: record.state,
       ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }),
+      ...(resultRef === undefined ? {} : { resultRef }),
     });
   }
 

@@ -428,11 +428,14 @@ const dependencies: CliDependencies = {
       // requires authorization for the receiving service; granting a search
       // tool does not declassify private query content." The service policy is
       // the receiving service's grant, so an execution whose principal does not
-      // hold it cannot send a query or fetch to the extension at all.
+      // hold it cannot send a query or fetch to the extension at all. The check
+      // reads the grant directly: the service policy names no execution owner,
+      // so the execution-policy helper — which derives one and checks `read` —
+      // would answer false for every call.
       authorizesOutbound: (executionId: string) => {
         const principalId = principalOfExecution(executionId);
         if (principalId === undefined) return false;
-        return authorizesPolicy(policies, principalId, webSearchServicePolicyRef);
+        return policies.authorizes(webSearchServicePolicyRef, principalId, "web-search", "invoke");
       },
     };
     // The session's tool list is the execution's scope intersected with what
