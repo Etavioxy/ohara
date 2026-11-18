@@ -83,14 +83,24 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
     // `initial_not_resumable`". The refusal is the observation — a host that accepted it
     // would be resuming from a position that has no native branch, and the error code is
     // how a caller tells that apart from "this checkpoint is unusable".
-    const checkpoint = (await snapshotOf(host, executionId))?.checkpoints.find(
-      (candidate) => candidate.executionId === executionId,
-    );
+    const published = (await snapshotOf(host, executionId))?.checkpoints ?? [];
+    const checkpoint = published.find((candidate) => candidate.executionId === executionId);
     expect(checkpoint, "the stopped execution published no checkpoint").toBeDefined();
     // The snapshot already says this checkpoint is not resumable, and the refusal says
     // why: the two belong together, because a client that saw only `resumable: false`
     // could not tell an initial checkpoint from one whose references do not resolve.
     expect(checkpoint!.resumable, "an initial checkpoint was published as resumable").toBe(false);
+    // The stop's own checkpoint is the one a reader would resume from, and it is
+    // published non-resumable. `docs/run-lifecycle.md:140` makes a checkpoint resumable
+    // only after its references resolve, and the continuation reference the host writes
+    // could not resolve: it names a kind the reference grammar does not define. Recording
+    // this as an assertion rather than a comment keeps the gap visible in the suite
+    // instead of only in a note, and it fails the day the reference starts resolving —
+    // which is the day the phase's positive half can be observed.
+    expect(
+      published.filter((candidate) => candidate.id !== checkpoint!.id).every((candidate) => !candidate.resumable),
+      "a continuation checkpoint became resumable, so the resume path can now be observed",
+    ).toBe(true);
     const refusal = await post(host, "/api/requests", {
       requestId: "scenario-02-resume-initial",
       action: { kind: "resume", executionId, checkpointId: checkpoint!.id },
