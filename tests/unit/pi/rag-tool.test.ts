@@ -51,7 +51,19 @@ async function rig() {
     retrieval,
     record,
     context,
-    tool: ragTool({ retrievalOf: () => retrieval, reuseOf: () => reuse, executionOf: (c) => c.scope.executionId }),
+    tool: ragTool({
+      retrievalOf: () => retrieval,
+      reuseOf: () => reuse,
+      executionOf: (c) => c.scope.executionId,
+      recordRead: async (context, pair) => {
+        await probes.read({
+          actorId: "host-user",
+          requestId: `read-${context.toolCallId}`,
+          probeId: pair.probeId,
+          revision: pair.revision,
+        });
+      },
+    }),
   };
 }
 
@@ -96,6 +108,23 @@ describe("ragTool", () => {
     } finally {
       cleanup(store);
     }
+  });
+
+  it("records the full-record read an open performs", async () => {
+    // `docs/probe-retrieval.md` §Adoption records keeps "a search appearance, a
+    // full-record read and adoption" distinct, and `docs/views/probe-workspace.md`
+    // §Calendar counts reads. An open that read the report without recording the
+    // event leaves the calendar unable to count it.
+    const { tool, context, probes, store, record } = await rig();
+
+    const result = await tool.execute(context, {
+      operation: "open",
+      probeId: record.probeId,
+      revision: record.revision,
+    } as never);
+
+    expect(result.isError).toBeUndefined();
+    expect(probes.readsOf(record.probeId, record.revision)).toHaveLength(1);
   });
 
   it("assesses and adopts through the caller's own execution identity", async () => {

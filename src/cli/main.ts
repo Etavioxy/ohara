@@ -1240,6 +1240,17 @@ const dependencies: CliDependencies = {
         retrievalOf: () => probes.retrieval,
         reuseOf: () => reuse,
         executionOf: (context) => context.scope.executionId,
+        // `docs/probe-retrieval.md` §Adoption records: the full-record read is
+        // its own event. The actor is the host user and the request is the tool
+        // call's, so a retried call records one read rather than two.
+        recordRead: async (context, pair) => {
+          await probes.probes.read({
+            actorId: "host-user",
+            requestId: `rag-open-${context.toolCallId}`,
+            probeId: pair.probeId,
+            revision: pair.revision,
+          });
+        },
       }),
     );
 

@@ -19,6 +19,15 @@ import type { ReuseHarness } from "../probe/reuse.js";
 
 export interface RagToolOptions {
   retrievalOf(context: ApplicationToolContext): RetrievalService | undefined;
+  /**
+   * Records that this caller read one full record.
+   *
+   * `docs/probe-retrieval.md` §Adoption records: "A search appearance, a
+   * full-record read and adoption are distinct events." The open operation is
+   * the full-record read, so the event it produces is recorded here rather than
+   * left to a caller that has no identity to record it under.
+   */
+  recordRead?(context: ApplicationToolContext, pair: { probeId: string; revision: string }): Promise<void>;
   reuseOf(context: ApplicationToolContext): ReuseHarness | undefined;
   /** The authenticated execution the tool call belongs to. */
   executionOf(context: ApplicationToolContext): string;
@@ -144,6 +153,9 @@ export function ragTool(options: RagToolOptions): ApplicationTool {
               return toolFailure("rag open needs the exact Probe revision pair");
             }
             const record = retrieval.open({ probeId: request.probeId, revision: request.revision });
+            // Recorded after the authorized read succeeded, so a denied open is
+            // not an event.
+            await options.recordRead?.(context, { probeId: record.probeId, revision: record.revision });
             return { content: JSON.stringify(record), details: record };
           }
           case "assess": {
