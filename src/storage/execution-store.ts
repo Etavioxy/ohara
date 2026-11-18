@@ -182,6 +182,12 @@ export interface InboxRow {
   kind: string;
   payloadRef: string;
   sourceRefs: string[];
+  /**
+   * The wider references the content was derived from, beyond the readable
+   * sources. Delivery resolves them against current policy with `sourceRefs`,
+   * so a derivation revoked while the message waits is not disclosed.
+   */
+  derivedFrom: string[];
   state: string;
   nativeInputEntryId?: string;
 }
@@ -331,6 +337,7 @@ create table if not exists inbox (
   kind text not null,
   payload_ref text not null,
   source_refs_json text not null default '[]',
+  derived_from_json text not null default '[]',
   state text not null,
   native_input_entry_id text
 );
@@ -1135,8 +1142,8 @@ export class ExecutionStore {
     this.#database
       .prepare(
         `insert into inbox
-           (id, recipient_id, sender_id, kind, payload_ref, source_refs_json, state, native_input_entry_id)
-         values (?, ?, ?, ?, ?, ?, ?, ?)`,
+           (id, recipient_id, sender_id, kind, payload_ref, source_refs_json, derived_from_json, state, native_input_entry_id)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         row.id,
@@ -1145,6 +1152,7 @@ export class ExecutionStore {
         row.kind,
         row.payloadRef,
         JSON.stringify(row.sourceRefs),
+        JSON.stringify(row.derivedFrom),
         row.state,
         row.nativeInputEntryId ?? null,
       );
@@ -1168,6 +1176,7 @@ export class ExecutionStore {
       kind: String(row["kind"]),
       payloadRef: String(row["payload_ref"]),
       sourceRefs: JSON.parse(String(row["source_refs_json"])) as string[],
+      derivedFrom: JSON.parse(String(row["derived_from_json"] ?? "[]")) as string[],
       state: String(row["state"]),
       ...(row["native_input_entry_id"] === null
         ? {}

@@ -93,6 +93,79 @@ describe("Messaging", () => {
     expect(second).toHaveLength(0);
   });
 
+  it("does not deliver a message whose source access was revoked", () => {
+    // `docs/storage.md` §Policies: "evaluation resolves their current revisions,
+    // so revocation propagates to derived content." A source the recipient could
+    // read at acceptance may be revoked by the time the settled boundary
+    // arrives, and the message content derives from it.
+    let readable = true;
+    const messaging = new Messaging({
+      authorizeRecipient: () => true,
+      authorizeSource: () => readable,
+      authenticateSender: () => true,
+      inbox: testInbox(),
+    });
+    messaging.send({
+      messageId: "message-1",
+      senderId: "agent-1",
+      recipientId: "agent-2",
+      sourceRefs: ["ohara://probe/visa?revision=1"],
+      content: "progress",
+    });
+
+    readable = false;
+
+    expect(messaging.deliver("agent-2", { atSettledBoundary: true })).toHaveLength(0);
+  });
+
+  it("does not deliver a message whose derivation was revoked", () => {
+    let readable = true;
+    const messaging = new Messaging({
+      authorizeRecipient: () => true,
+      authorizeSource: () => readable,
+      authenticateSender: () => true,
+      inbox: testInbox(),
+    });
+    messaging.send({
+      messageId: "message-1",
+      senderId: "agent-1",
+      recipientId: "agent-2",
+      sourceRefs: [],
+      derivedFrom: ["ohara://probe/other?revision=1"],
+      content: "progress",
+    });
+
+    readable = false;
+
+    expect(messaging.deliver("agent-2", { atSettledBoundary: true })).toHaveLength(0);
+  });
+
+  it("leaves a revoked message pending rather than consuming it", () => {
+    // The refusal is the current policy's answer, not the message's death: a
+    // recipient whose access is re-granted receives the message at a later
+    // settled boundary instead of losing it.
+    let readable = true;
+    const messaging = new Messaging({
+      authorizeRecipient: () => true,
+      authorizeSource: () => readable,
+      authenticateSender: () => true,
+      inbox: testInbox(),
+    });
+    messaging.send({
+      messageId: "message-1",
+      senderId: "agent-1",
+      recipientId: "agent-2",
+      sourceRefs: ["ohara://probe/visa?revision=1"],
+      content: "progress",
+    });
+
+    readable = false;
+    expect(messaging.deliver("agent-2", { atSettledBoundary: true })).toHaveLength(0);
+
+    readable = true;
+    expect(messaging.deliver("agent-2", { atSettledBoundary: true })).toHaveLength(1);
+  });
+
   it("writes an accepted message to the inbox before reporting it accepted", () => {
     // `docs/rlm-runtime.md` §Agent Messaging: "Accepted messages enter a durable
     // recipient inbox." An acceptance that reached the caller but not the inbox

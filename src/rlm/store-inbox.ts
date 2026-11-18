@@ -75,6 +75,7 @@ export function storeInbox(options: StoreInboxOptions): MessageInbox {
           kind: "message",
           payloadRef,
           sourceRefs: message.sourceRefs,
+          derivedFrom: message.derivedFrom ?? [],
           state: "accepted",
         });
       } catch (error) {
@@ -93,6 +94,9 @@ export function storeInbox(options: StoreInboxOptions): MessageInbox {
           senderId: row.senderId ?? "",
           recipientId: row.recipientId,
           sourceRefs: row.sourceRefs,
+          // The derivation the delivery recheck resolves is the one the row
+          // carried: a wider `derivedFrom` survives the restart with the row.
+          ...(row.derivedFrom.length === 0 ? {} : { derivedFrom: row.derivedFrom }),
           content: readContent(options.store, options.dataRoot, row.payloadRef),
           deliveryId: row.id,
           state: "accepted" as const,

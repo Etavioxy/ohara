@@ -96,6 +96,7 @@ describe("storeInbox", () => {
         kind: "message",
         payloadRef: "ohara://message/message-1?revision=1",
         sourceRefs: [],
+        derivedFrom: [],
         state: "accepted",
       },
     ]);
@@ -118,6 +119,29 @@ describe("storeInbox", () => {
 
     expect(afterRestart.waiting("agent-2")).toEqual([
       expect.objectContaining({ messageId: "message-1", deliveryId: "message-1" }),
+    ]);
+  });
+
+  it("carries the derivation the delivery recheck resolves through a reopen", () => {
+    // `docs/storage.md` §Policies: "evaluation resolves their current revisions,
+    // so revocation propagates to derived content." A wider `derivedFrom` that
+    // lived only in the acceptance call would vanish at the restart, and the
+    // delivery would recheck an incomplete derivation.
+    const store = memoryInboxStore();
+    storeInboxOver(store, tmpdir()).inbox.record(
+      acceptedMessage({
+        sourceRefs: ["ohara://probe/visa?revision=1"],
+        derivedFrom: ["ohara://probe/other?revision=1"],
+      }),
+    );
+
+    const afterRestart = storeInboxOver(store, tmpdir()).inbox;
+
+    expect(afterRestart.waiting("agent-2")).toEqual([
+      expect.objectContaining({
+        sourceRefs: ["ohara://probe/visa?revision=1"],
+        derivedFrom: ["ohara://probe/other?revision=1"],
+      }),
     ]);
   });
 

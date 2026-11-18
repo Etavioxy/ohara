@@ -194,6 +194,17 @@ export class Messaging {
       // attribute.
       if (!this.#options.authenticateSender(message.senderId)) continue;
       if (!this.#options.authorizeRecipient(message.senderId, recipientId)) continue;
+      // The provenance is resolved against current policy, not the acceptance
+      // snapshot: `docs/storage.md` §Policies — "evaluation resolves their
+      // current revisions, so revocation propagates to derived content." A
+      // source the recipient could read when the message was accepted may be
+      // revoked by the time the settled boundary arrives, and the content
+      // derives from it. The message stays pending rather than being consumed,
+      // so a recipient whose access is re-granted receives it later.
+      const derivationRefs = [...message.sourceRefs, ...(message.derivedFrom ?? [])];
+      if (derivationRefs.some((sourceRef) => this.#options.authorizeSource(recipientId, sourceRef) !== true)) {
+        continue;
+      }
       // The delivery is recorded before it is handed back, so a crash between
       // the two does not deliver the same message twice on the next turn.
       this.#options.inbox.markDelivered(message.deliveryId);

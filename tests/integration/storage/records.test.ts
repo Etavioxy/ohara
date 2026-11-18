@@ -390,6 +390,7 @@ describe("inbox records", () => {  it("survives a reopen with its provenance", a
       kind: "message",
       payloadRef: "ohara://message/message-1?revision=1",
       sourceRefs: ["ohara://material/notes?revision=1"],
+      derivedFrom: ["ohara://material/wider?revision=1"],
       state: "accepted",
     });
     await first.close();
@@ -406,6 +407,7 @@ describe("inbox records", () => {  it("survives a reopen with its provenance", a
           kind: "message",
           payloadRef: "ohara://message/message-1?revision=1",
           sourceRefs: ["ohara://material/notes?revision=1"],
+          derivedFrom: ["ohara://material/wider?revision=1"],
           state: "accepted",
         },
       ]);
@@ -424,6 +426,7 @@ describe("inbox records", () => {  it("survives a reopen with its provenance", a
         kind: "message",
         payloadRef: "ohara://message/message-1?revision=1",
         sourceRefs: [],
+        derivedFrom: [],
         state: "accepted",
       };
       store.recordInboxEntry(row);
@@ -446,6 +449,7 @@ describe("inbox records", () => {  it("survives a reopen with its provenance", a
         kind: "message",
         payloadRef: "ohara://message/message-1?revision=1",
         sourceRefs: [],
+        derivedFrom: [],
         state: "accepted",
       });
       store.markInboxDelivered("message-1", "entry-1");
