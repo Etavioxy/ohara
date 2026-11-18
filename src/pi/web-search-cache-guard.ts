@@ -27,6 +27,9 @@ const CACHED_CONTENT_TOOL = "get_search_content";
 /** The tools whose results carry a response ID the host must record. */
 const RESPONSE_PRODUCING_TOOLS: ReadonlySet<string> = new Set(["web_search", "fetch_content"]);
 
+/** The extension's tools, each of which the host gates by tool authority. */
+const WEB_SEARCH_TOOLS: ReadonlySet<string> = new Set(["web_search", "fetch_content", "get_search_content", "source_check"]);
+
 export interface WebSearchCacheAuthorization {
   /**
    * Records that this execution owns the response ID a tool just returned.
@@ -45,6 +48,16 @@ export interface WebSearchCacheAuthorization {
    * behaviour.
    */
   authorizesRead(responseId: string, executionId: string): boolean;
+  /**
+   * Whether the execution's scope admits the tool at all.
+   *
+   * `docs/tool-execution.md` §Capability enforcement: "Scope controls both Pi
+   * model-side tools and permitted resource operations", and §Web Search
+   * extension: "Before invoking it, the host checks tool authority and
+   * outbound-material policy." The session's tool list is built once at launch,
+   * so a scope narrowed or revoked mid-session is answered here, per call.
+   */
+  authorizesToolCall(toolName: string, executionId: string): boolean;
 }
 
 export interface WebSearchCacheGuardOptions {
@@ -70,6 +83,16 @@ export function webSearchCacheGuard(options: WebSearchCacheGuardOptions): Extens
     });
 
     pi.on("tool_call", (event) => {
+      if (!WEB_SEARCH_TOOLS.has(event.toolName)) return;
+      // Tool authority is answered before anything else: a tool the execution's
+      // scope does not admit is refused even when the cached content behind it
+      // would have been readable.
+      if (!options.authorization.authorizesToolCall(event.toolName, options.executionId)) {
+        return {
+          block: true,
+          reason: `the ${event.toolName} tool is not in this execution's scope`,
+        };
+      }
       if (event.toolName !== CACHED_CONTENT_TOOL) return;
       const responseId = responseIdOf(event.input);
       // A request that names no response ID is the extension's own argument

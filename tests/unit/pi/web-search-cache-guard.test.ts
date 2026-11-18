@@ -49,6 +49,7 @@ function authorization(overrides: Partial<WebSearchCacheAuthorization> = {}): We
     recorded,
     recordResponse: (responseId, executionId) => recorded.push({ responseId, executionId }),
     authorizesRead: () => true,
+    authorizesToolCall: () => true,
     ...overrides,
   };
 }
@@ -140,5 +141,54 @@ describe("webSearchCacheGuard", () => {
     webSearchCacheGuard({ executionId: "execution-1", authorization: auth })(api);
 
     expect(call({ toolName: "bash", input: { command: "ls" } })).toBeUndefined();
+  });
+
+  it("blocks a search call the execution's scope does not admit", () => {
+    // `docs/tool-execution.md` §Web Search extension: "Before invoking it, the
+    // host checks tool authority and outbound-material policy." The session's
+    // tool list is built once at launch, so the authority is answered per call.
+    const auth = authorization({ authorizesToolCall: () => false });
+    const { api, call } = extensionApi();
+    webSearchCacheGuard({ executionId: "execution-1", authorization: auth })(api);
+
+    const outcome = call({ toolName: "web_search", input: { query: "visa" } });
+
+    expect(outcome).toMatchObject({ block: true });
+    expect((outcome as { reason: string }).reason).toContain("web_search");
+  });
+
+  it("lets a search call the scope admits through", () => {
+    const auth = authorization({ authorizesToolCall: () => true });
+    const { api, call } = extensionApi();
+    webSearchCacheGuard({ executionId: "execution-1", authorization: auth })(api);
+
+    expect(call({ toolName: "web_search", input: { query: "visa" } })).toBeUndefined();
+  });
+
+  it("gates every Web Search tool by tool authority", () => {
+    const auth = authorization({ authorizesToolCall: () => false });
+    const { api, call } = extensionApi();
+    webSearchCacheGuard({ executionId: "execution-1", authorization: auth })(api);
+
+    for (const toolName of ["web_search", "fetch_content", "get_search_content", "source_check"]) {
+      const outcome = call({ toolName, input: {} });
+      expect(outcome).toMatchObject({ block: true });
+    }
+  });
+
+  it("asks the tool-authority check about the session's own execution", () => {
+    const asked: { toolName: string; executionId: string }[] = [];
+    const auth = authorization({
+      authorizesToolCall: (toolName, executionId) => {
+        asked.push({ toolName, executionId });
+        return true;
+      },
+    });
+    const { api, call } = extensionApi();
+    webSearchCacheGuard({ executionId: "execution-1", authorization: auth })(api);
+
+    call({ toolName: "fetch_content", input: { url: "https://example.test" } });
+
+    expect(asked).toEqual([{ toolName: "fetch_content", executionId: "execution-1" }]);
   });
 });
