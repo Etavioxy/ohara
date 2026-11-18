@@ -99,8 +99,24 @@ export interface RlmRuntimeOptions {
   launchChild(
     request: InvocationRequest & { depth: number; scopeRef: string; supportedFindings: string[] },
   ): Promise<ChildLaunch>;
-  /** Persists an invocation record so a restart can reconcile it. */
+  /**
+   * Persists an invocation record so a restart can reconcile it.
+   *
+   * Called for the states that carry no result payload: the pending row written
+   * before the launch, and the child identity learned when it is launched.
+   */
   recordInvocation?(record: InvocationRecord): void;
+  /**
+   * Persists a settled state, after its result payload is durable.
+   *
+   * `docs/rlm-runtime.md` §Invocation Interface has `finish` "stage" the result,
+   * and reconciliation "delivers a persisted result to the reconstructed
+   * caller": a row that says settled must carry a reference that resolves, so
+   * the payload is published before the row is written. A publish that fails
+   * fails the settlement, leaving the row at its last pending state for
+   * reconciliation instead of a settled row nothing can deliver.
+   */
+  settleInvocation?(record: InvocationRecord): Promise<void>;
   /**
    * Reads a persisted invocation by its request identity.
    *
@@ -340,9 +356,18 @@ export class RlmRuntime {
       return (
         record.result ?? {
           invocationId: record.invocationId,
-          outcome: record.state === "failed" ? "failed" : "completed",
+          // A decided row whose result cannot be resolved is not a completion to
+          // synthesize: the work happened, but its recorded outcome is not
+          // deliverable. Reporting `completed` would hand the caller a result it
+          // never received, and a pending answer would wait for a reconciliation
+          // nothing will perform.
+          outcome: "failed",
           probeRecordRefs: [],
           unresolved: [],
+          error: {
+            code: "result_unavailable",
+            message: "the recorded result for this invocation is unavailable",
+          },
         }
       );
     }
@@ -622,10 +647,10 @@ export class RlmRuntime {
    * Cancellation propagates through the recorded caller chain, so a cancelled
    * parent does not leave its descendants running.
    */
-  cancel(invocationId: string, callerExecutionId: string): InvocationRecord {
+  async cancel(invocationId: string, callerExecutionId: string): Promise<InvocationRecord> {
     const record = this.status(invocationId, callerExecutionId);
-    const cancelled = this.#cancelOne(record);
-    this.#cancelDescendantsOf(record);
+    const cancelled = await this.#cancelOne(record);
+    await this.#cancelDescendantsOf(record);
     return cancelled;
   }
 
@@ -636,17 +661,17 @@ export class RlmRuntime {
    * caller is the child is still owned by the cancelled invocation, and leaving
    * it running would let a cancelled subtree keep producing effects.
    */
-  #cancelDescendantsOf(record: InvocationRecord): void {
+  async #cancelDescendantsOf(record: InvocationRecord): Promise<void> {
     const owned = [...this.#invocations.values()].filter(
       (candidate) => candidate.callerExecutionId === record.childExecutionId,
     );
     for (const candidate of owned) {
-      this.#cancelOne(candidate);
-      this.#cancelDescendantsOf(candidate);
+      await this.#cancelOne(candidate);
+      await this.#cancelDescendantsOf(candidate);
     }
   }
 
-  #cancelOne(record: InvocationRecord): InvocationRecord {
+  async #cancelOne(record: InvocationRecord): Promise<InvocationRecord> {
     if (DECIDED.has(record.state)) return record;
     this.#cancelQueuedFor(record.invocationId);
     record.state = "cancelled";
@@ -656,7 +681,7 @@ export class RlmRuntime {
       probeRecordRefs: [],
       unresolved: [],
     };
-    this.#options.recordInvocation?.(record);
+    await this.#options.settleInvocation?.(record);
     return record;
   }
 
@@ -671,7 +696,7 @@ export class RlmRuntime {
    * A superseded caller keeps the result for inspection but does not settle it,
    * and an already decided slot is never rewritten.
    */
-  settle(invocationId: string, callerExecutionId: string, result: Partial<InvocationResult>): InvocationRecord {
+  async settle(invocationId: string, callerExecutionId: string, result: Partial<InvocationResult>): Promise<InvocationRecord> {
     const record = this.status(invocationId, callerExecutionId);
     if (DECIDED.has(record.state)) return record;
 
@@ -687,7 +712,7 @@ export class RlmRuntime {
     if (this.#supersededCallers.has(record.callerExecutionId)) {
       record.state = "retained";
       record.result = settled;
-      this.#options.recordInvocation?.(record);
+      await this.#options.settleInvocation?.(record);
       return record;
     }
 
@@ -695,19 +720,19 @@ export class RlmRuntime {
     record.result = settled;
     // A settled slot is what a restart delivers to the reconstructed caller, so
     // it is persisted here rather than only when the invocation failed.
-    this.#options.recordInvocation?.(record);
+    await this.#options.settleInvocation?.(record);
     return record;
   }
 
   /** A turn that ends without a valid result records `failed` with `missing_result`. */
-  finishWithoutResult(
+  async finishWithoutResult(
     invocationId: string,
     callerExecutionId: string,
     partial?: { reportRef?: string; unresolved?: string[] },
-  ): InvocationRecord {
+  ): Promise<InvocationRecord> {
     const record = this.status(invocationId, callerExecutionId);
     if (DECIDED.has(record.state)) return record;
-    this.#decide(record, {
+    await this.#decide(record, {
       invocationId,
       outcome: "failed",
       probeRecordRefs: [],
@@ -736,11 +761,11 @@ export class RlmRuntime {
     return decision;
   }
 
-  #decide(record: InvocationRecord, result: InvocationResult): InvocationResult {
+  async #decide(record: InvocationRecord, result: InvocationResult): Promise<InvocationResult> {
     if (!DECIDED.has(record.state)) {
       record.state = result.outcome === "failed" ? "failed" : "settled";
       record.result = result;
-      this.#options.recordInvocation?.(record);
+      await this.#options.settleInvocation?.(record);
     }
     return record.result ?? result;
   }

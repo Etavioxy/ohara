@@ -17,6 +17,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { readInvocationResult } from "../../src/rlm/invocation-result.js";
 
 const directories: string[] = [];
 
@@ -123,6 +124,9 @@ describe("old set 04: a child invocation returns its result to the caller", () =
     const root = await mkdtemp(join(tmpdir(), "ohara-invocation-"));
     directories.push(root);
     const store = await ExecutionStore.open(root);
+    const { ContentObjectStore } = await import("../../src/storage/content-objects.js");
+    const { RecordService } = await import("../../src/storage/records.js");
+    const records = new RecordService(store, new ContentObjectStore(join(root, "objects")));
     try {
       store.recordExecution({
         id: "execution-1", rootRunId: "execution-1", role: "main",
@@ -163,6 +167,38 @@ describe("old set 04: a child invocation returns its result to the caller", () =
             ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }),
           });
         },
+        settleInvocation: async (record: { invocationId: string; requestId: string; callerExecutionId: string;
+          childExecutionId?: string; depth: number; state: string; parentToolCallId: string;
+          payloadHash: string; result?: unknown }) => {
+          // The result is published through the real record service before the
+          // row settles, so the row a restart reads carries a reference that
+          // resolves.
+          const resultRef = `ohara://invocation/${record.invocationId}?revision=1`;
+          await records.publish(
+            {
+              // The record row is keyed by the bare domain id; the reference is
+              // what the row holds and the reader parses back.
+              id: record.invocationId,
+              revision: "1",
+              kind: "invocation",
+              content: JSON.stringify(record.result),
+              policyRef: "ohara://policy/execution-1?revision=1",
+              recordedAt: new Date().toISOString(),
+            },
+            () => true,
+          );
+          store.recordInvocation({
+            invocationId: record.invocationId,
+            requestId: record.requestId,
+            callerExecutionId: record.callerExecutionId,
+            ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }),
+            depth: record.depth,
+            state: record.state,
+            parentToolCallId: record.parentToolCallId,
+            payloadHash: record.payloadHash,
+            resultRef,
+          });
+        },
       });
       const tool = rlmTool({ runtime, childProfileRef: "profile-child" });
 
@@ -198,6 +234,9 @@ describe("old set 04: a child invocation returns its result to the caller", () =
     const root = await mkdtemp(join(tmpdir(), "ohara-invocation-"));
     directories.push(root);
     const store = await ExecutionStore.open(root);
+    const { ContentObjectStore } = await import("../../src/storage/content-objects.js");
+    const { RecordService } = await import("../../src/storage/records.js");
+    const records = new RecordService(store, new ContentObjectStore(join(root, "objects")));
     try {
       store.recordExecution({
         id: "execution-1", rootRunId: "execution-1", role: "main",
@@ -240,6 +279,38 @@ describe("old set 04: a child invocation returns its result to the caller", () =
             ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }),
           });
         },
+        settleInvocation: async (record: { invocationId: string; requestId: string; callerExecutionId: string;
+          childExecutionId?: string; depth: number; state: string; parentToolCallId: string;
+          payloadHash: string; result?: unknown }) => {
+          // The result is published through the real record service before the
+          // row settles, so the row a restart reads carries a reference that
+          // resolves.
+          const resultRef = `ohara://invocation/${record.invocationId}?revision=1`;
+          await records.publish(
+            {
+              // The record row is keyed by the bare domain id; the reference is
+              // what the row holds and the reader parses back.
+              id: record.invocationId,
+              revision: "1",
+              kind: "invocation",
+              content: JSON.stringify(record.result),
+              policyRef: "ohara://policy/execution-1?revision=1",
+              recordedAt: new Date().toISOString(),
+            },
+            () => true,
+          );
+          store.recordInvocation({
+            invocationId: record.invocationId,
+            requestId: record.requestId,
+            callerExecutionId: record.callerExecutionId,
+            ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }),
+            depth: record.depth,
+            state: record.state,
+            parentToolCallId: record.parentToolCallId,
+            payloadHash: record.payloadHash,
+            resultRef,
+          });
+        },
       };
       const first = buildRlmRuntime(options);
       const tool = rlmTool({ runtime: first, childProfileRef: "profile-child" });
@@ -266,6 +337,12 @@ describe("old set 04: a child invocation returns its result to the caller", () =
             state: row.state as "pending" | "settled" | "cancelled" | "retained" | "failed",
             parentToolCallId: row.parentToolCallId,
             payloadHash: row.payloadHash,
+            // The result is read back with the row, the way the host's own
+            // adoption does: an adopted decided slot carries the result the
+            // settlement published.
+            ...(row.resultRef === undefined
+              ? {}
+              : { result: readInvocationResult(row.resultRef, store, root) }),
           };
         },
       });

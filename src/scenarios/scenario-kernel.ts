@@ -113,6 +113,7 @@ export class ScenarioKernel {
       },
       launchChild: (request) => this.#launchChild(request),
       recordInvocation: (record) => this.#recordInvocation(record),
+      settleInvocation: async (record) => this.#settleInvocation(record),
     });
     tools.register(rlmTool({ runtime: this.#runtime, childProfileRef: profileRef }));
     this.#player = new ScenarioPlayer(pack.program, {
@@ -497,32 +498,26 @@ export class ScenarioKernel {
   }
 
   #recordInvocation(record: InvocationRecord): void {
+    this.#writeInvocationRow(record);
+  }
+
+  /**
+   * Settles an invocation the runtime decided.
+   *
+   * The reconciliation row is written on every state, because a restart has to
+   * find the invocation before it can decide what to do with it. The published
+   * record is the result a restart delivers, so it is written once there is a
+   * result. Publishing the pending snapshot under the same revision would
+   * freeze the record at `pending`, because a revision is published once and a
+   * later write to it is refused.
+   */
+  async #settleInvocation(record: InvocationRecord): Promise<void> {
     const snapshot = structuredClone(record);
-    const recordedAt = this.#player.inspect().logicalTime;
-    const policyRef = this.#policyOf(record.callerExecutionId);
-    // The reconciliation row is written on every state, because a restart has to
-    // find the invocation before it can decide what to do with it.
-    this.store.recordInvocation({
-      invocationId: snapshot.invocationId,
-      requestId: snapshot.requestId,
-      callerExecutionId: snapshot.callerExecutionId,
-      ...(snapshot.childExecutionId === undefined ? {} : { childExecutionId: snapshot.childExecutionId }),
-      depth: snapshot.depth,
-      state: snapshot.state,
-      parentToolCallId: snapshot.parentToolCallId,
-      payloadHash: snapshot.payloadHash,
-    });
-    this.store.updateInvocation({
-      invocationId: snapshot.invocationId,
-      state: snapshot.state,
-      ...(snapshot.childExecutionId === undefined ? {} : { childExecutionId: snapshot.childExecutionId }),
-    });
-    // The published record is the result a restart delivers, so it is written
-    // once there is a result. Publishing the pending snapshot under the same
-    // revision would freeze the record at `pending`, because a revision is
-    // published once and a later write to it is refused.
+    this.#writeInvocationRow(snapshot);
     if (snapshot.result === undefined) return;
-    this.#journal = this.#journal.then(async () => {
+    const recordedAt = this.#player.inspect().logicalTime;
+    const policyRef = this.#policyOf(snapshot.callerExecutionId);
+    await (this.#journal = this.#journal.then(async () => {
       await this.#records.publish({
         id: snapshot.invocationId, revision: "1", kind: "invocation", content: JSON.stringify(snapshot),
         policyRef, producerId: snapshot.callerExecutionId, recordedAt,
@@ -533,7 +528,27 @@ export class ScenarioKernel {
         payloadRef: reference, sourceKey: `invocation:${snapshot.invocationId}:1`, policyRef, recordedAt,
       });
       this.#domainReferences.add(reference);
-    }).catch(() => { this.#journalFailed = true; });
+    }).catch(() => { this.#journalFailed = true; }));
+  }
+
+  #writeInvocationRow(record: InvocationRecord): void {
+    // The reconciliation row is written on every state, because a restart has to
+    // find the invocation before it can decide what to do with it.
+    this.store.recordInvocation({
+      invocationId: record.invocationId,
+      requestId: record.requestId,
+      callerExecutionId: record.callerExecutionId,
+      ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }),
+      depth: record.depth,
+      state: record.state,
+      parentToolCallId: record.parentToolCallId,
+      payloadHash: record.payloadHash,
+    });
+    this.store.updateInvocation({
+      invocationId: record.invocationId,
+      state: record.state,
+      ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }),
+    });
   }
 
   async #drain(): Promise<void> {

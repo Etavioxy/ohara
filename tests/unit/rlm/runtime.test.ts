@@ -166,7 +166,7 @@ describe("RlmRuntime", () => {
     rlm.linkChild(invocation.invocationId, "child-1");
     rlm.linkChild(child.invocationId, "child-2");
 
-    rlm.cancel(invocation.invocationId, "execution-1");
+    await rlm.cancel(invocation.invocationId, "execution-1");
 
     expect(rlm.status(invocation.invocationId, "execution-1").state).toBe("cancelled");
     expect(rlm.status(child.invocationId, "child-1").state).toBe("cancelled");
@@ -238,7 +238,7 @@ describe("RlmRuntime", () => {
     const invocation = rlm.begin(request);
     rlm.supersedeCaller("execution-1");
 
-    rlm.settle(invocation.invocationId, "execution-1", {
+    await rlm.settle(invocation.invocationId, "execution-1", {
       outcome: "completed",
       reportRef: "ohara://report/late?revision=1",
     });
@@ -256,11 +256,15 @@ describe("RlmRuntime", () => {
       intersectScope: (_caller: string, requested: string) => requested,
       launchChild: async () => ({ childExecutionId: "child", probeRecordRefs: [], unresolved: [] }),
       recordInvocation: (record) => recorded.push(record.state),
+      settleInvocation: async (record) => {
+        await Promise.resolve();
+        recorded.push(record.state);
+      },
     });
     const invocation = rlm.begin(request);
     rlm.supersedeCaller("execution-1");
 
-    rlm.settle(invocation.invocationId, "execution-1", { outcome: "completed" });
+    await rlm.settle(invocation.invocationId, "execution-1", { outcome: "completed" });
 
     // A retained result is kept for inspection, so it has to survive the process
     // that retained it; otherwise the retention rule only holds in memory.
@@ -277,15 +281,60 @@ describe("RlmRuntime", () => {
       intersectScope: (_caller: string, requested: string) => requested,
       launchChild: async () => ({ childExecutionId: "child", probeRecordRefs: [], unresolved: [] }),
       recordInvocation: (record) => recorded.push(record.state),
+      settleInvocation: async (record) => {
+        await Promise.resolve();
+        recorded.push(record.state);
+      },
     });
     const invocation = rlm.begin(request);
 
-    rlm.settle(invocation.invocationId, "execution-1", { outcome: "completed" });
+    await rlm.settle(invocation.invocationId, "execution-1", { outcome: "completed" });
 
     // `docs/rlm-runtime.md` §Invocation Interface: a persisted result is
     // delivered to the reconstructed caller after a restart. A settled slot that
     // was never written has nothing to deliver.
     expect(recorded).toEqual(["pending", "settled"]);
+  });
+
+  it("settles only after the result payload is durable", async () => {
+    // `docs/rlm-runtime.md` §Invocation Interface has `finish` stage the result:
+    // a row that says settled must carry a reference that resolves. A settlement
+    // that returns before its payload is written leaves a row a restart adopts
+    // as an empty completion.
+    let published = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async () => ({ childExecutionId: "child", probeRecordRefs: [], unresolved: [] }),
+      settleInvocation: async (record) => {
+        await gate;
+        published = record.state === "settled";
+      },
+    });
+    const invocation = rlm.begin(request);
+
+    const settled = rlm.settle(invocation.invocationId, "execution-1", { outcome: "completed" });
+    let settleResolved = false;
+    void settled.then(() => {
+      settleResolved = true;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    // The payload is not durable yet, so the settlement has not completed: its
+    // result is not returned to the caller before the write finishes.
+    expect(settleResolved).toBe(false);
+    expect(published).toBe(false);
+
+    release();
+    await settled;
+    expect(published).toBe(true);
   });
 
   it("refuses to launch a child for a superseded caller", async () => {
@@ -353,6 +402,10 @@ describe("RlmRuntime", () => {
         supportedFindings: ["ohara://probe/finding-1?revision=1"],
       }),
       recordInvocation: (record) => persisted.push(record.state),
+      settleInvocation: async (record) => {
+        await Promise.resolve();
+        persisted.push(record.state);
+      },
     });
 
     const result = await rlm.invoke({ ...request, reuseAssessmentRef: "ohara://assessment/a?revision=1" });
@@ -466,6 +519,35 @@ describe("RlmRuntime", () => {
     // the refusal does not decide it: recording `failed` would report work that
     // may yet complete as work that did not.
     expect(rlm.status("invocation-1", "execution-1").state).toBe("pending");
+  });
+
+  it("reports a decided invocation whose result cannot be resolved as unavailable", async () => {
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async () => ({ childExecutionId: "child", probeRecordRefs: [], unresolved: [] }),
+      findInvocation: () => ({
+        invocationId: "invocation-1",
+        requestId: "request-1",
+        callerExecutionId: "execution-1",
+        depth: 1,
+        state: "settled",
+        parentToolCallId: "call-1",
+        payloadHash: payloadHashFor(request),
+      }),
+    });
+
+    const result = await rlm.invoke(request);
+
+    // The work happened, but its recorded outcome is not deliverable. A
+    // synthesized completion would hand the caller a result it never received,
+    // and a pending answer would wait for a reconciliation nothing will
+    // perform.
+    expect(result.outcome).toBe("failed");
+    expect(result.error?.code).toBe("result_unavailable");
   });
 
   it("refuses to adopt a record recorded for a different native tool call", async () => {
@@ -627,6 +709,10 @@ describe("RlmRuntime caller authority", () => {
       intersectScope: (_caller: string, requested: string) => requested,
       launchChild: async () => ({ childExecutionId: "child", probeRecordRefs: [], unresolved: [] }),
       recordInvocation: (record) => recorded.push(record.state),
+      settleInvocation: async (record) => {
+        await Promise.resolve();
+        recorded.push(record.state);
+      },
     });
 
     await rlm.invoke(request);
@@ -649,7 +735,7 @@ describe("RlmRuntime caller authority", () => {
     const rlm = runtime();
     const invocation = rlm.begin(request);
 
-    rlm.finishWithoutResult(invocation.invocationId, "execution-1", {
+    await rlm.finishWithoutResult(invocation.invocationId, "execution-1", {
       reportRef: "ohara://report/partial?revision=1",
       unresolved: ["family route"],
     });

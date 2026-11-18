@@ -106,12 +106,12 @@ export function rlmTool(options: RlmToolOptions): ApplicationTool {
     return describe(context, options.runtime.status(invocationId, context.scope.executionId));
   }
 
-  function cancelOwnedInvocation(
+  async function cancelOwnedInvocation(
     context: ApplicationToolContext,
     invocationId: string | undefined,
-  ): ApplicationToolResult {
+  ): Promise<ApplicationToolResult> {
     if (invocationId === undefined) return toolFailure("cancel needs the invocationId it addresses");
-    return describe(context, options.runtime.cancel(invocationId, context.scope.executionId));
+    return describe(context, await options.runtime.cancel(invocationId, context.scope.executionId));
   }
 
   /**
@@ -121,15 +121,15 @@ export function rlmTool(options: RlmToolOptions): ApplicationTool {
    * turn that ends without a valid result is recorded as failed rather than as
    * completed.
    */
-  function settleOwnInvocation(
+  async function settleOwnInvocation(
     context: ApplicationToolContext,
     request: RlmToolArguments,
-  ): ApplicationToolResult {
+  ): Promise<ApplicationToolResult> {
     if (request.invocationId === undefined) return toolFailure("finish needs the invocationId it settles");
     const outcome = (request.outcome ?? "completed") as "completed" | "limited" | "cancelled" | "failed";
     return describe(
       context,
-      options.runtime.settle(request.invocationId, context.scope.executionId, {
+      await options.runtime.settle(request.invocationId, context.scope.executionId, {
         outcome,
         probeRecordRefs: [],
         unresolved: request.unresolved ?? [],

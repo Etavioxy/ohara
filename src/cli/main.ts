@@ -616,11 +616,6 @@ const dependencies: CliDependencies = {
       // result to the reconstructed caller as ordinary follow-up input." A record
       // that only lives in this process cannot be reconciled against, so every
       // state the runtime reaches is written to the store.
-      //
-      // The row is written before the result payload is published, and its
-      // `result_ref` is filled in only once the payload exists. A row that says
-      // `settled` with no reference is therefore a result a restart must
-      // reconcile rather than one it can deliver.
       recordInvocation: (record) => {
         // The row is upserted, so one write carries the state the runtime just
         // reached. A separate update after the insert would write the same
@@ -636,28 +631,39 @@ const dependencies: CliDependencies = {
           parentToolCallId: record.parentToolCallId,
           payloadHash: record.payloadHash,
         });
-        if (record.result === undefined) return;
+      },
+      // The result is published before the row settles. `docs/rlm-runtime.md`
+      // §Invocation Interface has `finish` "stage" the result, and a row that
+      // says settled must carry a reference that resolves: a publish that fails
+      // fails the settlement, leaving the row at its last pending state for
+      // reconciliation instead of a settled row nothing can deliver.
+      settleInvocation: async (record) => {
         const resultRef = `ohara://invocation/${record.invocationId}?revision=1`;
-        void records
-          .publish(
-            {
-              id: `ohara://invocation/${record.invocationId}`,
-              revision: "1",
-              kind: "invocation",
-              content: JSON.stringify(record.result),
-              policyRef: ensureExecutionPolicy(policies, record.callerExecutionId),
-              recordedAt: new Date().toISOString(),
-            },
-            () => true,
-          )
-          .then(() => {
-            store.updateInvocation({ invocationId: record.invocationId, state: record.state, resultRef });
-          })
-          .catch(() => {
-            // The payload could not be published, so the row keeps no reference:
-            // a restart then reconciles the invocation instead of delivering a
-            // result that resolves to nothing.
-          });
+        await records.publish(
+          {
+            // The record row is keyed by the bare domain id; the `ohara://`
+            // form is the reference that names it, which is what the reader
+            // parses back before it looks the locator up.
+            id: record.invocationId,
+            revision: "1",
+            kind: "invocation",
+            content: JSON.stringify(record.result),
+            policyRef: ensureExecutionPolicy(policies, record.callerExecutionId),
+            recordedAt: new Date().toISOString(),
+          },
+          () => true,
+        );
+        store.recordInvocation({
+          invocationId: record.invocationId,
+          requestId: record.requestId,
+          callerExecutionId: record.callerExecutionId,
+          ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }),
+          depth: record.depth,
+          state: record.state,
+          parentToolCallId: record.parentToolCallId,
+          payloadHash: record.payloadHash,
+          resultRef,
+        });
       },
       // `docs/rlm-runtime.md` §Invocation Interface: "After host restart, the old
       // tool callback no longer exists. Reconciliation ... delivers a persisted
@@ -816,7 +822,10 @@ const dependencies: CliDependencies = {
           void records
             .publish(
               {
-                id: `ohara://message/${message.messageId}`,
+                // The record row is keyed by the bare message identity; the
+                // reference is what the inbox row holds and the delivery path
+                // parses back.
+                id: message.messageId,
                 revision: "1",
                 kind: "message",
                 content: message.content,
@@ -980,7 +989,7 @@ const dependencies: CliDependencies = {
             // hold, and a restart would rebuild an empty list.
             await records.publish(
               {
-                id: "ohara://configuration/toolset-bindings",
+                id: "toolset-bindings",
                 revision,
                 kind: "configuration",
                 content: JSON.stringify(mutation),
