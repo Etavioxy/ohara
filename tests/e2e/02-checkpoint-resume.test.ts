@@ -14,6 +14,7 @@
  */
 
 import { afterAll, describe, expect, it } from "vitest";
+import { WebSocket } from "ws";
 import { startHost, type HostProcess } from "./host-process.js";
 import { scriptedModel } from "./scripted-model.js";
 
@@ -76,6 +77,28 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
     // terms rather than being cut off by teardown, which is what a scenario acting on a
     // live stream actually leaves behind.
     model.release();
+
+    // `docs/run-lifecycle.md` §Checkpoints: the `initial` checkpoint "is a root Fork
+    // source, not a resumable tool frame, and ordinary resume rejects it as
+    // `initial_not_resumable`". The refusal is the observation — a host that accepted it
+    // would be resuming from a position that has no native branch, and the error code is
+    // how a caller tells that apart from "this checkpoint is unusable".
+    const checkpoint = (await snapshotOf(host, executionId))?.checkpoints.find(
+      (candidate) => candidate.executionId === executionId,
+    );
+    expect(checkpoint, "the stopped execution published no checkpoint").toBeDefined();
+    // The snapshot already says this checkpoint is not resumable, and the refusal says
+    // why: the two belong together, because a client that saw only `resumable: false`
+    // could not tell an initial checkpoint from one whose references do not resolve.
+    expect(checkpoint!.resumable, "an initial checkpoint was published as resumable").toBe(false);
+    const refusal = await post(host, "/api/requests", {
+      requestId: "scenario-02-resume-initial",
+      action: { kind: "resume", executionId, checkpointId: checkpoint!.id },
+    });
+    expect(refusal.status, "the host accepted a resume from an initial checkpoint").toBe(400);
+    const refused = (await refusal.json()) as { code?: string; message?: string };
+    expect(refused.code, "the refusal was not a refused action").toBe("rejected_action");
+    expect(refused.message, "the refusal did not name the initial checkpoint").toContain("initial checkpoint");
   }, 30_000);
 });
 
@@ -103,4 +126,45 @@ async function waitForState(
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   throw new Error(`the execution never reached ${expected}; it was ${last}`);
+}
+
+/**
+ * Reads the run's snapshot through the observation socket.
+ *
+ * A checkpoint is published as part of the snapshot, so the socket is where a client
+ * learns the identity to resume from — asking the store directly would be the test
+ * reading a fact the product never showed its caller.
+ */
+async function snapshotOf(
+  host: HostProcess,
+  executionId: string,
+): Promise<{ checkpoints: { id: string; executionId: string; resumable: boolean }[] } | undefined> {
+  const url = new URL("/api/observe", host.origin);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(url, { origin: host.origin });
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      socket.close();
+      reject(new Error("the observation socket never delivered a snapshot"));
+    }, 5_000);
+    socket.on("open", () => socket.send(JSON.stringify({ type: "authenticate", token: host.credential })));
+    socket.on("message", (raw) => {
+      const frame = JSON.parse(String(raw)) as {
+        type: string;
+        state?: { checkpoints?: { id: string; executionId: string; resumable: boolean }[] };
+      };
+      if (frame.type === "authenticated") {
+        socket.send(JSON.stringify({ type: "attach", runId: executionId, requestId: `attach-${executionId}` }));
+        return;
+      }
+      if (frame.type !== "snapshot") return;
+      clearTimeout(timer);
+      socket.close();
+      resolve({ checkpoints: frame.state?.checkpoints ?? [] });
+    });
+    socket.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
 }
