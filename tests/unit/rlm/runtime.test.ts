@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RlmRuntime, RlmError, payloadHashOf as payloadHashFor } from "../../../src/rlm/runtime.js";
+import { RlmRuntime, RlmError, invocationStateOf, payloadHashOf as payloadHashFor } from "../../../src/rlm/runtime.js";
 
 function runtime(): RlmRuntime {
   return new RlmRuntime({
@@ -648,5 +648,21 @@ describe("RlmRuntime caller authority", () => {
       reportRef: "ohara://report/partial?revision=1",
       unresolved: ["family route"],
     });
+  });
+});
+
+describe("invocationStateOf", () => {
+  it("accepts every state the runtime defines", () => {
+    for (const state of ["pending", "settled", "cancelled", "retained", "failed"] as const) {
+      expect(invocationStateOf(state)).toBe(state);
+    }
+  });
+
+  it("refuses a persisted state the runtime does not define", () => {
+    // A row written by an older build, or corrupted, names no protocol
+    // position. Adopting it as a decided slot would deliver a result the
+    // runtime never recorded, so it is refused rather than asserted.
+    expect(() => invocationStateOf("abandoned")).toThrow(RlmError);
+    expect(() => invocationStateOf("")).toThrow(/not one this runtime defines/);
   });
 });

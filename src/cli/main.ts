@@ -487,6 +487,7 @@ const dependencies: CliDependencies = {
     // The recursive runtime launches children through the driver, which is built
     // below; the resolver keeps the two from having to be constructed in order.
     const { buildRlmRuntime } = await import("../rlm/services.js");
+    const { invocationStateOf } = await import("../rlm/runtime.js");
     const rlm = buildRlmRuntime({
       // The ceilings the configuration document prints, not a literal beside them: the
       // host writes `[limits] max_depth = 4` on first run, and serving `3` made the user's
@@ -573,7 +574,11 @@ const dependencies: CliDependencies = {
           callerExecutionId: row.callerExecutionId,
           ...(row.childExecutionId === undefined ? {} : { childExecutionId: row.childExecutionId }),
           depth: row.depth,
-          state: row.state as "pending" | "settled" | "cancelled" | "retained" | "failed",
+          // A stored state this runtime does not define names no protocol
+          // position, so it is refused rather than asserted into the union: an
+          // unknown value adopted as a decided slot would deliver a result the
+          // runtime never recorded.
+          state: invocationStateOf(row.state),
           parentToolCallId: row.parentToolCallId,
           payloadHash: row.payloadHash,
         };

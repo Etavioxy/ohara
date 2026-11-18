@@ -151,6 +151,30 @@ export class RlmError extends Error {
 /** States in which a result slot has already been decided. */
 const DECIDED: ReadonlySet<InvocationState> = new Set(["settled", "retained", "failed", "cancelled"]);
 
+const INVOCATION_STATES: ReadonlySet<string> = new Set<InvocationState>([
+  "pending",
+  "settled",
+  "cancelled",
+  "retained",
+  "failed",
+]);
+
+/**
+ * Reads a persisted state, refusing one this runtime does not define.
+ *
+ * `docs/rlm-runtime.md` §Invocation Interface: reconciliation delivers a
+ * persisted result to the reconstructed caller. A stored string that is not one
+ * of the runtime's states names no protocol position, so adopting it would let a
+ * corrupt or older row be treated as a decided slot. It is refused here rather
+ * than asserted into the union at the call site.
+ */
+export function invocationStateOf(value: string): InvocationState {
+  if (!INVOCATION_STATES.has(value)) {
+    throw new RlmError("reconciliation_pending", `the persisted invocation state is not one this runtime defines: ${value}`);
+  }
+  return value as InvocationState;
+}
+
 export class RlmRuntime {
   readonly #options: RlmRuntimeOptions;
   readonly #limits: RecursionLimits;
