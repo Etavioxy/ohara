@@ -260,3 +260,45 @@ describe("the tool authority the host composes", () => {
     expect(authorityOf(scopes, resolution)({ executionId: "execution-1" }).permits("rlm")).toBe(false);
   });
 });
+
+describe("hostScopeResolution for a child that has not opened a session", () => {
+  it("answers with the scope its caller was granted", async () => {
+    // A child the host creates holds an `executions` row and no `execution_generations`
+    // row until its session exists. Resolving to no scope leaves it with no tools, and a
+    // session with no tools cannot be opened at all — the child stayed `running` forever
+    // while its invocation settled `failed`. A child narrows a scope and never widens one,
+    // so what it may do before its own row exists is what its caller was granted.
+    const { store, scopes, resolution } = await composition();
+    await executionWithScope(store, scopes, {
+      executionId: "execution-main",
+      scopeRef: "ohara://scope/main?revision=1",
+    });
+    store.recordExecution({
+      id: "execution-child",
+      rootRunId: "execution-main",
+      role: "child",
+      parentId: "execution-main",
+      activeGeneration: "1",
+      state: "running",
+      revision: 1,
+    });
+
+    expect(resolution.callerScopeOf("execution-child")).toBe("ohara://scope/main?revision=1");
+  });
+
+  it("still answers nothing for a root execution with no generation row", async () => {
+    // The fallback is the caller's scope, and a root has no caller. Answering one anyway
+    // would grant authority nobody holds, which is the widening the scope rules forbid.
+    const { store, resolution } = await composition();
+    store.recordExecution({
+      id: "execution-orphan",
+      rootRunId: "execution-orphan",
+      role: "main",
+      activeGeneration: "1",
+      state: "running",
+      revision: 1,
+    });
+
+    expect(resolution.callerScopeOf("execution-orphan")).toBeUndefined();
+  });
+});
