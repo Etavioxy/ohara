@@ -37,9 +37,28 @@ export interface InvocationRequest {
 
 export interface InvocationResult {
   invocationId: string;
-  outcome: "completed" | "limited" | "cancelled" | "failed";
+  /**
+   * What became of the call.
+   *
+   * `reconciliation_pending` is not a failure: `docs/rlm-runtime.md` §Invocation
+   * Interface has reconciliation "deliver a persisted result to the
+   * reconstructed caller as ordinary follow-up input", so the work may yet
+   * complete. Reporting it as `failed` would tell the caller that work which is
+   * still in flight did not happen.
+   */
+  outcome: "completed" | "limited" | "cancelled" | "failed" | "reconciliation_pending";
   reportRef?: string;
   probeRecordRefs: string[];
+  /**
+   * The supported findings a `reuse` outcome adopted.
+   *
+   * `docs/probe-retrieval.md` §Adoption records keeps these apart from Probe
+   * records: adoption stores "`(probeId, revision)`, finding references, and the
+   * resulting report/output reference". A finding reference names a claim inside
+   * a record, so reporting one as a `probeRecordRef` would cite a record that
+   * does not exist under that identity.
+   */
+  supportedFindingRefs?: string[];
   unresolved: string[];
   error?: { code: string; message: string };
 }
@@ -340,7 +359,9 @@ export class RlmRuntime {
     if (this.#adopted.has(record.invocationId)) {
       return {
         invocationId: record.invocationId,
-        outcome: "failed",
+        // Not `failed`: the work may yet complete, and a caller that read this
+        // as a terminal failure would report a result it never received.
+        outcome: "reconciliation_pending",
         probeRecordRefs: [],
         unresolved: [],
         error: {
@@ -395,12 +416,13 @@ export class RlmRuntime {
         return this.#decide(record, {
           invocationId: record.invocationId,
           outcome: "completed",
-          // The findings the assessment adopted, not the assessment itself:
-          // `docs/probe-retrieval.md` §Reuse Decision Harness, "`reuse` names the
-          // supported findings adopted for the request". Reporting the
-          // assessment reference as evidence would cite the decision as if it
-          // were the material it decided about.
-          probeRecordRefs: [...assessment.supportedFindings],
+          // A reuse adopts findings, not records. `docs/probe-retrieval.md`
+          // §Adoption records stores "`(probeId, revision)`, finding references,
+          // and the resulting report/output reference" as three separate things,
+          // so the findings go in their own field rather than into the one that
+          // names Probe records.
+          probeRecordRefs: [],
+          supportedFindingRefs: [...assessment.supportedFindings],
           unresolved: [],
         });
       }

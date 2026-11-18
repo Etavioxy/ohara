@@ -147,6 +147,20 @@ describe("AliasTool", () => {
     expect(alias.describe("node-1").binding).toBeUndefined();
   });
 
+  it("does not advance the revision for an unbind that removes nothing", () => {
+    // `docs/tool-execution.md` §Alias tool: `bind` and `unbind` "compare the
+    // expected revision and record the mutation." An unbind that removed nothing
+    // is not a mutation, so a revision that moved would make the next writer's
+    // expected revision stale for a write that never happened.
+    const alias = new AliasTool(catalog());
+    const before = alias.catalogRevision();
+
+    expect(() => alias.unbind({ cliId: "cli-absent", expectedRevision: before }, configuring)).toThrow(
+      /no binding to remove/,
+    );
+    expect(alias.catalogRevision()).toBe(before);
+  });
+
   it("advances the catalog revision on every accepted mutation", () => {
     // A revision that never advances accepts the same expected revision twice,
     // so two writers editing from one read both succeed and the second silently

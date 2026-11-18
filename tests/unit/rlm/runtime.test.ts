@@ -362,7 +362,13 @@ describe("RlmRuntime", () => {
     // `docs/probe-retrieval.md` §Reuse Decision Harness: "`reuse` names the
     // supported findings adopted for the request." The assessment reference is
     // the decision, not the material it decided about.
-    expect(result.probeRecordRefs).toEqual(["ohara://probe/finding-1?revision=1"]);
+    //
+    // §Adoption records keeps findings and records apart — "`(probeId,
+    // revision)`, finding references, and the resulting report/output
+    // reference" — so a finding goes in its own field rather than into the one
+    // that names Probe records.
+    expect(result.supportedFindingRefs).toEqual(["ohara://probe/finding-1?revision=1"]);
+    expect(result.probeRecordRefs).toEqual([]);
     // `docs/storage.md` §Schema defines durable invocation rows with their state
     // and result reference. A direct-reuse result that was never written leaves
     // the row `pending`, and a restart would treat a finished call as awaiting
@@ -448,7 +454,11 @@ describe("RlmRuntime", () => {
     const result = await rlm.invoke(request);
 
     expect(launched).toEqual([]);
-    expect(result.outcome).toBe("failed");
+    // Not `failed`: `docs/rlm-runtime.md` §Invocation Interface has
+    // reconciliation deliver the persisted result as ordinary follow-up input,
+    // so the work may yet complete. A caller that read this as a terminal
+    // failure would report a result it never received.
+    expect(result.outcome).toBe("reconciliation_pending");
     expect(result.error?.code).toBe("reconciliation_pending");
     // `docs/run-lifecycle.md` §Checkpoints: "The host restarts from the safe
     // anchor and supplies the context manifest and persisted child outcomes as

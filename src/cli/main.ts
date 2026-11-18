@@ -384,7 +384,20 @@ const dependencies: CliDependencies = {
       resolveResources: (launch) => ({
         cwd: launch.cwd,
         agentDir: launch.agentDir,
-        tools: ["read", "bash", "edit", "write"],
+        // `docs/tool-execution.md` §Web Search extension names the extension's
+        // native tools. The SDK's `tools` list is an allowlist, so a tool the
+        // extension registers is denied unless it is named here — loading the
+        // extension without listing its tools would report Web Search as
+        // available while every call was refused.
+        tools: [
+          "read",
+          "bash",
+          "edit",
+          "write",
+          ...(webSearchExtensionPath === undefined
+            ? []
+            : ["web_search", "fetch_content", "get_search_content", "source_check"]),
+        ],
         // `docs/tool-execution.md` §Web Search extension: "Load the existing
         // pi-web-access extension through the SDK resource loader." The
         // extension is named by its installed directory rather than by a copy of

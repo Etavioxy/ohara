@@ -170,9 +170,17 @@ export class AliasTool {
   unbind(request: { cliId: string; expectedRevision: string }, authority: AliasCallAuthority): void {
     requireConfigurationAuthority(authority);
     this.#requireRevision(request.expectedRevision);
-    this.#advance();
     const index = this.#catalog.bindings.findIndex((candidate) => candidate.cliId === request.cliId);
-    if (index !== -1) this.#catalog.bindings.splice(index, 1);
+    // `docs/tool-execution.md` §Alias tool: `bind` and `unbind` "compare the
+    // expected revision and record the mutation." An unbind that removed nothing
+    // is not a mutation, so it does not advance the revision: a revision that
+    // moved without a change would make the next writer's expected revision
+    // stale for a write that never happened.
+    if (index === -1) {
+      throw new AliasError(`no binding to remove for ${request.cliId}`);
+    }
+    this.#advance();
+    this.#catalog.bindings.splice(index, 1);
   }
 
   /**

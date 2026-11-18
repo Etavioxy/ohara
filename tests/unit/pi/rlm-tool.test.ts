@@ -8,7 +8,10 @@ interface Invoked {
   requestedScopeRef: string;
 }
 
-function runtimeWith(invoked: Invoked[], outcome: "completed" | "limited" | "failed"): RlmRuntime {
+function runtimeWith(
+  invoked: Invoked[],
+  outcome: "completed" | "limited" | "failed" | "reconciliation_pending",
+): RlmRuntime {
   return {
     async invoke(request: { callerExecutionId: string; task: string; requestedScopeRef: string }) {
       invoked.push({
@@ -23,6 +26,9 @@ function runtimeWith(invoked: Invoked[], outcome: "completed" | "limited" | "fai
         unresolved: outcome === "limited" ? ["the depth ceiling"] : [],
         ...(outcome === "completed" ? { reportRef: "ohara://report/child?revision=1" } : {}),
         ...(outcome === "failed" ? { error: { code: "child_launch_failed", message: "no session" } } : {}),
+        ...(outcome === "reconciliation_pending"
+          ? { error: { code: "reconciliation_pending", message: "awaits reconciliation" } }
+          : {}),
       };
     },
   } as unknown as RlmRuntime;
@@ -67,6 +73,23 @@ describe("rlmTool", () => {
 
     expect(result.isError).toBe(true);
     expect(result.content).toContain("no session");
+  });
+
+  it("reports an invocation awaiting reconciliation as neither completed nor failed", async () => {
+    // `docs/rlm-runtime.md` §Invocation Interface: reconciliation "delivers a
+    // persisted result to the reconstructed caller as ordinary follow-up input,
+    // never as an unpaired native tool result." Reporting this as completed
+    // would hand the caller a result it never received.
+    const tool = rlmTool({ runtime: runtimeWith([], "reconciliation_pending"), childProfileRef: "profile-child" });
+
+    const result = await tool.execute(
+      { toolCallId: "call-1", signal: undefined, scope: { executionId: "execution-1", generation: "1" } },
+      { task: "investigate", scopeRef: "scope-child" },
+    );
+
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("awaits reconciliation");
+    expect(result.content).not.toContain("completed");
   });
 
   it("returns the report reference of a completed launch", async () => {
