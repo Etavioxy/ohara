@@ -150,3 +150,35 @@ const stores: ExecutionStore[] = [];
 afterAll(async () => {
   await Promise.all(stores.splice(0).map((store) => store.close()));
 });
+
+describe("Probe tag audit atomicity", () => {
+  it("leaves neither the revision nor its entry when the tag rows cannot be written", async () => {
+    // `docs/storage.md` §Audit log: "A change that commits without its entry, or
+    // an entry without its change, is a defect rather than a recoverable state."
+    const directory = mkdtempSync(join(tmpdir(), "ohara-probe-tags-"));
+    roots.push(directory);
+    const executionStore = await ExecutionStore.open(directory);
+    stores.push(executionStore);
+    const probes = new ProbeStore({
+      authorize: () => true,
+      briefMaxCharacters: 200,
+      resolveSource: () => true,
+      store: executionStore,
+      records: new RecordService(executionStore, new ContentObjectStore(join(directory, "objects"))),
+      audit: new AuditLog(executionStore),
+    });
+    const first = await probes.publish(publication);
+
+    // A missing tag table is what a failing write looks like: the revision row's
+    // transaction cannot complete, so the entry must not land either.
+    executionStore.run(`drop table probe_tags`);
+
+    await expect(
+      probes.setTags({ requestId: "edit-1", probeId: first.probeId, expectedRevision: first.revision, tags: ["next"] }),
+    ).rejects.toThrow();
+
+    expect(probes.auditEntriesOf(first.probeId, "2")).toEqual([]);
+    // What did not happen: the published revision did not move.
+    expect(probes.revisionUnchecked(first.probeId, "2")).toBeUndefined();
+  });
+});

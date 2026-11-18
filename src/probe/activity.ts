@@ -24,6 +24,19 @@ export interface ProbeCalendarRequest {
   metric: ProbeCalendarMetric;
 }
 
+/**
+ * One reuse-matrix cell, as `docs/views/probe-workspace.md` §Reuse matrix
+ * declares it.
+ */
+export interface ReuseMatrixCell {
+  probeId: string;
+  revision: string;
+  executionId: string;
+  adoptionIds: string[];
+  decisionRefs: string[];
+  outputRefs: string[];
+}
+
 /** One tag the reader can select, as the workspace's `TagCandidate` describes it. */
 export interface TagCandidate {
   key: string;
@@ -48,6 +61,15 @@ export interface ProbeCalendar {
 export interface ProbeActivityOptions {
   /** Authorizes a Probe before it contributes an entry or a count. */
   authorize(probeId: string, policyRef: string): boolean;
+  /**
+   * Authorizes the execution a cell relates the Probe to.
+   *
+   * `docs/views/probe-workspace.md` §Reuse matrix: "zero means the execution is
+   * readable and adopted nothing, omitted means the pair is not readable." A
+   * matrix that checked only the Probe would disclose which execution adopted it,
+   * which is the relation the cell exists to show.
+   */
+  authorizeExecution?(executionId: string): boolean;
 }
 
 /** The calendar day an instant falls on in the named zone. */
@@ -170,23 +192,34 @@ export class ProbeActivity {
    * say something exists.
    */
   matrix(request: { executions: string[]; probes: { probeId: string; revision: string }[] }): {
-    cells: { probeId: string; revision: string; executionId: string; adoptionIds: string[] }[];
+    cells: ReuseMatrixCell[];
   } {
-    const cells: { probeId: string; revision: string; executionId: string; adoptionIds: string[] }[] = [];
+    const cells: ReuseMatrixCell[] = [];
     for (const probe of request.probes) {
       const record = this.#probes.revisionUnchecked(probe.probeId, probe.revision);
       if (record === undefined || !this.#options.authorize(record.probeId, record.policyRef)) continue;
       for (const executionId of request.executions) {
-        const adoptionIds = this.#probes
+        // An execution the reader may not read is omitted, not zeroed.
+        if (this.#options.authorizeExecution !== undefined && !this.#options.authorizeExecution(executionId)) continue;
+        const adoptions = this.#probes
           .adoptions()
           .filter(
             (adoption) =>
               adoption.executionId === executionId &&
               adoption.probeId === probe.probeId &&
               adoption.revision === probe.revision,
-          )
-          .map((adoption) => adoption.adoptionId);
-        cells.push({ probeId: probe.probeId, revision: probe.revision, executionId, adoptionIds });
+          );
+        cells.push({
+          probeId: probe.probeId,
+          revision: probe.revision,
+          executionId,
+          adoptionIds: adoptions.map((adoption) => adoption.adoptionId),
+          // The cell's remaining declared fields: "Selecting a cell shows the
+          // adoption reasons, the adopted findings and the resulting output
+          // reference."
+          decisionRefs: [...new Set(adoptions.map((adoption) => adoption.decisionId))],
+          outputRefs: [...new Set(adoptions.map((adoption) => adoption.outputRef))],
+        });
       }
     }
     return { cells };

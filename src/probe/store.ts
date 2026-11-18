@@ -278,6 +278,25 @@ export class ProbeStore {
       ] as const) {
         if (!columns.has(name)) stores.run(`alter table adoptions add column ${name} ${definition}`);
       }
+      // A database written before the declared table was used keeps its
+      // adoptions in `probe_adoptions`. They are moved across rather than
+      // stranded, so reuse evidence recorded by an earlier process stays visible.
+      const legacy = stores.query<{ name: string }>(
+        `select name from sqlite_master where type = 'table' and name = 'probe_adoptions'`,
+      );
+      if (legacy.length > 0) {
+        // One transaction: a row that did not move keeps its legacy table, so a
+        // failure cannot lose adoptions that were never copied.
+        stores.transaction(() => {
+          stores.run(
+            `insert into adoptions (id, execution_id, decision_ref, probe_id, probe_revision, findings_json, output_ref, recorded_at)
+             select adoption_id, execution_id, decision_id, probe_id, revision, finding_refs_json, output_ref, recorded_at
+             from probe_adoptions
+             where adoption_id not in (select id from adoptions)`,
+          );
+          stores.run(`drop table probe_adoptions`);
+        });
+      }
     }
     for (const row of this.#options.store?.query<{
       id: string;
@@ -473,7 +492,7 @@ export class ProbeStore {
    * tags, time and producer. A tag row's foreign key is the revision it
    * belongs to, so the tags written here can only ever belong to this revision.
    */
-  async #persist(record: ProbeRecord): Promise<void> {
+  async #persist(record: ProbeRecord, audit?: { entry: AuditEntry; within: boolean }): Promise<void> {
     const store = this.#options.store;
     const records = this.#options.records;
     if (store === undefined || records === undefined) return;
@@ -489,27 +508,41 @@ export class ProbeStore {
       },
       () => this.#options.authorize(record.producerExecutionId, record.policyRef),
     );
-    store.run(
-      `insert into probe_revisions (probe_id, revision, record_id, brief, inquiry, applicability_json, sources_json)
-       values (?, ?, ?, ?, ?, ?, ?)
-       on conflict(probe_id, revision) do nothing`,
-      [
-        record.probeId,
-        record.revision,
-        published.id,
-        record.brief,
-        record.inquiry,
-        JSON.stringify(record.applicability),
-        JSON.stringify(record.sources),
-      ],
-    );
-    for (const tag of record.tags) {
+    // The revision row, its tags and — when the change is audited — the entry
+    // that describes it are one transaction. `docs/storage.md` §Audit log: "The
+    // log is written in the same transaction as the change it records. A change
+    // that commits without its entry, or an entry without its change, is a
+    // defect rather than a recoverable state." The content object is written
+    // before the transaction because its write is asynchronous and the row is
+    // what names it.
+    const writeRows = (): void => {
       store.run(
-        `insert into probe_tags (probe_id, revision, tag_normalized) values (?, ?, ?)
-         on conflict(probe_id, revision, tag_normalized) do nothing`,
-        [record.probeId, record.revision, tag],
+        `insert into probe_revisions (probe_id, revision, record_id, brief, inquiry, applicability_json, sources_json)
+         values (?, ?, ?, ?, ?, ?, ?)
+         on conflict(probe_id, revision) do nothing`,
+        [
+          record.probeId,
+          record.revision,
+          published.id,
+          record.brief,
+          record.inquiry,
+          JSON.stringify(record.applicability),
+          JSON.stringify(record.sources),
+        ],
       );
+      for (const tag of record.tags) {
+        store.run(
+          `insert into probe_tags (probe_id, revision, tag_normalized) values (?, ?, ?)
+           on conflict(probe_id, revision, tag_normalized) do nothing`,
+          [record.probeId, record.revision, tag],
+        );
+      }
+    };
+    if (audit === undefined) {
+      store.transaction(writeRows);
+      return;
     }
+    this.#options.audit!.record(audit.entry, writeRows);
   }
 
   /**
@@ -547,44 +580,29 @@ export class ProbeStore {
     // log written "in the same transaction as the change it records", so a
     // correction that commits without its entry is a defect rather than a
     // recoverable state.
-    const audit = this.#options.audit;
-    const change = () => {
-      revisions!.push(record);
-      return record;
-    };
-    const corrected = audit === undefined
-      ? await this.#persistOne(record, change)
-      : audit.record(
-          {
-            subjectKind: "probe_tag",
-            subjectId: record.probeId,
-            revision: record.revision,
-            actorId: "host-user",
-            at: record.recordedAt,
-            change: {
-              expectedRevision: edit.expectedRevision,
-              previousTags: [...current.tags],
-              tags: [...record.tags],
-              added: record.tags.filter((tag) => !current.tags.includes(tag)),
-              removed: current.tags.filter((tag) => !record.tags.includes(tag)),
-            },
+    const auditEntry: AuditEntry | undefined = this.#options.audit === undefined
+      ? undefined
+      : {
+          entryId: randomUUID(),
+          subjectKind: "probe_tag",
+          subjectId: record.probeId,
+          revision: record.revision,
+          actorId: "host-user",
+          at: record.recordedAt,
+          change: {
+            expectedRevision: edit.expectedRevision,
+            previousTags: [...current.tags],
+            tags: [...record.tags],
+            added: record.tags.filter((tag) => !current.tags.includes(tag)),
+            removed: current.tags.filter((tag) => !record.tags.includes(tag)),
           },
-          () => record,
-        );
-    if (audit !== undefined) {
-      // The persisted revision lands before the entry's transaction, so both
-      // representations move together; the in-memory push belongs to the same
-      // step.
-      await this.#persist(record);
-      revisions!.push(record);
-    }
-    return corrected;
-  }
-
-  /** Persists one record, then commits it in memory and returns it. */
-  async #persistOne(record: ProbeRecord, commit: () => ProbeRecord): Promise<ProbeRecord> {
-    await this.#persist(record);
-    return commit();
+        };
+    // The revision rows and, when audited, the entry that describes them commit
+    // together; the in-memory push happens only after that transaction returned,
+    // so a failure leaves neither a revision nor an entry.
+    await this.#persist(record, auditEntry === undefined ? undefined : { entry: auditEntry, within: true });
+    revisions!.push(record);
+    return record;
   }
 
   /** The audit entries recorded for one revision, when a reader may see them. */

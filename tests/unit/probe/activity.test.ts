@@ -186,9 +186,55 @@ describe("Probe adoption matrix", () => {
     // The adopting execution carries the distinct identifier; the non-adopting
     // one is a zero cell rather than an omitted one.
     expect(matrix.cells).toEqual([
-      { probeId: record.probeId, revision: record.revision, executionId: "execution-2", adoptionIds: ["adoption-1"] },
-      { probeId: record.probeId, revision: record.revision, executionId: "execution-3", adoptionIds: [] },
+      {
+        probeId: record.probeId,
+        revision: record.revision,
+        executionId: "execution-2",
+        adoptionIds: ["adoption-1"],
+        decisionRefs: ["decision-1"],
+        outputRefs: ["ohara://report/r-1?revision=1"],
+      },
+      // A zero cell: readable execution, nothing adopted.
+      {
+        probeId: record.probeId,
+        revision: record.revision,
+        executionId: "execution-3",
+        adoptionIds: [],
+        decisionRefs: [],
+        outputRefs: [],
+      },
     ]);
+  });
+
+  it("omits a pair whose consuming execution the reader may not read", async () => {
+    // `docs/views/probe-workspace.md` §Reuse matrix: "a zero cell and an omitted
+    // cell are different: zero means the execution is readable and adopted
+    // nothing, omitted means the pair is not readable." A matrix that authorizes
+    // only the Probe discloses the adoption relation for an execution the reader
+    // cannot read.
+    const { probes } = await rig(["2026-01-01T00:00:00Z"], () => true);
+    const record = await probes.publish(publication);
+    probes.adopt({
+      adoptionId: "adoption-1",
+      executionId: "restricted-execution",
+      decisionId: "decision-1",
+      probeId: record.probeId,
+      revision: record.revision,
+      findingRefs: [],
+      outputRef: "ohara://report/r-1?revision=1",
+    });
+
+    const matrix = new ProbeActivity(probes, {
+      authorize: () => true,
+      authorizeExecution: (executionId) => executionId !== "restricted-execution",
+    }).matrix({
+      executions: ["restricted-execution", "readable-execution"],
+      probes: [{ probeId: record.probeId, revision: record.revision }],
+    });
+
+    // The restricted execution is omitted entirely rather than shown as a zero
+    // or an adopting cell.
+    expect(matrix.cells.map((cell) => cell.executionId)).toEqual(["readable-execution"]);
   });
 
   it("omits a pair the reader may not read", async () => {

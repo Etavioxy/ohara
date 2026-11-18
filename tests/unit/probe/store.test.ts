@@ -1,7 +1,25 @@
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { ProbeStore, ProbeError } from "../../../src/probe/store.js";
+import { ContentObjectStore } from "../../../src/storage/content-objects.js";
+import { ExecutionStore } from "../../../src/storage/execution-store.js";
+import { RecordService } from "../../../src/storage/records.js";
+
+const directories: string[] = [];
+const stores: ExecutionStore[] = [];
+
+async function root(): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), "ohara-probe-store-"));
+  directories.push(directory);
+  return directory;
+}
+
+afterEach(async () => {
+  await Promise.all(stores.splice(0).map((candidate) => candidate.close()));
+  await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true })));
+});
 
 function store(): ProbeStore {
   return new ProbeStore({ authorize: () => true, briefMaxCharacters: 200, resolveSource: () => true });
@@ -228,5 +246,58 @@ describe("ProbeStore adoption", async () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("legacy adoption migration", () => {
+  it("moves adoptions recorded in the older table into the declared one", async () => {
+    // A database written before the declared `adoptions` table was used kept its
+    // reuse evidence in `probe_adoptions`. Moving the store onto the declared
+    // table must not strand it: `docs/storage.md` makes adoption records
+    // authoritative metadata that a backup carries.
+    const directory = await root();
+    const store = await ExecutionStore.open(directory);
+    stores.push(store);
+    store.run(
+      `create table probe_adoptions (
+         adoption_id text primary key,
+         execution_id text not null,
+         decision_id text not null,
+         probe_id text not null,
+         revision text not null,
+         finding_refs_json text not null,
+         output_ref text not null,
+         recorded_at text not null
+       )`,
+    );
+    store.run(
+      `insert into probe_adoptions values (?, ?, ?, ?, ?, ?, ?, ?)`,
+      "legacy-adoption",
+      "execution-1",
+      "decision-legacy",
+      "probe-legacy",
+      "1",
+      "[]",
+      "ohara://report/legacy?revision=1",
+      "2026-01-01T00:00:00Z",
+    );
+
+    const probes = new ProbeStore({
+      authorize: () => true,
+      briefMaxCharacters: 200,
+      resolveSource: () => true,
+      store,
+      records: new RecordService(store, new ContentObjectStore(join(directory, "objects"))),
+    });
+    await probes.ready();
+
+    const adoptions = probes.adoptions();
+    expect(adoptions).toHaveLength(1);
+    expect(adoptions[0]).toMatchObject({
+      adoptionId: "legacy-adoption",
+      decisionId: "decision-legacy",
+      probeId: "probe-legacy",
+      outputRef: "ohara://report/legacy?revision=1",
+    });
   });
 });
