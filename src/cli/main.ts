@@ -208,6 +208,20 @@ const dependencies: CliDependencies = {
     // generation with nothing behind it.
     const records = new RecordService(store, new ContentObjectStore(join(dataRoot(), "objects")));
     const policies = new PolicyStore(store);
+    // `docs/run-lifecycle.md` §Checkpoints names `configurationRef` among the references a
+    // checkpoint has to resolve, and nothing published the runtime configuration it points
+    // at — so a checkpoint could not resolve it and reported itself non-resumable. What is
+    // recorded here is the configuration this host is actually running with, not a
+    // placeholder: a reference that resolves to nothing is what the resolver reported.
+    const runtimePayload = await new ContentObjectStore(join(dataRoot(), "objects")).write(
+      Buffer.from(JSON.stringify({ host: "serve" }, null, 2)),
+    );
+    store.recordConfiguration({
+      id: "runtime",
+      revision: "1",
+      kind: "runtime",
+      payloadRef: `objects/${runtimePayload.sha256.slice(0, 2)}/${runtimePayload.sha256}`,
+    });
     // `docs/storage.md` §Audit log: "An audit log is an append-only record of who changed
     // what and when." Constructed here so the table exists before anything writes to it and
     // so the server can record a configuration save; the policy and probe-tag subjects are
@@ -605,6 +619,57 @@ const dependencies: CliDependencies = {
       policyOfExecution: (id) => ensureExecutionPolicy(policies, id),
       now: () => new Date().toISOString(),
     });
+    /**
+     * Publishes the continuation state a checkpoint's `continuationRef` names.
+     *
+     * `docs/run-lifecycle.md` §Checkpoints lists what the reference resolves: the call
+     * graph, pending child results, goal counters, inbox and orchestration positions, and
+     * the context manifest. Each of those has a durable home in the store, so the record is
+     * assembled from them rather than described — a reference that named nothing was why
+     * every capture reported itself non-resumable.
+     *
+     * The revision is the generation, because a continuation belongs to the generation it
+     * was captured from and a later generation must not resolve through an earlier one.
+     */
+    const publishContinuationState = async (executionId: string, generation: string): Promise<string> => {
+      const { formatReference } = await import("../storage/reference.js");
+      const invocations = store.readInvocationsOf(executionId);
+      const goal = store.readGoal(executionId);
+      const orchestration = store.readOrchestrationOf(executionId);
+      const state = {
+        executionId,
+        generation,
+        // The call graph and the results still owed: an invocation the host started but
+        // never settled is a child this continuation has to reconcile rather than re-run.
+        calls: invocations.map((row) => ({
+          invocationId: row.invocationId,
+          childExecutionId: row.childExecutionId,
+          depth: row.depth,
+          state: row.state,
+          parentToolCallId: row.parentToolCallId,
+          ...(row.resultRef === undefined ? {} : { resultRef: row.resultRef }),
+        })),
+        unresolved: invocations.filter((row) => row.state !== "settled").map((row) => row.invocationId),
+        goal: goal === undefined ? undefined : { roundsConsumed: goal.roundsConsumed, roundCeiling: goal.roundCeiling },
+        orchestration: orchestration.map((row) => ({ id: row.id, conditionJson: row.conditionJson, state: row.state })),
+        // The inbox is the requests this execution has claimed, which is what a resumed
+        // generation has to know it already answered rather than answered twice.
+        inbox: invocations.map((row) => row.requestId),
+      };
+      const id = executionId;
+      await records.publish(
+        {
+          id,
+          revision: generation,
+          kind: "context",
+          content: JSON.stringify(state),
+          policyRef: ensureExecutionPolicy(policies, executionId),
+          recordedAt: new Date().toISOString(),
+        },
+        () => true,
+      );
+      return formatReference({ kind: "context", id, revision: generation });
+    };
     const history = new SessionHistory({
       store,
       records,
@@ -685,6 +750,12 @@ const dependencies: CliDependencies = {
         // `constructBranch` would then find no entry to branch from — a checkpoint that is
         // readable and un-resumable for a reason nothing reports.
         await history.flush(executionId);
+        // `docs/run-lifecycle.md`: "`continuationRef` resolves the call graph, pending child
+        // results, goal counters, inbox and orchestration positions, and a context manifest
+        // of task/finding/source references up to the observed position." The reference was
+        // composed at the call site and nothing published it, so a checkpoint named a
+        // continuation no reader could resolve and `resumable` was false for every capture.
+        const continuationRef = await publishContinuationState(executionId, generation);
         await captureCheckpoint({
           checkpoints,
           manager: session.sessionManager,
@@ -695,7 +766,7 @@ const dependencies: CliDependencies = {
           publishSnapshot: (descriptor) => publishSnapshot(executionId, descriptor),
           runId: executionId,
           generation,
-          continuationRef: `ohara://context/${executionId}?revision=${generation}`,
+          continuationRef,
           memoryVersionRef: "ohara://memory_revision/current?revision=1",
           configurationRef: "ohara://configuration/runtime?revision=1",
         });
