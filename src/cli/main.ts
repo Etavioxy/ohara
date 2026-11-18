@@ -282,11 +282,16 @@ const dependencies: CliDependencies = {
     scopes.publish(mainScopeRef, {
       id: mainScopeRef,
       principalId: "host-user",
-      // The Web Search tools are the host's own delegation to its launches; a
-      // child that narrows its scope narrows this list with them. Whether the
-      // extension is installed is availability, which the launch decides — a
-      // deployment without the package loads no extension rather than a stub.
+      // The native tools are the host's own delegation to its launches, as the
+      // Web Search tools are; a child that narrows its scope narrows this list
+      // with them. Whether the extension is installed is availability, which
+      // the launch decides — a deployment without the package loads no
+      // extension rather than a stub.
       toolNames: [
+        "read",
+        "bash",
+        "edit",
+        "write",
         "rlm",
         "context",
         "goal",
@@ -407,18 +412,16 @@ const dependencies: CliDependencies = {
         }
       },
     };
-    // The Web Search tools enter a session's allowlist as one surface: the
-    // extension loads as a unit, so a scope that does not admit all four names
-    // admits none of them. An execution whose scope resolves to nothing is
-    // restricted, not trusted.
-    const webSearchToolsFor = (executionId: string): string[] => {
-      if (webSearchExtensionPath === undefined) return [];
+    // The session's tool list is the execution's scope intersected with what
+    // the host can load: `docs/tool-execution.md` §Capability enforcement,
+    // "Scope controls both Pi model-side tools and permitted resource
+    // operations." An execution whose scope resolves to nothing is restricted,
+    // not trusted.
+    const scopeToolNamesOf = (executionId: string): readonly string[] => {
       const scopeRef = scopeResolution.callerScopeOf(executionId);
       if (scopeRef === undefined) return [];
       try {
-        const names = ["web_search", "fetch_content", "get_search_content", "source_check"];
-        const toolNames = scopes.require(scopeRef).toolNames;
-        return names.every((name) => toolNames.includes(name)) ? names : [];
+        return scopes.require(scopeRef).toolNames;
       } catch {
         return [];
       }
@@ -437,17 +440,14 @@ const dependencies: CliDependencies = {
         // native tools. The SDK's `tools` list is an allowlist, so a tool the
         // extension registers is denied unless it is named here — loading the
         // extension without listing its tools would report Web Search as
-        // available while every call was refused. The list is built per launch,
-        // and "A tool path lacking enforceable cache authorization is
-        // unavailable to restricted sessions": a session whose execution's
-        // scope does not admit the Web Search tools does not name them at all.
-        tools: [
-          "read",
-          "bash",
-          "edit",
-          "write",
-          ...webSearchToolsFor(launch.executionId),
-        ],
+        // available while every call was refused. The list is the execution's
+        // scope intersected with what the host can load, and "A tool path
+        // lacking enforceable cache authorization is unavailable to restricted
+        // sessions."
+        tools: sessionTools({
+          scopeToolNames: scopeToolNamesOf(launch.executionId),
+          webSearchExtensionPath,
+        }),
         // `docs/tool-execution.md` §Web Search extension: "Load the existing
         // pi-web-access extension through the SDK resource loader." The
         // extension is named by its installed directory rather than by a copy of
@@ -780,6 +780,7 @@ const dependencies: CliDependencies = {
     const { Messaging } = await import("../rlm/messaging.js");
     const { storeInbox } = await import("../rlm/store-inbox.js");
     const { replayAliasBindings } = await import("../tools/alias-replay.js");
+    const { sessionTools } = await import("../pi/session-tools.js");
     const messaging = new Messaging({
       authenticateSender: (senderId) => sessions.isLive(senderId),
       // `docs/rlm-runtime.md` §Agent Messaging: "The host authenticates both
