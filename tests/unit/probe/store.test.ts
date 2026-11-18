@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ProbeStore, ProbeError } from "../../../src/probe/store.js";
 
@@ -186,5 +188,45 @@ describe("ProbeStore adoption", () => {
     expect(probes.adoptions()).toEqual([
       expect.objectContaining({ probeId, revision: "1", executionId: "execution-2" }),
     ]);
+  });
+
+  it("keeps an adoption across a restart through the durable store", async () => {
+    // `docs/storage.md` §Backup: adoption records are authoritative metadata
+    // and must be backed up — an adoption that vanished on restart would take
+    // the reuse matrix's evidence with it.
+    const { ExecutionStore } = await import("../../../src/storage/execution-store.js");
+    const mkdtemp = await import("node:fs/promises").then((fs) => fs.mkdtemp);
+    const rm = await import("node:fs/promises").then((fs) => fs.rm);
+    const dir = await mkdtemp(join(tmpdir(), "ohara-probe-adopt-"));
+    try {
+      const durable = await ExecutionStore.open(dir);
+      const probes = new ProbeStore({
+        authorize: () => true,
+        briefMaxCharacters: 200,
+        resolveSource: () => true,
+        store: durable,
+      });
+      const record = probes.publish(publication);
+      probes.adopt({ ...adoption, probeId: record.probeId, revision: record.revision });
+      await durable.close();
+
+      const reopened = await ExecutionStore.open(dir);
+      try {
+        const afterRestart = new ProbeStore({
+          authorize: () => true,
+          briefMaxCharacters: 200,
+          resolveSource: () => true,
+          store: reopened,
+        });
+
+        expect(afterRestart.adoptions()).toEqual([
+          expect.objectContaining({ adoptionId: "adopt-1", probeId: record.probeId }),
+        ]);
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

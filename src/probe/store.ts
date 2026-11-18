@@ -15,6 +15,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import type { ExecutionStore } from "../storage/execution-store.js";
 
 export interface ProbeSource {
   sourceRef: string;
@@ -74,6 +75,15 @@ export interface ProbeStoreOptions {
   /** Reports whether a source reference resolves; an unresolvable one is rejected. */
   resolveSource(sourceRef: string): boolean;
   now?(): string;
+  /**
+   * The durable store adoption records are written through.
+   *
+   * `docs/storage.md` §Backup: adoption records are authoritative metadata and
+   * must be backed up — an adoption that lived only in memory would vanish on
+   * restart, and the reuse matrix it feeds would lose its evidence. Absent
+   * only where nothing survives the process.
+   */
+  store?: ExecutionStore;
 }
 
 export class ProbeError extends Error {
@@ -121,6 +131,42 @@ export class ProbeStore {
 
   constructor(options: ProbeStoreOptions) {
     this.#options = options;
+    // `docs/storage.md` §Backup: adoption records are authoritative metadata.
+    // They are hydrated from the durable store and written through it, so a
+    // restart keeps the evidence the reuse matrix consumes.
+    this.#options.store?.run(
+      `create table if not exists probe_adoptions (
+         adoption_id text primary key,
+         execution_id text not null,
+         decision_id text not null,
+         probe_id text not null,
+         revision text not null,
+         finding_refs_json text not null,
+         output_ref text not null,
+         recorded_at text not null
+       )`,
+    );
+    for (const row of this.#options.store?.query<{
+      adoption_id: string;
+      execution_id: string;
+      decision_id: string;
+      probe_id: string;
+      revision: string;
+      finding_refs_json: string;
+      output_ref: string;
+      recorded_at: string;
+    }>(`select * from probe_adoptions`) ?? []) {
+      this.#adoptions.set(row.adoption_id, {
+        adoptionId: row.adoption_id,
+        executionId: row.execution_id,
+        decisionId: row.decision_id,
+        probeId: row.probe_id,
+        revision: row.revision,
+        findingRefs: JSON.parse(row.finding_refs_json) as string[],
+        outputRef: row.output_ref,
+        recordedAt: row.recorded_at,
+      });
+    }
   }
 
   /** Publishes a report and its brief as one revision. */
@@ -258,6 +304,20 @@ export class ProbeStore {
       recordedAt: this.#options.now?.() ?? new Date().toISOString(),
     };
     this.#adoptions.set(input.adoptionId, adoption);
+    this.#options.store?.run(
+      `insert into probe_adoptions (adoption_id, execution_id, decision_id, probe_id, revision, finding_refs_json, output_ref, recorded_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        adoption.adoptionId,
+        adoption.executionId,
+        adoption.decisionId,
+        adoption.probeId,
+        adoption.revision,
+        JSON.stringify(adoption.findingRefs),
+        adoption.outputRef,
+        adoption.recordedAt,
+      ],
+    );
     return adoption;
   }
 
