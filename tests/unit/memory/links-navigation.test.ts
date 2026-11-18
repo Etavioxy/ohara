@@ -68,4 +68,26 @@ describe("MemoryLinks incoming authorization", () => {
     // A link whose target is unreadable is omitted rather than named.
     expect(outgoing).toEqual([]);
   });
+
+  it("carries the fragment that selects the target's anchor", async () => {
+    // `docs/memory.md` §Memory Links: "The fragment selects an anchor."
+    // `docs/views/memory-workspace.md` §Links models it as
+    // `target: { documentId, anchor?, revision? }`, so navigation that drops the
+    // fragment cannot select the anchor the link asked for.
+    const services = buildMemoryServices({ repositoryDirectory: await root(), authorize: () => true });
+    await services.store.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [
+        { documentId: "doc-a", markdown: "# A\n\nsee [the plan](ohara://memory_revision/doc-b#plan)" },
+        { documentId: "doc-b", markdown: "# B\n\n## plan\n\nthe route" },
+      ],
+      rationale: "link with an anchor",
+    });
+
+    const navigation = await services.links.navigate("doc-a", "doc-b");
+
+    expect(navigation.available).toBe(true);
+    expect(navigation.anchor).toBe("plan");
+  });
 });

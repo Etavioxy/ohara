@@ -66,6 +66,8 @@ export function memoryLinksOf(markdown: string): MemoryLink[] {
 export interface MemoryNavigation {
   available: boolean;
   documentId: string;
+  /** The anchor the link asked the target to select, when it named one. */
+  anchor?: string;
   markdown?: string;
   repositoryRevision?: string;
 }
@@ -102,6 +104,10 @@ export class MemoryLinks {
     return {
       available: target.available,
       documentId: targetDocumentId,
+      // The fragment travelled with the link, so it travels with the navigation
+      // result: dropping it would make the target open at its top rather than at
+      // the anchor the link selected (`docs/memory.md` §Memory Links).
+      ...(link.fragment === undefined ? {} : { anchor: link.fragment }),
       ...(target.markdown === undefined ? {} : { markdown: target.markdown }),
       ...(target.repositoryRevision === undefined ? {} : { repositoryRevision: target.repositoryRevision }),
     };
