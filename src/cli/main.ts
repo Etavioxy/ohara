@@ -754,16 +754,33 @@ const dependencies: CliDependencies = {
         // Memory and Probe material ... Every included resource is checked against
         // the child's resolved scope. The initial input carries a concise Memory
         // selection and source references, not all persistent content." The
-        // selection enters the child's input as the references that survived the
-        // check against the child's own scope, not as copies of their content.
+        // selection is the caller's, so it stays concise; what enters the child's
+        // input is the content of the references that survived the check against
+        // the child's own scope, each with its source reference — not the whole
+        // store and not the parent's transcript.
         const childPrincipal = scopes.require(request.scopeRef).principalId;
         const admitted = (request.selectedMaterialRefs ?? []).filter(
           (reference) => authorizesReference(store, policies, childPrincipal, reference) === true,
         );
+        const readSelected = (reference: string): string => {
+          const parsed = parseReferenceOrUndefined(reference);
+          if (parsed === undefined) return "";
+          const row = store.readRecord(parsed.id, parsed.revision, () => true);
+          if (row === undefined) return "";
+          const locator = store.readRecordLocator(parsed.id, parsed.revision);
+          if (locator === undefined) return "";
+          try {
+            return readFileSync(join(dataRoot(), locator), "utf8");
+          } catch {
+            return "";
+          }
+        };
         const selection =
           admitted.length === 0
             ? ""
-            : `\n\nSelected material:\n${admitted.map((reference) => `- ${reference}`).join("\n")}`;
+            : `\n\nSelected material:\n${admitted
+                .map((reference) => `- ${reference}\n${readSelected(reference)}`)
+                .join("\n\n")}`;
         await driver.start(
           {
             executionId: childExecutionId,
