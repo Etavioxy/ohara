@@ -45,11 +45,16 @@ describe("MemoryLinks incoming authorization", () => {
     const readable = (documentId: string) => documentId !== "doc-c";
 
     const incoming = await services.links.incoming("doc-b", { authorize: readable });
+    const all = await services.links.incoming("doc-b", { authorize: () => true });
 
     // One of the two sources is unreadable, so it contributes neither an entry
     // nor a count: the total cannot disclose that a restricted document links
-    // here.
+    // here. The total is asserted separately from the entries, because a count
+    // computed over the unrestricted set would leak the same fact while leaving
+    // the entry list looking correct.
     expect(incoming.map((entry) => entry.documentId)).toEqual(["doc-a"]);
+    expect(incoming).toHaveLength(1);
+    expect(all).toHaveLength(2);
   });
 
   it("lists the sources whose link to the target the caller may read", async () => {
