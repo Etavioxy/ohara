@@ -160,21 +160,26 @@ describe("contextTool", () => {
     } as never);
     const continuationHandle = (inspected.details as { continuationHandle: string }).continuationHandle;
 
-    const result = await subject.execute(context, { operation: "continue", continuationHandle } as never);
+    // `docs/rlm-runtime.md` §Model Input: "Oversized output reports truncation
+    // and a continuation handle rather than silently dropping evidence." The
+    // continuation handle is a handle, so `inspect` reads it directly.
+    const result = await subject.execute(context, {
+      operation: "inspect", handleId: continuationHandle, maxBytes: 8, range: { start: 0, end: 8 },
+    } as never);
 
-    // A handle the caller cannot open reports where the rest is and then
-    // refuses to reach it.
     expect(result.isError).toBeUndefined();
-    expect((result.details as { size: number }).size).toBeGreaterThan(0);
+    expect((result.details as { text: string }).text).toBe("xxxxxxxx");
   });
 
   it("refuses a continuation handle it never issued", async () => {
     const { tool: subject } = tool();
 
-    const result = await subject.execute(context, { operation: "continue", continuationHandle: "invented" } as never);
+    const result = await subject.execute(context, {
+      operation: "inspect", handleId: "invented", maxBytes: 8,
+    } as never);
 
     expect(result.isError).toBe(true);
-    expect(result.content).toContain("unknown continuation handle");
+    expect(result.content).toContain("unknown context handle");
   });
 
   it("refuses a computation with no output ceiling", async () => {

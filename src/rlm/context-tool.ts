@@ -150,8 +150,23 @@ export interface ComputeResult {
 }
 
 export interface ContextToolOptions {
-  readMaterial(reference: string): { content: string; format: string } | undefined;
-  authorize(reference: string): boolean;
+  /**
+   * Reads the material a reference names.
+   *
+   * The caller is passed in rather than captured: one `ContextTool` serves every
+   * session, so a reader that remembered a principal would answer for whichever
+   * session happened to construct it.
+   */
+  readMaterial(reference: string, callerExecutionId: string): { content: string; format: string } | undefined;
+  /**
+   * Reports whether the caller may read the reference.
+   *
+   * `docs/tool-execution.md` §Capability enforcement: "Host checks run at tool
+   * invocation and application resource access." The caller is part of the
+   * question: authorizing against a fixed principal would let every session read
+   * every record the host holds.
+   */
+  authorize(reference: string, callerExecutionId: string): boolean;
   compute: ComputeCapability;
   /**
    * The recursive-call bridge, when the host has one.
@@ -176,6 +191,15 @@ export class ContextError extends Error {
 
 interface HandleRecord extends ContextHandle {
   content: string;
+  /**
+   * The execution that opened the handle.
+   *
+   * `docs/rlm-runtime.md` §Model Input: "A context handle resolves an immutable
+   * material revision, format and size, with access rechecked on use." The
+   * recheck is against the caller that opened it, so a handle cannot be passed
+   * to a session with wider access and read through it.
+   */
+  callerExecutionId: string;
 }
 
 /**
@@ -187,8 +211,8 @@ interface HandleRecord extends ContextHandle {
  * source's tail.
  */
 type ContinuationRecord =
-  | { kind: "material"; handleId: string; reference: string; offset: number }
-  | { kind: "remainder"; reference: string; content: string };
+  | { kind: "material"; handleId: string; reference: string; offset: number; callerExecutionId: string }
+  | { kind: "remainder"; reference: string; content: string; callerExecutionId: string };
 
 export class ContextTool {
   readonly #options: ContextToolOptions;
@@ -200,15 +224,15 @@ export class ContextTool {
   }
 
   /** Opens a concrete content reference and returns a handle with metadata. */
-  open(reference: string): ContextHandle {
+  open(reference: string, callerExecutionId: string): ContextHandle {
     const kind = referenceKind(reference);
     if (kind === undefined || !OPENABLE_KINDS.has(kind)) {
       throw new ContextError(`the context tool opens only concrete content references, not ${String(kind)}`);
     }
-    if (!this.#options.authorize(reference)) {
+    if (!this.#options.authorize(reference, callerExecutionId)) {
       throw new ContextError("access to the referenced material is not permitted");
     }
-    const material = this.#options.readMaterial(reference);
+    const material = this.#options.readMaterial(reference, callerExecutionId);
     if (material === undefined) {
       throw new ContextError(`the referenced material is unavailable: ${reference}`);
     }
@@ -219,6 +243,7 @@ export class ContextTool {
       format: material.format,
       size: Buffer.byteLength(material.content, "utf8"),
       content: material.content,
+      callerExecutionId,
     };
     this.#handles.set(handle.handleId, handle);
     return { handleId: handle.handleId, reference: handle.reference, format: handle.format, size: handle.size };
@@ -235,7 +260,7 @@ export class ContextTool {
    */
   inspect(request: InspectRequest): InspectResult {
     const handle = this.#handle(request.handleId);
-    if (!this.#options.authorize(handle.reference)) {
+    if (!this.#options.authorize(handle.reference, handle.callerExecutionId)) {
       throw new ContextError("access to the referenced material is no longer permitted");
     }
     if (request.maxBytes !== undefined && request.maxBytes <= 0) {
@@ -320,6 +345,7 @@ export class ContextTool {
       format: "text/plain",
       size: Buffer.byteLength(rest, "utf8"),
       content: rest,
+      callerExecutionId: continuation.callerExecutionId,
     };
     this.#handles.set(handle.handleId, handle);
     return { handleId: handle.handleId, reference: handle.reference, format: handle.format, size: handle.size };
@@ -328,7 +354,7 @@ export class ContextTool {
   /** The material a range continuation continues, rechecked against access. */
   #remainderOf(handleId: string, offset: number, continuationHandle: string): string {
     const source = this.#handle(handleId);
-    if (!this.#options.authorize(source.reference)) {
+    if (!this.#options.authorize(source.reference, source.callerExecutionId)) {
       throw new ContextError("access to the referenced material is no longer permitted");
     }
     this.#continuations.delete(continuationHandle);
@@ -342,14 +368,15 @@ export class ContextTool {
       handleId: handle.handleId,
       reference: handle.reference,
       offset,
+      callerExecutionId: handle.callerExecutionId,
     });
     return continuationHandle;
   }
 
   /** Issues a handle that continues the part of a computation's output the ceiling cut. */
-  #issueRemainder(reference: string, content: string): string {
+  #issueRemainder(reference: string, content: string, callerExecutionId: string): string {
     const continuationHandle = randomUUID();
-    this.#continuations.set(continuationHandle, { kind: "remainder", reference, content });
+    this.#continuations.set(continuationHandle, { kind: "remainder", reference, content, callerExecutionId });
     return continuationHandle;
   }
 
@@ -371,7 +398,7 @@ export class ContextTool {
 
     const handles = request.handleIds.map((handleId) => this.#handle(handleId));
     for (const handle of handles) {
-      if (!this.#options.authorize(handle.reference)) {
+      if (!this.#options.authorize(handle.reference, handle.callerExecutionId)) {
         throw new ContextError("access to the referenced material is no longer permitted");
       }
     }
@@ -403,7 +430,7 @@ export class ContextTool {
         }
         const handle = this.#handle(handleId);
         // Rechecked on every read: access can be withdrawn while a program runs.
-        if (!this.#options.authorize(handle.reference)) {
+        if (!this.#options.authorize(handle.reference, handle.callerExecutionId)) {
           throw new ContextError("access to the referenced material is no longer permitted");
         }
         const bytes = Buffer.from(handle.content, "utf8");
@@ -438,7 +465,11 @@ export class ContextTool {
     // return site: a random identifier that was never recorded reports where the
     // rest is and then refuses to open it.
     const continuationHandle = truncated
-      ? this.#issueRemainder(computed.outputRef, outputBytes.subarray(bounded.byteLength).toString("utf8"))
+      ? this.#issueRemainder(
+          computed.outputRef,
+          outputBytes.subarray(bounded.byteLength).toString("utf8"),
+          request.callerExecutionId,
+        )
       : undefined;
 
     return {
@@ -452,10 +483,17 @@ export class ContextTool {
 
   #handle(handleId: string): HandleRecord {
     const handle = this.#handles.get(handleId);
-    if (handle === undefined) {
-      throw new ContextError(`unknown context handle: ${handleId}`);
+    if (handle !== undefined) return handle;
+    // `docs/rlm-runtime.md` §Model Input: "Oversized output reports truncation
+    // and a continuation handle rather than silently dropping evidence." The
+    // continuation handle is a handle, so `inspect` accepts it directly: a
+    // caller that had to reach for a separate operation would be using a
+    // capability the contract does not name.
+    if (this.#continuations.has(handleId)) {
+      const opened = this.openContinuation(handleId);
+      return this.#handle(opened.handleId);
     }
-    return handle;
+    throw new ContextError(`unknown context handle: ${handleId}`);
   }
 }
 

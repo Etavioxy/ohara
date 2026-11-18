@@ -48,8 +48,16 @@ export interface AcceptedMessage extends MessageRequest {
 }
 
 export interface MessagingOptions {
-  /** Reports whether the recipient may receive a message at all. */
-  authorizeRecipient(recipientId: string): boolean;
+  /**
+   * Reports whether `senderId` may send to `recipientId`.
+   *
+   * `docs/tool-execution.md` §Capability enforcement: a scope carries
+   * `messageRecipientIds`, and "Children may narrow delegation but cannot
+   * enlarge it." The sender is therefore part of the question: authorizing by
+   * the recipient's liveness alone would let any execution message any other,
+   * which is the delegation the scope exists to bound.
+   */
+  authorizeRecipient(senderId: string, recipientId: string): boolean;
   /**
    * Reports whether the recipient may read `sourceRef`. `undefined` means the
    * provenance is unknown, which is rejected rather than treated as public.
@@ -98,7 +106,7 @@ export class Messaging {
     if (!this.#options.authenticateSender(request.senderId)) {
       throw new MessagingError("the sender is not an authenticated execution");
     }
-    if (!this.#options.authorizeRecipient(request.recipientId)) {
+    if (!this.#options.authorizeRecipient(request.senderId, request.recipientId)) {
       throw new MessagingError("the recipient is not authorized to receive messages");
     }
     if (request.sourceRefs.length === 0 && request.derivedFrom === undefined && request.derivesFromNothing !== true) {
@@ -142,15 +150,17 @@ export class Messaging {
    */
   deliver(recipientId: string, options: { atSettledBoundary: boolean }): AcceptedMessage[] {
     if (!options.atSettledBoundary) return [];
-    if (!this.#options.authorizeRecipient(recipientId)) {
-      throw new MessagingError("the recipient's authorization was revoked before delivery");
-    }
 
     const inbox = this.#inbox.get(recipientId) ?? [];
     const delivered: AcceptedMessage[] = [];
     for (const message of inbox) {
       if (message.state === "delivered") continue;
       if (this.#delivered.has(message.deliveryId)) continue;
+      // Rechecked per message, against the sender that wrote it: the delegation
+      // that admitted it can be withdrawn while it waits, and a recipient that
+      // is still live is not the same fact as a sender still being allowed to
+      // reach it.
+      if (!this.#options.authorizeRecipient(message.senderId, recipientId)) continue;
       message.state = "delivered";
       this.#delivered.add(message.deliveryId);
       delivered.push(message);

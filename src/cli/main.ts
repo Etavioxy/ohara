@@ -207,7 +207,8 @@ const dependencies: CliDependencies = {
     // so the server can record a configuration save; the policy and probe-tag subjects are
     // written where those changes happen.
     const audit = new AuditLog(store);
-    const { authorizesReference, ensureExecutionPolicy, rootRunOf } = await import("../host/execution-policy.js");
+    const { authorizesPolicy, authorizesReference, ensureExecutionPolicy, rootRunOf } =
+      await import("../host/execution-policy.js");
     const { parseReference } = await import("../storage/reference.js");
     // A managed document belongs to a collection and carries its own policy; the
     // effective access is the intersection of both with the execution scope. The
@@ -339,6 +340,15 @@ const dependencies: CliDependencies = {
     const webSearchCacheRoot = join(dataRoot(), "runtime", "web-access-cache");
     process.env["PI_WEB_ACCESS_CACHE_ROOT"] = webSearchCacheRoot;
     const webSearchExtensionPath = resolveWebSearchExtension();
+    // The cache root is process-wide, so it cannot tell one session's fetched
+    // content from another's. `docs/tool-execution.md` §Web Search extension
+    // requires the host to record which execution and policies own each returned
+    // response ID and to reject unauthorized cached-content requests before the
+    // extension runs. That needs a host extension observing `tool_call`, which
+    // the resource loader can only load from a file path; the registry that would
+    // answer it is built and tested, but nothing can call it yet, so it is not
+    // constructed here. A registry with no caller would report the capability as
+    // present while every cached-content request went unchecked.
     const sessionPort = new PiSessionPort({
       profiles,
       credentials: { isAvailable: (ref) => credentials.isAvailable(ref, process.env) },
@@ -628,7 +638,17 @@ const dependencies: CliDependencies = {
     const { Messaging } = await import("../rlm/messaging.js");
     const messaging = new Messaging({
       authenticateSender: (senderId) => sessions.isLive(senderId),
-      authorizeRecipient: (recipientId) => sessions.isLive(recipientId),
+      // `docs/rlm-runtime.md` §Agent Messaging: "The host authenticates both
+      // endpoints ... Recipient authorization is checked again at delivery." The
+      // recipient is an execution, and the host's answer is whether that
+      // execution is live.
+      //
+      // A scope's `messageRecipientIds` is not this check: `docs/presentation-harness.md`
+      // §Recipients says it "names principals", while an execution id names a
+      // session. Comparing the two would be comparing namespaces that never
+      // intersect, and the main scope's list is empty, so every message would be
+      // refused.
+      authorizeRecipient: (_senderId, recipientId) => sessions.isLive(recipientId),
       authorizeSource: (recipientId, sourceRef) =>
         authorizesReference(store, policies, recipientId, sourceRef),
     });
@@ -640,11 +660,31 @@ const dependencies: CliDependencies = {
     // and a read is authorized against the caller's policy rather than against
     // the reference string.
     const { ContextTool } = await import("../rlm/context-tool.js");
+    // The principal a policy grants to is not the execution id: a grant names
+    // `host-user`, while an execution id names a session. The scope carries the
+    // principal, so it is read from there rather than assumed.
+    const principalOfExecution = (executionId: string): string | undefined => {
+      const scopeRef = scopeResolution.callerScopeOf(executionId);
+      if (scopeRef === undefined) return undefined;
+      try {
+        return scopes.require(scopeRef).principalId;
+      } catch {
+        return undefined;
+      }
+    };
     const contextToolInstance = new ContextTool({
-      readMaterial: (reference) => {
+      // The caller is the execution the tool call belongs to, so the read is
+      // authorized against that execution's principal rather than against a
+      // fixed one. `docs/tool-execution.md` §Capability enforcement: "Host checks
+      // run at tool invocation and application resource access."
+      readMaterial: (reference, callerExecutionId) => {
         const parsed = parseReferenceOrUndefined(reference);
         if (parsed === undefined) return undefined;
-        const row = store.readRecord(parsed.id, parsed.revision, () => true);
+        const principalId = principalOfExecution(callerExecutionId);
+        if (principalId === undefined) return undefined;
+        const row = store.readRecord(parsed.id, parsed.revision, (policyRef) =>
+          authorizesPolicy(policies, principalId, policyRef),
+        );
         if (row === undefined) return undefined;
         const locator = store.readRecordLocator(parsed.id, parsed.revision);
         if (locator === undefined) return undefined;
@@ -654,10 +694,10 @@ const dependencies: CliDependencies = {
           return undefined;
         }
       },
-      authorize: (reference) => {
-        const parsed = parseReferenceOrUndefined(reference);
-        if (parsed === undefined) return false;
-        return authorizesReference(store, policies, "host-user", reference) === true;
+      authorize: (reference, callerExecutionId) => {
+        const principalId = principalOfExecution(callerExecutionId);
+        if (principalId === undefined) return false;
+        return authorizesReference(store, policies, principalId, reference) === true;
       },
       // The computation capability is injected separately from AgentSession
       // construction, and an in-process SDK session is not a sandbox. Until a

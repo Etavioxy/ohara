@@ -105,7 +105,7 @@ describe("Messaging", () => {
     ).toThrow(/result slot/);
   });
 
-  it("rechecks recipient authorization at delivery", () => {
+  it("rechecks recipient authorization at delivery and withholds the message", () => {
     let allowed = true;
     const messaging = new Messaging({
       authorizeRecipient: () => allowed,
@@ -123,7 +123,33 @@ describe("Messaging", () => {
 
     allowed = false;
 
-    expect(() => messaging.deliver("agent-2", { atSettledBoundary: true })).toThrow(/authorization/);
+    // The delegation that admitted the message can be withdrawn while it waits.
+    // The message is withheld rather than delivered, and the rest of the inbox
+    // is not failed with it: one revoked sender must not block another's mail.
+    expect(messaging.deliver("agent-2", { atSettledBoundary: true })).toEqual([]);
+    expect(messaging.pending("agent-2")).toHaveLength(1);
+  });
+
+  it("delivers the messages whose sender is still authorized when another's is not", () => {
+    const allowed = new Set(["agent-1", "agent-3"]);
+    const messaging = new Messaging({
+      authorizeRecipient: (senderId) => allowed.has(senderId),
+      authorizeSource: () => true,
+      authenticateSender: () => true,
+    });
+    for (const [messageId, senderId] of [["message-1", "agent-1"], ["message-2", "agent-3"]] as const) {
+      messaging.send({
+        messageId, senderId, recipientId: "agent-2",
+        sourceRefs: [], derivesFromNothing: true, content: "x",
+      });
+    }
+
+    // One sender's delegation is withdrawn while both messages wait.
+    allowed.delete("agent-3");
+
+    const delivered = messaging.deliver("agent-2", { atSettledBoundary: true });
+
+    expect(delivered.map((message) => message.messageId)).toEqual(["message-1"]);
   });
 
   it("exposes no restricted source content in a rejection error", () => {

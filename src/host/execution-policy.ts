@@ -100,7 +100,23 @@ export function authorizesReference(
   );
   const row = rows[0];
   if (row === undefined) return undefined;
-  const owner = executionOfPolicy(row.policy_ref);
+  return authorizesPolicy(policies, principalId, row.policy_ref);
+}
+
+/**
+ * Whether a principal may read a record published under `policyRef`.
+ *
+ * The resource a grant names is the execution the policy governs, not the
+ * record's own identity: the same evaluation the observation reader performs, so
+ * a record readable there is readable here. Stated once because the record
+ * reader and the reference reader must not answer differently.
+ */
+export function authorizesPolicy(
+  policies: PolicyStore,
+  principalId: string,
+  policyRef: string,
+): boolean {
+  const owner = executionOfPolicy(policyRef);
   if (owner === undefined) return false;
-  return policies.authorizes(row.policy_ref, principalId, owner, "read");
+  return policies.authorizes(policyRef, principalId, owner, "read");
 }

@@ -17,7 +17,7 @@ import type { ApplicationTool, ApplicationToolContext, ApplicationToolResult } f
 import { toolFailure } from "./tool-result.js";
 import type { ContextTool } from "../rlm/context-tool.js";
 
-const DECLARED_OPERATIONS = ["open", "inspect", "compute", "continue"] as const;
+const DECLARED_OPERATIONS = ["open", "inspect", "compute"] as const;
 
 export interface ContextToolOptions {
   context: ContextTool;
@@ -28,7 +28,6 @@ interface ContextToolArguments {
   reference?: string;
   handleId?: string;
   handleIds?: string[];
-  continuationHandle?: string;
   range?: { start: number; end: number };
   terms?: string[];
   maxBytes?: number;
@@ -41,15 +40,14 @@ export function contextTool(options: ContextToolOptions): ApplicationTool {
     name: "context",
     label: "Context inspection",
     description:
-      "Open a retained material reference, inspect a handle by byte range or literal terms, compute over handles, or continue a truncated result.",
+      "Open a retained material reference, inspect a handle by byte range or literal terms, or compute over handles.",
     parameters: Type.Object({
       operation: Type.Union(DECLARED_OPERATIONS.map((operation) => Type.Literal(operation))),
       reference: Type.Optional(Type.String({ description: "The concrete content reference open resolves." })),
-      handleId: Type.Optional(Type.String({ description: "The handle inspect addresses." })),
-      handleIds: Type.Optional(Type.Array(Type.String(), { description: "The handles compute reads." })),
-      continuationHandle: Type.Optional(
-        Type.String({ description: "The handle a truncated inspection or computation issued." }),
+      handleId: Type.Optional(
+        Type.String({ description: "The handle inspect addresses; a continuation handle is one." }),
       ),
+      handleIds: Type.Optional(Type.Array(Type.String(), { description: "The handles compute reads." })),
       range: Type.Optional(
         Type.Object(
           { start: Type.Number(), end: Type.Number() },
@@ -74,7 +72,7 @@ export function contextTool(options: ContextToolOptions): ApplicationTool {
         switch (operation) {
           case "open": {
             if (request.reference === undefined) return toolFailure("open needs the reference it resolves");
-            const handle = options.context.open(request.reference);
+            const handle = options.context.open(request.reference, context.scope.executionId);
             return { content: JSON.stringify(handle), details: handle };
           }
           case "inspect": {
@@ -117,13 +115,11 @@ export function contextTool(options: ContextToolOptions): ApplicationTool {
             });
             return { content: JSON.stringify(computed), details: computed };
           }
-          default: {
-            if (request.continuationHandle === undefined) {
-              return toolFailure("continue needs the continuationHandle it opens");
-            }
-            const handle = options.context.openContinuation(request.continuationHandle);
-            return { content: JSON.stringify(handle), details: handle };
-          }
+          default:
+            // The membership check above already refused an undeclared
+            // operation; this branch exists so the switch is exhaustive for the
+            // type checker rather than falling out with no result.
+            return toolFailure(`the context tool does not declare the operation ${operation}`);
         }
       } catch (error) {
         // A refusal names the rule, never the material it refused to read.

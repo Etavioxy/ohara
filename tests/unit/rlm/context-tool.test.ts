@@ -22,7 +22,7 @@ describe("ContextTool", () => {
   it("opens a concrete material reference and returns a handle with metadata", () => {
     const context = tool();
 
-    const handle = context.open("ohara://material/doc-1?revision=1");
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     expect(handle.format).toBe("text/plain");
     expect(handle.size).toBe(16);
@@ -32,7 +32,7 @@ describe("ContextTool", () => {
   it("rejects a reference that is not a concrete content reference", () => {
     const context = tool();
 
-    expect(() => context.open("ohara://execution/execution-1?revision=1")).toThrow(ContextError);
+    expect(() => context.open("ohara://execution/execution-1?revision=1", "execution-1")).toThrow(ContextError);
   });
 
   it("rechecks access on use", () => {
@@ -43,12 +43,37 @@ describe("ContextTool", () => {
       invoke: async () => ({ unresolved: [] }),
     });
 
-    expect(() => context.open("ohara://material/doc-1?revision=1")).toThrow(/access/);
+    expect(() => context.open("ohara://material/doc-1?revision=1", "execution-1")).toThrow(/access/);
+  });
+
+  it("rechecks access against the execution that opened the handle", () => {
+    // `docs/rlm-runtime.md` §Model Input: "A context handle resolves an immutable
+    // material revision, format and size, with access rechecked on use." The
+    // recheck is against the opener, so a handle cannot be passed to a session
+    // with wider access and read through it.
+    const permitted = new Set(["execution-1"]);
+    const checked: string[] = [];
+    const context = new ContextTool({
+      readMaterial: (ref) => materials.get(ref),
+      authorize: (_ref, callerExecutionId) => {
+        checked.push(callerExecutionId);
+        return permitted.has(callerExecutionId);
+      },
+      compute: async () => ({ output: "", outputRef: "r" }),
+      invoke: async () => ({ unresolved: [] }),
+    });
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
+
+    // The opener's access is withdrawn while the handle is still held.
+    permitted.delete("execution-1");
+
+    expect(() => context.inspect({ handleId: handle.handleId, maxBytes: 8 })).toThrow(/no longer permitted/);
+    expect(checked).toEqual(["execution-1", "execution-1"]);
   });
 
   it("inspects a byte range without injecting the whole source", () => {
     const context = tool();
-    const handle = context.open("ohara://material/doc-1?revision=1");
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     const inspected = context.inspect({ handleId: handle.handleId, range: { start: 2, end: 6 } });
 
@@ -58,7 +83,7 @@ describe("ContextTool", () => {
 
   it("returns match offsets that refer to original bytes", () => {
     const context = tool();
-    const handle = context.open("ohara://material/doc-2?revision=1");
+    const handle = context.open("ohara://material/doc-2?revision=1", "execution-1");
 
     const inspected = context.inspect({ handleId: handle.handleId, terms: ["visa"] });
 
@@ -72,14 +97,14 @@ describe("ContextTool", () => {
       compute: async () => ({ output: "", outputRef: "r" }),
       invoke: async () => ({ unresolved: [] }),
     });
-    const handle = context.open("ohara://material/doc-3?revision=1");
+    const handle = context.open("ohara://material/doc-3?revision=1", "execution-1");
 
     expect(() => context.inspect({ handleId: handle.handleId, range: { start: 1, end: 4 } })).toThrow(/aligned/);
   });
 
   it("rejects a non-positive maximum result size", () => {
     const context = tool();
-    const handle = context.open("ohara://material/doc-1?revision=1");
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     expect(() => context.inspect({ handleId: handle.handleId, range: { start: 0, end: 4 }, maxBytes: 0 })).toThrow(
       ContextError,
@@ -88,7 +113,7 @@ describe("ContextTool", () => {
 
   it("computes over authorized material and returns a bounded result with provenance", async () => {
     const context = tool();
-    const handle = context.open("ohara://material/doc-1?revision=1");
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     const result = await context.compute({
       handleIds: [handle.handleId], program: "count", maxOutputBytes: 1024, callerExecutionId: "execution-1",
@@ -105,7 +130,7 @@ describe("ContextTool", () => {
       compute: async () => ({ output: "y".repeat(200), outputRef: "ohara://context/big?revision=1" }),
       invoke: async () => ({ unresolved: [] }),
     });
-    const handle = context.open("ohara://material/doc-4?revision=1");
+    const handle = context.open("ohara://material/doc-4?revision=1", "execution-1");
 
     const result = await context.compute({
       handleIds: [handle.handleId], program: "p", maxOutputBytes: 10, callerExecutionId: "execution-1",
@@ -124,7 +149,7 @@ describe("ContextTool", () => {
       compute: async () => ({ output: "y".repeat(200), outputRef: "ohara://context/big?revision=1" }),
       invoke: async () => ({ unresolved: [] }),
     });
-    const handle = context.open("ohara://material/doc-4?revision=1");
+    const handle = context.open("ohara://material/doc-4?revision=1", "execution-1");
     const result = await context.compute({
       handleIds: [handle.handleId], program: "p", maxOutputBytes: 10, callerExecutionId: "execution-1",
     });
@@ -147,7 +172,7 @@ describe("ContextTool", () => {
     // material anyway makes a match query a way to read a source whose size the
     // caller never had to reason about.
     const context = tool();
-    const handle = context.open("ohara://material/doc-2?revision=1");
+    const handle = context.open("ohara://material/doc-2?revision=1", "execution-1");
 
     const inspected = context.inspect({ handleId: handle.handleId, terms: ["visa"] });
 
@@ -162,7 +187,7 @@ describe("ContextTool", () => {
       compute: async () => ({ output: "", outputRef: "r" }),
       invoke: async () => ({ unresolved: [] }),
     });
-    const handle = context.open("ohara://material/big?revision=1");
+    const handle = context.open("ohara://material/big?revision=1", "execution-1");
 
     const inspected = context.inspect({ handleId: handle.handleId, terms: ["a"] });
 
@@ -174,7 +199,7 @@ describe("ContextTool", () => {
 
   it("rejects a computation that would need Memory mutation or general command execution", async () => {
     const context = tool();
-    const handle = context.open("ohara://material/doc-1?revision=1");
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     await expect(
       context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 10, allowShell: true } as never),
@@ -207,7 +232,7 @@ describe("the computation bridge", () => {
   it("reads through the callback rather than receiving the whole material", async () => {
     const reads: string[] = [];
     const context = bridge(reads);
-    const handle = context.open("ohara://material/doc-1?revision=1");
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     await context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1" });
 
@@ -225,7 +250,7 @@ describe("the computation bridge", () => {
       },
       invoke: async () => ({ unresolved: [] }),
     });
-    const handle = context.open("ohara://material/doc-1?revision=1");
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     await expect(
       context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1" }),
@@ -245,7 +270,7 @@ describe("the computation bridge", () => {
       },
       invoke: async () => ({ unresolved: [] }),
     });
-    const handle = context.open("ohara://material/doc-1?revision=1");
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     await expect(
       context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1" }),
@@ -262,7 +287,7 @@ describe("the computation bridge", () => {
       },
       invoke: async () => ({ unresolved: [] }),
     });
-    const handle = context.open("ohara://material/doc-1?revision=1");
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     // `é` is two bytes; cutting at 1 lands mid-character.
     await expect(
@@ -284,7 +309,7 @@ describe("the computation bridge", () => {
       },
       invoke: async () => ({ unresolved: [] }),
     });
-    const handle = context.open("ohara://material/doc-1?revision=1");
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
     const controller = new AbortController();
 
     await context.compute({
@@ -307,7 +332,7 @@ describe("the computation bridge", () => {
         outputRef: "r",
       }),
     });
-    const handle = context.open("ohara://material/doc-1?revision=1");
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     const result = await context.compute({
       handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1",
@@ -325,7 +350,7 @@ describe("the computation bridge", () => {
         return { output: "", outputRef: "r" };
       },
     });
-    const handle = context.open("ohara://material/doc-1?revision=1");
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     // The refusal names the missing capability rather than failing the whole
     // computation before it starts.
@@ -348,7 +373,7 @@ describe("the computation bridge", () => {
         return { reportRef: "ohara://report/child?revision=1", unresolved: [] };
       },
     });
-    const handle = context.open("ohara://material/doc-1?revision=1");
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     const result = await context.compute({
       handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1",
