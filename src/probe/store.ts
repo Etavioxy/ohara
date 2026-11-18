@@ -179,6 +179,31 @@ export function normalizeTag(tag: string, maxCharacters?: number): string {
   return normalized;
 }
 
+/**
+ * One authorized full-record read.
+ *
+ * `docs/storage.md` lists `probe_reads` with "UNIQUE(actor_id, request_id,
+ * probe_id, probe_revision)", and `docs/views/probe-workspace.md` §Calendar
+ * counts `read` as "distinct Probe revisions whose full record was read that
+ * day". The request identity is what makes a read countable once: a client that
+ * retries the same read has not read twice.
+ */
+export interface ProbeRead {
+  id: string;
+  actorId: string;
+  probeId: string;
+  revision: string;
+  requestId: string;
+  recordedAt: string;
+}
+
+export interface ProbeReadInput {
+  actorId: string;
+  requestId: string;
+  probeId: string;
+  revision: string;
+}
+
 export interface ProbeTagEdit {
   requestId: string;
   probeId: string;
@@ -192,6 +217,7 @@ export class ProbeStore {
   readonly #records = new Map<string, ProbeRecord[]>();
   readonly #byRequest = new Map<string, { probeId: string; revision: string }>();
   readonly #adoptions = new Map<string, ProbeAdoption>();
+  readonly #reads = new Map<string, ProbeRead>();
   /** Hydration of the published revisions from the durable store, once. */
   #hydrated?: Promise<void>;
 
@@ -202,6 +228,17 @@ export class ProbeStore {
     // gains them, and the revisions themselves are hydrated on first use rather
     // than in the constructor: hydration reads content objects, which the
     // constructor cannot await.
+    this.#options.store?.run(
+      `create table if not exists probe_reads (
+         id text primary key,
+         actor_id text not null,
+         probe_id text not null,
+         probe_revision text not null,
+         request_id text not null,
+         recorded_at text not null,
+         unique (actor_id, request_id, probe_id, probe_revision)
+       )`,
+    );
     this.#options.store?.run(
       `create table if not exists probe_tags (
          probe_id text not null,
@@ -579,5 +616,51 @@ export class ProbeStore {
   /** Every recorded adoption, which the reuse matrix consumes. */
   adoptions(): ProbeAdoption[] {
     return [...this.#adoptions.values()];
+  }
+
+  /**
+   * Records one authorized full-record read.
+   *
+   * `docs/storage.md` lists `probe_reads`; `docs/views/probe-workspace.md`
+   * §Calendar counts the `read` metric from it. A read is recorded only for a
+   * revision the caller may read — the same authorization landing point
+   * `revision` applies — and the storage's UNIQUE constraint makes the same
+   * request's repeated read one event rather than inflating the calendar.
+   */
+  async read(input: ProbeReadInput): Promise<ProbeRead> {
+    await this.ready();
+    const record = this.revision(input.probeId, input.revision);
+    if (record === undefined) {
+      throw new ProbeError("the record is unavailable");
+    }
+    const key = `${input.actorId}\u0000${input.requestId}\u0000${input.probeId}\u0000${input.revision}`;
+    const existing = this.#reads.get(key);
+    if (existing !== undefined) return existing;
+    const read: ProbeRead = {
+      id: randomUUID(),
+      actorId: input.actorId,
+      probeId: record.probeId,
+      revision: record.revision,
+      requestId: input.requestId,
+      recordedAt: this.#options.now?.() ?? new Date().toISOString(),
+    };
+    this.#reads.set(key, read);
+    this.#options.store?.run(
+      `insert into probe_reads (id, actor_id, probe_id, probe_revision, request_id, recorded_at)
+       values (?, ?, ?, ?, ?, ?)
+       on conflict(actor_id, request_id, probe_id, probe_revision) do nothing`,
+      [read.id, read.actorId, read.probeId, read.revision, read.requestId, read.recordedAt],
+    );
+    return read;
+  }
+
+  /** The recorded reads of one revision, which the calendar's `read` metric counts. */
+  readsOf(probeId: string, revision: string): ProbeRead[] {
+    return [...this.#reads.values()].filter((read) => read.probeId === probeId && read.revision === revision);
+  }
+
+  /** Every recorded read, which the calendar buckets by day. */
+  reads(): ProbeRead[] {
+    return [...this.#reads.values()];
   }
 }
