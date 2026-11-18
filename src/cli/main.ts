@@ -34,7 +34,8 @@ import {
   DEFAULT_PORT,
 } from "./host-settings.js";
 import { resolveDataRoot } from "../storage/layout.js";
-import { parseReference } from "../storage/reference.js";
+import { formatReference, parseReference } from "../storage/reference.js";
+import { partitionContextManifest } from "../run/continuation-state.js";
 import { CredentialStore } from "../storage/credentials.js";
 import { publishStoredEvents } from "../host/observation-events.js";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -673,12 +674,12 @@ const dependencies: CliDependencies = {
           ...(row.derivedFrom.length === 0 ? {} : { derivedFrom: row.derivedFrom }),
         })),
         // `docs/run-lifecycle.md:140`: "a context manifest of task/finding/source
-        // references up to the observed position". The source side is the set the inbox's
-        // accepted messages carry; it is taken from those rows rather than re-derived, so a
-        // manifest entry is something the host recorded rather than something it guessed.
-        contextManifest: {
-          sources: [...new Set(inbox.flatMap((row) => row.sourceRefs))],
-        },
+        // references up to the observed position". The set is what the inbox's accepted
+        // messages carry — recorded facts rather than re-derivation — and it is partitioned
+        // by the reference's own kind, which `parseReference` validates. The partition is
+        // not a semantic guess: a `report` or `probe` reference is a finding, an `execution`
+        // or `goal` reference is a task, and everything else a message cites is a source.
+        contextManifest: partitionContextManifest(inbox.flatMap((row) => row.sourceRefs)),
       };
       const id = executionId;
       await records.publish(
