@@ -762,24 +762,29 @@ const dependencies: CliDependencies = {
         const admitted = (request.selectedMaterialRefs ?? []).filter(
           (reference) => authorizesReference(store, policies, childPrincipal, reference) === true,
         );
-        const readSelected = (reference: string): string => {
+        const readSelected = (reference: string): string | undefined => {
           const parsed = parseReferenceOrUndefined(reference);
-          if (parsed === undefined) return "";
+          if (parsed === undefined) return undefined;
           const row = store.readRecord(parsed.id, parsed.revision, () => true);
-          if (row === undefined) return "";
+          if (row === undefined) return undefined;
           const locator = store.readRecordLocator(parsed.id, parsed.revision);
-          if (locator === undefined) return "";
+          if (locator === undefined) return undefined;
           try {
             return readFileSync(join(dataRoot(), locator), "utf8");
           } catch {
-            return "";
+            return undefined;
           }
         };
+        // A reference whose content cannot be read is not selected material
+        // with a blank body: it is omitted, so the child's input never
+        // represents an unavailable source as selected-and-empty.
         const selection =
           admitted.length === 0
             ? ""
             : `\n\nSelected material:\n${admitted
-                .map((reference) => `- ${reference}\n${readSelected(reference)}`)
+                .map((reference) => ({ reference, content: readSelected(reference) }))
+                .filter((entry): entry is { reference: string; content: string } => entry.content !== undefined)
+                .map((entry) => `- ${entry.reference}\n${entry.content}`)
                 .join("\n\n")}`;
         await driver.start(
           {
@@ -886,6 +891,32 @@ const dependencies: CliDependencies = {
           // Awaited, not fired and forgotten: an acceptance whose payload could
           // not be published is a failed send, not a durable row whose content
           // resolves as empty.
+          //
+          // `docs/tool-execution.md` §Data-flow labels: "Child inputs, messages,
+          // reports ... inherit the producer's read-set restrictions." The
+          // payload points at a derived policy that inherits the policies of the
+          // material the content was derived from, so a source whose access is
+          // revoked takes the derived content with it (`docs/storage.md`
+          // §Policies: "Derived policies retain inherited policy references and
+          // require all of them to authorize access; evaluation resolves their
+          // current revisions, so revocation propagates to derived content").
+          const inheritedRefs = [...message.sourceRefs, ...(message.derivedFrom ?? [])].flatMap((reference) => {
+            const parsed = parseReferenceOrUndefined(reference);
+            if (parsed === undefined) return [];
+            return [store.readRecord(parsed.id, parsed.revision, () => true)?.policyRef ?? reference];
+          });
+          const recipientPrincipal = principalOfExecution(message.recipientId);
+          const payloadPolicyRef =
+            recipientPrincipal === undefined
+              ? ensureExecutionPolicy(policies, message.recipientId)
+              : `ohara://policy/message/${message.messageId}?revision=1`;
+          if (recipientPrincipal !== undefined && policies.current(payloadPolicyRef) === undefined) {
+            policies.publish({
+              id: payloadPolicyRef,
+              inheritedRefs,
+              grants: [{ principalId: recipientPrincipal, resourceId: message.messageId, actions: ["read"] }],
+            });
+          }
           await records.publish(
             {
               // The record row is keyed by the bare message identity; the
@@ -895,7 +926,7 @@ const dependencies: CliDependencies = {
               revision: "1",
               kind: "message",
               content: message.content,
-              policyRef: ensureExecutionPolicy(policies, message.recipientId),
+              policyRef: payloadPolicyRef,
               recordedAt: new Date().toISOString(),
             },
             () => true,
