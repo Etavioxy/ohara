@@ -9,6 +9,7 @@
  */
 
 import { isAbsolute } from "node:path";
+import type { InlineExtension } from "@earendil-works/pi-coding-agent";
 
 export interface ResourceRequest {
   cwd: string;
@@ -29,8 +30,14 @@ export interface ResourceRequest {
    *
    * The extension is named by its installed package directory rather than by a
    * copy of its tool declarations, so the schemas stay the extension's.
+   *
+   * `cacheGuard` is the host's own extension, loaded alongside it. The contract
+   * requires the host to record response-ID ownership and to reject unauthorized
+   * cached-content requests before the extension runs; a guard that is not
+   * loaded cannot do either, so a request that names an extension path without
+   * one is refused rather than loaded unguarded.
    */
-  webSearch?: { extensionPath: string };
+  webSearch?: { extensionPath: string; cacheGuard: InlineExtension };
 }
 
 export interface ResourceLoaderOptions {
@@ -44,6 +51,8 @@ export interface ResourceLoaderOptions {
   additionalExtensionPaths?: string[];
   additionalSkillPaths?: string[];
   additionalPromptTemplatePaths?: string[];
+  /** Extensions supplied as factories rather than files; the host's own guards. */
+  extensionFactories?: InlineExtension[];
   systemPrompt?: string;
   appendSystemPrompt?: string[];
 }
@@ -177,11 +186,17 @@ export class ResourcePolicyResolver {
     // The Web Search extension is loaded through the same loader as any other
     // extension, so its tools enter the same authorization path. Naming it here
     // rather than copying its declarations keeps the schemas the extension's.
+    //
+    // The host's cache guard is loaded with it. `docs/tool-execution.md` §Web
+    // Search extension: "A tool path lacking enforceable cache authorization is
+    // unavailable to restricted sessions." Loading the extension without the
+    // guard would be exactly that path, so the two are added together.
     if (request.webSearch !== undefined) {
       loaderOptions.additionalExtensionPaths = [
         ...(loaderOptions.additionalExtensionPaths ?? []),
         request.webSearch.extensionPath,
       ];
+      loaderOptions.extensionFactories = [request.webSearch.cacheGuard];
     }
     if (instructions.length > 0) {
       // The loader resolves each entry as a file path when one exists and as

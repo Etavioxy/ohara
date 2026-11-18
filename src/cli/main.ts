@@ -347,11 +347,33 @@ const dependencies: CliDependencies = {
     // content from another's. `docs/tool-execution.md` §Web Search extension
     // requires the host to record which execution and policies own each returned
     // response ID and to reject unauthorized cached-content requests before the
-    // extension runs. That needs a host extension observing `tool_call`, which
-    // the resource loader can only load from a file path; the registry that would
-    // answer it is built and tested, but nothing can call it yet, so it is not
-    // constructed here. A registry with no caller would report the capability as
-    // present while every cached-content request went unchecked.
+    // extension runs. Both are answered from the store, so the guard is loaded as
+    // an extension factory beside the extension it guards — a file on disk could
+    // reach neither the store nor the policy store.
+    const { webSearchCacheGuard } = await import("../pi/web-search-cache-guard.js");
+    const webSearchAuthorization = {
+      recordResponse: (responseId: string, executionId: string) => {
+        store.recordWebSearchResponse({
+          responseId,
+          executionId,
+          policyRef: ensureExecutionPolicy(policies, executionId),
+          recordedAt: new Date().toISOString(),
+        });
+      },
+      // `docs/tool-execution.md` §Web Search extension: the host "rejects
+      // unauthorized cached-content requests before extension invocation, and
+      // rechecks material policy before disclosure". An unrecorded response ID
+      // is refused rather than served: it is either another session's or one
+      // this host did not produce.
+      authorizesRead: (responseId: string, executionId: string) => {
+        const owner = store.readWebSearchResponse(responseId);
+        if (owner === undefined) return false;
+        if (owner.executionId !== executionId) return false;
+        const principalId = principalOfExecution(executionId);
+        if (principalId === undefined) return false;
+        return authorizesPolicy(policies, principalId, owner.policyRef);
+      },
+    };
     const sessionPort = new PiSessionPort({
       profiles,
       credentials: { isAvailable: (ref) => credentials.isAvailable(ref, process.env) },
@@ -368,9 +390,21 @@ const dependencies: CliDependencies = {
         // extension is named by its installed directory rather than by a copy of
         // its tool declarations, so its schemas stay its own. A deployment
         // without the package loads no extension rather than a stub.
+        //
+        // The guard is bound to this launch's execution, so a call it answers is
+        // answered for the session that made it rather than for whichever session
+        // the port was built for.
         ...(webSearchExtensionPath === undefined
           ? {}
-          : { webSearch: { extensionPath: webSearchExtensionPath } }),
+          : {
+              webSearch: {
+                extensionPath: webSearchExtensionPath,
+                cacheGuard: webSearchCacheGuard({
+                  executionId: launch.executionId,
+                  authorization: webSearchAuthorization,
+                }),
+              },
+            }),
       }),
       sessionsDir: join(dataRoot(), "sessions"),
       readCredential: (ref) => credentials.resolve(ref, process.env),

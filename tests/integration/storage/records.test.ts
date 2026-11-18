@@ -242,8 +242,84 @@ describe("goal round records", () => {
   });
 });
 
-describe("inbox records", () => {
-  it("survives a reopen with its provenance", async () => {
+describe("web search response ownership", () => {
+  it("survives a reopen with the execution and policy that own it", async () => {
+    // `docs/tool-execution.md` §Web Search extension: "The host records which
+    // execution and policies own each returned response ID." The cache root is
+    // process-wide, so this record is the only thing that can tell one session's
+    // fetched content from another's.
+    const dir = await root();
+    const first = await ExecutionStore.open(dir);
+    first.recordExecution({
+      id: "execution-1", rootRunId: "execution-1", role: "main",
+      activeGeneration: "1", state: "running", revision: 1,
+    });
+    first.recordWebSearchResponse({
+      responseId: "response-1",
+      executionId: "execution-1",
+      policyRef: "ohara://policy/execution-1?revision=1",
+      recordedAt: "2026-11-18T00:00:00.000Z",
+    });
+    await first.close();
+
+    const second = await ExecutionStore.open(dir);
+    try {
+      expect(second.readWebSearchResponse("response-1")).toEqual({
+        responseId: "response-1",
+        executionId: "execution-1",
+        policyRef: "ohara://policy/execution-1?revision=1",
+        recordedAt: "2026-11-18T00:00:00.000Z",
+      });
+    } finally {
+      await second.close();
+    }
+  });
+
+  it("reports a response ID the host never recorded as unowned", async () => {
+    // An unrecorded ID is either another session's or one this host did not
+    // produce, so the guard refuses it rather than serving it.
+    const dir = await root();
+    const store = await ExecutionStore.open(dir);
+    try {
+      expect(store.readWebSearchResponse("response-9")).toBeUndefined();
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("keeps the first owner rather than letting a later record take it over", async () => {
+    const dir = await root();
+    const store = await ExecutionStore.open(dir);
+    try {
+      store.recordExecution({
+        id: "execution-1", rootRunId: "execution-1", role: "main",
+        activeGeneration: "1", state: "running", revision: 1,
+      });
+      store.recordExecution({
+        id: "execution-2", rootRunId: "execution-2", role: "main",
+        activeGeneration: "1", state: "running", revision: 1,
+      });
+      store.recordWebSearchResponse({
+        responseId: "response-1",
+        executionId: "execution-1",
+        policyRef: "ohara://policy/execution-1?revision=1",
+        recordedAt: "2026-11-18T00:00:00.000Z",
+      });
+      store.recordWebSearchResponse({
+        responseId: "response-1",
+        executionId: "execution-2",
+        policyRef: "ohara://policy/execution-2?revision=1",
+        recordedAt: "2026-11-18T00:00:01.000Z",
+      });
+
+      expect(store.readWebSearchResponse("response-1")?.executionId).toBe("execution-1");
+    } finally {
+      await store.close();
+    }
+  });
+});
+
+describe("inbox records", () => {  it("survives a reopen with its provenance", async () => {
     const dir = await root();
     const first = await ExecutionStore.open(dir);
     first.recordInboxEntry({

@@ -159,6 +159,21 @@ export interface GoalRow {
   roundCeiling: number;
 }
 
+/**
+ * The owner of one Web Search response ID.
+ *
+ * `docs/tool-execution.md` §Web Search extension: "The host records which
+ * execution and policies own each returned response ID." The policy reference is
+ * stored with the execution because the disclosure check re-reads the policy
+ * rather than trusting the one in force when the response arrived.
+ */
+export interface WebSearchResponseRow {
+  responseId: string;
+  executionId: string;
+  policyRef: string;
+  recordedAt: string;
+}
+
 /** An accepted message waiting in a recipient's inbox. */
 export interface InboxRow {
   id: string;
@@ -385,6 +400,13 @@ create table if not exists archives (
   bundle_locator text not null,
   sha256 text not null,
   state text not null
+);
+
+create table if not exists web_search_responses (
+  response_id text primary key,
+  execution_id text not null references executions(id),
+  policy_ref text not null,
+  recorded_at text not null
 );
 
 create index if not exists events_root_run on events(root_run_id, seq);
@@ -1056,6 +1078,40 @@ export class ExecutionStore {
       ...(row["assessment_ref"] === null ? {} : { assessmentRef: String(row["assessment_ref"]) }),
       roundsConsumed: Number(row["rounds_consumed"]),
       roundCeiling: Number(row["round_ceiling"]),
+    };
+  }
+
+  /**
+   * Records which execution and policy own a Web Search response ID.
+   *
+   * `docs/tool-execution.md` §Web Search extension: "The host records which
+   * execution and policies own each returned response ID, rejects unauthorized
+   * cached-content requests before extension invocation, and rechecks material
+   * policy before disclosure." The cache root is process-wide, so the ownership
+   * record is the only thing that can tell one session's fetched content from
+   * another's.
+   */
+  recordWebSearchResponse(row: WebSearchResponseRow): void {
+    this.#database
+      .prepare(
+        `insert into web_search_responses (response_id, execution_id, policy_ref, recorded_at)
+         values (?, ?, ?, ?)
+         on conflict(response_id) do nothing`,
+      )
+      .run(row.responseId, row.executionId, row.policyRef, row.recordedAt);
+  }
+
+  /** The owner of a response ID, or `undefined` when the host recorded none. */
+  readWebSearchResponse(responseId: string): WebSearchResponseRow | undefined {
+    const row = this.#database
+      .prepare(`select * from web_search_responses where response_id = ?`)
+      .get(responseId) as Record<string, unknown> | undefined;
+    if (row === undefined) return undefined;
+    return {
+      responseId: String(row["response_id"]),
+      executionId: String(row["execution_id"]),
+      policyRef: String(row["policy_ref"]),
+      recordedAt: String(row["recorded_at"]),
     };
   }
 

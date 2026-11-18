@@ -3,6 +3,9 @@ import { ResourcePolicyResolver, ResourcePolicyError } from "../../../src/pi/res
 
 const resolver = new ResourcePolicyResolver();
 
+/** A stand-in for the host's cache guard; the resolver only carries it. */
+const cacheGuard = () => {};
+
 describe("ResourcePolicyResolver", () => {
   it("keeps only the explicitly supplied resources", () => {
     const policy = resolver.resolve({
@@ -58,7 +61,7 @@ describe("ResourcePolicyResolver", () => {
       cwd: "/tmp/work",
       agentDir: "/tmp/agent",
       tools: ["read", "web_search"],
-      webSearch: { extensionPath: "/tmp/node_modules/pi-web-access/dist" },
+      webSearch: { extensionPath: "/tmp/node_modules/pi-web-access/dist", cacheGuard },
     });
 
     expect(policy.loaderOptions.additionalExtensionPaths).toEqual(["/tmp/node_modules/pi-web-access/dist"]);
@@ -68,13 +71,28 @@ describe("ResourcePolicyResolver", () => {
     expect(policy.loaderOptions.noExtensions).toBe(true);
   });
 
+  it("loads the host's cache guard beside the extension it guards", () => {
+    // `docs/tool-execution.md` §Web Search extension: "A tool path lacking
+    // enforceable cache authorization is unavailable to restricted sessions."
+    // The guard is the enforcement, so it is loaded with the extension rather
+    // than left for a later wiring step.
+    const policy = resolver.resolve({
+      cwd: "/tmp/work",
+      agentDir: "/tmp/agent",
+      tools: ["read", "web_search"],
+      webSearch: { extensionPath: "/tmp/node_modules/pi-web-access/dist", cacheGuard },
+    });
+
+    expect(policy.loaderOptions.extensionFactories).toEqual([cacheGuard]);
+  });
+
   it("adds the Web Search extension beside the extensions the caller named", () => {
     const policy = resolver.resolve({
       cwd: "/tmp/work",
       agentDir: "/tmp/agent",
       tools: ["read"],
       extensions: ["/tmp/ext/other.ts"],
-      webSearch: { extensionPath: "/tmp/node_modules/pi-web-access/dist" },
+      webSearch: { extensionPath: "/tmp/node_modules/pi-web-access/dist", cacheGuard },
     });
 
     expect(policy.loaderOptions.additionalExtensionPaths).toEqual([
@@ -89,7 +107,7 @@ describe("ResourcePolicyResolver", () => {
         cwd: "/tmp/work",
         agentDir: "/tmp/agent",
         tools: ["read"],
-        webSearch: { extensionPath: "node_modules/pi-web-access/dist" },
+        webSearch: { extensionPath: "node_modules/pi-web-access/dist", cacheGuard },
       }),
     ).toThrow(ResourcePolicyError);
   });

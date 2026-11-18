@@ -203,6 +203,9 @@ export class PiSessionPort implements SessionPort {
       ...(policy.loaderOptions.additionalExtensionPaths === undefined
         ? {}
         : { additionalExtensionPaths: policy.loaderOptions.additionalExtensionPaths }),
+      ...(policy.loaderOptions.extensionFactories === undefined
+        ? {}
+        : { extensionFactories: policy.loaderOptions.extensionFactories }),
       ...(policy.loaderOptions.appendSystemPrompt === undefined
         ? {}
         : { appendSystemPrompt: policy.loaderOptions.appendSystemPrompt }),
