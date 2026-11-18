@@ -15,7 +15,7 @@
 
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { inflateSync } from "node:zlib";
+import { decodePng } from "./png.js";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -264,38 +264,29 @@ export async function openBrowserLane(options: {
 }
 
 /**
- * Compares two screenshots by decoded pixels rather than by file bytes.
+ * Compares two screenshots as decoded pictures.
  *
- * A PNG encoder may emit different compression for the same picture, and a
- * rasterized text edge can vary by a few subpixels between two runs of the same
- * build. A byte comparison would call both of those a visual change, which is the
- * wrong verdict: what a baseline pins is the picture. A tolerance covers that
- * jitter and still reports a change that moved real content, which is what
- * `docs/testing/agent-scenario-generator.md` requires a golden screenshot to catch.
+ * `docs/testing/agent-scenario-generator.md` requires a golden screenshot, so the
+ * verdict has to be about the image and not about transport: an encoder chooses
+ * filters and compression freely, and two runs of the same picture may therefore carry
+ * a different byte stream. Decoding removes that.
+ *
+ * What decoding does not remove is quantization at a glyph's edge: a rasterizer may
+ * round a partially covered sample up or down between two runs, which moves a channel
+ * by one step. That is jitter, and it is defined by the size of the step rather than by
+ * how many samples show it — a tolerance expressed as a fraction of the image would
+ * grow with the viewport and could hide a real change in a large picture. A sample that
+ * moves by more than one step is a different colour, and that is what a baseline is
+ * there to catch.
  */
 function samePixels(current: Buffer, baselineBase64: string): boolean {
-  const decorative = inflate(current);
-  const recorded = inflate(Buffer.from(baselineBase64, "base64"));
-  if (decorative.length !== recorded.length) return false;
-  let differing = 0;
-  for (let index = 0; index < decorative.length; index += 1) {
-    if (decorative[index] !== recorded[index]) differing += 1;
+  const observed = decodePng(current);
+  const recorded = decodePng(Buffer.from(baselineBase64, "base64"));
+  if (observed.width !== recorded.width || observed.height !== recorded.height) return false;
+  const differing = observed.pixels.length;
+  for (let index = 0; index < differing; index += 1) {
+    const distance = Math.abs(observed.pixels[index]! - recorded.pixels[index]!);
+    if (distance > 1) return false;
   }
-  // 0.01% of the scanlines: enough for edge antialiasing, far below a colour or
-  // layout change, which moves thousands of bytes.
-  return differing <= Math.max(16, Math.floor(decorative.length * 0.0001));
-}
-
-/** Concatenates a PNG's image data and inflates it, so pixels can be compared. */
-function inflate(png: Buffer): Buffer {
-  if (png.subarray(1, 4).toString("latin1") !== "PNG") throw new Error("not a PNG");
-  let offset = 8;
-  const parts: Buffer[] = [];
-  while (offset < png.length) {
-    const length = png.readUInt32BE(offset);
-    const type = png.subarray(offset + 4, offset + 8).toString("latin1");
-    if (type === "IDAT") parts.push(png.subarray(offset + 8, offset + 8 + length));
-    offset += 12 + length;
-  }
-  return inflateSync(Buffer.concat(parts));
+  return true;
 }
