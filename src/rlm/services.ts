@@ -28,7 +28,9 @@ export interface RlmServicesOptions {
   /** Reads a persisted invocation by its request identity, so a restart adopts it. */
   findInvocation?(requestId: string): InvocationRecord | undefined;
   /** Resolves the reuse assessment a caller recorded before expanding an inquiry. */
-  reuseAssessmentOf?(reference: string): { outcome: "reuse" | "supplement" | "investigate_new" } | undefined;
+  reuseAssessmentOf?(reference: string):
+    | { outcome: "reuse" | "supplement" | "investigate_new"; supportedFindings: string[] }
+    | undefined;
 }
 
 export function buildRlmRuntime(options: RlmServicesOptions): RlmRuntime {

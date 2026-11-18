@@ -645,6 +645,27 @@ const dependencies: CliDependencies = {
       compute: async () => {
         throw new Error("the host provides no computation capability that can enforce the requested scope");
       },
+      // The recursive-call bridge is the runtime's own `invoke`, so a child a
+      // program launches creates the same invocation record as a direct tool
+      // call and replay reuses the recorded result instead of launching a
+      // duplicate. The caller comes from the session the computation runs on,
+      // never from a value the program supplied.
+      invoke: async (request) => {
+        const result = await rlm.invoke({
+          requestId: `context-${randomUUID()}`,
+          callerExecutionId: request.callerExecutionId,
+          task: request.task,
+          modelProfileRef:
+            process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
+          selectedMaterialRefs: [],
+          requestedScopeRef: request.requestedScopeRef,
+          parentToolCallId: `context-${randomUUID()}`,
+        });
+        return {
+          ...(result.reportRef === undefined ? {} : { reportRef: result.reportRef }),
+          unresolved: result.unresolved,
+        };
+      },
     });
     const { contextTool } = await import("../pi/context-tool.js");
     tools.register(contextTool({ context: contextToolInstance }));

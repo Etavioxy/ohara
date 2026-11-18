@@ -12,6 +12,7 @@
 
 import { Type } from "typebox";
 import type { ApplicationTool, ApplicationToolContext, ApplicationToolResult } from "./application-tools.js";
+import { toolFailure } from "./tool-result.js";
 import type { InvocationRecord, RlmRuntime } from "../rlm/runtime.js";
 
 export interface RlmToolOptions {
@@ -88,7 +89,7 @@ export function rlmTool(options: RlmToolOptions): ApplicationTool {
     context: ApplicationToolContext,
     invocationId: string | undefined,
   ): ApplicationToolResult {
-    if (invocationId === undefined) return failure("status needs the invocationId it addresses");
+    if (invocationId === undefined) return toolFailure("status needs the invocationId it addresses");
     return describe(context, options.runtime.status(invocationId, context.scope.executionId));
   }
 
@@ -96,7 +97,7 @@ export function rlmTool(options: RlmToolOptions): ApplicationTool {
     context: ApplicationToolContext,
     invocationId: string | undefined,
   ): ApplicationToolResult {
-    if (invocationId === undefined) return failure("cancel needs the invocationId it addresses");
+    if (invocationId === undefined) return toolFailure("cancel needs the invocationId it addresses");
     return describe(context, options.runtime.cancel(invocationId, context.scope.executionId));
   }
 
@@ -111,7 +112,7 @@ export function rlmTool(options: RlmToolOptions): ApplicationTool {
     context: ApplicationToolContext,
     request: RlmToolArguments,
   ): ApplicationToolResult {
-    if (request.invocationId === undefined) return failure("finish needs the invocationId it settles");
+    if (request.invocationId === undefined) return toolFailure("finish needs the invocationId it settles");
     const outcome = (request.outcome ?? "completed") as "completed" | "limited" | "cancelled" | "failed";
     return describe(
       context,
@@ -147,7 +148,7 @@ export function rlmTool(options: RlmToolOptions): ApplicationTool {
       const request = params as RlmToolArguments;
       const operation = request.operation ?? "invoke";
       if (!(DECLARED_OPERATIONS as readonly string[]).includes(operation)) {
-        return failure(`the rlm tool does not declare the operation ${operation}`);
+        return toolFailure(`the rlm tool does not declare the operation ${operation}`);
       }
       switch (operation) {
         case "status":
@@ -177,8 +178,4 @@ function describe(context: ApplicationToolContext, record: InvocationRecord): Ap
       callerExecutionId: context.scope.executionId,
     },
   };
-}
-
-function failure(message: string): ApplicationToolResult {
-  return { content: message, isError: true };
 }

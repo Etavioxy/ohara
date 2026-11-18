@@ -12,6 +12,7 @@
 
 import { Type } from "typebox";
 import type { ApplicationTool, ApplicationToolContext, ApplicationToolResult } from "./application-tools.js";
+import { toolFailure } from "./tool-result.js";
 import type { GoalAssessment, GoalHarness } from "../rlm/goal-harness.js";
 
 const DECLARED_OPERATIONS = ["assess", "transition"] as const;
@@ -54,17 +55,17 @@ export function goalTool(options: GoalToolOptions): ApplicationTool {
       };
       const operation = request.operation ?? "";
       if (!(DECLARED_OPERATIONS as readonly string[]).includes(operation)) {
-        return failure(`the goal tool does not declare the operation ${operation}`);
+        return toolFailure(`the goal tool does not declare the operation ${operation}`);
       }
 
       const harness = options.harnessOf(context);
       if (harness === undefined) {
-        return failure("this session has no goal harness");
+        return toolFailure("this session has no goal harness");
       }
 
       if (operation === "transition") {
         if (request.label === undefined || request.reason === undefined) {
-          return failure("a transition needs a task label and the reason it changed");
+          return toolFailure("a transition needs a task label and the reason it changed");
         }
         const transition = harness.transition({ label: request.label, reason: request.reason });
         return { content: `working on ${transition.label}`, details: transition };
@@ -82,13 +83,13 @@ export function goalTool(options: GoalToolOptions): ApplicationTool {
           nextDirection: request.nextDirection ?? "",
         };
       } else {
-        return failure(`the goal assessment outcome must be fulfilled or unfulfilled, not ${String(request.outcome)}`);
+        return toolFailure(`the goal assessment outcome must be fulfilled or unfulfilled, not ${String(request.outcome)}`);
       }
 
       try {
         harness.assess(assessment);
       } catch (error) {
-        return failure(error instanceof Error ? error.message : String(error));
+        return toolFailure(error instanceof Error ? error.message : String(error));
       }
       return {
         content: `staged a ${assessment.outcome} assessment for settlement at the end of this turn`,
@@ -96,8 +97,4 @@ export function goalTool(options: GoalToolOptions): ApplicationTool {
       };
     },
   };
-}
-
-function failure(message: string): ApplicationToolResult {
-  return { content: message, isError: true };
 }

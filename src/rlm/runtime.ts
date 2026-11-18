@@ -99,10 +99,15 @@ export interface RlmRuntimeOptions {
    * findings when supplementation or new investigation is required; a
    * direct-reuse result needs no new child."
    *
-   * `undefined` means the reference names no assessment the host holds, which is
-   * refused rather than treated as a fresh inquiry.
+   * `supportedFindings` is what a `reuse` outcome adopts, and
+   * `docs/probe-retrieval.md` §Reuse Decision Harness says "`reuse` names the
+   * supported findings adopted for the request" — the assessment reference is
+   * not one of them. `undefined` means the reference names no assessment the
+   * host holds, which is refused rather than treated as a fresh inquiry.
    */
-  reuseAssessmentOf?(reference: string): { outcome: "reuse" | "supplement" | "investigate_new" } | undefined;
+  reuseAssessmentOf?(reference: string):
+    | { outcome: "reuse" | "supplement" | "investigate_new"; supportedFindings: string[] }
+    | undefined;
 }
 
 export type InvocationState = "pending" | "settled" | "cancelled" | "retained" | "failed";
@@ -297,7 +302,12 @@ export class RlmRuntime {
         return this.#decide(record, {
           invocationId: record.invocationId,
           outcome: "completed",
-          probeRecordRefs: [request.reuseAssessmentRef],
+          // The findings the assessment adopted, not the assessment itself:
+          // `docs/probe-retrieval.md` §Reuse Decision Harness, "`reuse` names the
+          // supported findings adopted for the request". Reporting the
+          // assessment reference as evidence would cite the decision as if it
+          // were the material it decided about.
+          probeRecordRefs: [...assessment.supportedFindings],
           unresolved: [],
         });
       }

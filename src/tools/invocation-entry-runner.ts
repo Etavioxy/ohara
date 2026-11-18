@@ -121,10 +121,17 @@ export class InvocationEntry {
 
     return new Promise<InvocationResult>((resolve, reject) => {
       const child = spawn(executable, resolved.argv, { stdio: ["ignore", "pipe", "pipe"] });
-      const stdout: Buffer[] = [];
-      const stderr: Buffer[] = [];
-      child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
-      child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+      const ceiling = this.#options.outputBytes;
+      // The ceiling is applied as the data arrives, not after the child exits.
+      // `docs/tool-execution.md` §Capability enforcement: "Output limits,
+      // truncation flags and authorized result references apply to native tool
+      // results as well as application tools." Concatenating first and bounding
+      // afterwards lets a chatty child exhaust memory before the limit applies,
+      // which is the failure the limit exists to prevent.
+      const out = new BoundedBuffer(ceiling);
+      const err = new BoundedBuffer(ceiling);
+      child.stdout.on("data", (chunk: Buffer) => out.append(chunk));
+      child.stderr.on("data", (chunk: Buffer) => err.append(chunk));
 
       const onAbort = (): void => {
         child.kill("SIGTERM");
@@ -137,21 +144,16 @@ export class InvocationEntry {
       });
       child.on("close", (code, signal) => {
         this.#options.signal?.removeEventListener("abort", onAbort);
-        const out = Buffer.concat(stdout);
-        const err = Buffer.concat(stderr);
-        const ceiling = this.#options.outputBytes;
         // A child killed by a signal has no exit code. Reporting one would make
         // "terminated" and "exited with that code" indistinguishable, so the
         // result carries `exitCode: null` and the signal that ended it.
         resolve({
           kind: "executable",
           exitCode: code,
-          stdout: boundedText(out, ceiling),
-          stderr: boundedText(err, ceiling),
+          stdout: out.text(),
+          stderr: err.text(),
           ...(signal === null ? {} : { signal }),
-          ...(ceiling !== undefined && (out.byteLength > ceiling || err.byteLength > ceiling)
-            ? { truncated: true }
-            : {}),
+          ...(out.truncated || err.truncated ? { truncated: true } : {}),
         });
       });
     });
@@ -159,15 +161,64 @@ export class InvocationEntry {
 }
 
 /**
- * The longest prefix of `bytes` that fits in `limit` without splitting a
- * character.
+ * Keeps at most `limit` bytes of a stream, discarding the rest as it arrives.
  *
- * Cutting at a byte boundary can land mid-character, and the result is then not
- * the child's output but a string with a replacement character in it.
+ * The retained prefix is cut back to a character boundary when the stream ends,
+ * because a byte boundary can land mid-character and the result would then be a
+ * replacement character rather than the child's output.
  */
-function boundedText(bytes: Buffer, limit: number | undefined): string {
-  if (limit === undefined || bytes.byteLength <= limit) return bytes.toString("utf8");
-  let end = limit;
-  while (end > 0 && (bytes[end]! & 0b1100_0000) === 0b1000_0000) end -= 1;
-  return bytes.subarray(0, end).toString("utf8");
+class BoundedBuffer {
+  readonly #limit: number | undefined;
+  readonly #chunks: Buffer[] = [];
+  #retained = 0;
+  #truncated = false;
+
+  constructor(limit: number | undefined) {
+    this.#limit = limit;
+  }
+
+  get truncated(): boolean {
+    return this.#truncated;
+  }
+
+  append(chunk: Buffer): void {
+    if (this.#limit === undefined) {
+      this.#chunks.push(chunk);
+      this.#retained += chunk.byteLength;
+      return;
+    }
+    if (this.#retained >= this.#limit) {
+      // Nothing more is kept, but the stream is still drained: a child blocked
+      // on a full pipe would never exit, and the caller would wait forever.
+      this.#truncated = true;
+      return;
+    }
+    const room = this.#limit - this.#retained;
+    if (chunk.byteLength <= room) {
+      this.#chunks.push(chunk);
+      this.#retained += chunk.byteLength;
+      return;
+    }
+    this.#chunks.push(chunk.subarray(0, room));
+    this.#retained = this.#limit;
+    this.#truncated = true;
+  }
+
+  text(): string {
+    const bytes = Buffer.concat(this.#chunks);
+    if (this.#limit === undefined || bytes.byteLength < this.#limit) return bytes.toString("utf8");
+    // The retained prefix ends at the ceiling, which may be mid-character. The
+    // scan starts at the last retained byte, not one past it: `bytes[end]` at
+    // `byteLength` is out of range, and reading it would leave the cut where the
+    // ceiling fell.
+    let end = bytes.byteLength;
+    while (end > 0 && (bytes[end - 1]! & 0b1100_0000) === 0b1000_0000) end -= 1;
+    // A lead byte whose continuation bytes were cut away is not a character
+    // either, so it goes too.
+    if (end > 0 && (bytes[end - 1]! & 0b1110_0000) === 0b1100_0000) end -= 1;
+    else if (end > 0 && (bytes[end - 1]! & 0b1111_0000) === 0b1110_0000) end -= 1;
+    else if (end > 0 && (bytes[end - 1]! & 0b1111_1000) === 0b1111_0000) end -= 1;
+    return bytes.subarray(0, end).toString("utf8");
+  }
 }
+

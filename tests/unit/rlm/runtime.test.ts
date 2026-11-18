@@ -280,7 +280,7 @@ describe("RlmRuntime", () => {
       parentChainOf: () => [],
       intersectScope: (_caller: string, requested: string) => requested,
       launchChild: async () => ({ childExecutionId: "child", probeRecordRefs: [], unresolved: [] }),
-      reuseAssessmentOf: () => ({ outcome: "investigate_new" }),
+      reuseAssessmentOf: () => ({ outcome: "investigate_new", supportedFindings: [] }),
     });
 
     await rlm.invoke({ ...request, reuseAssessmentRef: "ohara://assessment/a?revision=1" });
@@ -303,14 +303,20 @@ describe("RlmRuntime", () => {
         launched.push(childRequest.task);
         return { childExecutionId: "child", probeRecordRefs: [], unresolved: [] };
       },
-      reuseAssessmentOf: () => ({ outcome: "reuse" }),
+      reuseAssessmentOf: () => ({
+        outcome: "reuse",
+        supportedFindings: ["ohara://probe/finding-1?revision=1"],
+      }),
     });
 
     const result = await rlm.invoke({ ...request, reuseAssessmentRef: "ohara://assessment/a?revision=1" });
 
     expect(launched).toEqual([]);
     expect(result.outcome).toBe("completed");
-    expect(result.probeRecordRefs).toEqual(["ohara://assessment/a?revision=1"]);
+    // `docs/probe-retrieval.md` §Reuse Decision Harness: "`reuse` names the
+    // supported findings adopted for the request." The assessment reference is
+    // the decision, not the material it decided about.
+    expect(result.probeRecordRefs).toEqual(["ohara://probe/finding-1?revision=1"]);
   });
 
   it("launches a child when the reuse assessment says the inquiry must expand", async () => {
@@ -325,7 +331,7 @@ describe("RlmRuntime", () => {
         launched.push(childRequest.task);
         return { childExecutionId: "child", probeRecordRefs: [], unresolved: [] };
       },
-      reuseAssessmentOf: () => ({ outcome: "supplement" }),
+      reuseAssessmentOf: () => ({ outcome: "supplement", supportedFindings: [] }),
     });
 
     await rlm.invoke({ ...request, reuseAssessmentRef: "ohara://assessment/a?revision=1" });

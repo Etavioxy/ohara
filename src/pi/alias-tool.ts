@@ -13,6 +13,7 @@
 
 import { Type } from "typebox";
 import type { ApplicationTool, ApplicationToolContext, ApplicationToolResult } from "./application-tools.js";
+import { toolFailure } from "./tool-result.js";
 import type { AliasTool } from "../tools/alias.js";
 
 const DECLARED_OPERATIONS = ["list", "describe", "bind", "unbind"] as const;
@@ -58,11 +59,11 @@ export function aliasTool(options: AliasToolOptions): ApplicationTool {
       const request = params as AliasToolArguments;
       const operation = request.operation ?? "";
       if (!(DECLARED_OPERATIONS as readonly string[]).includes(operation)) {
-        return failure(`the alias tool does not declare the operation ${operation}`);
+        return toolFailure(`the alias tool does not declare the operation ${operation}`);
       }
 
       const alias = options.aliasOf(context);
-      if (alias === undefined) return failure("this session has no toolset catalog");
+      if (alias === undefined) return toolFailure("this session has no toolset catalog");
 
       try {
         switch (operation) {
@@ -71,15 +72,17 @@ export function aliasTool(options: AliasToolOptions): ApplicationTool {
             return { content: JSON.stringify(listed), details: { nodes: listed } };
           }
           case "describe": {
-            if (request.nodeId === undefined) return failure("describe needs the nodeId it addresses");
+            if (request.nodeId === undefined) return toolFailure("describe needs the nodeId it addresses");
             const described = alias.describe(request.nodeId);
             return { content: described.renderedGuidance, details: described };
           }
           case "bind": {
-            if (request.cliId === undefined) return failure("bind needs the cliId it binds");
-            if (request.promptTemplateRef === undefined) return failure("bind needs the promptTemplateRef it references");
+            if (request.cliId === undefined) return toolFailure("bind needs the cliId it binds");
+            if (request.promptTemplateRef === undefined) {
+              return toolFailure("bind needs the promptTemplateRef it references");
+            }
             if (request.expectedRevision === undefined) {
-              return failure("bind needs the catalog revision the caller read");
+              return toolFailure("bind needs the catalog revision the caller read");
             }
             const binding = alias.bind({
               cliId: request.cliId,
@@ -89,21 +92,17 @@ export function aliasTool(options: AliasToolOptions): ApplicationTool {
             return { content: JSON.stringify(binding), details: binding };
           }
           default: {
-            if (request.cliId === undefined) return failure("unbind needs the cliId it unbinds");
+            if (request.cliId === undefined) return toolFailure("unbind needs the cliId it unbinds");
             if (request.expectedRevision === undefined) {
-              return failure("unbind needs the catalog revision the caller read");
+              return toolFailure("unbind needs the catalog revision the caller read");
             }
             alias.unbind({ cliId: request.cliId, expectedRevision: request.expectedRevision });
             return { content: `unbound ${request.cliId}`, details: { cliId: request.cliId } };
           }
         }
       } catch (error) {
-        return failure(error instanceof Error ? error.message : String(error));
+        return toolFailure(error instanceof Error ? error.message : String(error));
       }
     },
   };
-}
-
-function failure(message: string): ApplicationToolResult {
-  return { content: message, isError: true };
 }

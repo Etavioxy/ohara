@@ -55,6 +55,13 @@ export interface ComputeRequest {
   handleIds: string[];
   program: string;
   maxOutputBytes: number;
+  /**
+   * The execution the computation runs on behalf of.
+   *
+   * A child a program launches belongs to this caller, so it is passed in rather
+   * than read from the tool instance: one `ContextTool` serves every session.
+   */
+  callerExecutionId: string;
 }
 
 /**
@@ -92,8 +99,25 @@ export interface ComputeCapabilityRequest {
    */
   invoke(request: { task: string; requestedScopeRef: string }): Promise<{ reportRef?: string; unresolved: string[] }>;
 }
-
 export type ComputeCapability = (request: ComputeCapabilityRequest) => Promise<{ output: string; outputRef: string }>;
+
+/**
+ * The recursive-call bridge a computation reaches its children through.
+ *
+ * `docs/rlm-runtime.md` §Model Input: "Child calls initiated by a program create
+ * the same invocation records as direct tool calls." The bridge is therefore the
+ * runtime's own `invoke`, not a second path: a program that launched children
+ * another way would create invocations no record describes.
+ *
+ * The caller is passed in rather than captured: one `ContextTool` serves every
+ * session, so a bridge that remembered a caller would launch a child on behalf
+ * of whichever session happened to construct it.
+ */
+export type ComputeInvokeBridge = (request: {
+  callerExecutionId: string;
+  task: string;
+  requestedScopeRef: string;
+}) => Promise<{ reportRef?: string; unresolved: string[] }>;
 
 export interface ComputeResult {
   output: string;
@@ -107,6 +131,18 @@ export interface ContextToolOptions {
   readMaterial(reference: string): { content: string; format: string } | undefined;
   authorize(reference: string): boolean;
   compute: ComputeCapability;
+  /**
+   * The recursive-call bridge, when the host has one.
+   *
+   * `docs/rlm-runtime.md` §Model Input: "The executor must support cancellation
+   * and configured resource/output ceilings, or reject the computation when it
+   * cannot enforce the requested scope." A host without a bridge therefore
+   * refuses the computation up front rather than handing the program a callback
+   * that fails on first use: a program that has already run half its work before
+   * discovering the bridge is missing has spent the caller's budget on a
+   * computation that could never finish.
+   */
+  invoke?: ComputeInvokeBridge;
 }
 
 export class ContextError extends Error {
@@ -318,6 +354,16 @@ export class ContextTool {
       }
     }
 
+    // A host without a recursive-call bridge refuses the computation before the
+    // program runs. Handing the program a callback that fails on first use would
+    // let it spend the caller's budget on work that could never finish, and the
+    // contract says an executor that cannot enforce the requested scope rejects
+    // the computation rather than running it partially.
+    const bridge = this.#options.invoke;
+    if (bridge === undefined) {
+      throw new ContextError("the host provides no recursive-call bridge to this computation");
+    }
+
     // The capability receives callbacks, not a pre-loaded copy: a program handed
     // every input at once has already read more than the range it asked for, and
     // there is nothing left for the host to enforce.
@@ -344,9 +390,12 @@ export class ContextTool {
         }
         return bytes.subarray(range.start, range.end).toString("utf8");
       },
-      invoke: async () => {
-        throw new ContextError("the host provides no recursive-call bridge to this computation");
-      },
+      invoke: (childRequest) =>
+        bridge({
+          callerExecutionId: request.callerExecutionId,
+          task: childRequest.task,
+          requestedScopeRef: childRequest.requestedScopeRef,
+        }),
     });
 
     const outputBytes = Buffer.from(computed.output, "utf8");

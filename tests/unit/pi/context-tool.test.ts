@@ -28,6 +28,7 @@ function tool(options: { readable?: string[]; content?: string } = {}) {
       output: handleIds.map((handleId) => read(handleId)).join(""),
       outputRef: "ohara://context/computed?revision=1",
     }),
+    invoke: async () => ({ unresolved: [] }),
   });
   return { inner, tool: contextTool({ context: inner }) };
 }

@@ -14,6 +14,7 @@
 
 import { Type } from "typebox";
 import type { ApplicationTool, ApplicationToolContext, ApplicationToolResult } from "./application-tools.js";
+import { toolFailure } from "./tool-result.js";
 import type { ContextTool } from "../rlm/context-tool.js";
 
 const DECLARED_OPERATIONS = ["open", "inspect", "compute", "continue"] as const;
@@ -64,18 +65,18 @@ export function contextTool(options: ContextToolOptions): ApplicationTool {
       const request = params as ContextToolArguments;
       const operation = request.operation ?? "";
       if (!(DECLARED_OPERATIONS as readonly string[]).includes(operation)) {
-        return failure(`the context tool does not declare the operation ${operation}`);
+        return toolFailure(`the context tool does not declare the operation ${operation}`);
       }
 
       try {
         switch (operation) {
           case "open": {
-            if (request.reference === undefined) return failure("open needs the reference it resolves");
+            if (request.reference === undefined) return toolFailure("open needs the reference it resolves");
             const handle = options.context.open(request.reference);
             return { content: JSON.stringify(handle), details: handle };
           }
           case "inspect": {
-            if (request.handleId === undefined) return failure("inspect needs the handleId it addresses");
+            if (request.handleId === undefined) return toolFailure("inspect needs the handleId it addresses");
             const inspected = options.context.inspect({
               handleId: request.handleId,
               ...(request.range === undefined ? {} : { range: request.range }),
@@ -85,24 +86,27 @@ export function contextTool(options: ContextToolOptions): ApplicationTool {
             return { content: JSON.stringify(inspected), details: inspected };
           }
           case "compute": {
-            if (request.handleIds === undefined) return failure("compute needs the handleIds it reads");
-            if (request.program === undefined) return failure("compute needs the program it runs");
+            if (request.handleIds === undefined) return toolFailure("compute needs the handleIds it reads");
+            if (request.program === undefined) return toolFailure("compute needs the program it runs");
             if (request.maxOutputBytes === undefined) {
               // A computation with no ceiling is the unbounded result the
               // contract forbids, so the caller states one rather than the tool
               // inventing a number the caller never chose.
-              return failure("compute needs the output ceiling it honours");
+              return toolFailure("compute needs the output ceiling it honours");
             }
             const computed = await options.context.compute({
               handleIds: request.handleIds,
               program: request.program,
               maxOutputBytes: request.maxOutputBytes,
+              // The caller is the session, so a child the program launches
+              // belongs to it rather than to whoever constructed the tool.
+              callerExecutionId: context.scope.executionId,
             });
             return { content: JSON.stringify(computed), details: computed };
           }
           default: {
             if (request.continuationHandle === undefined) {
-              return failure("continue needs the continuationHandle it opens");
+              return toolFailure("continue needs the continuationHandle it opens");
             }
             const handle = options.context.openContinuation(request.continuationHandle);
             return { content: JSON.stringify(handle), details: handle };
@@ -110,12 +114,8 @@ export function contextTool(options: ContextToolOptions): ApplicationTool {
         }
       } catch (error) {
         // A refusal names the rule, never the material it refused to read.
-        return failure(error instanceof Error ? error.message : String(error));
+        return toolFailure(error instanceof Error ? error.message : String(error));
       }
     },
   };
-}
-
-function failure(message: string): ApplicationToolResult {
-  return { content: message, isError: true };
 }

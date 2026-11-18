@@ -279,4 +279,41 @@ describe("InvocationEntry failure reporting", () => {
     expect(result.stdout).toBe("");
     expect(result.truncated).toBe(true);
   });
+
+  it("stops retaining output once the ceiling is reached instead of buffering it all", async () => {
+    // `docs/tool-execution.md` §Capability enforcement: "Output limits,
+    // truncation flags and authorized result references apply to native tool
+    // results as well as application tools." Concatenating first and bounding
+    // afterwards lets a chatty child exhaust memory before the limit applies,
+    // which is the failure the limit exists to prevent.
+    const dir = await temporaryDirectory();
+    const toolsetRoot = join(dir, "toolset");
+    await mkdir(join(toolsetRoot, "ops"), { recursive: true });
+    // Far more than the ceiling, written in many small chunks so the limit is
+    // crossed while the stream is still arriving.
+    await writeFile(
+      join(toolsetRoot, "ops", "flood"),
+      "#!/bin/sh\ni=0\nwhile [ $i -lt 2000 ]; do printf '0123456789'; i=$((i+1)); done\n",
+      { mode: 0o700 },
+    );
+    await chmod(join(toolsetRoot, "ops", "flood"), 0o700);
+
+    const entry = new InvocationEntry({
+      root: toolsetRoot,
+      commandPaths: ["ops/*"],
+      categories: new Set(["ops"]),
+      executables: new Set(["ops/flood"]),
+      traits: new Map([["ops/flood", { effects: ["read"], resourceClasses: [] }]]),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
+      outputBytes: 16,
+    });
+
+    const result = await entry.run("ops/flood", []);
+
+    // The child wrote 20 000 bytes; only the ceiling is retained, and the child
+    // still exited rather than blocking on a full pipe.
+    expect(result.stdout).toBe("0123456789012345");
+    expect(result.truncated).toBe(true);
+    expect(result.exitCode).toBe(0);
+  });
 });

@@ -9,6 +9,7 @@
 
 import { Type } from "typebox";
 import type { ApplicationTool, ApplicationToolContext, ApplicationToolResult } from "./application-tools.js";
+import { toolFailure } from "./tool-result.js";
 import type { Messaging, MessageRequest } from "../rlm/messaging.js";
 
 export interface MessageToolOptions {
@@ -40,8 +41,8 @@ export function messageTool(options: MessageToolOptions): ApplicationTool {
         sourceRefs?: string[];
         derivesFromNothing?: boolean;
       };
-      if (request.messageId === undefined) return failure("a message needs a messageId");
-      if (request.recipientId === undefined) return failure("a message needs a recipientId");
+      if (request.messageId === undefined) return toolFailure("a message needs a messageId");
+      if (request.recipientId === undefined) return toolFailure("a message needs a recipientId");
 
       const message: MessageRequest = {
         messageId: request.messageId,
@@ -62,12 +63,8 @@ export function messageTool(options: MessageToolOptions): ApplicationTool {
         };
       } catch (error) {
         // A refusal names the rule, never the restricted source or its content.
-        return failure(error instanceof Error ? error.message : String(error));
+        return toolFailure(error instanceof Error ? error.message : String(error));
       }
     },
   };
-}
-
-function failure(message: string): ApplicationToolResult {
-  return { content: message, isError: true };
 }
