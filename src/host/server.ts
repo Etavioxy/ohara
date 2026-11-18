@@ -14,7 +14,7 @@ import { HostEndpoint, type PublishedEndpoint } from "./endpoint.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
 import type { DiagnosticStore, RecordedOutcome } from "../storage/diagnostics.js";
 import type { ConfigurationFileService } from "./configuration-service.js";
-import type { UnifiedSearch, UnifiedResult } from "../search/unified.js";
+import { parseUnifiedSearchRequest, UnifiedRequestError, type UnifiedSearch, type UnifiedResult } from "../search/unified.js";
 import { parseScenarioDevelopmentCommand, type ScenarioDevelopmentSurface } from "../scenarios/development-protocol.js";
 import {
   ControlError,
@@ -374,26 +374,32 @@ export class HostServer {
       this.#json(response, 400, { code: "malformed_input", message: "The search request must be JSON." });
       return;
     }
-    const text = payload["text"];
-    if (typeof text !== "string") {
-      this.#json(response, 400, { code: "malformed_input", message: "The search request needs its text." });
+    // The request shape is the view contract's, not a permissive superset:
+    // `docs/host-connection-protocol.md` §HTTP surface says the search schema is
+    // owned by `docs/views/global-search.md`, and an unknown kind is invalid input
+    // rather than a filter that silently matches nothing.
+    const parsed = parseUnifiedSearchRequest(payload);
+    if (parsed === undefined) {
+      this.#json(response, 400, { code: "malformed_input", message: "The search request is malformed." });
       return;
     }
-    const kinds = payload["kinds"];
-    const tagKeys = payload["tagKeys"];
-    const tagMode = payload["tagMode"];
     let result: UnifiedResult;
     try {
       result = this.#options.search.search({
-        text,
-        ...(Array.isArray(kinds) && kinds.length > 0 ? { kinds: kinds as never } : {}),
-        ...(Array.isArray(tagKeys) && tagKeys.length > 0 ? { tagKeys: tagKeys as string[] } : {}),
-        ...(tagMode === "any" || tagMode === "all" ? { tagMode } : {}),
-        ...(typeof payload["cursor"] === "string" ? { cursor: payload["cursor"] } : {}),
-        ...(typeof payload["recordedFrom"] === "string" ? { recordedFrom: payload["recordedFrom"] } : {}),
-        ...(typeof payload["recordedUntil"] === "string" ? { recordedUntil: payload["recordedUntil"] } : {}),
+        text: parsed.text,
+        ...(parsed.queryId === undefined ? {} : { queryId: parsed.queryId }),
+        ...(parsed.kinds === undefined ? {} : { kinds: parsed.kinds }),
+        ...(parsed.tagKeys === undefined ? {} : { tagKeys: parsed.tagKeys }),
+        ...(parsed.tagMode === undefined ? {} : { tagMode: parsed.tagMode }),
+        ...(parsed.cursor === undefined ? {} : { cursor: parsed.cursor }),
+        ...(parsed.date === undefined ? {} : { recordedFrom: parsed.date.from, recordedUntil: parsed.date.until }),
+        ...(parsed.pageSize === undefined ? {} : { pageSize: parsed.pageSize }),
       });
     } catch (error) {
+      if (error instanceof UnifiedRequestError) {
+        this.#json(response, 400, { code: "malformed_input", message: error.message });
+        return;
+      }
       // A cursor the search refuses is a restart request, not a server fault:
       // `docs/views/global-search.md` §Ordering and snapshots wants the client to
       // start a new query rather than page from a superseded one.

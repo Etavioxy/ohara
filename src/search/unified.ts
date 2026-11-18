@@ -97,6 +97,102 @@ export interface UnifiedSearchOptions {
   binding?(): { hostId: string; principalId: string; policyRevision: string };
 }
 
+/** The kinds `docs/views/global-search.md` §Query and result admits. */
+export const SEARCH_OBJECT_KINDS: readonly SearchObjectKind[] = [
+  "run",
+  "fork",
+  "probe",
+  "memory",
+  "presentation",
+  "toolset",
+];
+
+const isSearchObjectKind = (value: unknown): value is SearchObjectKind =>
+  typeof value === "string" && (SEARCH_OBJECT_KINDS as readonly string[]).includes(value);
+
+/** The request `docs/views/global-search.md` §Query and result declares. */
+export interface UnifiedSearchRequest {
+  queryId?: string;
+  text: string;
+  kinds?: SearchObjectKind[];
+  tagKeys?: string[];
+  tagMode?: "all" | "any";
+  date?: { from: string; until: string; timeZone: string };
+  cursor?: string;
+  pageSize?: number;
+}
+
+/**
+ * Validates a search request, refusing one the contract does not describe.
+ *
+ * `docs/host-connection-protocol.md` §HTTP surface: "The route schemas refer to
+ * their owners ... search to [global-search](views/global-search.md)". A kind
+ * outside `SearchObjectKind` and a mode outside `all`/`any` are invalid input,
+ * not filters that silently match nothing; the date range carries a time zone
+ * because the contract's date filter derives its instants from one.
+ */
+export function parseUnifiedSearchRequest(payload: Record<string, unknown>): UnifiedSearchRequest | undefined {
+  const text = payload["text"];
+  if (typeof text !== "string") return undefined;
+
+  const queryId = payload["queryId"];
+  if (queryId !== undefined && (typeof queryId !== "string" || queryId.length === 0)) return undefined;
+
+  let kinds: SearchObjectKind[] | undefined;
+  const rawKinds = payload["kinds"];
+  if (rawKinds !== undefined) {
+    if (!Array.isArray(rawKinds)) return undefined;
+    if (rawKinds.length > 0) {
+      if (!rawKinds.every(isSearchObjectKind)) return undefined;
+      kinds = rawKinds as SearchObjectKind[];
+    }
+  }
+
+  let tagKeys: string[] | undefined;
+  const rawTagKeys = payload["tagKeys"];
+  if (rawTagKeys !== undefined) {
+    if (!Array.isArray(rawTagKeys) || !rawTagKeys.every((key): key is string => typeof key === "string")) {
+      return undefined;
+    }
+    if (rawTagKeys.length > 0) tagKeys = rawTagKeys as string[];
+  }
+
+  const tagMode = payload["tagMode"];
+  if (tagMode !== undefined && tagMode !== "all" && tagMode !== "any") return undefined;
+
+  const rawDate = payload["date"];
+  let date: { from: string; until: string; timeZone: string } | undefined;
+  if (rawDate !== undefined) {
+    if (typeof rawDate !== "object" || rawDate === null) return undefined;
+    const candidate = rawDate as Record<string, unknown>;
+    const from = candidate["from"];
+    const until = candidate["until"];
+    const timeZone = candidate["timeZone"];
+    if (typeof from !== "string" || typeof until !== "string" || typeof timeZone !== "string") return undefined;
+    if (Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(until))) return undefined;
+    date = { from, until, timeZone };
+  }
+
+  const cursor = payload["cursor"];
+  if (cursor !== undefined && typeof cursor !== "string") return undefined;
+
+  const pageSize = payload["pageSize"];
+  if (pageSize !== undefined && (typeof pageSize !== "number" || !Number.isInteger(pageSize) || pageSize <= 0)) {
+    return undefined;
+  }
+
+  return {
+    text,
+    ...(queryId === undefined ? {} : { queryId }),
+    ...(kinds === undefined ? {} : { kinds }),
+    ...(tagKeys === undefined ? {} : { tagKeys }),
+    ...(tagMode === undefined ? {} : { tagMode }),
+    ...(date === undefined ? {} : { date }),
+    ...(cursor === undefined ? {} : { cursor }),
+    ...(pageSize === undefined ? {} : { pageSize }),
+  };
+}
+
 /** Bookkeeping the projections cannot carry themselves: the snapshot identity. */
 const SNAPSHOT_META_KEY = "snapshot";
 
@@ -121,6 +217,20 @@ interface CursorPayload {
  * snapshots request a visible restart" — the refusal is what tells the client
  * to restart rather than answer from two revisions at once.
  */
+/**
+ * A request the search cannot answer as stated.
+ *
+ * `docs/views/global-search.md` §Query and result makes the page size "positive
+ * and bounded by configuration"; a non-positive one is invalid input rather than
+ * a request to fall back to the configured size.
+ */
+export class UnifiedRequestError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnifiedRequestError";
+  }
+}
+
 export class UnifiedCursorError extends Error {
   constructor(message: string) {
     super(message);
@@ -287,6 +397,16 @@ export class UnifiedSearch {
    */
   search(input: {
     text: string;
+    /**
+     * The query identity the caller assigned.
+     *
+     * `docs/views/global-search.md` §Query and result names `queryId` first in
+     * the request, and §Ordering and snapshots says "the client discards a
+     * slower response for a superseded query ID" — which it cannot do if the
+     * host replaces the identity it was given. A continuation keeps the identity
+     * its cursor carries instead.
+     */
+    queryId?: string;
     terms?: string[];
     kinds?: readonly SearchObjectKind[];
     recordedFrom?: string;
@@ -294,6 +414,14 @@ export class UnifiedSearch {
     cursor?: string;
     tagKeys?: string[];
     tagMode?: "all" | "any";
+    /**
+     * The page size the caller asked for, bounded by configuration.
+     *
+     * §Query and result: "Page size is positive and bounded by configuration."
+     * The configured size is the ceiling, not a replacement: a caller that asks
+     * for fewer gets fewer.
+     */
+    pageSize?: number;
   }): UnifiedResult {
     // "Whitespace-only text requests filtered browsing": the emptiness test is
     // over the normalized text with surrounding whitespace removed, because three
@@ -314,12 +442,19 @@ export class UnifiedSearch {
     }
     const tagFilter =
       input.tagKeys === undefined ? undefined : { keys: input.tagKeys.map(normalize), mode: input.tagMode ?? "all" };
-    const request = this.#requestDigest(trimmedQuery, kinds, terms, dates, tagFilter);
+    if (input.pageSize !== undefined && (!Number.isInteger(input.pageSize) || input.pageSize <= 0)) {
+      throw new UnifiedRequestError("the page size must be a positive integer");
+    }
+    // The caller's page size never exceeds the configured one: configuration is
+    // the bound, not a default.
+    const pageSize =
+      input.pageSize === undefined ? this.#options.pageSize : Math.min(input.pageSize, this.#options.pageSize);
+    const request = this.#requestDigest(trimmedQuery, kinds, terms, dates, tagFilter, pageSize);
     const snapshotRevision = this.#snapshotRevision();
     // A cursor names its own query, so a continuation returns the query it
     // continues rather than a new identity every page.
     const continuation = input.cursor === undefined ? undefined : this.#decodeCursor(input.cursor, request, snapshotRevision);
-    const queryId = continuation?.cursor.queryId ?? randomUUID();
+    const queryId = continuation?.cursor.queryId ?? input.queryId ?? randomUUID();
     // `docs/views/global-search.md`: "Revocation invalidates results, snippets,
     // facets and cached pages." The authorized set is re-evaluated at query
     // time — not at index time — so a permission revoked after indexing leaves
@@ -333,7 +468,7 @@ export class UnifiedSearch {
     // with no character to match and the recent-first ordering instead of term
     // ranking.
     if (characters.length === 0) {
-      return this.#browse(kinds, authorized, continuation?.cursor, tagFilter, {
+      return this.#browse(kinds, authorized, continuation?.cursor, tagFilter, pageSize, {
         queryId,
         request,
         snapshotRevision,
@@ -350,12 +485,12 @@ export class UnifiedSearch {
       tagFilter === undefined ? undefined : "the tag filter selects Probe objects, so other kinds are excluded";
     if (characters.length >= 2) {
       return this.#withExplanation(
-        this.#paged(queryId, snapshotRevision, request, hits, continuation?.cursor.offset ?? 0),
+        this.#paged(queryId, snapshotRevision, request, hits, continuation?.cursor.offset ?? 0, pageSize),
         explanation,
       );
     }
     return this.#withExplanation(
-      this.#boundedScan(trimmedQuery[0]!, kinds, authorized, continuation?.cursor, terms, tagFilter, {
+      this.#boundedScan(trimmedQuery[0]!, kinds, authorized, continuation?.cursor, terms, tagFilter, pageSize, {
         queryId,
         request,
         snapshotRevision,
@@ -377,6 +512,7 @@ export class UnifiedSearch {
     terms: string[],
     dates: { from?: string; until?: string },
     tagFilter: TagFilter | undefined,
+    pageSize: number,
   ): string {
     return cursorDigest(
       JSON.stringify([
@@ -385,8 +521,8 @@ export class UnifiedSearch {
         [...new Set(terms)].sort(),
         dates.from ?? "",
         dates.until ?? "",
-        this.#options.pageSize,
         tagFilter === undefined ? "" : [tagFilter.mode, [...tagFilter.keys].sort()],
+        pageSize,
       ]),
     );
   }
@@ -418,8 +554,9 @@ export class UnifiedSearch {
     request: string,
     hits: UnifiedHit[],
     offset: number,
+    pageSize: number,
   ): UnifiedResult {
-    const page = hits.slice(offset, offset + this.#options.pageSize);
+    const page = hits.slice(offset, offset + pageSize);
     const consumed = offset + page.length;
     if (consumed >= hits.length && offset === 0) {
       return { queryId, snapshotRevision, hits: page, completeness: "complete" };
@@ -713,13 +850,14 @@ export class UnifiedSearch {
     authorized: Set<string>,
     continuation: CursorPayload | undefined,
     tagFilter: TagFilter | undefined,
+    pageSize: number,
     identity: { queryId: string; request: string; snapshotRevision: string },
   ): UnifiedResult {
     const offset = continuation?.offset ?? 0;
     const hits: UnifiedHit[] = [];
     let consumedRows = offset;
     let exhausted = false;
-    while (hits.length < this.#options.pageSize && consumedRows - offset < this.#options.workCeiling) {
+    while (hits.length < pageSize && consumedRows - offset < this.#options.workCeiling) {
       const row = this.#options.store
         .query<Record<string, unknown>>(
           `select reference, revision, kind, title, normalized_title, normalized_body, body, recorded_at, tags_json
@@ -778,6 +916,7 @@ export class UnifiedSearch {
     continuation: CursorPayload | undefined,
     terms: string[],
     tagFilter: TagFilter | undefined,
+    pageSize: number,
     identity: { queryId: string; request: string; snapshotRevision: string },
   ): UnifiedResult {
     // The scan resumes where the previous page's work ended, not at a count of
@@ -819,10 +958,10 @@ export class UnifiedSearch {
     // §Ordering and snapshots ranks hits before a page is cut: slicing the scan's
     // first matches would put a body-only hit ahead of a title match found later
     // in the walk.
-    const ranked = this.#rank(hits, character).slice(0, this.#options.pageSize);
+    const ranked = this.#rank(hits, character).slice(0, pageSize);
     // A full page, or a scan that stopped at the ceiling, is a continuation: only
     // a walk that reached the end of the projection is complete.
-    const complete = exhausted && ranked.length < this.#options.pageSize;
+    const complete = exhausted && ranked.length < pageSize;
     const cursor = complete
       ? undefined
       : this.#encodeCursor({

@@ -16,6 +16,7 @@ import { UnifiedSearch, type UnifiedSource } from "../../../src/search/unified.j
  */
 
 const roots: string[] = [];
+const stores: ExecutionStore[] = [];
 const servers: { close: () => Promise<void> }[] = [];
 
 async function root(): Promise<string> {
@@ -26,6 +27,7 @@ async function root(): Promise<string> {
 
 afterEach(async () => {
   await Promise.all(servers.splice(0).map((server) => server.close()));
+  await Promise.all(stores.splice(0).map((store) => store.close()));
   await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -42,9 +44,14 @@ const sources: UnifiedSource[] = [
   },
 ];
 
-async function listening(search?: UnifiedSearch) {
+async function listening(searchBuilder?: (store: ExecutionStore) => UnifiedSearch) {
   const directory = await root();
   const store = await ExecutionStore.open(directory);
+  // Every store this helper opens is closed by the fixture: a store left to the
+  // garbage collector keeps its database handle, and the directory removal in
+  // `afterEach` would race a live handle on the next run.
+  stores.push(store);
+  const search = searchBuilder?.(store);
   const control = new ControlService({
     store,
     readInput: () => Promise.resolve(""),
@@ -60,6 +67,14 @@ async function listening(search?: UnifiedSearch) {
   servers.push({ close: () => server.close() });
   return { origin: published.origin, store, token: server.credential };
 }
+
+const datedSources: UnifiedSource[] = [
+  { kind: "probe", reference: "ohara://probe/january", revision: "1", title: "Route", body: "the visa route needs a sponsor", recordedAt: "2026-01-10T00:00:00Z", tags: [], authorize: () => true },
+  // A second in-range revision makes the caller's page size observable: with one
+  // hit a page size of 1 and the configured 20 look the same.
+  { kind: "probe", reference: "ohara://probe/january-two", revision: "1", title: "Route two", body: "the visa route needs a sponsor too", recordedAt: "2026-01-11T00:00:00Z", tags: [], authorize: () => true },
+  { kind: "probe", reference: "ohara://probe/february", revision: "1", title: "Route", body: "the visa route needs a sponsor", recordedAt: "2026-02-10T00:00:00Z", tags: [], authorize: () => true },
+];
 
 describe("POST /api/search", () => {
   it("answers a search request with the view contract's result", async () => {
@@ -100,12 +115,7 @@ describe("POST /api/search", () => {
 
   it("reports the capability only when the route is served", async () => {
     const withSearch = await listening(
-      new UnifiedSearch({
-        store: await ExecutionStore.open(await root()),
-        workCeiling: 100,
-        pageSize: 20,
-        sources: () => sources,
-      }),
+      (store) => new UnifiedSearch({ store, workCeiling: 100, pageSize: 20, sources: () => sources }),
     );
     const hello = (await (await fetch(`${withSearch.origin}/api/host`, {
       headers: { authorization: `Bearer ${withSearch.token}` },
@@ -153,6 +163,78 @@ describe("POST /api/search", () => {
       expect(response.status).toBe(503);
       const body = (await response.json()) as { code: string };
       expect(body.code).toBe("unified_search_unavailable");
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("honours the request's query identity, page size and date filter", async () => {
+    const directory = await root();
+    const store = await ExecutionStore.open(directory);
+    stores.push(store);
+    const search = new UnifiedSearch({ store, workCeiling: 100, pageSize: 20, sources: () => datedSources });
+    search.reindex();
+    const control = new ControlService({ store, readInput: () => Promise.resolve(""), startExecution: () => Promise.resolve() } as never);
+    const server = new HostServer({ port: 0, control, store, search });
+    const published = await server.listen();
+    servers.push({ close: () => server.close() });
+    try {
+      const response = await fetch(`${published.origin}/api/search`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${server.credential}`, origin: published.origin },
+        body: JSON.stringify({
+          queryId: "query-1",
+          text: "visa route",
+          kinds: ["probe", "memory"],
+          tagKeys: [],
+          tagMode: "all",
+          // `date` is the contract's shape; a time zone is part of it.
+          date: { from: "2026-01-01T00:00:00Z", until: "2026-02-01T00:00:00Z", timeZone: "UTC" },
+          pageSize: 1,
+        }),
+      });
+
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { queryId: string; hits: { reference: string }[] };
+      // The caller's query identity is echoed back, not replaced.
+      expect(body.queryId).toBe("query-1");
+      // pageSize 1 bounds the page even though the host's configured size is 20.
+      expect(body.hits).toHaveLength(1);
+      // The date filter excludes the February revision, and the recorded-time
+      // ordering puts the earlier of the two January hits first.
+      expect(body.hits[0]?.reference).toBe("ohara://probe/january-two");
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("refuses a request that names a kind or tag mode the contract does not have", async () => {
+    const directory = await root();
+    const store = await ExecutionStore.open(directory);
+    stores.push(store);
+    const search = new UnifiedSearch({ store, workCeiling: 100, pageSize: 20, sources: () => sources });
+    search.reindex();
+    const control = new ControlService({ store, readInput: () => Promise.resolve(""), startExecution: () => Promise.resolve() } as never);
+    const server = new HostServer({ port: 0, control, store, search });
+    const published = await server.listen();
+    servers.push({ close: () => server.close() });
+    try {
+      const kind = await fetch(`${published.origin}/api/search`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${server.credential}`, origin: published.origin },
+        body: JSON.stringify({ queryId: "q", text: "visa route", kinds: ["cli"], tagKeys: [], tagMode: "all", pageSize: 20 }),
+      });
+      const mode = await fetch(`${published.origin}/api/search`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${server.credential}`, origin: published.origin },
+        body: JSON.stringify({ queryId: "q", text: "visa route", kinds: [], tagKeys: [], tagMode: "none", pageSize: 20 }),
+      });
+
+      // A kind outside `SearchObjectKind` is invalid input, not a filter that
+      // silently matches nothing.
+      expect(kind.status).toBe(400);
+      expect(((await kind.json()) as { code: string }).code).toBe("malformed_input");
+      expect(mode.status).toBe(400);
     } finally {
       await store.close();
     }
