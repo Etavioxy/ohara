@@ -209,6 +209,28 @@ export interface OrchestrationRow {
   requestId?: string;
 }
 
+/**
+ * Adds the columns a database from an older build lacks.
+ *
+ * `create table if not exists` only creates missing tables: a table an older
+ * build already made keeps its old columns, and the operations that write the
+ * new ones would fail on every persistent installation instead of only on
+ * fresh ones. Each entry names a column a later build added, and the migration
+ * adds exactly those that are missing — an existing column is left alone.
+ */
+const ADDED_COLUMNS: ReadonlyArray<{ table: string; column: string; definition: string }> = [
+  { table: "invocations", column: "payload_hash", definition: "text" },
+  { table: "inbox", column: "derived_from_json", definition: "text not null default '[]'" },
+];
+
+function migrateSchema(database: Database.Database): void {
+  for (const { table, column, definition } of ADDED_COLUMNS) {
+    const columns = database.prepare(`pragma table_info(${table})`).all() as { name: string }[];
+    if (columns.some((entry) => entry.name === column)) continue;
+    database.exec(`alter table ${table} add column ${column} ${definition}`);
+  }
+}
+
 const SCHEMA = `
 create table if not exists executions (
   id text primary key,
@@ -465,6 +487,7 @@ export class ExecutionStore {
     database.pragma("foreign_keys = ON");
     database.pragma("synchronous = FULL");
     database.exec(SCHEMA);
+    migrateSchema(database);
 
     return new ExecutionStore(database, root, releaseLease);
   }
