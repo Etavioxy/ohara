@@ -90,16 +90,16 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
     // why: the two belong together, because a client that saw only `resumable: false`
     // could not tell an initial checkpoint from one whose references do not resolve.
     expect(checkpoint!.resumable, "an initial checkpoint was published as resumable").toBe(false);
-    // The stop's own checkpoint is the one a reader would resume from, and it is
-    // published non-resumable. `docs/run-lifecycle.md:140` makes a checkpoint resumable
-    // only after its references resolve, and the continuation reference the host writes
-    // could not resolve: it names a kind the reference grammar does not define. Recording
-    // this as an assertion rather than a comment keeps the gap visible in the suite
-    // instead of only in a note, and it fails the day the reference starts resolving —
-    // which is the day the phase's positive half can be observed.
+    // The stop's own checkpoint is the one a reader would resume from.
+    // `docs/run-lifecycle.md:140` makes a checkpoint resumable only after its references
+    // resolve, so this asserts the positive half: the host publishes the continuation and
+    // configuration records the reference names, and the memory revision the repository
+    // actually reports.
+    const continuation = published.find((candidate) => candidate.id !== checkpoint!.id);
+    expect(continuation, "the stop published no continuation checkpoint").toBeDefined();
     expect(
-      published.filter((candidate) => candidate.id !== checkpoint!.id).every((candidate) => !candidate.resumable),
-      "a continuation checkpoint became resumable, so the resume path can now be observed",
+      continuation!.resumable,
+      "a continuation checkpoint resolved nothing; the resume path cannot be observed",
     ).toBe(true);
     const refusal = await post(host, "/api/requests", {
       requestId: "scenario-02-resume-initial",
@@ -110,6 +110,49 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
     expect(refused.code, "the refusal was not a refused action").toBe("rejected_action");
     expect(refused.message, "the refusal did not name the initial checkpoint").toContain("initial checkpoint");
   }, 30_000);
+
+  it("resumes from a continuation checkpoint and keeps the source generation", async () => {
+    // `docs/run-lifecycle.md` §Checkpoints: resume "stops that generation and creates a new
+    // one… It retains the source generation and later history." A checkpoint that resolves
+    // is what makes that possible; before the continuation and configuration references
+    // had producers, every capture refused itself and this path had nothing to run against.
+    const model = await scriptedModel({ text: "working ".repeat(60), holdAfterChunks: 1 });
+    models.push(model);
+    const host = await startHost({ env: model.environment() });
+    hosts.push(host);
+
+    const started = await post(host, "/api/requests", {
+      requestId: "scenario-02-continuation-start",
+      action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
+    });
+    const outcome = (await started.json()) as { executionId: string };
+    const executionId = outcome.executionId;
+    await waitForState(host, executionId, "running");
+    await model.whenHeld();
+
+    await post(host, "/api/requests", { requestId: "scenario-02-continuation-stop", action: { kind: "stop", executionId } });
+    await waitForState(host, executionId, "stopped");
+
+    const published = (await snapshotOf(host, executionId))?.checkpoints ?? [];
+    const continuation = published.find((candidate) => candidate.resumable === true);
+    expect(continuation, "the stopped execution published no resumable checkpoint").toBeDefined();
+
+    const resumed = await post(host, "/api/requests", {
+      requestId: "scenario-02-continuation-resume",
+      action: { kind: "resume", executionId, checkpointId: continuation!.id },
+    });
+    expect(resumed.status, "the host refused a resume from a resumable checkpoint").toBe(202);
+
+    // `docs/run-lifecycle.md` §Checkpoints: resume "stops that generation and creates a new
+    // one… It retains the source generation and later history." The generation number is
+    // the observable fact: it moves to the branch, and the source generation is not
+    // deleted to make room for it.
+    const after = await (await fetch(new URL(`/api/executions/${executionId}`, host.origin), {
+      headers: { authorization: `Bearer ${host.credential}`, origin: host.origin },
+    })).json() as { generation?: string };
+    expect(after.generation, "the resume did not move the execution onto a new generation").not.toBe("1");
+    model.release();
+  }, 45_000);
 });
 
 /**

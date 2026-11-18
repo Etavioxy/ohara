@@ -670,6 +670,33 @@ const dependencies: CliDependencies = {
       );
       return formatReference({ kind: "context", id, revision: generation });
     };
+    /**
+     * Publishes the Memory revision a checkpoint's `memoryVersionRef` names.
+     *
+     * `docs/run-lifecycle.md` §Checkpoints requires the reference to resolve, and
+     * `docs/memory.md:47` makes the current published revision a fact Git decides. The
+     * reference therefore names that revision rather than a fixed `?revision=1`: a
+     * reference to a revision the repository never published would resolve to nothing,
+     * and `#isResumable` refuses a checkpoint whose references do not resolve.
+     */
+    const publishMemoryRevision = async (): Promise<string> => {
+      const { formatReference } = await import("../storage/reference.js");
+      const revision = memory.store.currentRevision();
+      await records.publish(
+        {
+          id: "current",
+          revision,
+          kind: "memory_revision",
+          // The record states the revision it is: a reader that resolves the reference
+          // learns which published commit this checkpoint saw.
+          content: JSON.stringify({ revision }),
+          policyRef: memoryPolicyRef,
+          recordedAt: new Date().toISOString(),
+        },
+        () => true,
+      );
+      return formatReference({ kind: "memory_revision", id: "current", revision });
+    };
     const history = new SessionHistory({
       store,
       records,
@@ -767,7 +794,7 @@ const dependencies: CliDependencies = {
           runId: executionId,
           generation,
           continuationRef,
-          memoryVersionRef: "ohara://memory_revision/current?revision=1",
+          memoryVersionRef: await publishMemoryRevision(),
           configurationRef: "ohara://configuration/runtime?revision=1",
         });
       },
