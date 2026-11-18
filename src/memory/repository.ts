@@ -34,10 +34,48 @@ const PUBLISHED_REF = "refs/ohara/memory/published";
 
 const candidateRef = (requestId: string): string => `refs/ohara/memory/candidates/${requestId}`;
 
+/**
+ * The policy trailer a commit carries.
+ *
+ * `docs/memory.md` §Access Interface: a revision's `policyRef` is optional, and an
+ * absent one means ordinary shared Memory. Only a document that names a policy
+ * needs a line, so the trailer is empty rather than a list of "none".
+ */
+function policyTrailer(edits: MemoryChangeRequest["edits"]): string {
+  const lines = edits
+    .filter((edit) => edit.policyRef !== undefined)
+    .map((edit) => `Ohara-Policy: ${edit.documentId}\t${edit.policyRef}`);
+  return lines.length === 0 ? "" : `\n\n${lines.join("\n")}`;
+}
+
+/** The policies a commit message names, by document. */
+function policiesOfMessage(message: string): Map<string, string> {
+  const policies = new Map<string, string>();
+  for (const line of message.split("\n")) {
+    const match = /^Ohara-Policy: ([^\t]+)\t([^\t]+)$/.exec(line);
+    if (match !== null) policies.set(match[1]!, match[2]!);
+  }
+  return policies;
+}
+
 export interface MemoryChangeRequest {
   requestId: string;
   expectedRepositoryRevision: string;
-  edits: { documentId: string; expectedContentRef?: string; markdown?: string; delete?: true }[];
+  edits: {
+    documentId: string;
+    expectedContentRef?: string;
+    markdown?: string;
+    delete?: true;
+    /**
+     * The policy the document names after this edit.
+     *
+     * `docs/memory.md` §Access Interface has each revision carry an optional
+     * `policyRef`, and the Identity Gate checks it. A policy that lived only in
+     * the writer's memory would be lost on restart, so it travels with the commit
+     * — the same place the rationale does — and hydration reads it back.
+     */
+    policyRef?: string;
+  }[];
   rationale: string;
 }
 
@@ -88,24 +126,30 @@ export class MemoryRepository {
    * from Git alone: the commit identity, its parent and its rationale are the
    * commit's own metadata.
    */
-  async log(): Promise<{ commit: string; parent: string; rationale: string; recordedAt: string }[]> {
+  async log(): Promise<
+    { commit: string; parent: string; rationale: string; recordedAt: string; policies: Map<string, string> }[]
+  > {
     const published = await this.#publishedRevision();
     if (published === undefined) return [];
     // `docs/storage.md` §Instants: recorded times are UTC RFC 3339. Git is asked
     // for the committer timestamp in seconds and it is converted here, because
     // `%cI` renders in the local offset and a date filter compares instants.
-    const listing = await this.#git(["log", "--format=%H%x00%p%x00%ct%x00%s", published]);
+    // `%x1e` is the record separator: a commit body is multi-line, so a newline
+    // would split one commit into several records.
+    const listing = await this.#git(["log", "--format=%x1e%H%x00%p%x00%ct%x00%B", published]);
     return listing
-      .split("\n")
-      .filter((line) => line.length > 0)
-      .map((line) => {
-        const [commit, parent, recordedAt, rationale] = line.split("\x00");
+      .split("\x1e")
+      .filter((record) => record.length > 0)
+      .map((record) => {
+        const [commit, parent, recordedAt, fullMessage] = record.split("\x00");
+        const rationale = (fullMessage ?? "").split("\n")[0] ?? "";
         const seconds = Number.parseInt(recordedAt ?? "", 10);
         return {
           commit: commit ?? "",
           parent: parent ?? "",
           recordedAt: Number.isNaN(seconds) ? "" : new Date(seconds * 1000).toISOString(),
-          rationale: rationale ?? "",
+          rationale,
+          policies: policiesOfMessage(fullMessage ?? ""),
         };
       });
   }
@@ -144,6 +188,12 @@ export class MemoryRepository {
    * The paths are the document identities; an added or modified path carries the
    * body it now holds, a removed one is a deletion.
    */
+  /** The policies one commit names, by document. */
+  async policiesOf(commit: string): Promise<Map<string, string>> {
+    const message = await this.#git(["log", "-1", "--format=%B", commit]).catch(() => "");
+    return policiesOfMessage(message);
+  }
+
   async editsOf(commit: string): Promise<MemoryChangeRequest["edits"]> {
     // The root commit has no parent to diff against: everything in its tree is
     // an addition it introduced, and the authorization of a retry has to see
@@ -277,7 +327,10 @@ export class MemoryRepository {
         tree,
         ...(published === undefined ? [] : ["-p", published]),
         "-m",
-        request.rationale,
+        // The rationale is the subject and the policies are a trailer, so a commit
+        // still has one human-readable summary line and the metadata hydration
+        // needs is beside it.
+        `${request.rationale}${policyTrailer(request.edits)}`,
       ]);
       // The candidate is pinned before publication, so recovery reproduces the
       // same commit identity from Git alone.

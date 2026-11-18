@@ -282,11 +282,22 @@ const dependencies: CliDependencies = {
       // subscription to resume from its retained position: both live in the
       // host's own database rather than a process's memory.
       subscriptionStore: store,
-      // The collection grant is what authorizes ordinary shared Memory; the
-      // document identity matters when a document carries its own policy, which
-      // the Identity Gate checks beside this grant.
-      authorize: (_documentId, revision) =>
-        policies.authorizes(memoryPolicyRef, "host-user", MEMORY_RESOURCE, revision === undefined ? "write" : "read"),
+      // `docs/memory.md` §Access Interface: "Identity Gate checks both the
+      // historical resource policy and current authorization; referring to an old
+      // revision cannot restore revoked access. An absent `policyRef` means
+      // ordinary shared Memory, still subject to execution scope." So the
+      // collection grant is the floor, a document's own policy is checked beside
+      // it, and a historical revision is evaluated through `authorizesRevision`
+      // — the historical grant must hold and the current one must still hold.
+      authorize: (documentId, revision) => {
+        const action = revision === undefined ? "write" : "read";
+        if (!policies.authorizes(memoryPolicyRef, "host-user", MEMORY_RESOURCE, action)) return false;
+        const documentPolicy = memory.policyOf(documentId);
+        if (documentPolicy === undefined) return true;
+        return revision === undefined
+          ? policies.authorizes(documentPolicy, "host-user", documentId, action)
+          : policies.authorizesRevision(documentPolicy, revision, "host-user", documentId, action);
+      },
     });
     // One composition function rather than an inline literal, so a check can build this
     // and resume through it: the inline version was missing `constructBranch` and every

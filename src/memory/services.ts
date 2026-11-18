@@ -38,6 +38,15 @@ export const MEMORY_RESOURCE = "memory";
 
 export interface MemoryServices {
   store: MemoryStore;
+  /**
+   * A document's own policy at the latest published revision, if it carries one.
+   *
+   * Exposed on the shared unit because the authorization callback is built beside
+   * it: `docs/memory.md` §Access Interface has the Identity Gate check a document's
+   * policy beside the collection grant, and only the store knows which policy a
+   * document names.
+   */
+  policyOf(documentId: string): string | undefined;
   links: MemoryLinks;
   subscriptions: MemorySubscriptions;
 }
@@ -49,6 +58,7 @@ export function buildMemoryServices(options: MemoryServicesOptions): MemoryServi
   });
   return {
     store,
+    policyOf: (documentId) => store.policyOf(documentId),
     links: new MemoryLinks(store),
     subscriptions: new MemorySubscriptions(store, options.subscriptionStore),
   };

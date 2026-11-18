@@ -33,6 +33,14 @@ export interface MemoryEdit {
   expectedContentRef?: string;
   markdown?: string;
   delete?: true;
+  /**
+   * The policy this document names after the edit.
+   *
+   * `docs/memory.md` §Access Interface: "An absent `policyRef` means ordinary
+   * shared Memory." Without a way to name one, the field could exist and never be
+   * set, so a document could not be restricted at all.
+   */
+  policyRef?: string;
 }
 
 export interface MemoryChange {
@@ -173,7 +181,13 @@ export class MemoryStore {
     const log = await this.#repository.log();
     for (const entry of [...log].reverse()) {
       this.#revisions.push(
-        await this.#snapshotOf(entry.commit, entry.parent === "" ? INITIAL_REVISION : entry.parent, entry.rationale, entry.recordedAt),
+        await this.#snapshotOf(
+          entry.commit,
+          entry.parent === "" ? INITIAL_REVISION : entry.parent,
+          entry.rationale,
+          entry.recordedAt,
+          entry.policies,
+        ),
       );
     }
     this.#published = published;
@@ -183,10 +197,23 @@ export class MemoryStore {
   }
 
   /** Mirrors one Git commit into the store's snapshot list. */
-  async #snapshotOf(commit: string, parent: string, rationale: string, recordedAt: string): Promise<RevisionSnapshot> {
+  async #snapshotOf(
+    commit: string,
+    parent: string,
+    rationale: string,
+    recordedAt: string,
+    policies?: Map<string, string>,
+  ): Promise<RevisionSnapshot> {
     const documents = new Map<string, DocumentState>();
     for (const [documentId, markdown] of await this.#repository.documentsAt(commit)) {
-      documents.set(documentId, { markdown, contentRef: contentRefOf(markdown) });
+      // The policy travels with the commit, so a restart reads the restriction
+      // back rather than treating a restricted document as ordinary shared Memory.
+      const policyRef = policies?.get(documentId);
+      documents.set(documentId, {
+        markdown,
+        contentRef: contentRefOf(markdown),
+        ...(policyRef === undefined ? {} : { policyRef }),
+      });
     }
     return {
       commit,
@@ -361,10 +388,11 @@ export class MemoryStore {
         continue;
       }
       const markdown = edit.markdown!;
+      const policyRef = edit.policyRef ?? existing?.policyRef;
       candidate.set(edit.documentId, {
         markdown,
         contentRef: contentRefOf(markdown),
-        ...(existing?.policyRef === undefined ? {} : { policyRef: existing.policyRef }),
+        ...(policyRef === undefined ? {} : { policyRef }),
       });
     }
 
@@ -391,7 +419,13 @@ export class MemoryStore {
         // the repository knows only the latter for it.
         expectedRepositoryRevision:
           change.expectedRepositoryRevision === INITIAL_REVISION ? "unpublished" : change.expectedRepositoryRevision,
-        edits: change.edits,
+        edits: change.edits.map((edit) => ({
+          documentId: edit.documentId,
+          ...(edit.expectedContentRef === undefined ? {} : { expectedContentRef: edit.expectedContentRef }),
+          ...(edit.markdown === undefined ? {} : { markdown: edit.markdown }),
+          ...(edit.delete === undefined ? {} : { delete: edit.delete }),
+          ...(edit.policyRef === undefined ? {} : { policyRef: edit.policyRef }),
+        })),
         rationale: change.rationale,
       },
       () => true,
@@ -409,6 +443,8 @@ export class MemoryStore {
         // together, and a retry of the same request must not record a second
         // time for it.
         await this.#repository.recordedAtOf(commit),
+        // A retry publishes a pinned candidate, whose policies are in its message.
+        await this.#repository.policiesOf(commit),
       ));
     if (existing === undefined) {
       this.#revisions.push(snapshot);
@@ -532,6 +568,19 @@ export class MemoryStore {
       throw new MemoryError("unknown_revision", `unknown memory revision: ${revision}`);
     }
     return new Map([...snapshot.documents].filter(([documentId]) => authorize(documentId)));
+  }
+
+  /**
+   * A document's own policy at the latest published revision, when it carries one.
+   *
+   * `docs/memory.md` §Access Interface: an absent `policyRef` means ordinary
+   * shared Memory, so this answer distinguishes "no policy of its own" from "a
+   * policy named here". The authorization callback receives the document ID, but
+   * only the store can say which policy that document names.
+   */
+  policyOf(documentId: string): string | undefined {
+    const current = this.#revisions[this.#revisions.length - 1];
+    return current?.documents.get(documentId)?.policyRef;
   }
 
   /** Reports whether the current authorization permits reading a document. */

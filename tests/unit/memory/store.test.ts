@@ -429,3 +429,52 @@ describe("Memory document diff", () => {
     ).toThrow(/unavailable/);
   });
 });
+
+describe("Memory document policy", () => {
+  it("lets a document's own policy tighten the collection grant", async () => {
+    // `docs/memory.md` §Access Interface: "Identity Gate checks both the historical
+    // resource policy and current authorization ... An absent `policyRef` means
+    // ordinary shared Memory." A reader the collection grants but the document's
+    // own policy refuses must be refused.
+    // The write is allowed (the document does not exist yet); the read is what the
+    // restricted policy must refuse.
+    let refuseReads = false;
+    const memory = new MemoryStore({
+      repositoryDirectory: memoryDirectory(),
+      authorize: () => !refuseReads,
+    });
+    await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: INITIAL_REVISION,
+      edits: [{ documentId: "doc-1", markdown: "# One", policyRef: "ohara://policy/restricted?revision=1" }],
+      rationale: "restricted",
+    });
+    refuseReads = true;
+
+    // The store reports the policy the document names, so a gate can evaluate it.
+    expect(memory.policyOf("doc-1")).toBe("ohara://policy/restricted?revision=1");
+    // And the gate's refusal is what the read returns.
+    expect((await memory.read({ documentId: "doc-1" })).available).toBe(false);
+  });
+});
+
+describe("Memory policy durability", () => {
+  it("reads a document's policy back after a restart", async () => {
+    // `docs/memory.md` §Access Interface has each revision carry an optional
+    // `policyRef`. A policy that lived only in the writing process would let a
+    // restricted document become ordinary shared Memory after a restart.
+    const directory = memoryDirectory();
+    const first = new MemoryStore({ repositoryDirectory: directory, authorize: () => true });
+    await first.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: INITIAL_REVISION,
+      edits: [{ documentId: "doc-1", markdown: "# One", policyRef: "ohara://policy/restricted?revision=1" }],
+      rationale: "restricted",
+    });
+
+    const second = new MemoryStore({ repositoryDirectory: directory, authorize: () => true });
+    await second.read({ documentId: "doc-1" });
+
+    expect(second.policyOf("doc-1")).toBe("ohara://policy/restricted?revision=1");
+  });
+});
