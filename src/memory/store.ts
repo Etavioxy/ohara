@@ -55,6 +55,8 @@ export interface MemoryCommit {
   commit: string;
   parent: string;
   rationale: string;
+  /** The commit's own recorded instant, as UTC RFC 3339. */
+  recordedAt: string;
   edits: MemoryEdit[];
 }
 
@@ -92,6 +94,8 @@ interface RevisionSnapshot {
   commit: string;
   parent: string;
   rationale: string;
+  /** The commit's own recorded instant, as UTC RFC 3339. */
+  recordedAt: string;
   edits: MemoryEdit[];
   documents: Map<string, DocumentState>;
 }
@@ -120,6 +124,7 @@ export class MemoryStore {
       commit: INITIAL_REVISION,
       parent: "",
       rationale: "initial",
+      recordedAt: "",
       edits: [],
       documents: new Map(),
     });
@@ -144,7 +149,7 @@ export class MemoryStore {
     const log = await this.#repository.log();
     for (const entry of [...log].reverse()) {
       this.#revisions.push(
-        await this.#snapshotOf(entry.commit, entry.parent === "" ? INITIAL_REVISION : entry.parent, entry.rationale),
+        await this.#snapshotOf(entry.commit, entry.parent === "" ? INITIAL_REVISION : entry.parent, entry.rationale, entry.recordedAt),
       );
     }
     this.#published = published;
@@ -154,7 +159,7 @@ export class MemoryStore {
   }
 
   /** Mirrors one Git commit into the store's snapshot list. */
-  async #snapshotOf(commit: string, parent: string, rationale: string): Promise<RevisionSnapshot> {
+  async #snapshotOf(commit: string, parent: string, rationale: string, recordedAt: string): Promise<RevisionSnapshot> {
     const documents = new Map<string, DocumentState>();
     for (const [documentId, markdown] of await this.#repository.documentsAt(commit)) {
       documents.set(documentId, { markdown, contentRef: contentRefOf(markdown) });
@@ -163,9 +168,21 @@ export class MemoryStore {
       commit,
       parent,
       rationale,
+      recordedAt,
       edits: await this.#repository.editsOf(commit),
       documents,
     };
+  }
+
+  /**
+   * The recorded instant of one published revision, as UTC RFC 3339.
+   *
+   * The unified search filters Memory objects by their recorded time
+   * (`docs/views/global-search.md` §Query and result), so a caller needs the
+   * instant of a revision rather than its commit identity.
+   */
+  recordedAtOf(revision: string): string | undefined {
+    return this.#revisions.find((candidate) => candidate.commit === revision)?.recordedAt;
   }
 
   /**
@@ -204,6 +221,7 @@ export class MemoryStore {
         commit: revision.commit,
         parent: revision.parent,
         rationale: revision.rationale,
+        recordedAt: revision.recordedAt,
         edits: revision.edits
           .filter((edit) => authorize(edit.documentId))
           .map((edit) => ({ ...edit })),
@@ -347,6 +365,11 @@ export class MemoryStore {
         commit,
         this.#published === commit ? "" : this.#published,
         change.rationale,
+        // The commit's own instant, read back from Git rather than taken from
+        // this process's clock: the commit identity and its time travel
+        // together, and a retry of the same request must not record a second
+        // time for it.
+        await this.#repository.recordedAtOf(commit),
       ));
     if (existing === undefined) {
       this.#revisions.push(snapshot);

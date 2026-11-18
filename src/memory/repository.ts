@@ -88,17 +88,40 @@ export class MemoryRepository {
    * from Git alone: the commit identity, its parent and its rationale are the
    * commit's own metadata.
    */
-  async log(): Promise<{ commit: string; parent: string; rationale: string }[]> {
+  async log(): Promise<{ commit: string; parent: string; rationale: string; recordedAt: string }[]> {
     const published = await this.#publishedRevision();
     if (published === undefined) return [];
-    const listing = await this.#git(["log", "--format=%H%x00%p%x00%s", published]);
+    // `docs/storage.md` §Instants: recorded times are UTC RFC 3339. Git is asked
+    // for the committer timestamp in seconds and it is converted here, because
+    // `%cI` renders in the local offset and a date filter compares instants.
+    const listing = await this.#git(["log", "--format=%H%x00%p%x00%ct%x00%s", published]);
     return listing
       .split("\n")
       .filter((line) => line.length > 0)
       .map((line) => {
-        const [commit, parent, rationale] = line.split("\x00");
-        return { commit: commit ?? "", parent: parent ?? "", rationale: rationale ?? "" };
+        const [commit, parent, recordedAt, rationale] = line.split("\x00");
+        const seconds = Number.parseInt(recordedAt ?? "", 10);
+        return {
+          commit: commit ?? "",
+          parent: parent ?? "",
+          recordedAt: Number.isNaN(seconds) ? "" : new Date(seconds * 1000).toISOString(),
+          rationale: rationale ?? "",
+        };
       });
+  }
+
+  /**
+   * One commit's recorded instant, as UTC RFC 3339.
+   *
+   * `docs/storage.md` §Instants: a recorded time is a UTC RFC 3339 instant. The
+   * committer timestamp is the commit's own time — the same fact `log` reports —
+   * and it is read from Git rather than from this process's clock so a retry of
+   * the same request cannot record a second time for a commit that already
+   * exists.
+   */
+  async recordedAtOf(commit: string): Promise<string> {
+    const seconds = Number.parseInt((await this.#git(["show", "--format=%ct", "-s", commit])).trim(), 10);
+    return Number.isNaN(seconds) ? "" : new Date(seconds * 1000).toISOString();
   }
 
   /** The documents a commit's tree holds, keyed by document id. */

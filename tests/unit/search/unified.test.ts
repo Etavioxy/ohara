@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ExecutionStore } from "../../../src/storage/execution-store.js";
-import { UnifiedSearch, type UnifiedSource } from "../../../src/search/unified.js";
+import { UnifiedSearch, type SearchObjectKind, type UnifiedSource } from "../../../src/search/unified.js";
 
 /**
  * `docs/views/global-search.md` §Ngram storage: "Use an FTS5 trigram projection
@@ -24,7 +24,13 @@ afterEach(() => {
   for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function sourceOf(kind: string, reference: string, title: string, body: string, recordedAt = "2026-01-01T00:00:00Z"): UnifiedSource {
+function sourceOf(
+  kind: SearchObjectKind,
+  reference: string,
+  title: string,
+  body: string,
+  recordedAt = "2026-01-01T00:00:00Z",
+): UnifiedSource {
   return { kind, reference, revision: "1", title, body, recordedAt, authorize: () => true };
 }
 

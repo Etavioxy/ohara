@@ -1201,17 +1201,22 @@ const dependencies: CliDependencies = {
     );
 
     // The unified search indexes the object kinds this build has: published
-    // Probe records, current Memory documents and registered CLI names. Run
-    // titles and native entries join when their text is queryable; published
-    // presentations join in the presentation phase.
+    // Probe records, current Memory documents and the registered toolset
+    // catalog. Run titles and native entries join when their text is queryable;
+    // published presentations join in the presentation phase.
     const { UnifiedSearch } = await import("../search/unified.js");
+    // A catalog entry carries no recorded instant of its own — the catalog file
+    // is rewritten rather than versioned — so its recorded time is when this
+    // host read it. It is stated once for every entry rather than recomputed per
+    // entry, which would give entries read in the same reindex different times.
+    const catalogRecordedAt = new Date().toISOString();
     const unifiedSearch = new UnifiedSearch({
       store,
       workCeiling: 500,
       pageSize: 20,
       sources: () => [
         ...probes.probes.publishedRevisions().map((record) => ({
-          kind: "probe",
+          kind: "probe" as const,
           reference: `ohara://probe/${record.probeId}`,
           revision: record.revision,
           title: record.inquiry,
@@ -1227,22 +1232,28 @@ const dependencies: CliDependencies = {
             policies.authorizes(memoryPolicyRef, "host-user", MEMORY_RESOURCE, "read"),
           )
           .entries()].map(([documentId, document]) => ({
-          kind: "memory",
+          kind: "memory" as const,
           reference: `ohara://memory_revision/${documentId}`,
           revision: memory.store.currentRevision(),
           title: document.markdown.split("\n")[0]?.replace(/^#\s*/, "") ?? documentId,
           body: document.markdown,
-          recordedAt: memory.store.currentRevision(),
+          // "Date filters use the object's recorded/created timestamp"
+          // (`docs/views/global-search.md` §Query and result). A Memory
+          // revision's recorded instant is its commit's own time; the commit
+          // identity is not a time and sorting by it compares hash prefixes.
+          recordedAt: memory.store.recordedAtOf(memory.store.currentRevision()) ?? "",
           authorize: () => policies.authorizes(memoryPolicyRef, "host-user", MEMORY_RESOURCE, "read"),
         })),
         ...[...loadCatalogView(process.env["OHARA_TOOLSET_ROOT"] ?? join(dataRoot(), "toolset")).executables].map(
           (path) => ({
-            kind: "cli",
-            reference: `ohara://cli/${path}`,
+            // `docs/views/global-search.md` §Query and result allows `toolset`
+            // as a kind and no `cli`; a registered command is a toolset object.
+            kind: "toolset" as const,
+            reference: `ohara://toolset/${path}`,
             revision: "1",
             title: path,
             body: `the managed CLI at ${path}`,
-            recordedAt: new Date().toISOString(),
+            recordedAt: catalogRecordedAt,
             authorize: () => true,
           }),
         ),

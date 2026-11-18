@@ -21,8 +21,19 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { ExecutionStore } from "../storage/execution-store.js";
 
+/**
+ * The object kinds the contract admits.
+ *
+ * `docs/views/global-search.md` §Query and result declares them as
+ * `SearchObjectKind`; typing the sources and hits with it is what stops a
+ * composition root from labelling a result with a kind the contract does not
+ * have — "cli" was exactly that, and a client cannot filter or render a kind
+ * outside the union.
+ */
+export type SearchObjectKind = "run" | "fork" | "probe" | "memory" | "presentation" | "toolset";
+
 export interface UnifiedSource {
-  kind: string;
+  kind: SearchObjectKind;
   reference: string;
   revision: string;
   title: string;
@@ -32,7 +43,7 @@ export interface UnifiedSource {
 }
 
 export interface UnifiedHit {
-  kind: string;
+  kind: SearchObjectKind;
   reference: string;
   revision: string;
   title: string;
@@ -101,7 +112,7 @@ export class UnifiedCursorError extends Error {
 }
 
 interface NormalizedDocument {
-  kind: string;
+  kind: SearchObjectKind;
   reference: string;
   revision: string;
   title: string;
@@ -247,7 +258,7 @@ export class UnifiedSearch {
   search(input: {
     text: string;
     terms?: string[];
-    kinds?: string[];
+    kinds?: readonly SearchObjectKind[];
     recordedFrom?: string;
     recordedUntil?: string;
     cursor?: string;
@@ -303,7 +314,7 @@ export class UnifiedSearch {
    */
   #requestDigest(
     text: string,
-    kinds: string[] | undefined,
+    kinds: readonly SearchObjectKind[] | undefined,
     terms: string[],
     dates: { from?: string; until?: string },
   ): string {
@@ -435,8 +446,8 @@ export class UnifiedSearch {
   }
 
   #admits(
-    kind: string,
-    kinds: string[] | undefined,
+    kind: SearchObjectKind,
+    kinds: readonly SearchObjectKind[] | undefined,
     recordedAt: string,
     dates: { from?: string; until?: string } | undefined,
   ): boolean {
@@ -448,7 +459,12 @@ export class UnifiedSearch {
     return true;
   }
 
-  #projectedSearch(normalizedQuery: string, kinds: string[] | undefined, authorized: Set<string>, terms: string[]): UnifiedHit[] {
+  #projectedSearch(
+    normalizedQuery: string,
+    kinds: readonly SearchObjectKind[] | undefined,
+    authorized: Set<string>,
+    terms: string[],
+  ): UnifiedHit[] {
     // The query compiler emits a bound, quoted candidate term: an embedded
     // double quote is doubled, so user quotes, punctuation, `%` and `_` cannot
     // become FTS grammar (`docs/views/global-search.md` §Ngram storage).
@@ -460,7 +476,12 @@ export class UnifiedSearch {
     return this.#verifyAndRank(candidates, normalizedQuery, kinds, terms);
   }
 
-  #bigramSearch(normalizedQuery: string, kinds: string[] | undefined, authorized: Set<string>, terms: string[]): UnifiedHit[] {
+  #bigramSearch(
+    normalizedQuery: string,
+    kinds: readonly SearchObjectKind[] | undefined,
+    authorized: Set<string>,
+    terms: string[],
+  ): UnifiedHit[] {
     const candidates = this.#options.store
       .query<{ reference: string }>(`select reference from search_bigram where gram = ?`, normalizedQuery)
       .map((row) => row.reference)
@@ -472,7 +493,12 @@ export class UnifiedSearch {
    * Verifies candidates by literal normalized substring against the indexed
    * source revision, then ranks them.
    */
-  #verifyAndRank(candidates: string[], normalizedQuery: string, kinds: string[] | undefined, terms: string[]): UnifiedHit[] {
+  #verifyAndRank(
+    candidates: string[],
+    normalizedQuery: string,
+    kinds: readonly SearchObjectKind[] | undefined,
+    terms: string[],
+  ): UnifiedHit[] {
     const hits: UnifiedHit[] = [];
     const seen = new Set<string>();
     for (const reference of candidates) {
@@ -504,7 +530,7 @@ export class UnifiedSearch {
 
   #documentOfRow(row: Record<string, unknown>): NormalizedDocument {
     const document: NormalizedDocument = {
-      kind: String(row["kind"]),
+      kind: String(row["kind"]) as SearchObjectKind,
       reference: String(row["reference"]),
       revision: String(row["revision"]),
       title: String(row["title"]),
@@ -581,7 +607,7 @@ export class UnifiedSearch {
 
   #boundedScan(
     character: string,
-    kinds: string[] | undefined,
+    kinds: readonly SearchObjectKind[] | undefined,
     authorized: Set<string>,
     continuation: CursorPayload | undefined,
     terms: string[],
