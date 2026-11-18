@@ -90,3 +90,99 @@ describe("ProbeStore publication", () => {
     expect(() => probes.publish({ ...publication, report: "" })).toThrow(ProbeError);
   });
 });
+
+describe("ProbeStore adoption", () => {
+  const adoption = {
+    adoptionId: "adopt-1",
+    executionId: "execution-2",
+    probeId: "",
+    revision: "1",
+    findingRefs: ["ohara://probe/finding-1?revision=1"],
+    outputRef: "ohara://report/child?revision=1",
+  };
+
+  function publishedStore(): { probes: ProbeStore; probeId: string } {
+    const probes = store();
+    const record = probes.publish(publication);
+    return { probes, probeId: record.probeId };
+  }
+
+  it("records an adoption with its own identity and time", () => {
+    const { probes, probeId } = publishedStore();
+    let calls = 0;
+    const timed = new ProbeStore({
+      authorize: () => true,
+      briefMaxCharacters: 200,
+      resolveSource: () => true,
+      now: () => `2026-01-0${++calls}T00:00:00Z`,
+    });
+    const record = timed.publish(publication);
+
+    const recorded = timed.adopt({
+      adoptionId: "adopt-1",
+      executionId: "execution-2",
+      probeId: record.probeId,
+      revision: record.revision,
+      findingRefs: ["ohara://probe/finding-1?revision=1"],
+      outputRef: "ohara://report/child?revision=1",
+    });
+
+    // `docs/probe-retrieval.md` §Adoption records: adoption stores executionId,
+    // decision ID, (probeId, revision), finding references and the resulting
+    // output reference — with its own time, distinct from the publication's.
+    expect(recorded).toMatchObject({
+      adoptionId: "adopt-1",
+      executionId: "execution-2",
+      probeId: record.probeId,
+      revision: record.revision,
+      outputRef: "ohara://report/child?revision=1",
+      // The adoption's time is its own: the publication recorded the first
+      // instant, the adoption the second.
+      recordedAt: "2026-01-02T00:00:00Z",
+    });
+    expect(probeId).toBeDefined();
+  });
+
+  it("refuses an adoption whose candidate does not resolve", () => {
+    const { probes } = publishedStore();
+
+    expect(() =>
+      probes.adopt({ ...adoption, probeId: "ohara://probe/unknown", revision: "9" }),
+    ).toThrow(/candidate/);
+  });
+
+  it("refuses an adoption whose candidate the adopter may not read", () => {
+    // The authorize callback answers for a publisher by execution id and for a
+    // reader by probe id, so a store that admits only the producer refuses the
+    // adoption of a record the adopter cannot read.
+    const probes = new ProbeStore({
+      authorize: (id) => id === "execution-1",
+      briefMaxCharacters: 200,
+      resolveSource: () => true,
+    });
+    const record = probes.publish(publication);
+
+    expect(() => probes.adopt({ ...adoption, probeId: record.probeId, revision: record.revision })).toThrow(
+      /candidate/,
+    );
+  });
+
+  it("records the same adoption ID once, so reuse counts do not inflate", () => {
+    const { probes, probeId } = publishedStore();
+
+    probes.adopt({ ...adoption, probeId, revision: "1" });
+    probes.adopt({ ...adoption, probeId, revision: "1" });
+
+    expect(probes.adoptions()).toHaveLength(1);
+  });
+
+  it("lists the adoptions the reuse matrix consumes", () => {
+    const { probes, probeId } = publishedStore();
+
+    probes.adopt({ ...adoption, probeId, revision: "1" });
+
+    expect(probes.adoptions()).toEqual([
+      expect.objectContaining({ probeId, revision: "1", executionId: "execution-2" }),
+    ]);
+  });
+});

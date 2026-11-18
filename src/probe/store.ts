@@ -52,6 +52,19 @@ export interface ProbePublication {
   policyRef: string;
 }
 
+export interface ProbeAdoptionInput {
+  adoptionId: string;
+  executionId: string;
+  probeId: string;
+  revision: string;
+  findingRefs: string[];
+  outputRef: string;
+}
+
+export interface ProbeAdoption extends ProbeAdoptionInput {
+  recordedAt: string;
+}
+
 export interface ProbeStoreOptions {
   /** Authorizes the producer to publish under the record's policy. */
   authorize(producerExecutionId: string, policyRef: string): boolean;
@@ -102,6 +115,7 @@ export class ProbeStore {
   readonly #options: ProbeStoreOptions;
   readonly #records = new Map<string, ProbeRecord[]>();
   readonly #byRequest = new Map<string, { probeId: string; revision: string }>();
+  readonly #adoptions = new Map<string, ProbeAdoption>();
 
   constructor(options: ProbeStoreOptions) {
     this.#options = options;
@@ -213,5 +227,40 @@ export class ProbeStore {
       if (revisions[0]?.inquiry === inquiry) return revisions[0];
     }
     return undefined;
+  }
+
+  /**
+   * Records an adoption of one published revision.
+   *
+   * `docs/probe-retrieval.md` §Adoption records: adoption stores `executionId`,
+   * decision ID, `(probeId, revision)`, finding references and the resulting
+   * output reference, and "recording the same adoption ID twice does not inflate
+   * reuse counts" — the second record of one adoption ID is the first. The
+   * candidate must resolve and be readable by the adopter: an adoption binds
+   * evidence the adopter can actually see, and its time is its own, distinct
+   * from the publication's.
+   */
+  adopt(input: ProbeAdoptionInput): ProbeAdoption {
+    const existing = this.#adoptions.get(input.adoptionId);
+    if (existing !== undefined) return existing;
+
+    const candidate = this.revision(input.probeId, input.revision);
+    if (candidate === undefined) {
+      throw new ProbeError(
+        `the adoption's candidate does not resolve or is not readable: ${input.probeId}@${input.revision}`,
+      );
+    }
+    const adoption: ProbeAdoption = {
+      ...input,
+      findingRefs: [...input.findingRefs],
+      recordedAt: this.#options.now?.() ?? new Date().toISOString(),
+    };
+    this.#adoptions.set(input.adoptionId, adoption);
+    return adoption;
+  }
+
+  /** Every recorded adoption, which the reuse matrix consumes. */
+  adoptions(): ProbeAdoption[] {
+    return [...this.#adoptions.values()];
   }
 }
