@@ -1203,6 +1203,7 @@ const dependencies: CliDependencies = {
     const unifiedSearch = new UnifiedSearch({
       store,
       workCeiling: 500,
+      pageSize: 20,
       sources: () => [
         ...probes.probes.publishedRevisions().map((record) => ({
           kind: "probe",

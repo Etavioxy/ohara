@@ -52,6 +52,8 @@ export interface UnifiedSearchOptions {
   store: ExecutionStore;
   /** The work ceiling a single-character scan may spend before going partial. */
   workCeiling: number;
+  /** The page size every search is bounded by; the contract bounds it by configuration. */
+  pageSize: number;
   /** The sources the projections are rebuilt from; supplied by the host. */
   sources(): UnifiedSource[];
 }
@@ -183,20 +185,55 @@ export class UnifiedSearch {
     const normalizedQuery = normalize(input.text);
     const characters = [...normalizedQuery];
     const kinds = input.kinds;
+    // `docs/views/global-search.md`: "Revocation invalidates results, snippets,
+    // facets and cached pages." The authorized set is re-evaluated at query
+    // time — not at index time — so a permission revoked after indexing leaves
+    // the results with the revocation applied.
+    const authorized = this.#authorizedReferences();
 
     if (characters.length >= 3) {
-      const hits = this.#projectedSearch(normalizedQuery, kinds);
-      return { queryId, snapshotRevision, hits, completeness: "complete" };
+      const hits = this.#projectedSearch(normalizedQuery, kinds, authorized);
+      return this.#paged(queryId, snapshotRevision, hits);
     }
     if (characters.length === 2) {
-      const hits = this.#bigramSearch(normalizedQuery, kinds);
-      return { queryId, snapshotRevision, hits, completeness: "complete" };
+      const hits = this.#bigramSearch(normalizedQuery, kinds, authorized);
+      return this.#paged(queryId, snapshotRevision, hits);
     }
     if (characters.length === 1) {
-      return this.#boundedScan(normalizedQuery[0]!, kinds, input.cursor);
+      return this.#boundedScan(normalizedQuery[0]!, kinds, authorized, input.cursor);
     }
     // Whitespace-only text requests filtered browsing, not a body scan.
     return { queryId, snapshotRevision, hits: [], completeness: "complete" };
+  }
+
+  /**
+   * The references the sources' current authorization admits.
+   *
+   * Evaluated per query against the sources the host supplies, so a permission
+   * revoked after indexing is applied here rather than only at the next
+   * reindex.
+   */
+  #authorizedReferences(): Set<string> {
+    return new Set(
+      this.#options
+        .sources()
+        .filter((source) => source.authorize())
+        .map((source) => source.reference),
+    );
+  }
+
+  /** Bounds every search to the configured page size, with a continuation. */
+  #paged(queryId: string, snapshotRevision: string, hits: UnifiedHit[]): UnifiedResult {
+    if (hits.length <= this.#options.pageSize) {
+      return { queryId, snapshotRevision, hits, completeness: "complete" };
+    }
+    return {
+      queryId,
+      snapshotRevision,
+      hits: hits.slice(0, this.#options.pageSize),
+      nextCursor: String(this.#options.pageSize),
+      completeness: "partial",
+    };
   }
 
   #snapshotRevision(): string {
@@ -210,17 +247,19 @@ export class UnifiedSearch {
     return kinds === undefined || kinds.includes(kind);
   }
 
-  #projectedSearch(normalizedQuery: string, kinds?: string[]): UnifiedHit[] {
+  #projectedSearch(normalizedQuery: string, kinds: string[] | undefined, authorized: Set<string>): UnifiedHit[] {
     const candidates = this.#options.store
       .query<{ reference: string }>(`select reference from search_trigram where search_trigram match ?`, `"${normalizedQuery}"`)
-      .map((row) => row.reference);
+      .map((row) => row.reference)
+      .filter((reference) => authorized.has(reference));
     return this.#verifyAndRank(candidates, normalizedQuery, kinds);
   }
 
-  #bigramSearch(normalizedQuery: string, kinds?: string[]): UnifiedHit[] {
+  #bigramSearch(normalizedQuery: string, kinds: string[] | undefined, authorized: Set<string>): UnifiedHit[] {
     const candidates = this.#options.store
       .query<{ reference: string }>(`select reference from search_bigram where gram = ?`, normalizedQuery)
-      .map((row) => row.reference);
+      .map((row) => row.reference)
+      .filter((reference) => authorized.has(reference));
     return this.#verifyAndRank(candidates, normalizedQuery, kinds);
   }
 
@@ -326,7 +365,12 @@ export class UnifiedSearch {
     return `${from > 0 ? "…" : ""}${original.slice(from, to)}${to < original.length ? "…" : ""}`;
   }
 
-  #boundedScan(character: string, kinds: string[] | undefined, cursor?: string): UnifiedResult {
+  #boundedScan(
+    character: string,
+    kinds: string[] | undefined,
+    authorized: Set<string>,
+    cursor?: string,
+  ): UnifiedResult {
     const offset = cursor === undefined ? 0 : Number.parseInt(cursor, 10) || 0;
     // The scan pages through the authorized documents under the work ceiling:
     // one row past the ceiling tells the response it is partial.
@@ -355,13 +399,13 @@ export class UnifiedSearch {
         complete = false;
         break;
       }
-      if (!this.#admits(document.kind, kinds)) continue;
+      if (!this.#admits(document.kind, kinds) || !authorized.has(document.reference)) continue;
       scanned += 1;
       const inTitle = document.normalizedTitle.includes(character);
       const inBody = document.normalizedBody.includes(character);
       if (inTitle || inBody) hits.push(this.#hitOf(document, character, inTitle));
     }
-    const nextCursor = complete ? undefined : String(offset + scanned);
+    const nextCursor = complete ? undefined : String(offset + this.#options.workCeiling);
     return {
       queryId: randomUUID(),
       snapshotRevision: this.#snapshotRevision(),

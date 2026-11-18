@@ -21,11 +21,11 @@ function sourceOf(kind: string, reference: string, title: string, body: string, 
   return { kind, reference, revision: "1", title, body, recordedAt, authorize: () => true };
 }
 
-async function searchWith(sources: UnifiedSource[], workCeiling = 200) {
+async function searchWith(sources: UnifiedSource[], workCeiling = 200, pageSize = 20) {
   const dir = mkdtempSync(join(tmpdir(), "ohara-search-"));
   directories.push(dir);
   const store = await ExecutionStore.open(dir);
-  const search = new UnifiedSearch({ store, sources: () => sources, workCeiling });
+  const search = new UnifiedSearch({ store, sources: () => sources, workCeiling, pageSize });
   search.reindex(sources);
   return { search, store, dir };
 }
