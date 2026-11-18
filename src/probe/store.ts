@@ -90,7 +90,9 @@ export interface ProbeAdoption extends ProbeAdoptionInput {
 
 export interface ProbeStoreOptions {
   /** Authorizes the producer to publish under the record's policy. */
-  authorize(producerExecutionId: string, policyRef: string): boolean;
+  authorizeProducer?(producerExecutionId: string, policyRef: string): boolean;
+  /** Authorizes a principal to read a specific Probe revision. */
+  authorize(probeId: string, policyRef: string): boolean;
   briefMaxCharacters: number;
   /**
    * The longest normalized tag a publication may carry.
@@ -438,7 +440,10 @@ export class ProbeStore {
 
     // The producer must be authorized under the record's own policy, and every
     // source must resolve; neither check is optional.
-    if (!this.#options.authorize(publication.producerExecutionId, publication.policyRef)) {
+    // `docs/probe-retrieval.md` §Probe publication: the producer is authorized
+    // for publication, which is a write on the record's policy — not the read
+    // authorization a reader uses.
+    if (this.#options.authorizeProducer !== undefined && !this.#options.authorizeProducer(publication.producerExecutionId, publication.policyRef)) {
       throw new ProbeError("the producer is not authorized to publish under this policy");
     }
     for (const source of publication.sources) {
@@ -506,7 +511,9 @@ export class ProbeStore {
         producerId: record.producerExecutionId,
         recordedAt: record.recordedAt,
       },
-      () => this.#options.authorize(record.producerExecutionId, record.policyRef),
+      () =>
+        this.#options.authorizeProducer === undefined ||
+        this.#options.authorizeProducer(record.producerExecutionId, record.policyRef),
     );
     // The revision row, its tags and — when the change is audited — the entry
     // that describes it are one transaction. `docs/storage.md` §Audit log: "The

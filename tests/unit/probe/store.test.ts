@@ -301,3 +301,37 @@ describe("legacy adoption migration", () => {
     });
   });
 });
+
+describe("Probe publication authority", () => {
+  it("refuses a producer that may not publish under the record's policy", async () => {
+    // `docs/probe-retrieval.md` §Probe publication requires producer authority.
+    // Read authority is a different question: a principal that may read a Probe is
+    // not thereby allowed to publish one.
+    const probes = new ProbeStore({
+      // The reader may read everything; the producer may publish nothing.
+      authorize: () => true,
+      authorizeProducer: () => false,
+      briefMaxCharacters: 200,
+      resolveSource: () => true,
+    });
+
+    await expect(probes.publish(publication)).rejects.toThrow(/not authorized to publish/i);
+    expect(probes.all()).toEqual([]);
+  });
+
+  it("refuses a source reference that does not resolve", async () => {
+    const probes = new ProbeStore({
+      authorize: () => true,
+      briefMaxCharacters: 200,
+      resolveSource: (sourceRef) => sourceRef !== "ohara://material/missing?revision=1",
+    });
+
+    await expect(
+      probes.publish({
+        ...publication,
+        sources: [{ sourceRef: "ohara://material/missing?revision=1", retrievedAt: "2026-01-01T00:00:00Z" }],
+      }),
+    ).rejects.toThrow(/does not resolve/i);
+    expect(probes.all()).toEqual([]);
+  });
+});

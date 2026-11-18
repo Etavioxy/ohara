@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { MemoryStore, MemoryError } from "../../../src/memory/store.js";
+import { INITIAL_REVISION, MemoryStore, MemoryError } from "../../../src/memory/store.js";
 
 /**
  * Each store gets its own repository directory: the Git-backed history is
@@ -323,5 +323,109 @@ describe("MemoryStore writes", () => {
         rationale: "a retry naming different documents",
       }),
     ).rejects.toThrow(/doc-1/);
+  });
+});
+
+describe("Memory document diff", () => {
+  it("differs two revisions of one document", async () => {
+    // `docs/memory.md` §Memory Subscription: "Both sides of each displayed diff
+    // require access; newly granted access can supply current content without
+    // exposing an unauthorized old version." A diff is between two revisions of
+    // the same document, and each side is authorized separately.
+    const memory = new MemoryStore({ repositoryDirectory: memoryDirectory(), authorize: () => true });
+    const first = await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: INITIAL_REVISION,
+      edits: [{ documentId: "doc-1", markdown: "# Title\n\nfirst body" }],
+      rationale: "first",
+    });
+    const second = await memory.change({
+      requestId: "request-2",
+      expectedRepositoryRevision: first.repositoryRevision,
+      edits: [
+        {
+          documentId: "doc-1",
+          expectedContentRef: (await memory.read({ documentId: "doc-1" })).contentRef,
+          markdown: "# Title\n\nsecond body",
+        },
+      ],
+      rationale: "second",
+    });
+
+    const diff = memory.diff({
+      documentId: "doc-1",
+      fromRevision: first.repositoryRevision,
+      toRevision: second.repositoryRevision,
+      authorizeFrom: () => true,
+      authorizeTo: () => true,
+    });
+
+    expect(diff.changed).toBe(true);
+    // A unified diff of the one document, not of the whole tree.
+    expect(diff.unified).toContain("-first body");
+    expect(diff.unified).toContain("+second body");
+  });
+
+  it("refuses a diff across two documents", async () => {
+    // A diff is one document's revisions; a request naming two documents is not a
+    // diff of either, so it is refused rather than answered with something else.
+    const memory = new MemoryStore({ repositoryDirectory: memoryDirectory(), authorize: () => true });
+    const first = await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: INITIAL_REVISION,
+      edits: [
+        { documentId: "doc-1", markdown: "# One" },
+        { documentId: "doc-2", markdown: "# Two" },
+      ],
+      rationale: "first",
+    });
+
+    expect(() =>
+      memory.diff({
+        documentId: "doc-1",
+        fromRevision: first.repositoryRevision,
+        toRevision: first.repositoryRevision,
+        otherDocumentId: "doc-2",
+        authorizeFrom: () => true,
+        authorizeTo: () => true,
+      } as never),
+    ).toThrow(/one document/i);
+  });
+
+  it("does not expose an old version the caller may not read", async () => {
+    const memory = new MemoryStore({
+      repositoryDirectory: memoryDirectory(),
+      // Writable throughout; the diff's own per-side checks decide visibility.
+      authorize: () => true,
+    });
+    const first = await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: INITIAL_REVISION,
+      edits: [{ documentId: "doc-1", markdown: "# Secret" }],
+      rationale: "first",
+    });
+    const second = await memory.change({
+      requestId: "request-2",
+      expectedRepositoryRevision: first.repositoryRevision,
+      edits: [
+        {
+          documentId: "doc-1",
+          expectedContentRef: (await memory.read({ documentId: "doc-1" })).contentRef,
+          markdown: "# Secret\n\nmore",
+        },
+      ],
+      rationale: "second",
+    });
+
+    // Newly granted access supplies current content; the old side stays absent.
+    expect(() =>
+      memory.diff({
+        documentId: "doc-1",
+        fromRevision: first.repositoryRevision,
+        toRevision: second.repositoryRevision,
+        authorizeFrom: () => false,
+        authorizeTo: () => true,
+      }),
+    ).toThrow(/unavailable/);
   });
 });

@@ -105,6 +105,30 @@ export const INITIAL_REVISION = "0";
 
 const contentRefOf = (markdown: string): string => createHash("sha256").update(markdown).digest("hex");
 
+/**
+ * A unified diff of one document's two states.
+ *
+ * An absent side is an empty document, which is how a creation or a deletion is
+ * expressed. The body is compared line by line; a richer algorithm would be a
+ * different display, not a different fact.
+ */
+function unifiedDiffOf(documentId: string, before: string | undefined, after: string | undefined): string {
+  const beforeLines = (before ?? "").split("\n");
+  const afterLines = (after ?? "").split("\n");
+  const lines: string[] = [`--- a/${documentId}`, `+++ b/${documentId}`];
+  // The common prefix is context; everything after the first difference is
+  // expressed as removals then additions, which is the smallest useful shape for
+  // a document body.
+  let common = 0;
+  while (common < beforeLines.length && common < afterLines.length && beforeLines[common] === afterLines[common]) {
+    common += 1;
+  }
+  if (common > 0) lines.push(`@@ context @@`, ` ${beforeLines.slice(0, common).join("\n ")}`);
+  for (const line of beforeLines.slice(common)) lines.push(`-${line}`);
+  for (const line of afterLines.slice(common)) lines.push(`+${line}`);
+  return lines.join("\n");
+}
+
 export class MemoryStore {
   readonly #options: MemoryStoreOptions;
   readonly #repository: MemoryRepository;
@@ -299,6 +323,13 @@ export class MemoryStore {
       throw new MemoryError("invalid_change", "an empty change is rejected");
     }
     const current = this.#revisions[this.#revisions.length - 1];
+    // `docs/memory.md` §Transactional writes: "Conflicting revisions return a
+    // conflict without automatic overwrite or merge." The repository is the one
+    // that decides this, against the published ref, and it runs after
+    // authorization so a refused caller does not learn from a conflict that the
+    // revision moved. The store's contribution is to pass the caller's own
+    // expectation through rather than substituting its current value, which would
+    // make every stale request look current.
     const candidate = new Map(current?.documents ?? []);
 
     for (const edit of change.edits) {
@@ -351,7 +382,15 @@ export class MemoryStore {
     const result = await this.#repository.change(
       {
         requestId: change.requestId,
-        expectedRepositoryRevision: this.#published === INITIAL_REVISION ? "unpublished" : this.#published,
+        // The caller's own expectation, not this store's idea of where the
+        // repository is. They agree today, because `#published` tracks the
+        // published ref on every mirror — but passing the caller's value keeps the
+        // conflict decision with the repository, which is the one that reads the
+        // ref and the one `docs/memory.md` §Transactional writes makes responsible
+        // for it. The initial revision and "unpublished" name the same state, and
+        // the repository knows only the latter for it.
+        expectedRepositoryRevision:
+          change.expectedRepositoryRevision === INITIAL_REVISION ? "unpublished" : change.expectedRepositoryRevision,
         edits: change.edits,
         rationale: change.rationale,
       },
@@ -423,6 +462,59 @@ export class MemoryStore {
       if (!to.documents.has(documentId)) changed.add(documentId);
     }
     return [...changed];
+  }
+
+  /**
+   * The difference between two revisions of one document.
+   *
+   * `docs/memory.md` §Memory Subscription: "Both sides of each displayed diff
+   * require access; newly granted access can supply current content without
+   * exposing an unauthorized old version." So each side is authorized
+   * separately, an unreadable side makes the pair unavailable rather than
+   * partially shown, and a request naming more than one document is refused
+   * because it is not a diff of either.
+   */
+  diff(request: {
+    documentId: string;
+    fromRevision: string;
+    toRevision: string;
+    authorizeFrom: (documentId: string) => boolean;
+    authorizeTo: (documentId: string) => boolean;
+    /** A second document named in the request, which no diff can cover. */
+    otherDocumentId?: string;
+  }): { changed: boolean; unified: string } {
+    if (request.otherDocumentId !== undefined) {
+      throw new MemoryError(
+        "invalid_change",
+        `a diff covers one document, not ${request.documentId} and ${request.otherDocumentId}`,
+      );
+    }
+    const from = this.#revisions.find((revision) => revision.commit === request.fromRevision);
+    const to = this.#revisions.find((revision) => revision.commit === request.toRevision);
+    if (from === undefined) {
+      throw new MemoryError("unknown_revision", `unknown memory revision: ${request.fromRevision}`);
+    }
+    if (to === undefined) {
+      throw new MemoryError("unknown_revision", `unknown memory revision: ${request.toRevision}`);
+    }
+    // Both sides require access: a denied side is unavailable, not an empty text
+    // that would read as "the document was added here".
+    if (!request.authorizeFrom(request.documentId)) {
+      throw new MemoryError("unavailable", `the earlier revision of ${request.documentId} is unavailable`);
+    }
+    if (!request.authorizeTo(request.documentId)) {
+      throw new MemoryError("unavailable", `the later revision of ${request.documentId} is unavailable`);
+    }
+
+    const before = from.documents.get(request.documentId)?.markdown;
+    const after = to.documents.get(request.documentId)?.markdown;
+    if (before === undefined && after === undefined) {
+      throw new MemoryError("unavailable", `${request.documentId} exists at neither revision`);
+    }
+    return {
+      changed: before !== after,
+      unified: unifiedDiffOf(request.documentId, before, after),
+    };
   }
 
   /**

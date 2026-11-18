@@ -21,6 +21,14 @@ export interface ProbeServicesOptions {
   authorize(probeId: string, policyRef: string): boolean;
   /** Reports whether a source reference resolves; an unresolvable one is rejected. */
   resolveSource?(sourceRef: string): boolean;
+  /**
+   * Authorizes the producer to publish under the record's policy.
+   *
+   * `docs/probe-retrieval.md` §Probe publication: the producer holds authority to
+   * publish. This is not the read authorization the surface uses, and a reader
+   * that can read a Probe is not thereby able to publish one.
+   */
+  authorizeProducer?(producerExecutionId: string, policyRef: string): boolean;
   /** The longest brief a publication may carry. */
   briefMaxCharacters?: number;
   /** The clock a publication records; the host supplies one so a test can pin it. */
@@ -65,6 +73,7 @@ export function buildProbeServices(options: ProbeServicesOptions): ProbeServices
     // recorded, and the retrieval service reports it as unavailable rather than
     // inventing a substitute.
     resolveSource: options.resolveSource ?? (() => true),
+    ...(options.authorizeProducer === undefined ? {} : { authorizeProducer: options.authorizeProducer }),
     ...(options.now === undefined ? {} : { now: options.now }),
     // The adoption records are authoritative metadata: they are written
     // through the durable store, so a restart keeps the reuse matrix's

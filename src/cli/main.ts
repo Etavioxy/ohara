@@ -216,6 +216,15 @@ const dependencies: CliDependencies = {
     // evaluated.
     const { ManagedAccess } = await import("../storage/policies.js");
     const managedAccess = new ManagedAccess(policies, store);
+    // `docs/probe-retrieval.md` §Probe publication: "the host resolves source
+    // references before recording." A reference of the form
+    // `ohara://<kind>/<id>?revision=<n>` resolves when that record revision
+    // exists; anything else does not resolve.
+    const resolvesSourceRef = (candidate: typeof store, sourceRef: string): boolean => {
+      const match = /^ohara:\/\/[^/]+\/(.+?)\?revision=([^&]+)$/.exec(sourceRef);
+      if (match === null) return false;
+      return candidate.readRecordLocator(match[1]!, decodeURIComponent(match[2]!)) !== undefined;
+    };
     // The Probe services are one unit: a record published through the store is
     // findable through the retrieval service, and the index is derived from the
     // same database.
@@ -228,6 +237,19 @@ const dependencies: CliDependencies = {
       // a restart reads them back rather than an empty in-memory map.
       records,
       audit,
+      // `docs/probe-retrieval.md` §Probe publication: "the host resolves source
+      // references before recording" — a reference the store must resolve is one
+      // a record exists for.
+      // A source reference resolves when the record it names exists: the locator
+      // is what a publication's citation must point at.
+      resolveSource: (sourceRef) => resolvesSourceRef(store, sourceRef),
+      // The producer is authorized for publication as a write on the record's own
+      // policy. Publishing is not reading: a principal that may read a Probe is
+      // not thereby allowed to publish one.
+      authorizeProducer: (producerExecutionId, policyRef) =>
+        managedAccess.authorizesStored(producerExecutionId, "host-user", "write", [
+          { resourceId: policyRef, actions: ["write"] },
+        ]) || policies.authorizes(policyRef, "host-user", policyRef, "write"),
       authorize: (probeId, policyRef) =>
         // A registered member is authorized through its collection and member
         // policies; an unregistered one falls back to the record's own policy, so
