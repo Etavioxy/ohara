@@ -94,11 +94,27 @@ export interface AliasAuthority {
  */
 export type AliasCallAuthority = AliasAuthority;
 
+/**
+ * Records a binding change.
+ *
+ * `docs/tool-execution.md` §Alias tool: `bind` and `unbind` "compare the expected
+ * revision and record the mutation." A binding that lived only in this process
+ * would be gone after a restart, and the catalog revision it advanced would
+ * describe a change nothing holds.
+ */
+export type AliasMutationRecorder = (mutation: AliasMutation) => void;
+
+export type AliasMutation =
+  | { operation: "bind"; binding: AliasBinding; catalogRevision: string }
+  | { operation: "unbind"; cliId: string; catalogRevision: string };
+
 export class AliasTool {
   readonly #catalog: AliasCatalog;
+  readonly #recordMutation: AliasMutationRecorder | undefined;
 
-  constructor(catalog: AliasCatalog) {
+  constructor(catalog: AliasCatalog, recordMutation?: AliasMutationRecorder) {
     this.#catalog = catalog;
+    this.#recordMutation = recordMutation;
   }
 
   /** The catalog revision a caller must compare against to edit a binding. */
@@ -164,6 +180,7 @@ export class AliasTool {
     } else {
       this.#catalog.bindings[existing] = binding;
     }
+    this.#recordMutation?.({ operation: "bind", binding, catalogRevision: this.#catalog.revision });
     return binding;
   }
 
@@ -181,6 +198,7 @@ export class AliasTool {
     }
     this.#advance();
     this.#catalog.bindings.splice(index, 1);
+    this.#recordMutation?.({ operation: "unbind", cliId: request.cliId, catalogRevision: this.#catalog.revision });
   }
 
   /**

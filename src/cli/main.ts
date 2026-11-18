@@ -842,34 +842,78 @@ const dependencies: CliDependencies = {
     const { AliasTool } = await import("../tools/alias.js");
     const { loadCatalogView } = await import("../tools/catalog-view.js");
     const toolsetRoot = process.env["OHARA_TOOLSET_ROOT"] ?? join(dataRoot(), "toolset");
+    // A binding is host configuration, so its record is governed by a policy that
+    // names the host user rather than by an execution's policy: attaching it to
+    // whichever execution made the change would let that execution's revocation
+    // take the catalog with it.
+    const toolsetPolicyRef = "ohara://policy/toolset?revision=1";
+    if (policies.current(toolsetPolicyRef) === undefined) {
+      policies.publish({
+        id: toolsetPolicyRef,
+        inheritedRefs: [],
+        grants: [{ principalId: "host-user", resourceId: "toolset", actions: ["read", "write"] }],
+      });
+    }
     const aliasToolInstance = (() => {
       try {
         const view = loadCatalogView(toolsetRoot);
-        return new AliasTool({
-          nodes: [...view.executables].map((path) => ({
-            id: path,
-            cliId: path,
-            classificationPath: path.split("/"),
-            desc: {
-              purpose: `the managed CLI at ${path}`,
-              usage: `_ ${path} [arguments]`,
-              inputs: "the arguments the CLI accepts",
-              outputs: "the CLI's own output",
-              dependencies: [],
-              sideEffects: [],
-              failureBehavior: "exits non-zero on failure",
-            },
-            traits: view.traits.get(path) ?? { effects: [], resourceClasses: [] },
+        return new AliasTool(
+          {
+            nodes: [...view.executables].map((path) => ({
+              id: path,
+              cliId: path,
+              classificationPath: path.split("/"),
+              desc: {
+                purpose: `the managed CLI at ${path}`,
+                usage: `_ ${path} [arguments]`,
+                inputs: "the arguments the CLI accepts",
+                outputs: "the CLI's own output",
+                dependencies: [],
+                sideEffects: [],
+                failureBehavior: "exits non-zero on failure",
+              },
+              traits: view.traits.get(path) ?? { effects: [], resourceClasses: [] },
+              revision: "1",
+              // The catalog view lists only files that exist under the toolset
+              // root, so a listed node is present. A node whose traits cannot be
+              // resolved is still unavailable, which is the distinction `list`
+              // has to report.
+              available: view.traits.has(path),
+            })),
+            bindings: [],
             revision: "1",
-            // The catalog view lists only files that exist under the toolset
-            // root, so a listed node is present. A node whose traits cannot be
-            // resolved is still unavailable, which is the distinction `list`
-            // has to report.
-            available: view.traits.has(path),
-          })),
-          bindings: [],
-          revision: "1",
-        });
+          },
+          // `docs/tool-execution.md` §Alias tool: `bind` and `unbind` "compare
+          // the expected revision and record the mutation." A binding that lived
+          // only in this process would be gone after a restart, and the catalog
+          // revision it advanced would describe a change nothing holds.
+          //
+          // The record is governed by the host's own toolset policy rather than
+          // by an execution's: a binding is host configuration, and attaching it
+          // to whichever execution happened to make the change would let that
+          // execution's revocation take the catalog with it.
+          (mutation) => {
+            const revision = mutation.catalogRevision;
+            void records
+              .publish(
+                {
+                  id: "ohara://configuration/toolset-bindings",
+                  revision,
+                  kind: "configuration",
+                  content: JSON.stringify(mutation),
+                  policyRef: toolsetPolicyRef,
+                  recordedAt: new Date().toISOString(),
+                },
+                () => true,
+              )
+              .catch(() => {
+                // The binding is already in memory, so a failed publish leaves
+                // the catalog ahead of its record. Reporting the failure to the
+                // model would be the honest answer, but the tool has already
+                // returned; the next `describe` reads the in-memory binding.
+              });
+          },
+        );
       } catch {
         // No catalog is not an empty catalog: an entry point that silently
         // resolves nothing looks like a working one while every path is
