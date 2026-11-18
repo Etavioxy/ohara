@@ -314,6 +314,7 @@ const dependencies: CliDependencies = {
         "message",
         "alias",
         "memory",
+        "rag",
         "web_search",
         "fetch_content",
         "get_search_content",
@@ -1156,6 +1157,7 @@ const dependencies: CliDependencies = {
     // `docs/memory.md` §Access Interface — "The authenticated identity and scope
     // are supplied by the host."
     const { memoryTool } = await import("../pi/memory-tool.js");
+    const { ReuseHarness } = await import("../probe/reuse.js");
     tools.register(
       memoryTool({
         memoryOf: () => memory,
@@ -1164,6 +1166,32 @@ const dependencies: CliDependencies = {
           if (principalId === undefined) return false;
           return policies.authorizes(memoryPolicyRef, principalId, "memory", action);
         },
+      }),
+    );
+
+    // The rag tool searches, reads, assesses and adopts over the host's own
+    // Probe records; the reuse harness records its adoptions through the same
+    // store the retrieval service reads, so one adoption carries the decision
+    // id, the candidate check and its own time.
+    const reuse = new ReuseHarness({
+      authorize: (probeId, revision) => {
+        const record = probes.probes
+          .publishedRevisions()
+          .find((candidate) => candidate.probeId === probeId && candidate.revision === revision);
+        if (record === undefined) return false;
+        return (
+          managedAccess.authorizesStored(probeId, "host-user", "read", [{ resourceId: probeId, actions: ["read"] }]) ||
+          policies.authorizes(record.policyRef, "host-user", probeId, "read")
+        );
+      },
+      probes: probes.probes,
+    });
+    const { ragTool } = await import("../pi/rag-tool.js");
+    tools.register(
+      ragTool({
+        retrievalOf: () => probes.retrieval,
+        reuseOf: () => reuse,
+        executionOf: (context) => context.scope.executionId,
       }),
     );
 
