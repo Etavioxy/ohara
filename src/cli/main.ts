@@ -14,7 +14,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
@@ -340,7 +340,13 @@ const dependencies: CliDependencies = {
     // extension, host startup sets `PI_WEB_ACCESS_CACHE_ROOT` to a private cache
     // directory for that host instance under runtime storage." The setting is
     // process-wide, so it is set once here rather than per session.
+    //
+    // The directory is created with owner-only permissions rather than left for
+    // the extension to create: the contract says the cache is private, and a
+    // directory the extension made under its own umask would be readable by
+    // whatever the process umask allows.
     const webSearchCacheRoot = join(dataRoot(), "runtime", "web-access-cache");
+    mkdirSync(webSearchCacheRoot, { recursive: true, mode: 0o700 });
     process.env["PI_WEB_ACCESS_CACHE_ROOT"] = webSearchCacheRoot;
     const webSearchExtensionPath = resolveWebSearchExtension();
     // The cache root is process-wide, so it cannot tell one session's fetched
