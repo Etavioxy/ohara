@@ -1195,6 +1195,55 @@ const dependencies: CliDependencies = {
       }),
     );
 
+    // The unified search indexes the object kinds this build has: published
+    // Probe records, current Memory documents and registered CLI names. Run
+    // titles and native entries join when their text is queryable; published
+    // presentations join in the presentation phase.
+    const { UnifiedSearch } = await import("../search/unified.js");
+    const unifiedSearch = new UnifiedSearch({
+      store,
+      workCeiling: 500,
+      sources: () => [
+        ...probes.probes.publishedRevisions().map((record) => ({
+          kind: "probe",
+          reference: `ohara://probe/${record.probeId}`,
+          revision: record.revision,
+          title: record.inquiry,
+          body: `${record.brief}\n${record.report}`,
+          recordedAt: record.recordedAt,
+          authorize: () =>
+            managedAccess.authorizesStored(record.probeId, "host-user", "read", [
+              { resourceId: record.probeId, actions: ["read"] },
+            ]) || policies.authorizes(record.policyRef, "host-user", record.probeId, "read"),
+        })),
+        ...[...memory.store
+          .documentsAt(memory.store.currentRevision(), (documentId) =>
+            policies.authorizes(memoryPolicyRef, "host-user", "memory", "read"),
+          )
+          .entries()].map(([documentId, document]) => ({
+          kind: "memory",
+          reference: `ohara://memory_revision/${documentId}`,
+          revision: memory.store.currentRevision(),
+          title: document.markdown.split("\n")[0]?.replace(/^#\s*/, "") ?? documentId,
+          body: document.markdown,
+          recordedAt: memory.store.currentRevision(),
+          authorize: () => policies.authorizes(memoryPolicyRef, "host-user", "memory", "read"),
+        })),
+        ...[...loadCatalogView(process.env["OHARA_TOOLSET_ROOT"] ?? join(dataRoot(), "toolset")).executables].map(
+          (path) => ({
+            kind: "cli",
+            reference: `ohara://cli/${path}`,
+            revision: "1",
+            title: path,
+            body: `the managed CLI at ${path}`,
+            recordedAt: new Date().toISOString(),
+            authorize: () => true,
+          }),
+        ),
+      ],
+    });
+    unifiedSearch.reindex();
+
     control = new ControlService({
       readInput: readInputFor(dataRoot()),
       // An accepted start is what makes the execution run; without this the

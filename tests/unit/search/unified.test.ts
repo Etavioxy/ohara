@@ -25,7 +25,7 @@ async function searchWith(sources: UnifiedSource[], workCeiling = 200) {
   const dir = mkdtempSync(join(tmpdir(), "ohara-search-"));
   directories.push(dir);
   const store = await ExecutionStore.open(dir);
-  const search = new UnifiedSearch({ store, sources, workCeiling });
+  const search = new UnifiedSearch({ store, sources: () => sources, workCeiling });
   search.reindex(sources);
   return { search, store, dir };
 }

@@ -53,7 +53,7 @@ export interface UnifiedSearchOptions {
   /** The work ceiling a single-character scan may spend before going partial. */
   workCeiling: number;
   /** The sources the projections are rebuilt from; supplied by the host. */
-  sources: UnifiedSource[];
+  sources(): UnifiedSource[];
 }
 
 interface NormalizedDocument {
@@ -129,8 +129,8 @@ export class UnifiedSearch {
    * rebuild replaces them wholesale: superseded rows are removed and the new
    * ones published in one transaction.
    */
-  reindex(sources: UnifiedSource[]): void {
-    const authorized = sources.filter((source) => source.authorize());
+  reindex(sources?: UnifiedSource[]): void {
+    const authorized = (sources ?? this.#options.sources()).filter((source) => source.authorize());
     this.#options.store.transaction(() => {
       this.#options.store.run(`delete from search_trigram`);
       this.#options.store.run(`delete from search_bigram`);
