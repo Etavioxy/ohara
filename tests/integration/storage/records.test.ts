@@ -36,6 +36,7 @@ describe("invocation records", () => {
       depth: 1,
       state: "pending",
       parentToolCallId: "call-1",
+      payloadHash: "hash-1",
     });
     await first.close();
 
@@ -50,6 +51,7 @@ describe("invocation records", () => {
         depth: 1,
         state: "pending",
         parentToolCallId: "call-1",
+      payloadHash: "hash-1",
       });
     } finally {
       await second.close();
@@ -67,6 +69,7 @@ describe("invocation records", () => {
         depth: 1,
         state: "pending",
         parentToolCallId: "call-1",
+      payloadHash: "hash-1",
       });
 
       expect(store.readInvocationByRequest("request-1")?.invocationId).toBe("invocation-1");
@@ -87,6 +90,7 @@ describe("invocation records", () => {
         depth: 1,
         state: "pending",
         parentToolCallId: "call-1",
+      payloadHash: "hash-1",
       };
       store.recordInvocation(row);
 
@@ -112,6 +116,7 @@ describe("invocation records", () => {
         depth: 1,
         state: "pending",
         parentToolCallId: "call-1",
+      payloadHash: "hash-1",
       };
       store.recordInvocation(row);
       // The runtime writes the record on every state it reaches, so the same
@@ -135,6 +140,7 @@ describe("invocation records", () => {
         depth: 1,
         state: "pending",
         parentToolCallId: "call-1",
+      payloadHash: "hash-1",
       });
       store.updateInvocation({
         invocationId: "invocation-1",
@@ -169,6 +175,7 @@ describe("invocation records", () => {
           depth: 1,
           state: "pending",
           parentToolCallId: `call-${invocationId}`,
+          payloadHash: `hash-${invocationId}`,
         });
       }
 

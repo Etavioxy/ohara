@@ -510,6 +510,7 @@ export class ScenarioKernel {
       depth: snapshot.depth,
       state: snapshot.state,
       parentToolCallId: snapshot.parentToolCallId,
+      payloadHash: snapshot.payloadHash,
     });
     this.store.updateInvocation({
       invocationId: snapshot.invocationId,

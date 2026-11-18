@@ -95,9 +95,18 @@ export interface ComputeCapabilityRequest {
    *
    * A child call initiated by a program creates the same invocation record as a
    * direct tool call, so replay reuses the recorded result instead of launching
-   * a duplicate.
+   * a duplicate. `docs/rlm-runtime.md` §Model Input: "child requests derive
+   * idempotency from computation ID and an explicit call key, so replay reuses
+   * recorded child results instead of launching duplicates." The call key is
+   * therefore required: a program that named no key could not be replayed
+   * without launching its children again.
    */
-  invoke(request: { task: string; requestedScopeRef: string }): Promise<{ reportRef?: string; unresolved: string[] }>;
+  invoke(request: {
+    task: string;
+    requestedScopeRef: string;
+    /** The program's own stable identity for this call, stable across replay. */
+    callKey: string;
+  }): Promise<{ reportRef?: string; unresolved: string[] }>;
 }
 export type ComputeCapability = (request: ComputeCapabilityRequest) => Promise<{ output: string; outputRef: string }>;
 
@@ -117,6 +126,8 @@ export type ComputeInvokeBridge = (request: {
   callerExecutionId: string;
   task: string;
   requestedScopeRef: string;
+  /** The program's own stable identity for this call, stable across replay. */
+  callKey: string;
 }) => Promise<{ reportRef?: string; unresolved: string[] }>;
 
 export interface ComputeResult {
@@ -395,6 +406,7 @@ export class ContextTool {
           callerExecutionId: request.callerExecutionId,
           task: childRequest.task,
           requestedScopeRef: childRequest.requestedScopeRef,
+          callKey: childRequest.callKey,
         }),
     });
 

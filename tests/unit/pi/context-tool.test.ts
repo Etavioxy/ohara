@@ -81,7 +81,9 @@ describe("contextTool", () => {
     } as never);
     const handleId = (opened.details as { handleId: string }).handleId;
 
-    const result = await subject.execute(context, { operation: "inspect", handleId, range: { start: 0, end: 3 } } as never);
+    const result = await subject.execute(context, {
+      operation: "inspect", handleId, maxBytes: 64, range: { start: 0, end: 3 },
+    } as never);
 
     expect((result.details as { text: string }).text).toBe("the");
   });
@@ -94,14 +96,16 @@ describe("contextTool", () => {
     } as never);
     const handleId = (opened.details as { handleId: string }).handleId;
 
-    const result = await subject.execute(context, { operation: "inspect", handleId, terms: ["gate"] } as never);
+    const result = await subject.execute(context, {
+      operation: "inspect", handleId, maxBytes: 64, terms: ["gate"],
+    } as never);
 
     // Asking where something is, is not a way to read the whole source.
     expect((result.details as { text: string }).text).toBe("");
     expect((result.details as { matches: unknown[] }).matches).toHaveLength(1);
   });
 
-  it("bounds an inspection the caller gave no ceiling for", async () => {
+  it("refuses an inspection that states no maximum result size", async () => {
     const { tool: subject } = tool({ content: "x".repeat(500) });
     const opened = await subject.execute(context, {
       operation: "open",
@@ -115,8 +119,29 @@ describe("contextTool", () => {
       range: { start: 0, end: 500 },
     } as never);
 
-    // An unbounded result is the same defect as an unbounded body.
-    expect((result.details as { text: string }).text.length).toBeLessThan(500);
+    // `docs/rlm-runtime.md` §Model Input: "`inspect` accepts a handle, either
+    // byte range or literal match terms, and a positive maximum result size."
+    // The size is the caller's to state, so the tool does not fill in its own.
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("maximum result size");
+  });
+
+  it("bounds an inspection to the size the caller stated", async () => {
+    const { tool: subject } = tool({ content: "x".repeat(500) });
+    const opened = await subject.execute(context, {
+      operation: "open",
+      reference: "ohara://material/notes?revision=1",
+    } as never);
+    const handleId = (opened.details as { handleId: string }).handleId;
+
+    const result = await subject.execute(context, {
+      operation: "inspect",
+      handleId,
+      maxBytes: 8,
+      range: { start: 0, end: 500 },
+    } as never);
+
+    expect((result.details as { text: string }).text.length).toBe(8);
     expect((result.details as { truncated: boolean }).truncated).toBe(true);
   });
 
@@ -130,6 +155,7 @@ describe("contextTool", () => {
     const inspected = await subject.execute(context, {
       operation: "inspect",
       handleId,
+      maxBytes: 8,
       range: { start: 0, end: 500 },
     } as never);
     const continuationHandle = (inspected.details as { continuationHandle: string }).continuationHandle;

@@ -508,6 +508,7 @@ const dependencies: CliDependencies = {
           depth: record.depth,
           state: record.state,
           parentToolCallId: record.parentToolCallId,
+          payloadHash: record.payloadHash,
         };
         store.recordInvocation(row);
         store.updateInvocation({ invocationId: record.invocationId, state: record.state, ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }) });
@@ -533,6 +534,26 @@ const dependencies: CliDependencies = {
             // a restart then reconciles the invocation instead of delivering a
             // result that resolves to nothing.
           });
+      },
+      // `docs/rlm-runtime.md` §Invocation Interface: "After host restart, the old
+      // tool callback no longer exists. Reconciliation ... delivers a persisted
+      // result to the reconstructed caller as ordinary follow-up input." Reading
+      // the row back is what makes that possible: without it the runtime only
+      // knows the invocations this process started, and a request the previous
+      // process already ran would launch its child a second time.
+      findInvocation: (requestId) => {
+        const row = store.readInvocationByRequest(requestId);
+        if (row === undefined) return undefined;
+        return {
+          invocationId: row.invocationId,
+          requestId: row.requestId,
+          callerExecutionId: row.callerExecutionId,
+          ...(row.childExecutionId === undefined ? {} : { childExecutionId: row.childExecutionId }),
+          depth: row.depth,
+          state: row.state as "pending" | "settled" | "cancelled" | "retained" | "failed",
+          parentToolCallId: row.parentToolCallId,
+          payloadHash: row.payloadHash,
+        };
       },
       launchChild: async (request) => {
         const childExecutionId = randomUUID();
@@ -651,15 +672,22 @@ const dependencies: CliDependencies = {
       // duplicate. The caller comes from the session the computation runs on,
       // never from a value the program supplied.
       invoke: async (request) => {
+        // `docs/rlm-runtime.md` §Model Input: "child requests derive idempotency
+        // from computation ID and an explicit call key, so replay reuses
+        // recorded child results instead of launching duplicates." The request
+        // identity is therefore derived from the caller and the program's own
+        // call key, not generated: a random id would make every replay a new
+        // child.
+        const requestId = `context-${request.callerExecutionId}-${request.callKey}`;
         const result = await rlm.invoke({
-          requestId: `context-${randomUUID()}`,
+          requestId,
           callerExecutionId: request.callerExecutionId,
           task: request.task,
           modelProfileRef:
             process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
           selectedMaterialRefs: [],
           requestedScopeRef: request.requestedScopeRef,
-          parentToolCallId: `context-${randomUUID()}`,
+          parentToolCallId: requestId,
         });
         return {
           ...(result.reportRef === undefined ? {} : { reportRef: result.reportRef }),

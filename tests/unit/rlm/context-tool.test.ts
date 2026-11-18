@@ -293,13 +293,13 @@ describe("the computation bridge", () => {
     expect(ran).toBe(false);
   });
 
-  it("reaches a child through the bridge with the caller the request named", async () => {
-    const calls: { callerExecutionId: string; task: string; requestedScopeRef: string }[] = [];
+  it("reaches a child through the bridge with the caller and call key the request named", async () => {
+    const calls: { callerExecutionId: string; task: string; requestedScopeRef: string; callKey: string }[] = [];
     const context = new ContextTool({
       readMaterial: (ref) => materials.get(ref),
       authorize: () => true,
       compute: async ({ invoke }) => {
-        const result = await invoke({ task: "investigate", requestedScopeRef: "scope-child" });
+        const result = await invoke({ task: "investigate", requestedScopeRef: "scope-child", callKey: "call-1" });
         return { output: result.reportRef ?? "no report", outputRef: "r" };
       },
       invoke: async (request) => {
@@ -314,9 +314,11 @@ describe("the computation bridge", () => {
     });
 
     // The child belongs to the caller the request named, not to whoever
-    // constructed the tool: one ContextTool serves every session.
+    // constructed the tool: one ContextTool serves every session. The call key
+    // travels with it, because `docs/rlm-runtime.md` §Model Input derives replay
+    // idempotency from it.
     expect(calls).toEqual([
-      { callerExecutionId: "execution-1", task: "investigate", requestedScopeRef: "scope-child" },
+      { callerExecutionId: "execution-1", task: "investigate", requestedScopeRef: "scope-child", callKey: "call-1" },
     ]);
     expect(result.output).toBe("ohara://report/child?revision=1");
   });

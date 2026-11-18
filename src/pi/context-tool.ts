@@ -57,7 +57,9 @@ export function contextTool(options: ContextToolOptions): ApplicationTool {
         ),
       ),
       terms: Type.Optional(Type.Array(Type.String(), { description: "Literal match terms; offsets refer to original bytes." })),
-      maxBytes: Type.Optional(Type.Number({ description: "The most bytes the inspection returns." })),
+      maxBytes: Type.Optional(
+        Type.Number({ description: "The positive maximum result size inspect honours." }),
+      ),
       program: Type.Optional(Type.String({ description: "The TypeScript program compute runs." })),
       maxOutputBytes: Type.Optional(Type.Number({ description: "The output ceiling compute honours." })),
     }),
@@ -77,11 +79,19 @@ export function contextTool(options: ContextToolOptions): ApplicationTool {
           }
           case "inspect": {
             if (request.handleId === undefined) return toolFailure("inspect needs the handleId it addresses");
+            if (request.maxBytes === undefined) {
+              // `docs/rlm-runtime.md` §Model Input: "`inspect` accepts a handle,
+              // either byte range or literal match terms, and a positive maximum
+              // result size." The size is the caller's to state: a tool that
+              // filled in its own number would report a bound the caller never
+              // chose.
+              return toolFailure("inspect needs the maximum result size it honours");
+            }
             const inspected = options.context.inspect({
               handleId: request.handleId,
+              maxBytes: request.maxBytes,
               ...(request.range === undefined ? {} : { range: request.range }),
               ...(request.terms === undefined ? {} : { terms: request.terms }),
-              ...(request.maxBytes === undefined ? {} : { maxBytes: request.maxBytes }),
             });
             return { content: JSON.stringify(inspected), details: inspected };
           }

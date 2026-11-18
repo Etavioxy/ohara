@@ -155,6 +155,7 @@ describe("old set 04: a child invocation returns its result to the caller", () =
             depth: record.depth,
             state: record.state,
             parentToolCallId: record.parentToolCallId,
+            payloadHash: record.payloadHash,
           });
           store.updateInvocation({
             invocationId: record.invocationId,
@@ -221,7 +222,8 @@ describe("old set 04: a child invocation returns its result to the caller", () =
           };
         },
         recordInvocation: (record: { invocationId: string; requestId: string; callerExecutionId: string;
-          childExecutionId?: string; depth: number; state: string; parentToolCallId: string }) => {
+          childExecutionId?: string; depth: number; state: string; parentToolCallId: string;
+          payloadHash: string }) => {
           store.recordInvocation({
             invocationId: record.invocationId,
             requestId: record.requestId,
@@ -230,6 +232,7 @@ describe("old set 04: a child invocation returns its result to the caller", () =
             depth: record.depth,
             state: record.state,
             parentToolCallId: record.parentToolCallId,
+            payloadHash: record.payloadHash,
           });
           store.updateInvocation({
             invocationId: record.invocationId,
@@ -262,6 +265,7 @@ describe("old set 04: a child invocation returns its result to the caller", () =
             depth: row.depth,
             state: row.state as "pending" | "settled" | "cancelled" | "retained" | "failed",
             parentToolCallId: row.parentToolCallId,
+            payloadHash: row.payloadHash,
           };
         },
       });

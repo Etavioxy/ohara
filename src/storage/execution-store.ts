@@ -140,6 +140,15 @@ export interface InvocationRow {
   state: string;
   resultRef?: string;
   parentToolCallId: string;
+  /**
+   * A digest of the request's payload.
+   *
+   * `docs/run-lifecycle.md` §Control actions: "A repeated request ID with the
+   * same payload returns the recorded outcome; reuse with a different payload
+   * fails." The caller identity alone cannot tell those apart: the same caller
+   * can reuse an id with a different task, profile or scope.
+   */
+  payloadHash: string;
 }
 
 /** A goal harness row: the rounds one execution has spent and its ceiling. */
@@ -264,7 +273,8 @@ create table if not exists invocations (
   depth integer not null,
   state text not null,
   result_ref text,
-  parent_tool_call_id text not null
+  parent_tool_call_id text not null,
+  payload_hash text not null default ''
 );
 
 create table if not exists orchestration (
@@ -941,8 +951,8 @@ export class ExecutionStore {
     this.#database
       .prepare(
         `insert into invocations
-           (id, request_id, caller_id, child_id, depth, state, result_ref, parent_tool_call_id)
-         values (?, ?, ?, ?, ?, ?, ?, ?)
+           (id, request_id, caller_id, child_id, depth, state, result_ref, parent_tool_call_id, payload_hash)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?)
          on conflict(id) do nothing`,
       )
       .run(
@@ -954,6 +964,7 @@ export class ExecutionStore {
         row.state,
         row.resultRef ?? null,
         row.parentToolCallId,
+        row.payloadHash,
       );
   }
 
@@ -1012,6 +1023,7 @@ export class ExecutionStore {
       state: String(row["state"]),
       ...(row["result_ref"] === null ? {} : { resultRef: String(row["result_ref"]) }),
       parentToolCallId: String(row["parent_tool_call_id"]),
+      payloadHash: String(row["payload_hash"]),
     };
   }
 

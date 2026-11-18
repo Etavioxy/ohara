@@ -189,6 +189,50 @@ describe("RlmRuntime", () => {
     expect(() => rlm.begin({ ...request, callerExecutionId: "another-caller" })).toThrow(RlmError);
   });
 
+  it("refuses a request ID the same caller reuses with a different payload", async () => {
+    // `docs/run-lifecycle.md` §Control actions: "A repeated request ID with the
+    // same payload returns the recorded outcome; reuse with a different payload
+    // fails." The caller identity alone cannot tell those apart.
+    const rlm = runtime();
+    rlm.begin(request);
+
+    expect(() => rlm.begin({ ...request, task: "a different question" })).toThrow(/different payload/);
+    expect(() => rlm.begin({ ...request, requestedScopeRef: "scope-other" })).toThrow(/different payload/);
+  });
+
+  it("returns the recorded invocation when the same caller repeats the same payload", async () => {
+    const rlm = runtime();
+    const first = rlm.begin(request);
+
+    // The same request is the same invocation, not a conflict.
+    expect(rlm.begin({ ...request }).invocationId).toBe(first.invocationId);
+  });
+
+  it("refuses an adopted record whose payload differs from the request", async () => {
+    // A restart adopts a persisted invocation so it does not launch the child
+    // again. Adopting one recorded for a different task would return a result
+    // the caller never asked for.
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async () => ({ childExecutionId: "child", probeRecordRefs: [], unresolved: [] }),
+      findInvocation: () => ({
+        invocationId: "invocation-1",
+        requestId: "request-1",
+        callerExecutionId: "execution-1",
+        depth: 1,
+        state: "settled",
+        parentToolCallId: "call-1",
+        payloadHash: "a-different-payload",
+      }),
+    });
+
+    expect(() => rlm.begin(request)).toThrow(/different payload/);
+  });
+
   it("retains a late result without settling a superseded caller generation", async () => {
     const rlm = runtime();
     const invocation = rlm.begin(request);

@@ -13,7 +13,7 @@
  * profile resolution cannot quietly shrink the tree's remaining budget.
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { LimitError, RecursionLimits, type RecursionLimitConfig, type Reservation } from "./limits.js";
 
 export interface InvocationRequest {
@@ -121,6 +121,14 @@ export interface InvocationRecord {
   state: InvocationState;
   /** The tool call this invocation answers; a restart pairs its result with it. */
   parentToolCallId: string;
+  /**
+   * A digest of the request's payload.
+   *
+   * `docs/run-lifecycle.md` §Control actions: "A repeated request ID with the
+   * same payload returns the recorded outcome; reuse with a different payload
+   * fails." The caller identity alone cannot tell those apart.
+   */
+  payloadHash: string;
   /** The resolved provider, model and settings the call ran under. */
   profile?: ResolvedProfile;
   /** The reuse assessment the caller recorded before expanding the inquiry. */
@@ -167,14 +175,24 @@ export class RlmRuntime {
    * Starts an invocation without waiting for its child.
    *
    * A repeated request ID returns the recorded invocation only when the same
-   * caller asks again. Keying on the request ID alone would let one caller read
-   * another's invocation and its result by reusing the ID.
+   * caller asks with the same payload. Keying on the request ID alone would let
+   * one caller read another's invocation and its result by reusing the ID, and
+   * `docs/run-lifecycle.md` §Control actions says "A repeated request ID with the
+   * same payload returns the recorded outcome; reuse with a different payload
+   * fails."
    */
   begin(request: InvocationRequest): InvocationRecord {
+    const payloadHash = payloadHashOf(request);
     const existingId = this.#invocationIdByRequest.get(request.requestId);
     if (existingId !== undefined) {
       const existing = this.#invocations.get(existingId);
       if (existing !== undefined && existing.callerExecutionId === request.callerExecutionId) {
+        if (existing.payloadHash !== payloadHash) {
+          throw new RlmError(
+            "request_id_conflict",
+            `request ${request.requestId} was already used with a different payload`,
+          );
+        }
         return existing;
       }
       throw new RlmError(
@@ -195,6 +213,15 @@ export class RlmRuntime {
           `request ${request.requestId} belongs to another caller`,
         );
       }
+      // The same caller reusing an id for a different task, profile or scope is
+      // a different request, and adopting it would return a result the caller
+      // never asked for.
+      if (persisted.payloadHash !== payloadHash) {
+        throw new RlmError(
+          "request_id_conflict",
+          `request ${request.requestId} was already used with a different payload`,
+        );
+      }
       this.#invocations.set(persisted.invocationId, persisted);
       this.#invocationIdByRequest.set(request.requestId, persisted.invocationId);
       return persisted;
@@ -207,6 +234,7 @@ export class RlmRuntime {
       depth: this.#limits.depthOf(this.#options.parentChainOf(request.callerExecutionId)),
       state: "pending",
       parentToolCallId: request.parentToolCallId,
+      payloadHash,
       ...(request.reuseAssessmentRef === undefined ? {} : { reuseAssessmentRef: request.reuseAssessmentRef }),
     };
     this.#invocations.set(record.invocationId, record);
@@ -621,4 +649,28 @@ export class RlmRuntime {
     }
     return record.result ?? result;
   }
+}
+
+/**
+ * A digest of what a request asks for.
+ *
+ * The identity of a request is its id plus its payload: `docs/run-lifecycle.md`
+ * §Control actions, "A repeated request ID with the same payload returns the
+ * recorded outcome; reuse with a different payload fails." The fields are listed
+ * explicitly rather than serialising the whole object, so a field added later
+ * does not silently change the identity of requests already recorded.
+ */
+function payloadHashOf(request: InvocationRequest): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        request.task,
+        request.modelProfileRef,
+        request.requestedScopeRef,
+        request.selectedMaterialRefs,
+        request.reuseAssessmentRef ?? null,
+        request.requiredCapabilities ?? [],
+      ]),
+    )
+    .digest("hex");
 }
