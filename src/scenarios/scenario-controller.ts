@@ -21,11 +21,36 @@ export type ScriptedStep =
   | { kind: "fail"; actor: string; code: string; retryable: boolean }
   | { kind: "settle"; actor: string; outcome: "completed" | "limited" | "cancelled" };
 
+/**
+ * One recorded step.
+ *
+ * `docs/testing/agent-scenario-generator.md`: "Each run yields a trace of actor/call
+ * identity mapping, logical time, source action, resulting domain references, request
+ * IDs, emitted facts and failed expectations." Those are the fields below; a subset
+ * would let a replay differ in a substantive fact and still compare equal.
+ */
 export interface ScenarioTraceEntry {
   position: number;
   logicalTime: string;
   kind: ScriptedStep["kind"];
   actor?: string;
+  /**
+   * The call identity this step names, and the actor that owns it.
+   *
+   * A `call` registers a slot under `callKey`; an `await_result` consumes it. Recording
+   * both halves is what makes the mapping readable after the fact.
+   */
+  callKey?: string;
+  /** The step as it was written, so a reader sees the source action, not only its kind. */
+  sourceAction?: ScriptedStep;
+  /** Domain references the step produced, when the effect reports any. */
+  domainReferences?: string[];
+  /** The request identity a call or result carried, when it names one. */
+  requestId?: string;
+  /** Facts the step emitted, as the effect described them. */
+  emittedFacts?: string[];
+  /** An expectation the step could not establish, when it reports one. */
+  failedExpectation?: string;
   status: "applied" | "blocked" | "unsupported" | "failed";
   code?: string;
 }
@@ -243,8 +268,16 @@ export class ScenarioPlayer {
       logicalTime: this.#logicalTime,
       kind: step.kind,
       ...("actor" in step ? { actor: step.actor } : {}),
+      // The call identity a step names: `call` registers it, `await_result` consumes
+      // it, and a reader needs both halves to follow the mapping.
+      ...("callKey" in step ? { callKey: step.callKey } : {}),
+      // The source action itself, so the trace says what the program asked rather
+      // than only which kind of step ran. Copied rather than referenced: a recorded
+      // trace must not change when the program object is reused.
+      sourceAction: { ...step },
       status,
       ...(code === undefined ? {} : { code }),
+      ...(status === "unsupported" && code !== undefined ? { failedExpectation: code } : {}),
     });
   }
 }

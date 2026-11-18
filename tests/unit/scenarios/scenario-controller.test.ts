@@ -71,9 +71,13 @@ describe("ScenarioPlayer", () => {
 
     expect(await player.step()).toEqual({ position: 0, blockedOn: "failed:scenario_effect_failed" });
     await player.step();
-    expect(player.trace()).toEqual([
-      { position: 0, logicalTime: "2026-01-02T09:00:00.000Z", kind: "say", actor: "main", status: "failed", code: "scenario_effect_failed" },
-    ]);
+    // The entry names the facts the generator's contract requires, and the ones this
+    // case turns on: the failed step keeps its position, kind, actor and status.
+    expect(player.trace()).toHaveLength(1);
+    expect(player.trace()[0]).toMatchObject({
+      position: 0, logicalTime: "2026-01-02T09:00:00.000Z", kind: "say", actor: "main",
+      status: "failed", code: "scenario_effect_failed",
+    });
   });
 
   it("keeps an awaited result at its position until the tool actually returns", async () => {
@@ -130,9 +134,14 @@ describe("ScenarioPlayer", () => {
 
     expect(await player.step()).toEqual({ position: 0, blockedOn: "unsupported:memory_not_persistent" });
     expect(await player.step()).toEqual({ position: 0, blockedOn: "unsupported:memory_not_persistent" });
-    expect(player.trace()).toEqual([
-      { position: 0, logicalTime: "2026-01-02T09:00:00.000Z", kind: "say", actor: "main", status: "unsupported", code: "memory_not_persistent" },
-    ]);
+    expect(player.trace()).toHaveLength(1);
+    expect(player.trace()[0]).toMatchObject({
+      position: 0, logicalTime: "2026-01-02T09:00:00.000Z", kind: "say", actor: "main",
+      status: "unsupported", code: "memory_not_persistent",
+      // The expectation the step could not establish is named as such, not left to
+      // the status alone.
+      failedExpectation: "memory_not_persistent",
+    });
   });
 
   it.each([0, -1, Number.POSITIVE_INFINITY, Number.NaN, 0.5])("rejects an unbounded or invalid step ceiling %s", (maxSteps) => {
@@ -181,11 +190,20 @@ describe("ScenarioPlayer", () => {
     await player.step();
 
     expect(player.inspect()).toMatchObject({ position: 3, logicalTime: "2026-01-02T10:00:00.000Z" });
-    expect(player.trace()).toEqual([
+    // Four positions, each carrying the source action it ran: the trace names what the
+    // program asked, and the logical time shows the boundary held until it was released.
+    const trace = player.trace();
+    expect(trace.map((entry) => ({
+      position: entry.position, logicalTime: entry.logicalTime, kind: entry.kind,
+      actor: entry.actor, status: entry.status,
+    }))).toEqual([
       { position: 0, logicalTime: "2026-01-02T09:00:00.000Z", kind: "say", actor: "main", status: "applied" },
       { position: 1, logicalTime: "2026-01-02T09:00:00.000Z", kind: "await_input", actor: "main", status: "blocked" },
       { position: 1, logicalTime: "2026-01-02T09:00:00.000Z", kind: "await_input", actor: "main", status: "applied" },
       { position: 2, logicalTime: "2026-01-02T10:00:00.000Z", kind: "advance_time", status: "applied" },
     ]);
+    // Every entry also carries the step itself, so a replay compares the source action
+    // rather than only its kind.
+    expect(trace.every((entry) => entry.sourceAction?.kind === entry.kind)).toBe(true);
   });
 });
