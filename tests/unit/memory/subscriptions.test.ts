@@ -10,6 +10,7 @@ import { ExecutionStore } from "../../../src/storage/execution-store.js";
 
 /** Each store gets its own repository directory, so tests do not share history. */
 const directories: string[] = [];
+const stores: ExecutionStore[] = [];
 
 function memoryDirectory(): string {
   const dir = mkdtempSync(join(tmpdir(), "ohara-memory-sub-"));
@@ -17,7 +18,10 @@ function memoryDirectory(): string {
   return dir;
 }
 
-afterEach(() => {
+afterEach(async () => {
+  // Both halves are resources this fixture created: a handle left open keeps the
+  // database file alive past the directory removal.
+  await Promise.all(stores.splice(0).map((store) => store.close()));
   for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -547,5 +551,64 @@ describe("MemorySubscriptions without a subscriber authority", () => {
     });
 
     expect(subscriptions.deliver(subscription.subscriptionId)?.changes).toEqual([]);
+  });
+});
+
+describe("pending delivery reconciliation", () => {
+  it("keeps a submitted batch across a restart so the host can reconcile it", async () => {
+    // `docs/memory.md` §Memory Subscription: "On a crash between submission and
+    // acknowledgment, the host reconciles that input before resending or advancing.
+    // A batch cannot be lost through early cursor advancement or duplicated merely
+    // because a viewer disconnected." A pending batch held only in the process
+    // cannot be reconciled after one.
+    const directory = memoryDirectory();
+    const subscriptionDatabase = join(directory, "subscriptions.db");
+    const openStore = async (): Promise<ExecutionStore> => {
+      const opened = await ExecutionStore.open(subscriptionDatabase);
+      opened.run(
+        `insert or ignore into executions (id, root_run_id, role, active_generation, state, revision)
+         values (?, ?, ?, ?, ?, ?)`,
+        "execution-1",
+        "execution-1",
+        "main",
+        "1",
+        "running",
+        1,
+      );
+      stores.push(opened);
+      return opened;
+    };
+
+    const firstStore = await openStore();
+    const memoryStore = new MemoryStore({ repositoryDirectory: directory, authorize: () => true });
+    await memoryStore.change({
+      requestId: "seed",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "seed",
+    });
+    const subscriptions = new MemorySubscriptions(memoryStore, firstStore, () => true);
+    const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
+    const contentRef = (await memoryStore.read({ documentId: "doc-1" })).contentRef;
+    await memoryStore.change({
+      requestId: "change-1",
+      expectedRepositoryRevision: memoryStore.currentRevision(),
+      edits: [{ documentId: "doc-1", expectedContentRef: contentRef, markdown: "# Two" }],
+      rationale: "second",
+    });
+    const batch = subscriptions.deliver(subscription.subscriptionId)!;
+    expect(batch.changes).toHaveLength(1);
+    await firstStore.close();
+
+    // A restart before acknowledgement still knows the batch it submitted.
+    const secondStore = await openStore();
+    const restarted = new MemorySubscriptions(
+      new MemoryStore({ repositoryDirectory: directory, authorize: () => true }),
+      secondStore,
+      () => true,
+    );
+    const restored = restarted.pending(subscription.subscriptionId);
+    expect(restored?.deliveryId).toBe(batch.deliveryId);
+    expect(restored?.toRevision).toBe(batch.toRevision);
   });
 });

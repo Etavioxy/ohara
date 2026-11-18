@@ -102,6 +102,19 @@ export class MemorySubscriptions {
            enabled integer not null default 1
          )`,
       );
+      // `docs/memory.md` §Memory Subscription: "On a crash between submission and
+      // acknowledgment, the host reconciles that input before resending or
+      // advancing." A batch held only in a process cannot be reconciled after a
+      // restart, so the pending batch is a record of its own.
+      store.run(
+        `create table if not exists subscription_batches (
+           delivery_id text primary key,
+           subscription_id text not null,
+           from_commit text not null,
+           to_commit text not null,
+           changes_json text not null
+         )`,
+      );
       for (const row of store.query<{
         id: string;
         execution_id: string;
@@ -117,6 +130,21 @@ export class MemorySubscriptions {
           // now, which is what an in-process one did when it was created.
           deliveredRevision: row.delivered_commit ?? memory.currentRevision(),
           enabled: row.enabled === 1,
+        });
+      }
+      for (const row of store.query<{
+        delivery_id: string;
+        subscription_id: string;
+        from_commit: string;
+        to_commit: string;
+        changes_json: string;
+      }>(`select * from subscription_batches`)) {
+        this.#batches.set(row.delivery_id, {
+          deliveryId: row.delivery_id,
+          subscriptionId: row.subscription_id,
+          fromRevision: row.from_commit,
+          toRevision: row.to_commit,
+          changes: JSON.parse(row.changes_json) as DeliveryChange[],
         });
       }
     }
@@ -210,7 +238,31 @@ export class MemorySubscriptions {
       changes,
     };
     this.#batches.set(batch.deliveryId, batch);
+    this.#store?.run(
+      `insert into subscription_batches (delivery_id, subscription_id, from_commit, to_commit, changes_json)
+       values (?, ?, ?, ?, ?)
+       on conflict(delivery_id) do nothing`,
+      batch.deliveryId,
+      batch.subscriptionId,
+      batch.fromRevision,
+      batch.toRevision,
+      JSON.stringify(batch.changes),
+    );
     return batch;
+  }
+
+  /**
+   * The batch this subscription has submitted but not acknowledged.
+   *
+   * `docs/memory.md` §Memory Subscription: on a crash between submission and
+   * acknowledgment "the host reconciles that input before resending or advancing",
+   * so a pending batch has to be readable after a restart.
+   */
+  pending(subscriptionId: string): DeliveryBatch | undefined {
+    for (const batch of this.#batches.values()) {
+      if (batch.subscriptionId === subscriptionId) return batch;
+    }
+    return undefined;
   }
 
   /**
@@ -235,6 +287,10 @@ export class MemorySubscriptions {
     // the position only advances.
     if (this.#isAfter(batch.toRevision, subscription.deliveredRevision)) {
       subscription.deliveredRevision = batch.toRevision;
+      // The acknowledged batch is no longer pending, so a restart cannot reconcile
+      // something already reconciled.
+      this.#store?.run(`delete from subscription_batches where delivery_id = ?`, batch.deliveryId);
+      this.#batches.delete(batch.deliveryId);
       // The position is written when it moves, not when the batch is built: a
       // batch that is never acknowledged must not advance a restart's cursor.
       this.#write(subscription);
