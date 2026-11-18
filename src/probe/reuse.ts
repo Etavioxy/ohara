@@ -93,22 +93,6 @@ export class ReuseHarness {
     this.#options = options;
   }
 
-  /**
-   * Whether a finding reference names one of the assessed candidates.
-   *
-   * A finding is published as part of a Probe revision, so its reference carries
-   * that revision's identity: `ohara://probe/<id>?revision=<n>`. A reference with
-   * any other shape belongs to some other subject and cannot be a finding of these
-   * candidates.
-   */
-  #referencesACandidate(reference: string, candidates: { probeId: string; revision: string }[]): boolean {
-    const match = /^ohara:\/\/probe\/([^?#]+)\?revision=([^#&]+)/.exec(reference);
-    if (match === null) return false;
-    const probeId = decodeURIComponent(match[1]!);
-    const revision = decodeURIComponent(match[2]!);
-    return candidates.some((candidate) => candidate.probeId === probeId && candidate.revision === revision);
-  }
-
   /** Records a structured assessment; the harness requires its shape, not its truth. */
   assess(input: ReuseAssessmentInput): ReuseAssessment {
     for (const candidate of input.candidates) {

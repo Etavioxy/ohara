@@ -25,6 +25,8 @@ export interface HostBackupSourcesOptions {
 
 export class HostBackupSources implements BackupSources {
   readonly #options: HostBackupSourcesOptions;
+  /** Staging directories this source created, removed by `release`. */
+  readonly #staging: string[] = [];
 
   constructor(options: HostBackupSourcesOptions) {
     this.#options = options;
@@ -74,16 +76,34 @@ export class HostBackupSources implements BackupSources {
     });
     if (entries === undefined) return [];
     const staging = await mkdtemp(join(tmpdir(), "ohara-memory-bundle-"));
+    // The directory is registered before the git call so a failure and a later
+    // `release` both reach it: a staging directory nobody removes is a leak that
+    // grows with every export.
+    this.#staging.push(staging);
     const bundle = join(staging, "memory.bundle");
     try {
       // `--all` includes every ref, so a candidate pinned by an interrupted write
       // and a published revision both survive the round trip.
       await promisify(execFile)("git", ["-C", directory, "bundle", "create", bundle, "--all"], { timeout: 30_000 });
     } catch (error) {
-      await rm(staging, { recursive: true, force: true });
+      await this.release();
       throw error;
     }
-    // The staged file outlives this call: the caller copies it into the bundle.
+    // The staged file outlives this call because the caller copies it into the
+    // bundle; `release` removes it once that copy is done.
     return [bundle];
+  }
+
+  /**
+   * Removes every staging directory this source created.
+   *
+   * `memoryCommitFiles` has to hand the caller a file path, so the file cannot be
+   * removed inside that call. The owner of the export calls this once the bundle
+   * is written, which is what keeps a staging directory from outliving its use.
+   */
+  async release(): Promise<void> {
+    for (const staging of this.#staging.splice(0)) {
+      await rm(staging, { recursive: true, force: true });
+    }
   }
 }

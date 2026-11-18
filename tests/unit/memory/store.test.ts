@@ -478,3 +478,67 @@ describe("Memory policy durability", () => {
     expect(second.policyOf("doc-1")).toBe("ohara://policy/restricted?revision=1");
   });
 });
+
+describe("Memory policy survives an edit that names no policy", () => {
+  it("keeps a restricted document restricted after an ordinary content edit and restart", async () => {
+    // `docs/memory.md` §Access Interface: a revision carries an optional
+    // `policyRef`. An edit that changes only the body inherits the document's
+    // policy, so the new revision still carries it — a commit trailer describing
+    // only the edits would drop it and a restart would treat the document as
+    // ordinary shared Memory.
+    const directory = memoryDirectory();
+    const first = new MemoryStore({ repositoryDirectory: directory, authorize: () => true });
+    await first.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: INITIAL_REVISION,
+      edits: [{ documentId: "doc-1", markdown: "# One", policyRef: "ohara://policy/restricted?revision=1" }],
+      rationale: "restricted",
+    });
+    const contentRef = (await first.read({ documentId: "doc-1" })).contentRef;
+    await first.change({
+      requestId: "request-2",
+      expectedRepositoryRevision: first.currentRevision(),
+      // No policyRef here: the edit inherits it.
+      edits: [{ documentId: "doc-1", expectedContentRef: contentRef, markdown: "# One\n\nmore" }],
+      rationale: "more",
+    });
+
+    const second = new MemoryStore({ repositoryDirectory: directory, authorize: () => true });
+    await second.read({ documentId: "doc-1" });
+
+    expect(second.policyOf("doc-1")).toBe("ohara://policy/restricted?revision=1");
+  });
+});
+
+describe("Memory policy is read at the requested revision", () => {
+  it("reports the policy that governed the revision asked for, not the latest one", async () => {
+    // `docs/memory.md` §Access Interface: "Identity Gate checks both the historical
+    // resource policy and current authorization." A policy that changed between
+    // revisions must not be applied backwards to older content.
+    const memory = new MemoryStore({ repositoryDirectory: memoryDirectory(), authorize: () => true });
+    const first = await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: INITIAL_REVISION,
+      edits: [{ documentId: "doc-1", markdown: "# One", policyRef: "ohara://policy/first?revision=1" }],
+      rationale: "first",
+    });
+    const contentRef = (await memory.read({ documentId: "doc-1" })).contentRef;
+    const second = await memory.change({
+      requestId: "request-2",
+      expectedRepositoryRevision: first.repositoryRevision,
+      edits: [
+        {
+          documentId: "doc-1",
+          expectedContentRef: contentRef,
+          markdown: "# One",
+          policyRef: "ohara://policy/second?revision=1",
+        },
+      ],
+      rationale: "second",
+    });
+
+    // The first revision answers with the policy that governed it.
+    expect(memory.policyOf("doc-1", first.repositoryRevision)).toBe("ohara://policy/first?revision=1");
+    expect(memory.policyOf("doc-1", second.repositoryRevision)).toBe("ohara://policy/second?revision=1");
+  });
+});

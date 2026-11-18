@@ -396,7 +396,16 @@ export class MemoryStore {
       });
     }
 
-    return this.#publishAndMirror(change);
+    // The trailer must describe the revision, not the edits: a document that keeps
+    // its policy through an edit that names no policy still has one, and hydration
+    // reads a commit's trailer as that revision's policy set. Carrying only the
+    // edits' own values would drop the inherited policy and let a restart treat a
+    // restricted document as ordinary shared Memory.
+    const policies = new Map<string, string>();
+    for (const [documentId, document] of candidate) {
+      if (document.policyRef !== undefined) policies.set(documentId, document.policyRef);
+    }
+    return this.#publishAndMirror(change, policies);
   }
 
   /**
@@ -406,7 +415,7 @@ export class MemoryStore {
    * snapshot was hydrated or is being mirrored now; the repository's own
    * idempotency guarantees it is the same commit either way.
    */
-  async #publishAndMirror(change: MemoryChange): Promise<MemoryRevision> {
+  async #publishAndMirror(change: MemoryChange, policies?: Map<string, string>): Promise<MemoryRevision> {
     const result = await this.#repository.change(
       {
         requestId: change.requestId,
@@ -419,13 +428,20 @@ export class MemoryStore {
         // the repository knows only the latter for it.
         expectedRepositoryRevision:
           change.expectedRepositoryRevision === INITIAL_REVISION ? "unpublished" : change.expectedRepositoryRevision,
-        edits: change.edits.map((edit) => ({
-          documentId: edit.documentId,
-          ...(edit.expectedContentRef === undefined ? {} : { expectedContentRef: edit.expectedContentRef }),
-          ...(edit.markdown === undefined ? {} : { markdown: edit.markdown }),
-          ...(edit.delete === undefined ? {} : { delete: edit.delete }),
-          ...(edit.policyRef === undefined ? {} : { policyRef: edit.policyRef }),
-        })),
+        // Every policy the new revision carries, so the commit's trailer is the
+        // revision's policy set rather than the subset this request edited.
+        edits: [
+          ...change.edits.map((edit) => ({
+            documentId: edit.documentId,
+            ...(edit.expectedContentRef === undefined ? {} : { expectedContentRef: edit.expectedContentRef }),
+            ...(edit.markdown === undefined ? {} : { markdown: edit.markdown }),
+            ...(edit.delete === undefined ? {} : { delete: edit.delete }),
+            ...(edit.policyRef === undefined ? {} : { policyRef: edit.policyRef }),
+          })),
+          ...(policies === undefined
+            ? []
+            : [...policies.entries()].map(([documentId, policyRef]) => ({ documentId, policyRef }) as never)),
+        ],
         rationale: change.rationale,
       },
       () => true,
@@ -578,9 +594,18 @@ export class MemoryStore {
    * policy named here". The authorization callback receives the document ID, but
    * only the store can say which policy that document names.
    */
-  policyOf(documentId: string): string | undefined {
-    const current = this.#revisions[this.#revisions.length - 1];
-    return current?.documents.get(documentId)?.policyRef;
+  policyOf(documentId: string, repositoryRevision?: string): string | undefined {
+    // `docs/memory.md` §Access Interface: "Identity Gate checks both the historical
+    // resource policy and current authorization." A document's policy can change
+    // between revisions, so a read at an older revision must be evaluated against
+    // that revision's policy — asking the latest one would check the wrong
+    // document and could refuse content that revision allowed, or allow it under a
+    // policy that never governed it.
+    const snapshot =
+      repositoryRevision === undefined
+        ? this.#revisions[this.#revisions.length - 1]
+        : this.#revisions.find((candidate) => candidate.commit === repositoryRevision);
+    return snapshot?.documents.get(documentId)?.policyRef;
   }
 
   /** Reports whether the current authorization permits reading a document. */

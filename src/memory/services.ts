@@ -46,7 +46,7 @@ export interface MemoryServices {
    * policy beside the collection grant, and only the store knows which policy a
    * document names.
    */
-  policyOf(documentId: string): string | undefined;
+  policyOf(documentId: string, repositoryRevision?: string): string | undefined;
   links: MemoryLinks;
   subscriptions: MemorySubscriptions;
 }
@@ -58,7 +58,7 @@ export function buildMemoryServices(options: MemoryServicesOptions): MemoryServi
   });
   return {
     store,
-    policyOf: (documentId) => store.policyOf(documentId),
+    policyOf: (documentId, repositoryRevision) => store.policyOf(documentId, repositoryRevision),
     links: new MemoryLinks(store),
     subscriptions: new MemorySubscriptions(store, options.subscriptionStore),
   };

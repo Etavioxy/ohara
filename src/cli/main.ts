@@ -292,7 +292,7 @@ const dependencies: CliDependencies = {
       authorize: (documentId, revision) => {
         const action = revision === undefined ? "write" : "read";
         if (!policies.authorizes(memoryPolicyRef, "host-user", MEMORY_RESOURCE, action)) return false;
-        const documentPolicy = memory.policyOf(documentId);
+        const documentPolicy = memory.policyOf(documentId, revision);
         if (documentPolicy === undefined) return true;
         return revision === undefined
           ? policies.authorizes(documentPolicy, "host-user", documentId, action)

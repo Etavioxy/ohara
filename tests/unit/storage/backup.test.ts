@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,6 +12,7 @@ import { ExecutionStore } from "../../../src/storage/execution-store.js";
 import { MemoryStore } from "../../../src/memory/store.js";
 
 const roots: string[] = [];
+const stores: ExecutionStore[] = [];
 
 async function root(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "ohara-backup-"));
@@ -19,6 +21,9 @@ async function root(): Promise<string> {
 }
 
 afterEach(async () => {
+  // Both halves are resources this fixture created: a database handle left open
+  // outlives the directory removal and keeps the file descriptor alive.
+  await Promise.all(stores.splice(0).map((store) => store.close()));
   await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -275,8 +280,6 @@ describe("backup of the Memory repository", () => {
   });
 });
 
-const stores: ExecutionStore[] = [];
-
 describe("Memory repository round trip", () => {
   it("rebuilds a readable Memory repository from the restored bundle", async () => {
     // `docs/storage.md` §Storage Extension and backup: the bundle copies reachable
@@ -311,5 +314,108 @@ describe("Memory repository round trip", () => {
     // The restored repository answers the same commit.
     const listing = await git("git", ["-C", join(restored, "memory"), "rev-list", "--all"]);
     expect(listing.stdout.trim().split("\n").filter((line) => line.length > 0)).toHaveLength(1);
+  });
+});
+
+describe("restore refuses unsafe members", () => {
+  it("refuses a manifest member that escapes the destination", async () => {
+    // `docs/storage.md` §Storage Extension and backup: "Absolute paths, traversal
+    // and links are rejected." A manifest is bundle data, so a member name is
+    // untrusted.
+    const directory = await root();
+    const store = await ExecutionStore.open(join(directory, "state"));
+    stores.push(store);
+    const objects = new ContentObjectStore(join(directory, "objects"));
+    const service = new BackupService(join(directory, "data"), objects, async () => true);
+
+    const sessions = join(directory, "sessions");
+    await mkdir(sessions, { recursive: true });
+    const sessionFile = join(sessions, "0.jsonl");
+    await writeFile(sessionFile, "{}\n");
+
+    const sources: BackupSources = {
+      // A no-op snapshot: this test is about member names, not the database cut.
+      snapshotDatabase: async (snapshotPath) => {
+        await writeFile(snapshotPath, "");
+      },
+      nativeSessionFiles: async () => [sessionFile],
+      memoryCommitFiles: async () => [],
+    };
+    const exported = await service.export({ destination: "local", objects: [], policyMetadata: {}, sources });
+
+    // Rewrite the manifest so one member names a path outside the bundle.
+    const manifestPath = join(exported.bundlePath, "manifest.json");
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as { nativeSessions: string[] };
+    manifest.nativeSessions = ["../../escaped.jsonl"];
+    await writeFile(manifestPath, JSON.stringify(manifest));
+
+    await expect(service.restore(exported.bundlePath, join(directory, "restored"))).rejects.toThrow(/escapes its root/);
+  });
+});
+
+describe("export releases its source's staging", () => {
+  it("leaves no staging directory behind after a successful export", async () => {
+    // A source hands the export a file it had to materialize, so it owns that
+    // file's lifetime. A staging directory nobody removes grows with every export.
+    const directory = await root();
+    const memoryDirectory = join(directory, "memory");
+    await promisify(execFile)("git", ["init", "--bare", memoryDirectory]);
+    // A bare repository with no ref has nothing to bundle, so this writes one
+    // commit the way the Memory repository does.
+    const git = promisify(execFile);
+    const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    const commitResult = await git("git", [
+      "-C", memoryDirectory, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", emptyTree, "-m", "initial",
+    ]);
+    await git("git", ["-C", memoryDirectory, "update-ref", "refs/heads/main", commitResult.stdout.trim()]);
+    const store = await ExecutionStore.open(join(directory, "state"));
+    stores.push(store);
+    const sources = new HostBackupSources({
+      store,
+      sessionsDirectory: join(directory, "sessions"),
+      memoryDirectory,
+    });
+    const service = new BackupService(join(directory, "data"), new ContentObjectStore(join(directory, "objects")), async () => true);
+
+    // Counting before and after measures this export, not whatever an earlier
+    // process left in the shared temporary directory.
+    const stagingDirectories = async (): Promise<string[]> =>
+      (await readdir(tmpdir())).filter((entry) => entry.startsWith("ohara-memory-bundle-"));
+    const before = await stagingDirectories();
+
+    const exported = await service.export({ destination: "local", objects: [], policyMetadata: {}, sources });
+
+    // The bundle carries the member, and the staging the source created for it is
+    // gone: a leak would grow with every export.
+    expect(existsSync(join(exported.bundlePath, "memory", "0.bundle"))).toBe(true);
+    const after = await stagingDirectories();
+    expect(after).toEqual(before);
+  });
+});
+
+describe("restore requires a new root", () => {
+  it("refuses a destination that already holds a Memory repository but no database", async () => {
+    // `docs/storage.md` §Storage Extension and backup: restore extracts "into a new
+    // private root, refuses an active destination". A root holding a Memory
+    // repository is active even without a database beside it: restoring over it
+    // would merge two histories.
+    const directory = await root();
+    const store = await ExecutionStore.open(join(directory, "state"));
+    stores.push(store);
+    const objects = new ContentObjectStore(join(directory, "objects"));
+    const service = new BackupService(join(directory, "data"), objects, async () => true);
+    const sources: BackupSources = {
+      snapshotDatabase: async (snapshotPath) => {
+        await writeFile(snapshotPath, "");
+      },
+      nativeSessionFiles: async () => [],
+      memoryCommitFiles: async () => [],
+    };
+    const exported = await service.export({ destination: "local", objects: [], policyMetadata: {}, sources });
+
+    const occupied = join(directory, "occupied");
+    await mkdir(join(occupied, "memory"), { recursive: true });
+
+    await expect(service.restore(exported.bundlePath, occupied)).rejects.toThrow(/not a new root/);
   });
 });

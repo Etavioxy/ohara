@@ -16,8 +16,8 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { extname, join, resolve } from "node:path";
+import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { extname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type { ContentObjectStore } from "./content-objects.js";
 
@@ -41,6 +41,14 @@ export interface BackupSources {
   nativeSessionFiles(): Promise<string[]>;
   /** Reachable Memory commits, as absolute paths under the Memory repository. */
   memoryCommitFiles(): Promise<string[]>;
+  /**
+   * Removes whatever staging the source created for this export.
+   *
+   * A source hands the export files it had to materialize, so it owns their
+   * lifetime: without a release step a staging directory outlives the export that
+   * used it, and the leak grows with every backup.
+   */
+  release?(): Promise<void>;
 }
 
 export interface BackupRequest {
@@ -68,6 +76,25 @@ export interface BackupManifest {
   memoryCommits: string[];
   excluded: string[];
   createdAt: string;
+}
+
+/**
+ * Resolves a manifest member name inside a root, refusing anything that escapes it.
+ *
+ * `docs/storage.md` §Storage Extension and backup: "Absolute paths, traversal and
+ * links are rejected." The name comes from the bundle's own manifest, so it is
+ * untrusted: a `../` segment or an absolute path would write outside the
+ * destination the user chose.
+ */
+function containedPath(root: string, name: string): string {
+  const resolvedRoot = resolve(root);
+  const candidate = resolve(resolvedRoot, name);
+  if (candidate !== resolvedRoot && !candidate.startsWith(`${resolvedRoot}${sep}`)) {
+    throw new BackupError(`a bundle member escapes its root: ${name}`);
+  }
+  // The root itself is not a member.
+  if (candidate === resolvedRoot) throw new BackupError(`a bundle member names its root: ${name}`);
+  return candidate;
 }
 
 export interface ExportedBackup {
@@ -139,7 +166,8 @@ export class BackupService {
       }
 
       const memoryCommits: string[] = [];
-      for (const [index, file] of (await request.sources.memoryCommitFiles()).entries()) {
+      const memoryFiles = await request.sources.memoryCommitFiles();
+      for (const [index, file] of memoryFiles.entries()) {
         // The member keeps the source's own extension: restore tells a Git bundle
         // from a plain document by it, and a numbered name would lose that.
         const name = `memory/${index}${extname(file)}`;
@@ -158,6 +186,10 @@ export class BackupService {
       };
       await writeFile(join(stagingPath, "manifest.json"), JSON.stringify(manifest, null, 2), { mode: 0o600 });
       await rename(stagingPath, bundlePath);
+      // The source's own staging is only needed until its files are copied into the
+      // bundle; releasing it here is what keeps an export from leaving one temp
+      // directory behind per run.
+      await request.sources.release?.();
 
       if (request.destination === "remote") {
         if (request.remote === undefined) {
@@ -186,15 +218,20 @@ export class BackupService {
     // An active destination is this host's own root or a root that already holds
     // a database; restoring over either would merge histories. A destination
     // that cannot be inspected is an error, not an absent database.
-    const holdsDatabase = await stat(join(destination, "state.sqlite")).then(
-      () => true,
-      (error: NodeJS.ErrnoException) => {
-        if (error.code === "ENOENT") return false;
-        throw new BackupError(`the restore destination cannot be inspected: ${destination}`, { cause: error });
-      },
-    );
-    if (holdsDatabase || resolve(destination) === resolve(this.#root)) {
+    // `docs/storage.md` §Storage Extension and backup: restore verifies hashes
+    // "into a new private root, refuses an active destination". A root holding a
+    // database is active, and so is one holding anything else — a Memory
+    // repository without a database is still a root whose histories would be
+    // merged. "New" means nothing is there yet.
+    const existing = await readdir(destination).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw new BackupError(`the restore destination cannot be inspected: ${destination}`, { cause: error });
+    });
+    if (resolve(destination) === resolve(this.#root)) {
       throw new BackupError(`destination is an active data root: ${destination}`);
+    }
+    if (existing !== undefined && existing.length > 0) {
+      throw new BackupError(`destination is not a new root: ${destination}`);
     }
 
     await mkdir(join(destination, "objects"), { recursive: true, mode: 0o700 });
@@ -209,7 +246,15 @@ export class BackupService {
 
     await mkdir(join(destination, "sessions"), { recursive: true, mode: 0o700 });
     for (const name of manifest.nativeSessions) {
-      await copyFile(join(bundlePath, name), join(destination, name));
+      // `docs/storage.md` §Storage Extension and backup: "Absolute paths,
+      // traversal and links are rejected." A manifest is data from the bundle, so
+      // a member name is untrusted until it is shown to stay inside the bundle and
+      // the destination.
+      // The member name is relative to the bundle root, not to its own directory,
+      // so it repeats the `sessions/` segment the destination already supplies.
+      const source = containedPath(bundlePath, name);
+      const target = containedPath(destination, name);
+      await copyFile(source, target);
     }
 
     // `docs/storage.md` §Storage Extension and backup: restore "verifies all
@@ -219,7 +264,7 @@ export class BackupService {
     // Memory unreadable after a restore.
     const memoryDirectory = join(destination, "memory");
     for (const name of manifest.memoryCommits) {
-      const from = join(bundlePath, name);
+      const from = containedPath(bundlePath, name);
       if (name.endsWith(".bundle")) {
         await mkdir(memoryDirectory, { recursive: true, mode: 0o700 });
         await promisify(execFile)("git", ["init", "--bare", memoryDirectory], { timeout: 30_000 });
@@ -231,7 +276,7 @@ export class BackupService {
         continue;
       }
       await mkdir(memoryDirectory, { recursive: true, mode: 0o700 });
-      await copyFile(from, join(memoryDirectory, name.split("/").at(-1)!));
+      await copyFile(from, containedPath(memoryDirectory, name.split("/").at(-1)!));
     }
 
     await copyFile(join(bundlePath, "state.sqlite"), join(destination, "state.sqlite"));
