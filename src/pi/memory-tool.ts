@@ -18,7 +18,19 @@ export interface MemoryToolOptions {
   /** The Memory services the tool reads and writes through. */
   memoryOf(context: ApplicationToolContext): MemoryServices | undefined;
   /** Whether the caller may touch the document; denial and unavailability look alike. */
-  authorizeDocument(context: ApplicationToolContext, documentId: string, action: "read" | "write"): boolean;
+  /**
+   * Authorizes the calling execution's principal for one document.
+   *
+   * `docs/memory.md` §Access Interface has the Identity Gate check the document's
+   * historical policy beside current authorization, so a reader that only names the
+   * document and the action cannot evaluate the historical side.
+   */
+  authorizeDocument(
+    context: ApplicationToolContext,
+    documentId: string,
+    action: "read" | "write",
+    repositoryRevision?: string,
+  ): boolean;
 }
 
 const DECLARED_OPERATIONS = ["read", "change", "links", "subscribe", "unsubscribe"] as const;
@@ -86,7 +98,7 @@ export function memoryTool(options: MemoryToolOptions): ApplicationTool {
         switch (operation) {
           case "read": {
             if (request.documentId === undefined) return toolFailure("memory read needs a document ID");
-            if (!options.authorizeDocument(context, request.documentId, "read")) {
+            if (!options.authorizeDocument(context, request.documentId, "read", request.repositoryRevision)) {
               return toolFailure("the document is not available");
             }
             const read = await memory.store.read({
@@ -123,19 +135,21 @@ export function memoryTool(options: MemoryToolOptions): ApplicationTool {
           }
           case "links": {
             if (request.documentId === undefined) return toolFailure("memory links needs a document ID");
-            if (!options.authorizeDocument(context, request.documentId, "read")) {
+            if (!options.authorizeDocument(context, request.documentId, "read", request.repositoryRevision)) {
               return toolFailure("the document is not available");
             }
             if (request.direction === "incoming") {
               const incoming = await memory.links.incoming(request.documentId, {
                 ...(request.repositoryRevision === undefined ? {} : { repositoryRevision: request.repositoryRevision }),
-                authorize: (sourceId) => options.authorizeDocument(context, sourceId, "read"),
+                // The sources are judged at the revision the query resolves, so a
+                // restricted source cannot be named by a collection-only grant.
+                authorize: (sourceId, sourceRevision) => options.authorizeDocument(context, sourceId, "read", sourceRevision),
               });
               return { content: JSON.stringify(incoming), details: { incoming } };
             }
             const outgoing = await memory.links.outgoing(request.documentId, {
               ...(request.repositoryRevision === undefined ? {} : { repositoryRevision: request.repositoryRevision }),
-              authorize: (targetId) => options.authorizeDocument(context, targetId, "read"),
+              authorize: (targetId, targetRevision) => options.authorizeDocument(context, targetId, "read", targetRevision),
             });
             return { content: JSON.stringify(outgoing), details: { outgoing } };
           }

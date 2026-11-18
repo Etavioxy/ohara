@@ -579,3 +579,21 @@ describe("Memory deletion", () => {
     );
   });
 });
+
+describe("Memory presence check", () => {
+  it("reports a document's presence without exposing its body", async () => {
+    // A caller that only needs "was this document deleted?" must not go through a
+    // body-bearing accessor: `documentsAt` is an authorization landing point, and
+    // asking it for membership materializes every body.
+    const memory = new MemoryStore({ repositoryDirectory: memoryDirectory(), authorize: () => true });
+    await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: INITIAL_REVISION,
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "create",
+    });
+
+    expect(memory.hasDocumentAt("doc-1")).toBe(true);
+    expect(memory.hasDocumentAt("doc-absent")).toBe(false);
+  });
+});

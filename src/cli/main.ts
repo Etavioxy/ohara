@@ -1249,10 +1249,21 @@ const dependencies: CliDependencies = {
     tools.register(
       memoryTool({
         memoryOf: () => memory,
-        authorizeDocument: (context, _documentId, action) => {
+        authorizeDocument: (context, documentId, action, revision) => {
           const principalId = principalOfExecution(context.scope.executionId);
           if (principalId === undefined) return false;
-          return policies.authorizes(memoryPolicyRef, principalId, MEMORY_RESOURCE, action);
+          // `docs/storage.md` §Memory: effective access intersects the collection
+          // grant and the document's own member policy, and `docs/memory.md` §Access
+          // Interface has the Identity Gate check both the historical policy and
+          // current authorization — as the *calling execution's* principal, not the
+          // host user's. Checking only the collection would let an execution read a
+          // restricted document's body.
+          if (!policies.authorizes(memoryPolicyRef, principalId, MEMORY_RESOURCE, action)) return false;
+          const documentPolicy = memory.policyOf(documentId, revision);
+          if (documentPolicy === undefined) return true;
+          return revision === undefined
+            ? policies.authorizes(documentPolicy, principalId, documentId, action)
+            : policies.authorizesRevision(documentPolicy, revision, principalId, documentId, action);
         },
       }),
     );

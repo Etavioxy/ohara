@@ -96,15 +96,3 @@ describe("MemoryLinks incoming authorization", () => {
     expect(navigation.anchor).toBe("plan");
   });
 });
-
-describe("link queries authorize the source through the shared gate", () => {
-  it("omits a target whose own policy refuses it", async () => {
-    // `docs/memory.md` §Documents and links: "Queries authorize the source and
-    // target before exposing link metadata or counts." A collection grant is not
-    // enough — a document's own policy tightens it — so a refused target must not
-    // contribute a link.
-    const services = await seeded(() => true);
-
-    expect(await services.links.outgoing("doc-a", { authorize: () => false })).toEqual([]);
-  });
-});

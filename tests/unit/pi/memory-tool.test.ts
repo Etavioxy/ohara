@@ -79,7 +79,9 @@ describe("memoryTool", () => {
       requestId: "change-1",
       expectedRepositoryRevision: "0",
       edits: [
-        { documentId: "doc-a", markdown: "# A\n\nsee [B](ohara://memory_revision/doc-b)" },
+        // A link pinned to a revision: that revision is what the target must be
+        // authorized at.
+        { documentId: "doc-a", markdown: "# A\n\nsee [B](ohara://memory_revision/doc-b?revision=pinned)" },
         { documentId: "doc-b", markdown: "# B" },
       ],
       rationale: "link them",
@@ -121,5 +123,40 @@ describe("memoryTool", () => {
 
     expect(result.isError).toBe(true);
     expect(result.content).toContain("does not declare the operation");
+  });
+});
+
+describe("memoryTool link authorization", () => {
+  it("asks the gate for each link target's own revision", async () => {
+    // `docs/memory.md` §Documents and links: "Queries authorize the source and
+    // target before exposing link metadata or counts." A callback that receives
+    // only the target id cannot check the policy that governed the revision the
+    // link names, so the tool must pass the revision through.
+    const memory = services();
+    await memory.store.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [
+        // A link pinned to a revision: that revision is what the target must be
+        // authorized at.
+        { documentId: "doc-a", markdown: "# A\n\nsee [B](ohara://memory_revision/doc-b?revision=pinned)" },
+        { documentId: "doc-b", markdown: "# B" },
+      ],
+      rationale: "seed",
+    });
+    const seen: (string | undefined)[] = [];
+    const gated = memoryTool({
+      memoryOf: () => memory,
+      authorizeDocument: (_context, documentId, _action, revision) => {
+        seen.push(revision);
+        return true;
+      },
+    });
+
+    await gated.execute(context, { operation: "links", documentId: "doc-a", direction: "outgoing" } as never);
+
+    // The target's revision reached the gate rather than being dropped.
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.some((revision) => revision !== undefined)).toBe(true);
   });
 });

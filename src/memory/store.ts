@@ -590,6 +590,21 @@ export class MemoryStore {
   }
 
   /**
+   * Whether a document exists at a revision, without reading any body.
+   *
+   * A caller that needs only presence — deciding whether a change was a deletion —
+   * must not go through `documentsAt`, which carries every body and is an
+   * authorization landing point of its own.
+   */
+  hasDocumentAt(documentId: string, repositoryRevision?: string): boolean {
+    const snapshot =
+      repositoryRevision === undefined
+        ? this.#revisions[this.#revisions.length - 1]
+        : this.#revisions.find((candidate) => candidate.commit === repositoryRevision);
+    return snapshot?.documents.has(documentId) === true;
+  }
+
+  /**
    * A document's own policy at the latest published revision, when it carries one.
    *
    * `docs/memory.md` §Access Interface: an absent `policyRef` means ordinary
