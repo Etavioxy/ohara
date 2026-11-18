@@ -144,8 +144,14 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
     const { readdirSync } = await import("node:fs");
     const sessionFiles = (): string[] =>
       readdirSync(join(host.dataRoot, "sessions")).filter((name) => name.endsWith(".jsonl"));
+    const { statSync } = await import("node:fs");
     const sourceFiles = sessionFiles();
     expect(sourceFiles.length, "the run wrote no native session file before the resume").toBeGreaterThan(0);
+    // The sizes, not only the names: a resume that kept the file but emptied or truncated
+    // it would pass a name check and still have lost the later history.
+    const sourceSizes = new Map(
+      sourceFiles.map((name) => [name, statSync(join(host.dataRoot, "sessions", name)).size]),
+    );
 
     const resumed = await post(host, "/api/requests", {
       requestId: "scenario-02-continuation-resume",
@@ -169,8 +175,12 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
     // be there, because a branch does not replace what it branched from.
     const afterFiles = sessionFiles();
     expect(afterFiles.length, "the resume did not produce a second native session file").toBe(2);
-    for (const name of sourceFiles) {
+    for (const [name, size] of sourceSizes) {
       expect(afterFiles, `the resume dropped the source session file ${name}`).toContain(name);
+      expect(
+        statSync(join(host.dataRoot, "sessions", name)).size,
+        `the resume truncated the source session file ${name}`,
+      ).toBeGreaterThanOrEqual(size);
     }
     model.release();
   }, 45_000);
