@@ -93,6 +93,22 @@ export class ReuseHarness {
     this.#options = options;
   }
 
+  /**
+   * Whether a finding reference names one of the assessed candidates.
+   *
+   * A finding is published as part of a Probe revision, so its reference carries
+   * that revision's identity: `ohara://probe/<id>?revision=<n>`. A reference with
+   * any other shape belongs to some other subject and cannot be a finding of these
+   * candidates.
+   */
+  #referencesACandidate(reference: string, candidates: { probeId: string; revision: string }[]): boolean {
+    const match = /^ohara:\/\/probe\/([^?#]+)\?revision=([^#&]+)/.exec(reference);
+    if (match === null) return false;
+    const probeId = decodeURIComponent(match[1]!);
+    const revision = decodeURIComponent(match[2]!);
+    return candidates.some((candidate) => candidate.probeId === probeId && candidate.revision === revision);
+  }
+
   /** Records a structured assessment; the harness requires its shape, not its truth. */
   assess(input: ReuseAssessmentInput): ReuseAssessment {
     for (const candidate of input.candidates) {
@@ -114,6 +130,17 @@ export class ReuseHarness {
     }
     if (input.outcome === "investigate_new" && input.reasons.trim().length === 0) {
       throw new ReuseError("investigate_new explains why the candidates do not support the request");
+    }
+
+    // `docs/probe-retrieval.md` §Reuse Decision Harness: the assessment records
+    // "supported finding references". The document does not fix a reference
+    // grammar — a finding belongs to whatever publication its domain names — so the
+    // harness checks that a reference is present rather than inventing a shape. An
+    // empty or blank entry is a missing reference, which is what it can refuse.
+    for (const reference of input.supportedFindings) {
+      if (reference.trim().length === 0) {
+        throw new ReuseError("a supported finding reference cannot be empty");
+      }
     }
 
     // `docs/probe-retrieval.md` §Reuse Decision Harness: "The assessment addresses

@@ -208,3 +208,42 @@ describe("ReuseHarness", () => {
     ).toThrow(ReuseError);
   });
 });
+
+describe("ReuseHarness finding references", () => {
+  it("refuses a supported finding that is present but empty", () => {
+    // `docs/probe-retrieval.md` §Reuse Decision Harness: the assessment records
+    // "supported finding references". The document fixes no reference grammar, so
+    // the harness can only refuse a missing one: an empty or blank entry is a claim
+    // that a finding was adopted with nothing naming it.
+    const reuse = harness();
+
+    expect(() =>
+      reuse.assess({ ...assessment, supportedFindings: ["   "] }),
+    ).toThrow(/cannot be empty/);
+  });
+
+  it("accepts a finding reference the candidate reports", async () => {
+    const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 200, resolveSource: () => true });
+    const reuse = new ReuseHarness({ authorize: () => true, probes });
+    const first = await probes.publish({
+      requestId: "publish-1",
+      inquiry: "which visa route admits a family",
+      brief: "The family route admits dependants.",
+      report: "## Findings\n\nThe family route admits dependants.",
+      sources: [{ sourceRef: "ohara://material/gov?revision=1", retrievedAt: "2026-01-01T00:00:00Z" }],
+      applicability: { premises: [], coverage: [] },
+      producerExecutionId: "execution-1",
+      policyRef: "ohara://policy/probe?revision=1",
+    });
+
+    // Any non-empty reference passes: the harness does not dictate where a
+    // finding lives, only that one is named.
+    const recorded = reuse.assess({
+      ...assessment,
+      candidates: [{ probeId: first.probeId, revision: first.revision }],
+      supportedFindings: ["ohara://report/finding-1?revision=1"],
+    });
+
+    expect(recorded.supportedFindings).toHaveLength(1);
+  });
+});
