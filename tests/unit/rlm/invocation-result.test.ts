@@ -99,4 +99,18 @@ describe("readInvocationResult", () => {
       rmSync(dataRoot, { recursive: true, force: true });
     }
   });
+
+  it("reports nothing for a payload whose outcome the runtime no longer defines", () => {
+    // A row written by an older build carries an outcome the current union does
+    // not: adopting it would assert a value into a union it is not a member of.
+    const dataRoot = mkdtempSync(join(tmpdir(), "ohara-result-"));
+    try {
+      writeFileSync(join(dataRoot, "result-1"), JSON.stringify(settledResult({ outcome: "reconciliation_pending" as never })), "utf8");
+      const store = locatorSource(new Map([["invocation-1@1", "result-1"]]));
+
+      expect(readInvocationResult("ohara://invocation/invocation-1?revision=1", store, dataRoot)).toBeUndefined();
+    } finally {
+      rmSync(dataRoot, { recursive: true, force: true });
+    }
+  });
 });

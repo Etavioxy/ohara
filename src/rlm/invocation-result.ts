@@ -30,13 +30,7 @@ export function parseRecordReference(reference: string): { id: string; revision:
   return { id, revision };
 }
 
-const INVOCATION_OUTCOMES: ReadonlySet<string> = new Set([
-  "completed",
-  "limited",
-  "cancelled",
-  "failed",
-  "reconciliation_pending",
-]);
+const INVOCATION_OUTCOMES: ReadonlySet<string> = new Set(["completed", "limited", "cancelled", "failed"]);
 
 /**
  * The invocation result a parsed payload holds, or `undefined` when it is not
