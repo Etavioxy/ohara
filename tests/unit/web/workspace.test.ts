@@ -205,3 +205,22 @@ describe("workspace layout", () => {
     })).toThrow("unknown_page");
   });
 });
+
+describe("workspace navigation", () => {
+  it("reports page history as unsupported instead of pretending to navigate", () => {
+    // `docs/app-workspace.md` §Navigation asks for per-view forward and back; the model
+    // does not have it yet. Reporting the gap is what keeps it honest — a navigation that
+    // returned the same snapshot with no word about it would look like a page that had
+    // nowhere to go, and nothing would ever say the feature was missing.
+    const snapshot = opened();
+    const result = applyIntent(snapshot, { kind: "navigate", viewId: "view-run", direction: "back" }, {
+      at: "2026-01-02T09:00:01.000Z",
+      operationId: "op-2",
+    });
+
+    expect(result.unsupported).toBe("page_history");
+    // The snapshot is unchanged: a gap is not a navigation that happened to land where it
+    // started.
+    expect(result.snapshot).toEqual(snapshot);
+  });
+});
