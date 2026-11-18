@@ -53,7 +53,11 @@ export interface UnifiedSource {
 
 export interface UnifiedHit {
   kind: SearchObjectKind;
-  reference: string;
+  /**
+   * The record the hit names, as `docs/views/global-search.md` §Unified Search
+   * declares the field.
+   */
+  recordRef: string;
   revision: string;
   title: string;
   excerpt: string;
@@ -83,6 +87,18 @@ export interface UnifiedResult {
   hits: UnifiedHit[];
   nextCursor?: string;
   completeness: "complete" | "partial";
+  /**
+   * How the answer came about.
+   *
+   * §Observable checks: "Tests distinguish no result, partial scan, unavailable
+   * storage and missing permission." `ok` with an empty page is no result;
+   * `partial` is a bounded scan; `unavailable` means the index could not be read;
+   * `permission` means everything that would have matched is unreadable to this
+   * principal. The three are not interchangeable: a permission answer must not
+   * read as "nothing exists", and an unavailable one must not read as "nothing
+   * matched".
+   */
+  state: "ok" | "partial" | "unavailable" | "permission";
   /**
    * Why a filter removed kinds from the result, when one did.
    *
@@ -547,6 +563,15 @@ export class UnifiedSearch {
      * for fewer gets fewer.
      */
     pageSize?: number;
+    /**
+     * Whether the source index could be read at all.
+     *
+     * `docs/views/global-search.md` §Observable checks requires the tests to
+     * "distinguish no result, partial scan, unavailable storage and missing
+     * permission". An empty answer for any of these would claim the index was
+     * searched and held nothing.
+     */
+    storageAvailable?: boolean;
   }): UnifiedResult {
     // "Whitespace-only text requests filtered browsing": the emptiness test is
     // over the normalized text with surrounding whitespace removed, because three
@@ -584,7 +609,20 @@ export class UnifiedSearch {
     // facets and cached pages." The authorized set is re-evaluated at query
     // time — not at index time — so a permission revoked after indexing leaves
     // the results with the revocation applied.
-    const authorized = this.#authorizedReferences();
+    // §Observable checks: "Tests distinguish no result, partial scan, unavailable
+    // storage and missing permission." An unreadable index is answered before any
+    // projection runs, so it cannot be mistaken for an empty window; and a query
+    // whose entire authorized set is empty because the sources refused it is a
+    // permission answer, not "nothing exists".
+    if (input.storageAvailable === false) {
+      return { queryId, snapshotRevision, hits: [], completeness: "partial", state: "unavailable" };
+    }
+    const sources = this.#options.sources();
+    const readable = sources.filter((source) => source.authorize());
+    const authorized = new Set(readable.map((source) => source.reference));
+    if (authorized.size === 0 && sources.length > 0) {
+      return { queryId, snapshotRevision, hits: [], completeness: "complete", state: "permission" };
+    }
     this.#dates = dates;
 
     // §Query and result: "Whitespace-only text requests filtered browsing;
@@ -684,7 +722,7 @@ export class UnifiedSearch {
     const page = hits.slice(offset, offset + pageSize);
     const consumed = offset + page.length;
     if (consumed >= hits.length && offset === 0) {
-      return { queryId, snapshotRevision, hits: page, completeness: "complete" };
+      return { queryId, snapshotRevision, hits: page, completeness: "complete", state: "ok" };
     }
     const cursor =
       consumed >= hits.length
@@ -696,6 +734,9 @@ export class UnifiedSearch {
       hits: page,
       ...(cursor === undefined ? {} : { nextCursor: cursor }),
       completeness: consumed >= hits.length ? "complete" : "partial",
+      // A bounded scan that stopped at its ceiling is a partial answer; one that
+      // exhausted the window is not.
+      state: consumed >= hits.length ? "ok" : "partial",
     };
   }
 
@@ -923,7 +964,7 @@ export class UnifiedSearch {
         : this.#excerptAround(original, haystack, position, normalizedQuery.length);
     return {
       kind: document.kind,
-      reference: document.reference,
+      recordRef: document.reference,
       revision: document.revision,
       title: document.title,
       excerpt,
@@ -931,7 +972,7 @@ export class UnifiedSearch {
         ? { originalByteRanges: [] }
         : {
             originalByteRanges: this.#byteRangesOf(original, haystack, position, normalizedQuery.length),
-            anchor: `ohara://${document.kind}/${encodeURIComponent(document.reference)}?revision=${encodeURIComponent(document.revision)}#match=${this.#byteRangesOf(original, haystack, position, normalizedQuery.length)[0]?.start ?? 0}`,
+            anchor: `${document.reference}${document.reference.includes("?") ? "&" : "?"}revision=${encodeURIComponent(document.revision)}#match=${this.#byteRangesOf(original, haystack, position, normalizedQuery.length)[0]?.start ?? 0}`,
           }),
       // `docs/views/global-search.md` §Ordering and snapshots: "within each
       // category use distinct matched terms, occurrence count, recorded time
@@ -1048,7 +1089,7 @@ export class UnifiedSearch {
       if (!authorized.has(document.reference)) continue;
       hits.push({
         kind: document.kind,
-        reference: document.reference,
+        recordRef: document.reference,
         revision: document.revision,
         title: document.title,
         // A browse has no matched position, so its excerpt is the body's start
@@ -1077,6 +1118,7 @@ export class UnifiedSearch {
       hits,
       ...(cursor === undefined ? {} : { nextCursor: cursor }),
       completeness: complete ? "complete" : "partial",
+      state: complete ? "ok" : "partial",
       ...(tagFilter === undefined
         ? {}
         : { filterExplanation: "the tag filter selects Probe objects, so other kinds are excluded" }),
@@ -1152,6 +1194,7 @@ export class UnifiedSearch {
       hits: ranked,
       ...(cursor === undefined ? {} : { nextCursor: cursor }),
       completeness: complete ? "complete" : "partial",
+      state: complete ? "ok" : "partial",
     };
   }
 
@@ -1177,7 +1220,7 @@ export class UnifiedSearch {
       // "stable kind/reference identity": the kind is part of the tie-break, so
       // two kinds sharing a reference shape do not order arbitrarily.
       if (a.kind !== b.kind) return a.kind.localeCompare(b.kind);
-      return a.reference.localeCompare(b.reference);
+      return a.recordRef.localeCompare(b.recordRef);
     });
   }
 }

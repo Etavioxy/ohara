@@ -114,9 +114,9 @@ describe("POST /api/search", () => {
       });
 
       expect(response.status).toBe(200);
-      const body = (await response.json()) as { queryId: string; hits: { reference: string }[]; completeness: string };
+      const body = (await response.json()) as { queryId: string; hits: { recordRef: string }[]; completeness: string };
       expect(body.queryId).toBeDefined();
-      expect(body.hits.map((hit) => hit.reference)).toEqual(["ohara://probe/p-1"]);
+      expect(body.hits.map((hit) => hit.recordRef)).toEqual(["ohara://probe/p-1"]);
       expect(body.completeness).toBe("complete");
     } finally {
       await store.close();
@@ -205,14 +205,14 @@ describe("POST /api/search", () => {
       });
 
       expect(response.status).toBe(200);
-      const body = (await response.json()) as { queryId: string; hits: { reference: string }[] };
+      const body = (await response.json()) as { queryId: string; hits: { recordRef: string }[] };
       // The caller's query identity is echoed back, not replaced.
       expect(body.queryId).toBe("query-1");
       // pageSize 1 bounds the page even though the host's configured size is 20.
       expect(body.hits).toHaveLength(1);
       // The date filter excludes the February revision, and the recorded-time
       // ordering puts the earlier of the two January hits first.
-      expect(body.hits[0]?.reference).toBe("ohara://probe/january-two");
+      expect(body.hits[0]?.recordRef).toBe("ohara://probe/january-two");
     } finally {
       await store.close();
     }
@@ -283,12 +283,12 @@ describe("POST /api/search date boundaries", () => {
       });
 
       expect(response.status).toBe(200);
-      const body = (await response.json()) as { hits: { reference: string }[] };
+      const body = (await response.json()) as { hits: { recordRef: string }[] };
       // Under Tokyo, 2025-12-31T20:00Z is 2026-01-01 05:00 local, so it is
       // inside — and it is the discriminator: a UTC reading of the same bounds
       // would exclude it. Both in-window revisions are present; the revision
       // before the local day is not.
-      expect(body.hits.map((hit) => hit.reference).sort()).toEqual(
+      expect(body.hits.map((hit) => hit.recordRef).sort()).toEqual(
         ["ohara://probe/tokyo-inside", "ohara://probe/tokyo-inside-two"].sort(),
       );
     } finally {

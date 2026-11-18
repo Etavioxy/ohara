@@ -64,7 +64,7 @@ describe("UnifiedSearch", () => {
 
       // A Chinese two-character word is not a reason to return an empty result.
       expect(result.hits).toHaveLength(1);
-      expect(result.hits[0]?.reference).toBe("ohara://memory/doc-1");
+      expect(result.hits[0]?.recordRef).toBe("ohara://memory/doc-1");
       expect(result.completeness).toBe("complete");
     } finally {
       await store.close();
@@ -96,7 +96,7 @@ describe("UnifiedSearch", () => {
       const result = search.search({ text: "prefers trains timetable" });
 
       // doc-1 shares the trigrams but does not contain the whole query.
-      expect(result.hits.map((hit) => hit.reference)).toEqual(["ohara://memory/doc-2"]);
+      expect(result.hits.map((hit) => hit.recordRef)).toEqual(["ohara://memory/doc-2"]);
     } finally {
       await store.close();
     }
@@ -110,8 +110,8 @@ describe("UnifiedSearch", () => {
     try {
       const result = search.search({ text: "visa route" });
 
-      expect(result.hits[0]?.reference).toBe("ohara://memory/title");
-      expect(result.hits[1]?.reference).toBe("ohara://memory/body-only");
+      expect(result.hits[0]?.recordRef).toBe("ohara://memory/title");
+      expect(result.hits[1]?.recordRef).toBe("ohara://memory/body-only");
     } finally {
       await store.close();
     }
@@ -155,8 +155,8 @@ describe("UnifiedSearch", () => {
       // The continuation carries different results: no page repeats a hit the
       // previous page already returned.
       expect(second.hits.length).toBeGreaterThan(0);
-      const seen = new Set(first.hits.map((hit) => hit.reference));
-      expect(second.hits.every((hit) => !seen.has(hit.reference))).toBe(true);
+      const seen = new Set(first.hits.map((hit) => hit.recordRef));
+      expect(second.hits.every((hit) => !seen.has(hit.recordRef))).toBe(true);
       // The second page is a page of the same query, not a fresh one.
       expect(second.queryId).toBe(first.queryId);
       expect(second.snapshotRevision).toBe(first.snapshotRevision);
@@ -287,9 +287,9 @@ describe("UnifiedSearch", () => {
       const filtered = search.search({ text: "   ", kinds: ["probe"], tagKeys: ["visa route"], tagMode: "all" });
       const recent = search.search({ text: "" });
 
-      expect(filtered.hits.map((hit) => hit.reference)).toEqual(["ohara://probe/p-1"]);
+      expect(filtered.hits.map((hit) => hit.recordRef)).toEqual(["ohara://probe/p-1"]);
       // Without text or filters the response is the recent authorized objects.
-      expect(recent.hits.map((hit) => hit.reference).length).toBeGreaterThan(0);
+      expect(recent.hits.map((hit) => hit.recordRef).length).toBeGreaterThan(0);
       expect(recent.hits.length).toBeLessThanOrEqual(20);
     } finally {
       await store.close();
@@ -315,7 +315,7 @@ describe("UnifiedSearch", () => {
 
       // The exact title match ranks first even though the walk reaches it last
       // and the page can only carry two hits.
-      expect(result.hits[0]?.reference).toBe("ohara://memory/z");
+      expect(result.hits[0]?.recordRef).toBe("ohara://memory/z");
       expect(result.hits).toHaveLength(2);
     } finally {
       await store.close();
@@ -359,7 +359,7 @@ describe("UnifiedSearch", () => {
       const result = search.search({ text: '"notes' });
 
       expect(result.completeness).toBe("complete");
-      expect(result.hits.map((hit) => hit.reference)).toEqual(["ohara://memory/doc-1"]);
+      expect(result.hits.map((hit) => hit.recordRef)).toEqual(["ohara://memory/doc-1"]);
     } finally {
       await store.close();
     }
@@ -392,6 +392,52 @@ describe("UnifiedSearch", () => {
       const result = search.search({ text: "visa route", kinds: ["probe"] });
 
       expect(result.hits.map((hit) => hit.kind)).toEqual(["probe"]);
+    } finally {
+      await store.close();
+    }
+  });
+});
+
+describe("UnifiedSearch result states", () => {
+  it("distinguishes no result from a partial scan", async () => {
+    // `docs/views/global-search.md` §Observable checks: "Tests distinguish no
+    // result, partial scan, unavailable storage and missing permission." A page
+    // that read its whole window and found nothing is `complete` and empty.
+    const { search, store } = await searchWith([sourceOf("memory", "ohara://memory/doc-1", "Title", "the visa route")]);
+    try {
+      const none = search.search({ text: "companies" });
+      expect(none.completeness).toBe("complete");
+      expect(none.hits).toEqual([]);
+      expect(none.state).toBe("ok");
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("reports unavailable storage rather than an empty complete result", async () => {
+    // The source index cannot be read. An empty answer would claim the objects
+    // do not exist; the truth is that nothing could be counted.
+    const { search, store } = await searchWith([]);
+    try {
+      const result = search.search({ text: "visa route", storageAvailable: false });
+      expect(result.state).toBe("unavailable");
+      expect(result.hits).toEqual([]);
+      // Not `complete`: a complete empty result says "nothing matched".
+      expect(result.completeness).not.toBe("complete");
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("reports missing permission as its own state, not as no result", async () => {
+    // Every object the query would match is one this principal may not read. That
+    // is not "nothing matched": the answer must not claim it searched them.
+    const { search, store } = await searchWith([
+      { ...sourceOf("memory", "ohara://memory/denied", "Title", "the visa route"), authorize: () => false },
+    ]);
+    try {
+      const result = search.search({ text: "visa route" });
+      expect(result.state).toBe("permission");
     } finally {
       await store.close();
     }
