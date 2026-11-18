@@ -159,6 +159,39 @@ export class ProbeActivity {
       .sort((left, right) => left.key.localeCompare(right.key));
   }
 
+  /**
+   * The reuse matrix: Probe revisions against the executions that adopted them.
+   *
+   * `docs/views/probe-workspace.md` §Reuse matrix: "One axis is Probe revisions,
+   * the other is consuming executions; a cell carries the distinct adoption
+   * identifiers for that pair." Every requested pair gets a cell so zero and
+   * absent stay different, and a pair whose Probe the reader may not read is
+   * omitted rather than rendered as zero — otherwise the omission itself would
+   * say something exists.
+   */
+  matrix(request: { executions: string[]; probes: { probeId: string; revision: string }[] }): {
+    cells: { probeId: string; revision: string; executionId: string; adoptionIds: string[] }[];
+  } {
+    const cells: { probeId: string; revision: string; executionId: string; adoptionIds: string[] }[] = [];
+    for (const probe of request.probes) {
+      const record = this.#probes.revisionUnchecked(probe.probeId, probe.revision);
+      if (record === undefined || !this.#options.authorize(record.probeId, record.policyRef)) continue;
+      for (const executionId of request.executions) {
+        const adoptionIds = this.#probes
+          .adoptions()
+          .filter(
+            (adoption) =>
+              adoption.executionId === executionId &&
+              adoption.probeId === probe.probeId &&
+              adoption.revision === probe.revision,
+          )
+          .map((adoption) => adoption.adoptionId);
+        cells.push({ probeId: probe.probeId, revision: probe.revision, executionId, adoptionIds });
+      }
+    }
+    return { cells };
+  }
+
   /** The recorded events for one metric, as `(revision, instant, probe, policy)`. */
   #eventsOf(metric: ProbeCalendarMetric): [string, string, string, string][] {
     if (metric === "published") {

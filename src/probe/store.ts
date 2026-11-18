@@ -261,18 +261,24 @@ export class ProbeStore {
     // `docs/storage.md` §Backup: adoption records are authoritative metadata.
     // They are hydrated from the durable store and written through it, so a
     // restart keeps the evidence the reuse matrix consumes.
-    this.#options.store?.run(
-      `create table if not exists probe_adoptions (
-         adoption_id text primary key,
-         execution_id text not null,
-         decision_id text not null,
-         probe_id text not null,
-         revision text not null,
-         finding_refs_json text not null,
-         output_ref text not null,
-         recorded_at text not null
-       )`,
-    );
+    // `docs/storage.md` §Adoption records declares `adoptions`; this store writes
+    // that table rather than a second one beside it, so a backup and an archive
+    // of the declared table carry the reuse evidence. A database from before the
+    // declared columns existed gains them here.
+    const stores = this.#options.store;
+    if (stores !== undefined) {
+      const columns = new Map(
+        stores.query<{ name: string }>(`pragma table_info(adoptions)`).map((row) => [row.name, true]),
+      );
+      for (const [name, definition] of [
+        ["recorded_at", "text not null default ''"],
+        ["decision_ref", "text not null default ''"],
+        ["findings_json", "text not null default '[]'"],
+        ["output_ref", "text not null default ''"],
+      ] as const) {
+        if (!columns.has(name)) stores.run(`alter table adoptions add column ${name} ${definition}`);
+      }
+    }
     for (const row of this.#options.store?.query<{
       id: string;
       actor_id: string;
@@ -292,22 +298,22 @@ export class ProbeStore {
       });
     }
     for (const row of this.#options.store?.query<{
-      adoption_id: string;
+      id: string;
       execution_id: string;
-      decision_id: string;
+      decision_ref: string;
       probe_id: string;
-      revision: string;
-      finding_refs_json: string;
+      probe_revision: string;
+      findings_json: string;
       output_ref: string;
       recorded_at: string;
-    }>(`select * from probe_adoptions`) ?? []) {
-      this.#adoptions.set(row.adoption_id, {
-        adoptionId: row.adoption_id,
+    }>(`select * from adoptions`) ?? []) {
+      this.#adoptions.set(row.id, {
+        adoptionId: row.id,
         executionId: row.execution_id,
-        decisionId: row.decision_id,
+        decisionId: row.decision_ref,
         probeId: row.probe_id,
-        revision: row.revision,
-        findingRefs: JSON.parse(row.finding_refs_json) as string[],
+        revision: row.probe_revision,
+        findingRefs: JSON.parse(row.findings_json) as string[],
         outputRef: row.output_ref,
         recordedAt: row.recorded_at,
       });
@@ -690,8 +696,9 @@ export class ProbeStore {
     };
     this.#adoptions.set(input.adoptionId, adoption);
     this.#options.store?.run(
-      `insert into probe_adoptions (adoption_id, execution_id, decision_id, probe_id, revision, finding_refs_json, output_ref, recorded_at)
-       values (?, ?, ?, ?, ?, ?, ?, ?)`,
+      `insert into adoptions (id, execution_id, decision_ref, probe_id, probe_revision, findings_json, output_ref, recorded_at)
+       values (?, ?, ?, ?, ?, ?, ?, ?)
+       on conflict(id) do nothing`,
       [
         adoption.adoptionId,
         adoption.executionId,

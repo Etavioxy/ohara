@@ -377,12 +377,14 @@ create table if not exists probe_revisions (
 
 create table if not exists adoptions (
   id text primary key,
-  execution_id text not null references executions(id),
+  execution_id text not null,
   decision_ref text not null,
   probe_id text not null,
   probe_revision text not null,
   findings_json text not null,
-  output_ref text not null
+  output_ref text not null,
+  recorded_at text not null default '',
+  unique (id)
 );
 
 create table if not exists presentations (

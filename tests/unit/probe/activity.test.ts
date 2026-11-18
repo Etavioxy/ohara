@@ -159,3 +159,58 @@ describe("Probe tag candidates", () => {
     expect(filtered.map((candidate) => candidate.key)).toEqual(["companies"]);
   });
 });
+
+describe("Probe adoption matrix", () => {
+  it("keys cells by Probe revision and consuming execution with distinct identifiers", async () => {
+    // `docs/views/probe-workspace.md` §Reuse matrix: "One axis is Probe revisions,
+    // the other is consuming executions; a cell carries the distinct adoption
+    // identifiers for that pair." And "a zero cell and an omitted cell are
+    // different".
+    const { probes } = await rig(["2026-01-01T00:00:00Z"]);
+    const record = await probes.publish(publication);
+    probes.adopt({
+      adoptionId: "adoption-1",
+      executionId: "execution-2",
+      decisionId: "decision-1",
+      probeId: record.probeId,
+      revision: record.revision,
+      findingRefs: ["ohara://finding/f-1?revision=1"],
+      outputRef: "ohara://report/r-1?revision=1",
+    });
+
+    const matrix = new ProbeActivity(probes, { authorize: () => true }).matrix({
+      executions: ["execution-2", "execution-3"],
+      probes: [{ probeId: record.probeId, revision: record.revision }],
+    });
+
+    // The adopting execution carries the distinct identifier; the non-adopting
+    // one is a zero cell rather than an omitted one.
+    expect(matrix.cells).toEqual([
+      { probeId: record.probeId, revision: record.revision, executionId: "execution-2", adoptionIds: ["adoption-1"] },
+      { probeId: record.probeId, revision: record.revision, executionId: "execution-3", adoptionIds: [] },
+    ]);
+  });
+
+  it("omits a pair the reader may not read", async () => {
+    const { probes } = await rig(["2026-01-01T00:00:00Z"]);
+    const record = await probes.publish(publication);
+    probes.adopt({
+      adoptionId: "adoption-1",
+      executionId: "execution-2",
+      decisionId: "decision-1",
+      probeId: record.probeId,
+      revision: record.revision,
+      findingRefs: [],
+      outputRef: "ohara://report/r-1?revision=1",
+    });
+
+    const matrix = new ProbeActivity(probes, { authorize: () => false }).matrix({
+      executions: ["execution-2"],
+      probes: [{ probeId: record.probeId, revision: record.revision }],
+    });
+
+    // Omitted, not zero: an unauthorized pair must not be distinguishable from
+    // one that does not exist.
+    expect(matrix.cells).toEqual([]);
+  });
+});
