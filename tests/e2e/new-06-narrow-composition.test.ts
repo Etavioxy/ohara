@@ -150,4 +150,51 @@ describe("new set 06: the narrow-window composition", () => {
 
     await lane.flush();
   }, 60_000);
+
+  it("gives a region one tab stop and reaches its tabs with the arrows", async () => {
+    // `docs/app-design-system.md`: "Tab order follows visual order within a region; a
+    // region is one tab stop with roving focus inside it." The observation is the tab
+    // order the browser reports, not the attributes the component happens to set: a
+    // strip whose every tab and control were tabbable would be crossed step by step,
+    // and the reader would tab through the region instead of past it.
+    const lane = await arrangeNarrow();
+    await lane.page.waitForSelector(REGION_SELECTOR, { timeout: 10_000 });
+
+    // The strip is what the rule is about: the region's tab list. Content inside the
+    // active view is that view's own controls, and a check that counted them would be
+    // asserting over the view rather than over the region.
+    const stopsIn = (index: number): Promise<string[]> =>
+      lane.page.locator(REGION_SELECTOR).nth(index).locator('[role="tablist"]').evaluate((strip) =>
+        [...strip.querySelectorAll("button, [tabindex]")]
+          // Read through the element's own fields rather than a DOM type: this file
+          // compiles without the browser library, so the cast is the narrowest one
+          // that reaches `tabIndex` and `checkVisibility`.
+          .filter((node) => {
+            const element = node as unknown as { tabIndex: number; checkVisibility: () => boolean };
+            return element.tabIndex >= 0 && element.checkVisibility();
+          })
+          .map((node) => node.getAttribute("role") ?? node.tagName.toLowerCase()),
+      );
+
+    const first = await stopsIn(0);
+    // One tab stop, and it is the strip's active tab.
+    expect(first).toEqual(["tab"]);
+    lane.record("tab stops in the first region", { stops: first });
+
+    // Inside it, the arrows move between tabs: the pattern's own way of reaching the
+    // rest without another stop.
+    await lane.page.locator(REGION_SELECTOR).nth(0).locator('[role="tab"]').first().focus();
+    const before = await lane.page.evaluate<string | null>(
+      'document.activeElement?.textContent?.trim() ?? null',
+    );
+    await lane.page.keyboard.press("ArrowRight");
+    const after = await lane.page.evaluate<string | null>(
+      'document.activeElement?.textContent?.trim() ?? null',
+    );
+    expect(after).not.toBe(before);
+    expect(after).not.toBeNull();
+    lane.record("arrow moved inside the region", { before, after });
+
+    await lane.flush();
+  }, 60_000);
 });

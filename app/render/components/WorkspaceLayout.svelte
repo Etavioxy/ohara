@@ -24,6 +24,20 @@
   function activeOf(views: ViewViewModel[], activeViewId: string | undefined): ViewViewModel | undefined {
     return views.find((view) => view.viewId === activeViewId) ?? views[0];
   }
+
+  /**
+   * Moves focus along the strip, which is how a reader reaches the other tabs.
+   *
+   * The region is one tab stop, so a reader who tabs into it lands on the active tab
+   * and reaches the rest with the arrow keys the `tablist` pattern defines.
+   */
+  function moveFocus(node: HTMLElement, delta: number): void {
+    const tabs = [...node.querySelectorAll<HTMLElement>('[role="tab"]')];
+    if (tabs.length === 0) return;
+    const current = tabs.findIndex((tab) => tab === document.activeElement);
+    const next = tabs[(Math.max(current, 0) + delta + tabs.length) % tabs.length]!;
+    next.focus();
+  }
 </script>
 
 <!--
@@ -77,13 +91,28 @@
       data-region
       onfocusin={() => onFocusGroup?.(node.id)}
     >
-      <div class="flex items-center gap-1 border-b px-2 py-1" style="border-color: var(--color-border)">
+      <div
+        class="flex items-center gap-1 border-b px-2 py-1"
+        style="border-color: var(--color-border)"
+        role="tablist"
+        aria-label={`Tabs in ${node.id}`}
+        // The strip is the region's single tab stop: focus lands on the active tab,
+        // and the arrows move inside. `-1` keeps the container itself out of the order.
+        tabindex={-1}
+        onkeydown={(event) => {
+          if (event.key === "ArrowRight") { event.preventDefault(); moveFocus(event.currentTarget, 1); }
+          if (event.key === "ArrowLeft") { event.preventDefault(); moveFocus(event.currentTarget, -1); }
+        }}
+      >
         {#each node.views as view (view.viewId)}
           <div class="flex items-center">
             <button
               type="button"
               class="rounded-t px-2 py-1 text-[length:var(--text-sm)]"
+              role="tab"
+              aria-selected={view.viewId === node.activeViewId}
               aria-current={view.viewId === node.activeViewId ? "page" : undefined}
+              tabindex={view.viewId === (node.activeViewId ?? node.views[0]?.viewId) ? 0 : -1}
               onclick={() => onSelectView?.(view.viewId)}
             >
               {view.title}{#if view.unavailable}<span aria-hidden="true"> ·</span>{/if}
@@ -93,6 +122,7 @@
               class="px-1 text-[length:var(--text-sm)]"
               style="color: var(--color-text-muted)"
               aria-label={`Close ${view.title}`}
+              tabindex={-1}
               onclick={() => onCloseView?.(view.viewId)}
             >
               <!--
@@ -113,6 +143,7 @@
             style="color: var(--color-text-muted)"
             aria-label="Split region to the right"
             data-action="split-right"
+            tabindex={-1}
             onclick={() => onSplit?.(node.activeViewId ?? node.views[0]?.viewId ?? "", "split-right")}
           >
             <svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
@@ -126,6 +157,7 @@
             style="color: var(--color-text-muted)"
             aria-label="Split region downward"
             data-action="split-down"
+            tabindex={-1}
             onclick={() => onSplit?.(node.activeViewId ?? node.views[0]?.viewId ?? "", "split-down")}
           >
             <svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
