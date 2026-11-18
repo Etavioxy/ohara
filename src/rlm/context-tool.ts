@@ -422,7 +422,10 @@ export class ContextTool {
 
     const handles = request.handleIds.map((handleId) => this.#handle(handleId, request.callerExecutionId));
     for (const handle of handles) {
-      if (!this.#options.authorize(handle.reference, handle.callerExecutionId)) {
+      // The execution running the computation, not the one that opened the
+      // handle: a handle shared to another execution would otherwise pass the
+      // preflight under the opener's rights.
+      if (!this.#options.authorize(handle.reference, request.callerExecutionId)) {
         throw new ContextError("access to the referenced material is no longer permitted");
       }
     }

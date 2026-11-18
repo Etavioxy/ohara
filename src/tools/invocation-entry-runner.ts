@@ -44,6 +44,16 @@ function executedPathOf(root: string, path: string): string {
   return real;
 }
 
+/**
+ * The ceiling an entry applies when its caller names none.
+ *
+ * `docs/tool-execution.md` §Capability enforcement: "Output limits, truncation
+ * flags and authorized result references apply to native tool results as well as
+ * application tools." A caller that names no ceiling still gets one, because an
+ * unbounded result is the same defect whether a session or a shell asked for it.
+ */
+const DEFAULT_OUTPUT_BYTES = 1_048_576;
+
 export interface InvocationResult {
   kind: "executable" | "category";
   /** The child's exit code, or null when a signal ended it instead of an exit. */
@@ -79,9 +89,9 @@ export interface InvocationEntryOptions extends CatalogView {
    *
    * `docs/tool-execution.md` §Capability enforcement: "Output limits, truncation
    * flags and authorized result references apply to native tool results as well
-   * as application tools." Omitted means the caller has no ceiling to apply,
-   * which is the CLI's own case: `ohara tool` prints what the child printed.
-   * A session passes the ceiling its configuration carries.
+   * as application tools." There is no exception for the CLI's own path: an
+   * unbounded result is the same defect whether a session or a shell asked for
+   * it, so an omitted ceiling takes the default rather than meaning "none".
    */
   outputBytes?: number;
   /** Cancels the child when the owning call is cancelled. */
@@ -121,7 +131,7 @@ export class InvocationEntry {
 
     return new Promise<InvocationResult>((resolve, reject) => {
       const child = spawn(executable, resolved.argv, { stdio: ["ignore", "pipe", "pipe"] });
-      const ceiling = this.#options.outputBytes;
+      const ceiling = this.#options.outputBytes ?? DEFAULT_OUTPUT_BYTES;
       // The ceiling is applied as the data arrives, not after the child exits.
       // `docs/tool-execution.md` §Capability enforcement: "Output limits,
       // truncation flags and authorized result references apply to native tool

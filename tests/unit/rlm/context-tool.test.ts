@@ -88,6 +88,27 @@ describe("ContextTool", () => {
     ).toThrow(/no longer permitted/);
   });
 
+  it("refuses a computation over a handle the computing execution may not read", async () => {
+    // `docs/tool-execution.md` §Capability enforcement: "Host checks run at tool
+    // invocation and application resource access." The preflight is against the
+    // execution running the computation, so a handle shared to another execution
+    // does not pass it under the opener's rights.
+    const permitted = new Set(["execution-1"]);
+    const context = new ContextTool({
+      readMaterial: (ref) => materials.get(ref),
+      authorize: (_ref, callerExecutionId) => permitted.has(callerExecutionId),
+      compute: async () => ({ output: "", outputRef: "r" }),
+      invoke: async () => ({ unresolved: [] }),
+    });
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
+
+    await expect(
+      context.compute({
+        handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-2",
+      }),
+    ).rejects.toThrow(/no longer permitted/);
+  });
+
   it("refuses a continuation passed to an execution that may not read it", async () => {
     // A continuation is materialized only after the asking execution is
     // authorized, so a continuation passed to another execution is refused

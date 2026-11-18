@@ -374,4 +374,38 @@ describe("InvocationEntry failure reporting", () => {
     expect(result.stdout).toBe("Aé");
     expect(result.truncated).toBe(true);
   });
+
+  it("applies a ceiling even when the caller names none", async () => {
+    // `docs/tool-execution.md` §Capability enforcement: "Output limits,
+    // truncation flags and authorized result references apply to native tool
+    // results as well as application tools." There is no exception for the CLI's
+    // own path: an unbounded result is the same defect whether a session or a
+    // shell asked for it.
+    const dir = await temporaryDirectory();
+    const toolsetRoot = join(dir, "toolset");
+    await mkdir(join(toolsetRoot, "ops"), { recursive: true });
+    // More than the default ceiling, written in chunks.
+    await writeFile(
+      join(toolsetRoot, "ops", "huge"),
+      "#!/bin/sh\ni=0\nwhile [ $i -lt 120000 ]; do printf '0123456789'; i=$((i+1)); done\n",
+      { mode: 0o700 },
+    );
+    await chmod(join(toolsetRoot, "ops", "huge"), 0o700);
+
+    const entry = new InvocationEntry({
+      root: toolsetRoot,
+      commandPaths: ["ops/*"],
+      categories: new Set(["ops"]),
+      executables: new Set(["ops/huge"]),
+      traits: new Map([["ops/huge", { effects: ["read"], resourceClasses: [] }]]),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
+    });
+
+    const result = await entry.run("ops/huge", []);
+
+    // The child wrote 1 200 000 bytes; the default ceiling bounds what is
+    // returned rather than letting the whole output through.
+    expect(Buffer.byteLength(result.stdout, "utf8")).toBeLessThan(1_200_000);
+    expect(result.truncated).toBe(true);
+  }, 30_000);
 });
