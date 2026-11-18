@@ -138,11 +138,26 @@ describe("new set 01: explore a scripted agent without a provider key", () => {
     const screenshot = await lane.capture("at-the-waiting-latch");
     lane.record("run to the waiting latch", { position: described.position, screenshot });
 
-    // The same program and seed at the same position produces the same trace:
-    // the generator's own replay rule, read from the surface a browser has.
+    // The same program and seed at the same position produces the same trace and the
+    // same projected state: the generator's own replay rule, read from the surface a
+    // browser has.
     const first = await describeScenario();
-    expect((await development({ method: "POST", body: { kind: "reset" } })).status).toBe(200);
-    expect((await development({ method: "POST", body: { kind: "run_until", gate: "inspect-waiting" } })).status).toBe(200);
+    // Read before the reset, so the two readings describe two runs rather than one.
+    await lane.page.getByText("Executions", { exact: true }).waitFor({ timeout: 5_000 });
+    const projectedBefore = await projectedState(lane);
+    lane.record("projected state before the replay", { projected: projectedBefore });
+    // Driven through the operator's controls rather than by posting to the host:
+    // a posted command replaces the dataset behind the application's back, so the
+    // screen would keep the previous run's projection and the comparison would be
+    // reading two states that do not belong to the runs it names.
+    await lane.page.getByRole("button", { name: "Reset", exact: true }).click();
+    await lane.page.locator("select[aria-label='Barrier']").selectOption("inspect-waiting");
+    // Scoped to the scenario controls: the workspace also has a tab named Run.
+    await lane.page.getByLabel("Simulated source").getByRole("button", { name: "Run", exact: true }).click();
+    // The projection is read only once the screen has caught up with the run that
+    // was just driven: reading immediately would compare the previous picture with
+    // the previous picture.
+    await lane.page.getByText("waiting", { exact: true }).first().waitFor({ timeout: 10_000 });
     const replayed = await describeScenario();
 
     // The whole trace entry is compared, not a chosen subset: the generator's
@@ -157,8 +172,49 @@ describe("new set 01: explore a scripted agent without a provider key", () => {
     expect(replayed.position).toBe(first.position);
     expect(summarized(replayed.trace)).toEqual(summarized(first.trace));
 
+    // `docs/testing/agent-scenario-generator.md` requires the same normalized trace
+    // *and projected state*: a trace that matches while the screen shows something else
+    // means the projection is not a function of the trace.
+    const projectedAfter = await projectedState(lane);
+    lane.record("projected state after the replay", { projected: projectedAfter });
+    expect(projectedAfter).toEqual(projectedBefore);
+
     await lane.capture("after-the-replay");
     const tracePath = await lane.flush();
     expect(tracePath).toContain("trace.json");
   }, 60_000);
 });
+
+/**
+ * Reads the projected state the renderer actually drew.
+ *
+ * `docs/testing/agent-scenario-generator.md` requires a replay to give the same
+ * "projected state" as well as the same trace, and the projection is what the screen
+ * shows, not a value the test hands itself: reading the rendered rows and the state word
+ * beside each one keeps the comparison on the surface a reader uses.
+ */
+async function projectedState(lane: BrowserLane): Promise<{
+  executions: { label: string; state: string }[];
+  session: string[];
+  mainDisplay: string;
+}> {
+  return lane.page.evaluate<{ executions: { label: string; state: string }[]; session: string[]; mainDisplay: string; sourceLine: string }>(`(() => {
+    const section = [...document.querySelectorAll("nav section")]
+      .find((node) => node.querySelector("h2")?.textContent?.trim() === "Executions");
+    const session = [...document.querySelectorAll("section[aria-label='Session'] ol li")];
+    return {
+      executions: section === undefined ? [] : [...section.querySelectorAll("li button")].map((row) => ({
+        label: row.querySelector("span.truncate")?.textContent?.trim() ?? "",
+        state: [...row.querySelectorAll("span")].at(-1)?.textContent?.trim() ?? "",
+      })),
+      // The conversation the renderer drew, which moves as the program runs.
+      session: session.map((row) =>
+        [...row.querySelectorAll("span, p")].map((node) => node.textContent?.trim() ?? "").filter(Boolean).join("|"),
+      ),
+      mainDisplay: document.querySelector("section h2")?.textContent?.trim() ?? "",
+      // The source line states the position the screen is showing, so the comparison
+      // covers where the run is as well as what it drew.
+      sourceLine: document.querySelector("[aria-label='Simulated source']")?.textContent?.trim() ?? "",
+    };
+  })()`);
+}
