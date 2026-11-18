@@ -223,6 +223,10 @@ const dependencies: CliDependencies = {
     const probes = buildProbeServices({
       store,
       durableStore: store,
+      // The revisions and their tags are written through the same record
+      // service and object store the rest of the host publishes payloads to, so
+      // a restart reads them back rather than an empty in-memory map.
+      records,
       authorize: (probeId, policyRef) =>
         // A registered member is authorized through its collection and member
         // policies; an unregistered one falls back to the record's own policy, so
@@ -1244,6 +1248,9 @@ const dependencies: CliDependencies = {
         ),
       ],
     });
+    // The unified search's Probe sources are the published revisions, which a
+    // process that published nothing reads back from the durable rows.
+    await probes.probes.ready();
     unifiedSearch.reindex();
 
     control = new ControlService({
@@ -1637,10 +1644,17 @@ const dependencies: CliDependencies = {
     const store = ExecutionStore.openForReader(dataRoot());
     try {
       const policies = new PolicyStore(store);
+      const { ContentObjectStore } = await import("../storage/content-objects.js");
+      const { RecordService } = await import("../storage/records.js");
       const services = buildProbeServices({
         store,
+        // A reader resolves the published revisions from the durable rows: the
+        // in-memory map is empty in a process that published nothing.
+        durableStore: store,
+        records: new RecordService(store, new ContentObjectStore(join(dataRoot(), "objects"))),
         authorize: (probeId, policyRef) => policies.authorizes(policyRef, "host-user", probeId, "read"),
       });
+      await services.probes.ready();
       // The index is derived from the store, so a search over a database the host
       // has been writing needs the index brought up to date first.
       services.retrieval.reindex();

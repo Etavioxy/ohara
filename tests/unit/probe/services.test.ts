@@ -33,7 +33,7 @@ describe("buildProbeServices", () => {
     const store = await ExecutionStore.open(await root());
     const services = buildProbeServices({ store, authorize: () => true });
 
-    services.probes.publish({
+    await services.probes.publish({
       requestId: "publish-1",
       inquiry: "does the route need a sponsor",
       brief: "A sponsor is required.",
@@ -65,7 +65,7 @@ describe("buildProbeServices", () => {
     let readable = true;
     const services = buildProbeServices({ store, authorize: () => readable });
 
-    services.probes.publish({
+    await services.probes.publish({
       requestId: "publish-1",
       inquiry: "restricted",
       brief: "A restricted record.",

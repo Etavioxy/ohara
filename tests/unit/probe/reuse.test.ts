@@ -97,10 +97,10 @@ describe("ReuseHarness", () => {
     expect(fields).not.toContain("reusePermitted");
   });
 
-  it("records an adoption with execution identity, decision ID, revision pair and output reference", () => {
+  it("records an adoption with execution identity, decision ID, revision pair and output reference", async () => {
     // The adoption binds a readable candidate, so the store publishes one first.
     const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 200, resolveSource: () => true });
-    const record = probes.publish({
+    const record = await probes.publish({
       requestId: "publish-1",
       inquiry: "which visa route admits a family",
       brief: "The family route admits dependants when the sponsor holds a long-stay permit.",
@@ -136,9 +136,9 @@ describe("ReuseHarness", () => {
     });
   });
 
-  it("does not inflate reuse counts when the same adoption ID is recorded twice", () => {
+  it("does not inflate reuse counts when the same adoption ID is recorded twice", async () => {
     const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 200, resolveSource: () => true });
-    const record = probes.publish({
+    const record = await probes.publish({
       requestId: "publish-1",
       inquiry: "which visa route admits a family",
       brief: "The family route admits dependants when the sponsor holds a long-stay permit.",

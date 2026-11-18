@@ -19,81 +19,81 @@ const publication = {
 };
 
 describe("ProbeStore publication", () => {
-  it("publishes a report and its brief as one revision", () => {
+  it("publishes a report and its brief as one revision", async () => {
     const probes = store();
 
-    const record = probes.publish(publication);
+    const record = await probes.publish(publication);
 
     expect(record.probeId).toBeDefined();
     expect(record.revision).toBe("1");
     expect(record.brief).toBe(publication.brief);
   });
 
-  it("rejects a brief that is not one sentence", () => {
+  it("rejects a brief that is not one sentence", async () => {
     const probes = store();
 
-    expect(() => probes.publish({ ...publication, brief: "First sentence. Second sentence." })).toThrow(ProbeError);
+    await expect(probes.publish({ ...publication, brief: "First sentence. Second sentence." })).rejects.toThrow(ProbeError);
   });
 
-  it("rejects a brief with a line break or a leading list marker", () => {
+  it("rejects a brief with a line break or a leading list marker", async () => {
     const probes = store();
 
-    expect(() => probes.publish({ ...publication, brief: "line one\nline two." })).toThrow(ProbeError);
-    expect(() => probes.publish({ ...publication, brief: "- a list item." })).toThrow(ProbeError);
+    await expect(probes.publish({ ...publication, brief: "line one\nline two." })).rejects.toThrow(ProbeError);
+    await expect(probes.publish({ ...publication, brief: "- a list item." })).rejects.toThrow(ProbeError);
   });
 
-  it("rejects a brief containing a colon, semicolon or Markdown link", () => {
+  it("rejects a brief containing a colon, semicolon or Markdown link", async () => {
     const probes = store();
 
-    expect(() => probes.publish({ ...publication, brief: "It says: this." })).toThrow(ProbeError);
-    expect(() => probes.publish({ ...publication, brief: "One; two." })).toThrow(ProbeError);
-    expect(() => probes.publish({ ...publication, brief: "See [the page](https://example.com)." })).toThrow(ProbeError);
+    await expect(probes.publish({ ...publication, brief: "It says: this." })).rejects.toThrow(ProbeError);
+    await expect(probes.publish({ ...publication, brief: "One; two." })).rejects.toThrow(ProbeError);
+    await expect(probes.publish({ ...publication, brief: "See [the page](https://example.com)." })).rejects.toThrow(ProbeError);
   });
 
-  it("rejects a brief longer than the configured maximum rather than truncating it", () => {
+  it("rejects a brief longer than the configured maximum rather than truncating it", async () => {
     const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 10, resolveSource: () => true });
 
-    expect(() => probes.publish(publication)).toThrow(/length/);
+    await expect(probes.publish(publication)).rejects.toThrow(/length/);
   });
 
-  it("rejects an unresolvable source reference", () => {
+  it("rejects an unresolvable source reference", async () => {
     const probes = new ProbeStore({
       authorize: () => true,
       briefMaxCharacters: 200,
       resolveSource: () => false,
     });
 
-    expect(() => probes.publish(publication)).toThrow(/source/);
+    await expect(probes.publish(publication)).rejects.toThrow(/source/);
   });
 
-  it("creates a new revision for a correction rather than changing adopted evidence", () => {
+  it("creates a new revision for a correction rather than changing adopted evidence", async () => {
     const probes = store();
-    const first = probes.publish(publication);
+    const first = await probes.publish(publication);
 
-    const second = probes.publish({ ...publication, requestId: "publish-2", report: "## Corrected\n\nNew finding." });
+    const second = await probes.publish({ ...publication, requestId: "publish-2", report: "## Corrected\n\nNew finding." });
 
     expect(second.probeId).toBe(first.probeId);
     expect(second.revision).toBe("2");
     expect(probes.revision(first.probeId, "1")?.report).toContain("family route admits dependants");
   });
 
-  it("keeps missing verification time absent rather than inferring it", () => {
+  it("keeps missing verification time absent rather than inferring it", async () => {
     const probes = store();
 
-    const record = probes.publish(publication);
+    const record = await probes.publish(publication);
 
     expect(record.sources[0]?.verifiedAt).toBeUndefined();
     expect(record.recordedAt).toBeDefined();
   });
 
-  it("does not treat an incomplete draft as a retrieval candidate", () => {
+  it("does not treat an incomplete draft as a retrieval candidate", async () => {
     const probes = store();
 
-    expect(() => probes.publish({ ...publication, report: "" })).toThrow(ProbeError);
+    await expect(probes.publish({ ...publication, report: "" })).rejects.toThrow(ProbeError);
   });
 });
 
-describe("ProbeStore adoption", () => {
+describe("ProbeStore adoption", async () => {
   const adoption = {
     adoptionId: "adopt-1",
     executionId: "execution-2",
@@ -104,14 +104,14 @@ describe("ProbeStore adoption", () => {
     outputRef: "ohara://report/child?revision=1",
   };
 
-  function publishedStore(): { probes: ProbeStore; probeId: string } {
+  async function publishedStore(): Promise<{ probes: ProbeStore; probeId: string }> {
     const probes = store();
-    const record = probes.publish(publication);
+    const record = await probes.publish(publication);
     return { probes, probeId: record.probeId };
   }
 
-  it("records an adoption with its own identity and time", () => {
-    const { probes, probeId } = publishedStore();
+  it("records an adoption with its own identity and time", async () => {
+    const { probes, probeId } = await publishedStore();
     let calls = 0;
     const timed = new ProbeStore({
       authorize: () => true,
@@ -119,7 +119,7 @@ describe("ProbeStore adoption", () => {
       resolveSource: () => true,
       now: () => `2026-01-0${++calls}T00:00:00Z`,
     });
-    const record = timed.publish(publication);
+    const record = await timed.publish(publication);
 
     const recorded = timed.adopt({
       adoptionId: "adopt-1",
@@ -147,15 +147,15 @@ describe("ProbeStore adoption", () => {
     expect(probeId).toBeDefined();
   });
 
-  it("refuses an adoption whose candidate does not resolve", () => {
-    const { probes } = publishedStore();
+  it("refuses an adoption whose candidate does not resolve", async () => {
+    const { probes } = await publishedStore();
 
     expect(() =>
       probes.adopt({ ...adoption, probeId: "ohara://probe/unknown", revision: "9" }),
     ).toThrow(/candidate/);
   });
 
-  it("refuses an adoption whose candidate the adopter may not read", () => {
+  it("refuses an adoption whose candidate the adopter may not read", async () => {
     // The authorize callback answers for a publisher by execution id and for a
     // reader by probe id, so a store that admits only the producer refuses the
     // adoption of a record the adopter cannot read.
@@ -164,15 +164,15 @@ describe("ProbeStore adoption", () => {
       briefMaxCharacters: 200,
       resolveSource: () => true,
     });
-    const record = probes.publish(publication);
+    const record = await probes.publish(publication);
 
     expect(() => probes.adopt({ ...adoption, probeId: record.probeId, revision: record.revision })).toThrow(
       /candidate/,
     );
   });
 
-  it("records the same adoption ID once, so reuse counts do not inflate", () => {
-    const { probes, probeId } = publishedStore();
+  it("records the same adoption ID once, so reuse counts do not inflate", async () => {
+    const { probes, probeId } = await publishedStore();
 
     probes.adopt({ ...adoption, probeId, revision: "1" });
     probes.adopt({ ...adoption, probeId, revision: "1" });
@@ -180,8 +180,8 @@ describe("ProbeStore adoption", () => {
     expect(probes.adoptions()).toHaveLength(1);
   });
 
-  it("lists the adoptions the reuse matrix consumes", () => {
-    const { probes, probeId } = publishedStore();
+  it("lists the adoptions the reuse matrix consumes", async () => {
+    const { probes, probeId } = await publishedStore();
 
     probes.adopt({ ...adoption, probeId, revision: "1" });
 
@@ -206,7 +206,7 @@ describe("ProbeStore adoption", () => {
         resolveSource: () => true,
         store: durable,
       });
-      const record = probes.publish(publication);
+      const record = await probes.publish(publication);
       probes.adopt({ ...adoption, probeId: record.probeId, revision: record.revision });
       await durable.close();
 

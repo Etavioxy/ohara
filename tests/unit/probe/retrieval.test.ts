@@ -26,7 +26,7 @@ async function seeded(): Promise<{ probes: ProbeStore; retrieval: RetrievalServi
   const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 200, resolveSource: () => true });
   const retrieval = new RetrievalService({ probes, index, authorize: () => true });
 
-  probes.publish({
+  await probes.publish({
     requestId: "publish-1",
     inquiry: "which visa route admits a family",
     brief: "The family route admits dependants when the sponsor holds a long-stay permit.",
@@ -36,7 +36,7 @@ async function seeded(): Promise<{ probes: ProbeStore; retrieval: RetrievalServi
     producerExecutionId: "execution-1",
     policyRef: "ohara://policy/probe?revision=1",
   });
-  probes.publish({
+  await probes.publish({
     requestId: "publish-2",
     inquiry: "how to register a company",
     brief: "Company registration needs a local address.",
@@ -76,7 +76,7 @@ describe("RetrievalService", () => {
       temporalWeight: { basis: "recorded", referenceTime: "2026-01-01T00:00:00Z", influence: "none" },
     });
 
-    probes.publish({
+    await probes.publish({
       requestId: "publish-3",
       inquiry: "archived material",
       brief: "Archived material stays resolvable.",
@@ -145,7 +145,7 @@ describe("RetrievalService", () => {
 
   it("ranks by matched term count, then occurrences, then temporal distance, then identity", async () => {
     const { probes, retrieval, store } = await seeded();
-    probes.publish({
+    await probes.publish({
       requestId: "publish-3",
       inquiry: "dependants dependants dependants",
       brief: "Repeated terms rank above a single occurrence.",
@@ -198,7 +198,7 @@ describe("RetrievalService", () => {
 
   it("sorts a record with no verification time after known dates without removing it", async () => {
     const { probes, retrieval, store } = await seeded();
-    probes.publish({
+    await probes.publish({
       requestId: "publish-3",
       inquiry: "verified dependants",
       brief: "A verified source ranks before an unverified one.",
@@ -233,7 +233,7 @@ describe("RetrievalService", () => {
       index,
       authorize: (_probeId, policyRef) => policyRef !== "ohara://policy/restricted?revision=1",
     });
-    probes.publish({
+    await probes.publish({
       requestId: "publish-1",
       inquiry: "restricted dependants",
       brief: "A restricted record about dependants.",
@@ -301,7 +301,7 @@ describe("RetrievalService", () => {
     const index = new LexicalIndex(executionStore);
     const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 200, resolveSource: () => true });
     const retrieval = new RetrievalService({ probes, index, authorize: () => allowed });
-    const record = probes.publish({
+    const record = await probes.publish({
       requestId: "publish-1",
       inquiry: "dependants",
       brief: "A record about dependants.",
@@ -320,7 +320,7 @@ describe("RetrievalService", () => {
 
   it("falls back to a substring match for a term shorter than three code points", async () => {
     const { probes, retrieval, store } = await seeded();
-    probes.publish({
+    await probes.publish({
       requestId: "publish-3",
       inquiry: "签证 要求",
       brief: "签证 要求 需要 材料.",
@@ -370,7 +370,7 @@ describe("RetrievalService", () => {
 describe("RetrievalService fragments", () => {
   it("keeps the original byte range of a fragment", async () => {
     const { probes, retrieval, store } = await seeded();
-    probes.publish({
+    await probes.publish({
       requestId: "publish-fragment",
       inquiry: "fragment offsets",
       brief: "A fragment starts at the matched term.",
@@ -402,7 +402,7 @@ describe("RetrievalService fragments", () => {
     const { probes, retrieval, store } = await seeded();
     // The report is long enough that the fragment budget falls inside the run of
     // multi-byte characters. A fixed byte cut would split one and produce U+FFFD.
-    probes.publish({
+    await probes.publish({
       requestId: "publish-grapheme",
       inquiry: "grapheme boundary",
       brief: "A fragment ends on a whole grapheme.",
@@ -446,7 +446,7 @@ describe("RetrievalService instants", () => {
 describe("RetrievalService fragment offsets", () => {
   it("places the fragment at the match even when the text before it is not ASCII", async () => {
     const { probes, retrieval, store } = await seeded();
-    probes.publish({
+    await probes.publish({
       requestId: "publish-multibyte",
       inquiry: "multibyte prefix",
       brief: "A multibyte prefix does not shift the fragment offset.",

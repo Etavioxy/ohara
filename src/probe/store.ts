@@ -15,7 +15,9 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { formatReference } from "../storage/reference.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
+import type { RecordService } from "../storage/records.js";
 
 export interface ProbeSource {
   sourceRef: string;
@@ -109,6 +111,16 @@ export interface ProbeStoreOptions {
    * only where nothing survives the process.
    */
   store?: ExecutionStore;
+  /**
+   * The record service the published revisions are written through.
+   *
+   * `docs/storage.md` §Backup: `probe_revisions` rows and `probe_tags` are
+   * authoritative metadata, and the report payload is a content object. A
+   * revision that lived only in memory would vanish on restart, and the phase's
+   * acceptance criterion is that a second process still reads the real Probe
+   * revisions and tags. Absent only where nothing survives the process.
+   */
+  records?: RecordService;
 }
 
 export class ProbeError extends Error {
@@ -180,9 +192,24 @@ export class ProbeStore {
   readonly #records = new Map<string, ProbeRecord[]>();
   readonly #byRequest = new Map<string, { probeId: string; revision: string }>();
   readonly #adoptions = new Map<string, ProbeAdoption>();
+  /** Hydration of the published revisions from the durable store, once. */
+  #hydrated?: Promise<void>;
 
   constructor(options: ProbeStoreOptions) {
     this.#options = options;
+    // `docs/storage.md` §Backup: a published Probe revision and its tags are
+    // authoritative metadata. The tables are created here so an older database
+    // gains them, and the revisions themselves are hydrated on first use rather
+    // than in the constructor: hydration reads content objects, which the
+    // constructor cannot await.
+    this.#options.store?.run(
+      `create table if not exists probe_tags (
+         probe_id text not null,
+         revision text not null,
+         tag_normalized text not null,
+         primary key (probe_id, revision, tag_normalized)
+       )`,
+    );
     // `docs/storage.md` §Backup: adoption records are authoritative metadata.
     // They are hydrated from the durable store and written through it, so a
     // restart keeps the evidence the reuse matrix consumes.
@@ -221,8 +248,80 @@ export class ProbeStore {
     }
   }
 
-  /** Publishes a report and its brief as one revision. */
-  publish(publication: ProbePublication): ProbeRecord {
+  /**
+   * Reads the published revisions back from the durable store, once.
+   *
+   * `docs/storage.md` §Backup: `probe_revisions` rows are authoritative, so the
+   * revision a second process publishes is the one this process reads. The
+   * hydration is memoized because it reads content objects, and a store with no
+   * durable backend hydrates nothing.
+   */
+  ready(): Promise<void> {
+    this.#hydrated ??= this.#hydrateNow();
+    return this.#hydrated;
+  }
+
+  async #hydrateNow(): Promise<void> {
+    const store = this.#options.store;
+    const records = this.#options.records;
+    if (store === undefined || records === undefined) return;
+    // The revision row names its record; the record row carries the time,
+    // policy and producer, which is where `docs/storage.md` puts them: a
+    // revision row has no column of its own for them.
+    const rows = store.query<{
+      probe_id: string;
+      revision: string;
+      record_id: string;
+      brief: string;
+      inquiry: string;
+      applicability_json: string;
+      sources_json: string;
+      recorded_at: string;
+      policy_ref: string;
+      producer_id: string | null;
+    }>(`select r.*, records.recorded_at as recorded_at, records.policy_ref as policy_ref, records.producer_id as producer_id
+        from probe_revisions r join records on records.id = r.record_id and records.revision = r.revision
+        order by r.probe_id, r.revision`).map((row) => ({
+      ...row,
+      tags: store
+        .query<{ tag_normalized: string }>(
+          `select tag_normalized from probe_tags where probe_id = ? and revision = ?`,
+          row.probe_id,
+          row.revision,
+        )
+        .map((tag) => tag.tag_normalized),
+    }));
+    for (const row of rows) {
+      const report = (await records.read(row.record_id, row.revision, () => true))?.toString("utf8");
+      if (report === undefined) continue;
+      const record: ProbeRecord = {
+        probeId: row.probe_id,
+        revision: row.revision,
+        inquiry: row.inquiry,
+        brief: row.brief,
+        tags: row.tags,
+        report,
+        sources: JSON.parse(row.sources_json) as ProbeSource[],
+        applicability: JSON.parse(row.applicability_json) as ProbeApplicability,
+        recordedAt: row.recorded_at,
+        policyRef: row.policy_ref,
+        producerExecutionId: row.producer_id ?? "",
+      };
+      const revisions = this.#records.get(record.probeId) ?? [];
+      revisions.push(record);
+      this.#records.set(record.probeId, revisions);
+    }
+  }
+
+  /**
+   * Publishes a report and its brief as one revision.
+   *
+   * `docs/storage.md` §Backup: the revision row and its tags are written through
+   * the durable store in the same step as the in-memory record, so the revision
+   * a second process reads is the one this process published.
+   */
+  async publish(publication: ProbePublication): Promise<ProbeRecord> {
+    await this.ready();
     const recorded = this.#byRequest.get(publication.requestId);
     if (recorded !== undefined) {
       return this.revision(recorded.probeId, recorded.revision)!;
@@ -285,7 +384,56 @@ export class ProbeStore {
     revisions.push(record);
     this.#records.set(probeId, revisions);
     this.#byRequest.set(publication.requestId, { probeId, revision });
+    await this.#persist(record);
     return record;
+  }
+
+  /**
+   * Writes one published revision and its tags through the durable store.
+   *
+   * `docs/storage.md` lists `probe_revisions` and `probe_tags` as tables and
+   * `docs/storage.md` §Backup makes them authoritative: the report is a content
+   * object and the row carries its brief, inquiry, applicability, sources,
+   * tags, time and producer. A tag row's foreign key is the revision it
+   * belongs to, so the tags written here can only ever belong to this revision.
+   */
+  async #persist(record: ProbeRecord): Promise<void> {
+    const store = this.#options.store;
+    const records = this.#options.records;
+    if (store === undefined || records === undefined) return;
+    const published = await records.publish(
+      {
+        id: record.probeId,
+        revision: record.revision,
+        kind: "probe",
+        content: record.report,
+        policyRef: record.policyRef,
+        producerId: record.producerExecutionId,
+        recordedAt: record.recordedAt,
+      },
+      () => this.#options.authorize(record.producerExecutionId, record.policyRef),
+    );
+    store.run(
+      `insert into probe_revisions (probe_id, revision, record_id, brief, inquiry, applicability_json, sources_json)
+       values (?, ?, ?, ?, ?, ?, ?)
+       on conflict(probe_id, revision) do nothing`,
+      [
+        record.probeId,
+        record.revision,
+        published.id,
+        record.brief,
+        record.inquiry,
+        JSON.stringify(record.applicability),
+        JSON.stringify(record.sources),
+      ],
+    );
+    for (const tag of record.tags) {
+      store.run(
+        `insert into probe_tags (probe_id, revision, tag_normalized) values (?, ?, ?)
+         on conflict(probe_id, revision, tag_normalized) do nothing`,
+        [record.probeId, record.revision, tag],
+      );
+    }
   }
 
   /**
@@ -297,7 +445,8 @@ export class ProbeStore {
    * the published revision intact." Report and sources are carried forward, so
    * the new revision is a correction of the tag set rather than a new report.
    */
-  setTags(edit: ProbeTagEdit): ProbeRecord {
+  async setTags(edit: ProbeTagEdit): Promise<ProbeRecord> {
+    await this.ready();
     const revisions = this.#records.get(edit.probeId);
     const current = revisions?.[revisions.length - 1];
     if (current === undefined || !this.#options.authorize(current.probeId, current.policyRef)) {
@@ -319,6 +468,7 @@ export class ProbeStore {
       },
     };
     revisions!.push(record);
+    await this.#persist(record);
     return record;
   }
 

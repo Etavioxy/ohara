@@ -25,7 +25,7 @@ async function rig() {
   const dir = mkdtempSync(join(tmpdir(), "ohara-rag-tool-"));
   directories.push(dir);
   const probes = new ProbeStore({ authorize: () => true, briefMaxCharacters: 200, resolveSource: () => true });
-  const record = probes.publish({
+  const record = await probes.publish({
     requestId: "publish-1",
     inquiry: "which visa route admits a family",
     brief: "The family route admits dependants when the sponsor holds a long-stay permit.",
@@ -152,7 +152,7 @@ describe("ragTool tag filter", () => {
     // request, so the tool that forwards a request must not drop it.
     const { tool, context, probes, retrieval, store } = await rig();
     try {
-      probes.publish({
+      await probes.publish({
         requestId: "publish-2",
         inquiry: "how to register a company",
         brief: "Company registration needs a local address.",

@@ -79,7 +79,7 @@ describe("old set 06: a Probe is published, searched, expanded and adopted", () 
     });
     expect(before.candidates).toHaveLength(0);
 
-    probes.publish(publication);
+    await probes.publish(publication);
     retrieval.reindex();
 
     const after = retrieval.search({
@@ -95,7 +95,7 @@ describe("old set 06: a Probe is published, searched, expanded and adopted", () 
 
   it("expands the record at the revision the brief named", async () => {
     const { store, probes, retrieval } = await harness();
-    const published = probes.publish(publication);
+    const published = await probes.publish(publication);
     retrieval.reindex();
 
     const page = retrieval.search({
@@ -117,7 +117,7 @@ describe("old set 06: a Probe is published, searched, expanded and adopted", () 
 
   it("records an assessment and an adoption, and does not double-count a replay", async () => {
     const { store, probes, retrieval, reuse } = await harness();
-    const published = probes.publish(publication);
+    const published = await probes.publish(publication);
     retrieval.reindex();
 
     const assessment = reuse.assess({
@@ -158,7 +158,7 @@ describe("old set 06: a Probe is published, searched, expanded and adopted", () 
 
   it("finds a short term through the substring fallback rather than returning nothing", async () => {
     const { store, probes, retrieval } = await harness();
-    probes.publish({ ...publication, report: "A visa needs a sponsor. 签证 requires one." });
+    await probes.publish({ ...publication, report: "A visa needs a sponsor. 签证 requires one." });
     retrieval.reindex();
 
     // Two code points is below the trigram tokenizer's minimum, so the index
@@ -177,7 +177,7 @@ describe("old set 06: a Probe is published, searched, expanded and adopted", () 
 
   it("keeps the Probe identity and the results across an index rebuild", async () => {
     const { store, probes, retrieval, index } = await harness();
-    const published = probes.publish(publication);
+    const published = await probes.publish(publication);
     retrieval.reindex();
 
     const request = {

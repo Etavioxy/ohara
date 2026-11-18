@@ -60,8 +60,8 @@ describe("RetrievalService tag filter", () => {
     const { probes, retrieval, store } = await rig();
     try {
       // Both reports contain the word "family"; only one carries the tag.
-      const tagged = probes.publish({ ...publication, tags: ["companies"] });
-      probes.publish({ ...publication, requestId: "publish-2", inquiry: "another inquiry" });
+      const tagged = await probes.publish({ ...publication, tags: ["companies"] });
+      await probes.publish({ ...publication, requestId: "publish-2", inquiry: "another inquiry" });
       retrieval.reindex();
 
       const page = retrieval.search({ ...request, tagFilter: { tags: ["companies"], mode: "all" } });
@@ -75,8 +75,8 @@ describe("RetrievalService tag filter", () => {
   it("requires every listed tag in all mode and at least one in any mode", async () => {
     const { probes, retrieval, store } = await rig();
     try {
-      const both = probes.publish({ ...publication, tags: ["visa route", "companies"] });
-      const one = probes.publish({ ...publication, requestId: "publish-2", inquiry: "another inquiry", tags: ["visa route"] });
+      const both = await probes.publish({ ...publication, tags: ["visa route", "companies"] });
+      const one = await probes.publish({ ...publication, requestId: "publish-2", inquiry: "another inquiry", tags: ["visa route"] });
       retrieval.reindex();
 
       const all = retrieval.search({ ...request, tagFilter: { tags: ["visa route", "companies"], mode: "all" } });
@@ -92,7 +92,7 @@ describe("RetrievalService tag filter", () => {
   it("rejects an empty tag list rather than treating it as no filter", async () => {
     const { probes, retrieval, store } = await rig();
     try {
-      probes.publish(publication);
+      await probes.publish(publication);
       retrieval.reindex();
 
       expect(() => retrieval.search({ ...request, tagFilter: { tags: [], mode: "all" } })).toThrow(/tag/i);

@@ -40,10 +40,10 @@ describe("Probe tag normalization", () => {
 });
 
 describe("Probe tags at publication", () => {
-  it("stores the published tags under the same revision as report and brief", () => {
+  it("stores the published tags under the same revision as report and brief", async () => {
     const probes = store();
 
-    const record = probes.publish(publication);
+    const record = await probes.publish(publication);
 
     // Two tags normalizing to the same string are the same tag.
     expect(record.tags).toEqual(["family route", "visa route"]);
@@ -53,11 +53,11 @@ describe("Probe tags at publication", () => {
 });
 
 describe("Probe tag editing", () => {
-  it("creates a new revision when a user corrects the tags", () => {
+  it("creates a new revision when a user corrects the tags", async () => {
     const probes = store();
-    const first = probes.publish(publication);
+    const first = await probes.publish(publication);
 
-    const corrected = probes.setTags({
+    const corrected = await probes.setTags({
       requestId: "edit-1",
       probeId: first.probeId,
       expectedRevision: first.revision,
@@ -70,15 +70,15 @@ describe("Probe tag editing", () => {
     expect(probes.revision(first.probeId, "1")?.tags).toEqual(["family route", "visa route"]);
   });
 
-  it("returns a conflict and leaves the published revision intact when the expected revision is stale", () => {
+  it("returns a conflict and leaves the published revision intact when the expected revision is stale", async () => {
     const probes = store();
-    const first = probes.publish(publication);
-    probes.setTags({ requestId: "edit-1", probeId: first.probeId, expectedRevision: first.revision, tags: ["visa route"] });
+    const first = await probes.publish(publication);
+    await probes.setTags({ requestId: "edit-1", probeId: first.probeId, expectedRevision: first.revision, tags: ["visa route"] });
 
     // The second edit still expects revision 1, which the first edit superseded.
-    expect(() =>
+    await expect(
       probes.setTags({ requestId: "edit-2", probeId: first.probeId, expectedRevision: "1", tags: ["other"] }),
-    ).toThrow(/conflict/);
+    ).rejects.toThrow(/conflict/);
     expect(probes.latest(first.probeId)?.tags).toEqual(["visa route"]);
   });
 });

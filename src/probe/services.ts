@@ -9,6 +9,7 @@
  */
 
 import type { ExecutionStore } from "../storage/execution-store.js";
+import type { RecordService } from "../storage/records.js";
 import { LexicalIndex } from "../storage/lexical-index.js";
 import { ProbeStore } from "./store.js";
 import { RetrievalService } from "./retrieval.js";
@@ -29,6 +30,15 @@ export interface ProbeServicesOptions {
    * belong in, so the host passes it rather than constructing a second one.
    */
   durableStore?: ExecutionStore;
+  /**
+   * The record service published revisions are written through.
+   *
+   * A Probe revision is authoritative metadata whose report is a content
+   * object, so the store that keeps the revisions and the objects that keep
+   * their reports arrive together. Absent only where nothing survives the
+   * process.
+   */
+  records?: RecordService;
 }
 
 export interface ProbeServices {
@@ -51,6 +61,9 @@ export function buildProbeServices(options: ProbeServicesOptions): ProbeServices
     // through the durable store, so a restart keeps the reuse matrix's
     // evidence.
     ...(options.durableStore === undefined ? {} : { store: options.durableStore }),
+    // The revision rows and their tags go through the same durable store, so a
+    // restart reads back the revisions this process published.
+    ...(options.records === undefined ? {} : { records: options.records }),
   });
   const retrieval = new RetrievalService({
     probes,
