@@ -222,6 +222,7 @@ const dependencies: CliDependencies = {
     const { buildProbeServices } = await import("../probe/services.js");
     const probes = buildProbeServices({
       store,
+      durableStore: store,
       authorize: (probeId, policyRef) =>
         // A registered member is authorized through its collection and member
         // policies; an unregistered one falls back to the record's own policy, so

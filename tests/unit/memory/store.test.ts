@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { MemoryStore, MemoryError } from "../../../src/memory/store.js";
 
 /**
@@ -9,10 +9,17 @@ import { MemoryStore, MemoryError } from "../../../src/memory/store.js";
  * shared through the directory, so two stores over one directory would see
  * each other's documents.
  */
+const directories: string[] = [];
+
 function memoryDirectory(): string {
   const dir = mkdtempSync(join(tmpdir(), "ohara-memory-store-"));
+  directories.push(dir);
   return dir;
 }
+
+afterEach(() => {
+  for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 function store(): MemoryStore {
   return new MemoryStore({

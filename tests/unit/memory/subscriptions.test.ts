@@ -1,14 +1,22 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { MemoryStore } from "../../../src/memory/store.js";
 import { MemorySubscriptions } from "../../../src/memory/subscriptions.js";
 
 /** Each store gets its own repository directory, so tests do not share history. */
+const directories: string[] = [];
+
 function memoryDirectory(): string {
-  return mkdtempSync(join(tmpdir(), "ohara-memory-sub-"));
+  const dir = mkdtempSync(join(tmpdir(), "ohara-memory-sub-"));
+  directories.push(dir);
+  return dir;
 }
+
+afterEach(() => {
+  for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 async function seeded(): Promise<MemoryStore> {
   const memory = new MemoryStore({ repositoryDirectory: memoryDirectory(), authorize: () => true });

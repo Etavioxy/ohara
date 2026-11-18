@@ -23,6 +23,12 @@ export interface ProbeServicesOptions {
   briefMaxCharacters?: number;
   /** The clock a publication records; the host supplies one so a test can pin it. */
   now?(): string;
+  /**
+   * The durable store adoption records are written through. The database the
+   * Probe publication rows already live in is the one the adoption records
+   * belong in, so the host passes it rather than constructing a second one.
+   */
+  durableStore?: ExecutionStore;
 }
 
 export interface ProbeServices {
@@ -41,6 +47,10 @@ export function buildProbeServices(options: ProbeServicesOptions): ProbeServices
     // inventing a substitute.
     resolveSource: options.resolveSource ?? (() => true),
     ...(options.now === undefined ? {} : { now: options.now }),
+    // The adoption records are authoritative metadata: they are written
+    // through the durable store, so a restart keeps the reuse matrix's
+    // evidence.
+    ...(options.durableStore === undefined ? {} : { store: options.durableStore }),
   });
   const retrieval = new RetrievalService({
     probes,

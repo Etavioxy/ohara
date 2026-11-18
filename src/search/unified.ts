@@ -38,6 +38,8 @@ export interface UnifiedHit {
   title: string;
   excerpt: string;
   matchedTerms: number;
+  occurrences: number;
+  recordedAt: string;
 }
 
 export interface UnifiedResult {
@@ -70,6 +72,18 @@ interface NormalizedDocument {
 }
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** The times a term's normalized form occurs in the normalized haystack. */
+function countOccurrences(haystack: string, term: string): number {
+  if (term.length === 0) return 0;
+  let count = 0;
+  let position = haystack.indexOf(term);
+  while (position >= 0) {
+    count += 1;
+    position = haystack.indexOf(term, position + term.length);
+  }
+  return count;
+}
 
 /** NFKC + lowercase, applied per grapheme so the mapping stays segment-aligned. */
 function normalize(text: string): string {
@@ -179,7 +193,7 @@ export class UnifiedSearch {
    * query through a bounded authorized scan that reports partial with a
    * continuation when the ceiling is reached.
    */
-  search(input: { text: string; kinds?: string[]; cursor?: string }): UnifiedResult {
+  search(input: { text: string; terms?: string[]; kinds?: string[]; cursor?: string }): UnifiedResult {
     const queryId = randomUUID();
     const snapshotRevision = this.#snapshotRevision();
     const normalizedQuery = normalize(input.text);
@@ -191,16 +205,18 @@ export class UnifiedSearch {
     // the results with the revocation applied.
     const authorized = this.#authorizedReferences();
 
+    const terms = (input.terms ?? input.text.split(/\s+/)).map((term) => normalize(term)).filter((term) => term.length > 0);
+
     if (characters.length >= 3) {
-      const hits = this.#projectedSearch(normalizedQuery, kinds, authorized);
+      const hits = this.#projectedSearch(normalizedQuery, kinds, authorized, terms);
       return this.#paged(queryId, snapshotRevision, hits);
     }
     if (characters.length === 2) {
-      const hits = this.#bigramSearch(normalizedQuery, kinds, authorized);
+      const hits = this.#bigramSearch(normalizedQuery, kinds, authorized, terms);
       return this.#paged(queryId, snapshotRevision, hits);
     }
     if (characters.length === 1) {
-      return this.#boundedScan(normalizedQuery[0]!, kinds, authorized, input.cursor);
+      return this.#boundedScan(normalizedQuery[0]!, kinds, authorized, input.cursor, terms);
     }
     // Whitespace-only text requests filtered browsing, not a body scan.
     return { queryId, snapshotRevision, hits: [], completeness: "complete" };
@@ -247,27 +263,27 @@ export class UnifiedSearch {
     return kinds === undefined || kinds.includes(kind);
   }
 
-  #projectedSearch(normalizedQuery: string, kinds: string[] | undefined, authorized: Set<string>): UnifiedHit[] {
+  #projectedSearch(normalizedQuery: string, kinds: string[] | undefined, authorized: Set<string>, terms: string[]): UnifiedHit[] {
     const candidates = this.#options.store
       .query<{ reference: string }>(`select reference from search_trigram where search_trigram match ?`, `"${normalizedQuery}"`)
       .map((row) => row.reference)
       .filter((reference) => authorized.has(reference));
-    return this.#verifyAndRank(candidates, normalizedQuery, kinds);
+    return this.#verifyAndRank(candidates, normalizedQuery, kinds, terms);
   }
 
-  #bigramSearch(normalizedQuery: string, kinds: string[] | undefined, authorized: Set<string>): UnifiedHit[] {
+  #bigramSearch(normalizedQuery: string, kinds: string[] | undefined, authorized: Set<string>, terms: string[]): UnifiedHit[] {
     const candidates = this.#options.store
       .query<{ reference: string }>(`select reference from search_bigram where gram = ?`, normalizedQuery)
       .map((row) => row.reference)
       .filter((reference) => authorized.has(reference));
-    return this.#verifyAndRank(candidates, normalizedQuery, kinds);
+    return this.#verifyAndRank(candidates, normalizedQuery, kinds, terms);
   }
 
   /**
    * Verifies candidates by literal normalized substring against the indexed
    * source revision, then ranks them.
    */
-  #verifyAndRank(candidates: string[], normalizedQuery: string, kinds?: string[]): UnifiedHit[] {
+  #verifyAndRank(candidates: string[], normalizedQuery: string, kinds: string[] | undefined, terms: string[]): UnifiedHit[] {
     const hits: UnifiedHit[] = [];
     const seen = new Set<string>();
     for (const reference of candidates) {
@@ -278,7 +294,7 @@ export class UnifiedSearch {
       const inTitle = document.normalizedTitle.includes(normalizedQuery);
       const inBody = document.normalizedBody.includes(normalizedQuery);
       if (!inTitle && !inBody) continue;
-      hits.push(this.#hitOf(document, normalizedQuery, inTitle));
+      hits.push(this.#hitOf(document, normalizedQuery, inTitle, terms));
     }
     return this.#rank(hits, normalizedQuery);
   }
@@ -312,7 +328,7 @@ export class UnifiedSearch {
     return document;
   }
 
-  #hitOf(document: NormalizedDocument, normalizedQuery: string, inTitle: boolean): UnifiedHit {
+  #hitOf(document: NormalizedDocument, normalizedQuery: string, inTitle: boolean, terms: string[]): UnifiedHit {
     // The excerpt expands to whole original graphemes rather than slicing
     // encoded bytes: the match position is found in the normalized text and
     // mapped back through the segment alignment.
@@ -329,7 +345,15 @@ export class UnifiedSearch {
       revision: document.revision,
       title: document.title,
       excerpt,
-      matchedTerms: 1,
+      // `docs/views/global-search.md` §Ordering and snapshots: "within each
+      // category use distinct matched terms, occurrence count, recorded time
+      // descending and stable kind/reference identity."
+      matchedTerms: terms.filter((term) => haystack.includes(term) || normalizedQuery.includes(term)).length || 1,
+      occurrences: terms.reduce(
+        (total, term) => total + countOccurrences(haystack, term) + countOccurrences(inTitle ? document.normalizedBody : document.normalizedTitle, term),
+        0,
+      ),
+      recordedAt: document.recordedAt,
     };
   }
 
@@ -369,11 +393,14 @@ export class UnifiedSearch {
     character: string,
     kinds: string[] | undefined,
     authorized: Set<string>,
-    cursor?: string,
+    cursor: string | undefined,
+    terms: string[],
   ): UnifiedResult {
     const offset = cursor === undefined ? 0 : Number.parseInt(cursor, 10) || 0;
     // The scan pages through the authorized documents under the work ceiling:
-    // one row past the ceiling tells the response it is partial.
+    // one row past the ceiling tells the response it is partial. The page the
+    // scan returns is bounded by the configured page size like every other
+    // path.
     const rows = this.#options.store
       .query<{
         reference: string;
@@ -403,15 +430,16 @@ export class UnifiedSearch {
       scanned += 1;
       const inTitle = document.normalizedTitle.includes(character);
       const inBody = document.normalizedBody.includes(character);
-      if (inTitle || inBody) hits.push(this.#hitOf(document, character, inTitle));
+      if (inTitle || inBody) hits.push(this.#hitOf(document, character, inTitle, terms));
     }
-    const nextCursor = complete ? undefined : String(offset + this.#options.workCeiling);
+    const bounded = hits.slice(0, this.#options.pageSize);
+    const nextCursor = !complete || hits.length > bounded.length ? String(offset + this.#options.workCeiling) : undefined;
     return {
       queryId: randomUUID(),
       snapshotRevision: this.#snapshotRevision(),
-      hits: this.#rank(hits, character),
+      hits: this.#rank(bounded, character),
       ...(nextCursor === undefined ? {} : { nextCursor }),
-      completeness: complete ? "complete" : "partial",
+      completeness: complete && hits.length <= bounded.length ? "complete" : "partial",
     };
   }
 
@@ -432,6 +460,8 @@ export class UnifiedSearch {
       const byCategory = category(a) - category(b);
       if (byCategory !== 0) return byCategory;
       if (a.matchedTerms !== b.matchedTerms) return b.matchedTerms - a.matchedTerms;
+      if (a.occurrences !== b.occurrences) return b.occurrences - a.occurrences;
+      if (a.recordedAt !== b.recordedAt) return b.recordedAt.localeCompare(a.recordedAt);
       return a.reference.localeCompare(b.reference);
     });
   }

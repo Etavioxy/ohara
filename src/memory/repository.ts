@@ -189,8 +189,20 @@ export class MemoryRepository {
     );
     if (existingCandidate !== undefined) {
       const published = await this.#publishedRevision();
-      if (published !== existingCandidate) {
-        await this.#git(["update-ref", PUBLISHED_REF, existingCandidate]);
+      if (published === existingCandidate) {
+        // The crash left the candidate published; the retry is the same head.
+        return { repositoryRevision: existingCandidate };
+      }
+      // A retry finishes the publication its own crash left pending — but only
+      // onto the base the candidate was built on: the compare-and-swap old
+      // value is the candidate's parent, so another request that published
+      // meanwhile makes the swap fail and the retry is a conflict, not a reset
+      // to the older head.
+      const base = await this.#git(["rev-parse", `${existingCandidate}^`]).catch(() => undefined);
+      try {
+        await this.#git(["update-ref", PUBLISHED_REF, existingCandidate, base ?? ""]);
+      } catch {
+        throw new Error(`conflict: the repository is at ${published ?? "unpublished"}, not the candidate's base`);
       }
       return { repositoryRevision: existingCandidate };
     }

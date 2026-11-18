@@ -263,8 +263,14 @@ export class MemoryStore {
     if (recorded !== undefined) {
       // The request already produced a candidate. The repository publishes it
       // idempotently — a crash between pinning the candidate and publication
-      // finishes here — and the mirrored snapshot answers the retry without
-      // running the validation again.
+      // finishes here — but the publication transaction "rechecks authority":
+      // the per-edit authorization runs again, so a caller whose access was
+      // revoked since the first submission does not republish the candidate.
+      for (const edit of change.edits) {
+        if (!this.#options.authorize(edit.documentId)) {
+          throw new MemoryError("unavailable", `the document is not available: ${edit.documentId}`);
+        }
+      }
       return this.#publishAndMirror(change);
     }
 
