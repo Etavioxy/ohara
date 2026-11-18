@@ -280,7 +280,7 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         // own — the same declaration the help text is generated from — so a
         // flag another operation takes is refused here rather than accepted
         // and ignored.
-        const acceptedFlags = new Set(PI_OPERATIONS[operation as keyof typeof PI_OPERATIONS]?.flags ?? []);
+        const acceptedFlags = new Set<string>(PI_OPERATIONS[operation as keyof typeof PI_OPERATIONS]?.flags ?? []);
         const positional: string[] = [];
         for (let index = 0; index < args.length; index += 1) {
           const argument = args[index]!;

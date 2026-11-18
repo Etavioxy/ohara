@@ -83,4 +83,20 @@ describe("readInvocationResult", () => {
       rmSync(dataRoot, { recursive: true, force: true });
     }
   });
+
+  it("reports nothing for a payload that is not an invocation result", () => {
+    // `docs/rlm-runtime.md` §Invocation Interface: reconciliation "delivers a
+    // persisted result ... as ordinary follow-up input." A corrupt or stale
+    // payload adopted as a result would hand the caller a shape the runtime
+    // never produced.
+    const dataRoot = mkdtempSync(join(tmpdir(), "ohara-result-"));
+    try {
+      writeFileSync(join(dataRoot, "result-1"), JSON.stringify({ outcome: "something-else" }), "utf8");
+      const store = locatorSource(new Map([["invocation-1@1", "result-1"]]));
+
+      expect(readInvocationResult("ohara://invocation/invocation-1?revision=1", store, dataRoot)).toBeUndefined();
+    } finally {
+      rmSync(dataRoot, { recursive: true, force: true });
+    }
+  });
 });

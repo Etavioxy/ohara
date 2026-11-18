@@ -30,6 +30,42 @@ export function parseRecordReference(reference: string): { id: string; revision:
   return { id, revision };
 }
 
+const INVOCATION_OUTCOMES: ReadonlySet<string> = new Set([
+  "completed",
+  "limited",
+  "cancelled",
+  "failed",
+  "reconciliation_pending",
+]);
+
+/**
+ * The invocation result a parsed payload holds, or `undefined` when it is not
+ * one.
+ *
+ * The payload is read from storage at the persistence boundary: a corrupt or
+ * stale file adopted as a result would hand the caller a shape the runtime
+ * never produced, so the fields the runtime defines are checked rather than
+ * asserted.
+ */
+function parsedInvocationResult(value: unknown): InvocationResult | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const candidate = value as {
+    invocationId?: unknown;
+    outcome?: unknown;
+    probeRecordRefs?: unknown;
+    unresolved?: unknown;
+  };
+  if (typeof candidate.invocationId !== "string") return undefined;
+  if (typeof candidate.outcome !== "string" || !INVOCATION_OUTCOMES.has(candidate.outcome)) return undefined;
+  if (!Array.isArray(candidate.probeRecordRefs) || !candidate.probeRecordRefs.every((ref) => typeof ref === "string")) {
+    return undefined;
+  }
+  if (!Array.isArray(candidate.unresolved) || !candidate.unresolved.every((ref) => typeof ref === "string")) {
+    return undefined;
+  }
+  return candidate as unknown as InvocationResult;
+}
+
 /**
  * The result a settled invocation published, or `undefined` when it resolves to
  * nothing.
@@ -48,7 +84,7 @@ export function readInvocationResult(
   const locator = store.readRecordLocator(parsed.id, parsed.revision);
   if (locator === undefined) return undefined;
   try {
-    return JSON.parse(readFileSync(join(dataRoot, locator), "utf8")) as InvocationResult;
+    return parsedInvocationResult(JSON.parse(readFileSync(join(dataRoot, locator), "utf8")));
   } catch {
     return undefined;
   }

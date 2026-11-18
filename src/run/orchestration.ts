@@ -18,6 +18,44 @@ export type DeliveryCondition =
 
 export type DeliveryState = "pending" | "delivered" | "cancelled" | "invalidated";
 
+const DELIVERY_CONDITION_KINDS: ReadonlySet<string> = new Set(["initial", "time", "hook"]);
+const HOOK_EVENT_KINDS: ReadonlySet<string> = new Set([
+  "task_transition",
+  "invocation_started",
+  "invocation_finished",
+  "turn_settled",
+]);
+const DELIVERY_STATES: ReadonlySet<string> = new Set(["pending", "delivered", "cancelled", "invalidated"]);
+
+/**
+ * The delivery condition a persisted payload holds, or `undefined` when it is
+ * not one.
+ *
+ * `docs/run-lifecycle.md` §Orchestration defines the conditions and the
+ * serialized delivery. A row written by an older build, or corrupted, names no
+ * protocol position: adopting it as a pending delivery would fire a delivery
+ * with a condition the host never wrote.
+ */
+function deliveryConditionOf(value: unknown): DeliveryCondition | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const candidate = value as { kind?: unknown; at?: unknown; eventKind?: unknown };
+  if (typeof candidate.kind !== "string" || !DELIVERY_CONDITION_KINDS.has(candidate.kind)) return undefined;
+  if (candidate.kind === "time") {
+    return typeof candidate.at === "string" ? { kind: "time", at: candidate.at } : undefined;
+  }
+  if (candidate.kind === "hook") {
+    return typeof candidate.eventKind === "string" && HOOK_EVENT_KINDS.has(candidate.eventKind)
+      ? { kind: "hook", eventKind: candidate.eventKind as "task_transition" | "invocation_started" | "invocation_finished" | "turn_settled" }
+      : undefined;
+  }
+  return { kind: "initial" };
+}
+
+/** The delivery state a persisted row holds, or `undefined` when it is not one. */
+function deliveryStateOf(value: unknown): DeliveryState | undefined {
+  return typeof value === "string" && DELIVERY_STATES.has(value) ? (value as DeliveryState) : undefined;
+}
+
 export interface ScheduleRequest {
   executionId: string;
   generation: string;
@@ -135,13 +173,21 @@ export class OrchestrationService {
       .readOrchestrationOf(executionId)
       .filter((row) => !known.has(row.id))
       .map((row) => {
+        const condition = deliveryConditionOf(JSON.parse(row.conditionJson));
+        const state = deliveryStateOf(row.state);
+        if (condition === undefined) {
+          throw new Error(`the persisted delivery ${row.id} carries a condition this host does not define`);
+        }
+        if (state === undefined) {
+          throw new Error(`the persisted delivery ${row.id} carries a state this host does not define`);
+        }
         const record: DeliveryRecord = {
           deliveryId: row.id,
           executionId: row.executionId,
           generation: row.generation,
           promptRef: row.promptRef,
-          condition: JSON.parse(row.conditionJson) as DeliveryCondition,
-          state: row.state as DeliveryState,
+          condition,
+          state,
         };
         // Adopted into the map so a later state change updates the same record
         // rather than writing a second row for one delivery.
@@ -182,13 +228,21 @@ export class OrchestrationService {
     if (inMemory !== undefined) return inMemory;
     const row = this.#options.store?.readOrchestration(deliveryId);
     if (row === undefined) throw new Error(`unknown delivery: ${deliveryId}`);
+    const condition = deliveryConditionOf(JSON.parse(row.conditionJson));
+    const state = deliveryStateOf(row.state);
+    if (condition === undefined) {
+      throw new Error(`the persisted delivery ${row.id} carries a condition this host does not define`);
+    }
+    if (state === undefined) {
+      throw new Error(`the persisted delivery ${row.id} carries a state this host does not define`);
+    }
     const record: DeliveryRecord = {
       deliveryId: row.id,
       executionId: row.executionId,
       generation: row.generation,
       promptRef: row.promptRef,
-      condition: JSON.parse(row.conditionJson) as DeliveryCondition,
-      state: row.state as DeliveryState,
+      condition,
+      state,
     };
     this.#deliveries.set(record.deliveryId, record);
     return record;

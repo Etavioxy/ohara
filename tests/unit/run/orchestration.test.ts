@@ -249,6 +249,42 @@ describe("persisted deliveries", () => {
     expect(store.rows.get(current.deliveryId)?.state).toBe("pending");
   });
 
+  it("refuses a persisted row whose condition or state it does not define", () => {
+    // `docs/run-lifecycle.md` §Orchestration defines the conditions and the
+    // serialized delivery. A row written by an older build, or corrupted, names
+    // no protocol position: adopting it as a pending delivery would fire a
+    // delivery with a condition the host never wrote.
+    const store = recordingStore();
+    store.rows.set("delivery-1", {
+      id: "delivery-1",
+      executionId: "execution-1",
+      generation: "1",
+      conditionJson: JSON.stringify({ kind: "astrological" }),
+      promptRef: "p",
+      state: "pending",
+    });
+
+    const afterRestart = new OrchestrationService({ store });
+
+    expect(() => afterRestart.pendingFor("execution-1")).toThrow(/condition/);
+  });
+
+  it("refuses a persisted row whose state it does not define", () => {
+    const store = recordingStore();
+    store.rows.set("delivery-1", {
+      id: "delivery-1",
+      executionId: "execution-1",
+      generation: "1",
+      conditionJson: JSON.stringify({ kind: "initial" }),
+      promptRef: "p",
+      state: "postponed",
+    });
+
+    const afterRestart = new OrchestrationService({ store });
+
+    expect(() => afterRestart.pendingFor("execution-1")).toThrow(/state/);
+  });
+
   it("reads a pending delivery back after a restart", () => {
     // `docs/run-lifecycle.md` §Orchestration: a restart has to know a delivery
     // was pending in order to decide whether it still should be. A service that
