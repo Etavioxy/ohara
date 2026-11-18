@@ -278,7 +278,7 @@ export class ContextTool {
    * is the same defect as an unbounded body.
    */
   inspect(request: InspectRequest): InspectResult {
-    const handle = this.#handle(request.handleId);
+    const handle = this.#handle(request.handleId, request.callerExecutionId);
     if (!this.#options.authorize(handle.reference, request.callerExecutionId)) {
       throw new ContextError("access to the referenced material is no longer permitted");
     }
@@ -349,31 +349,36 @@ export class ContextTool {
    * and then refuses to reach it. A handle this tool never issued is refused, so
    * a caller cannot synthesise one.
    */
-  openContinuation(continuationHandle: string): ContextHandle {
+  openContinuation(continuationHandle: string, callerExecutionId: string): ContextHandle {
     const continuation = this.#continuations.get(continuationHandle);
     if (continuation === undefined) {
       throw new ContextError(`unknown continuation handle: ${continuationHandle}`);
     }
+    // Authorized before anything is materialized: a continuation passed to
+    // another execution must be refused before its content is read, not after.
+    if (!this.#options.authorize(continuation.reference, callerExecutionId)) {
+      throw new ContextError("access to the referenced material is no longer permitted");
+    }
     const rest =
       continuation.kind === "remainder"
         ? continuation.content
-        : this.#remainderOf(continuation.handleId, continuation.offset, continuationHandle);
+        : this.#remainderOf(continuation.handleId, continuation.offset, continuationHandle, callerExecutionId);
     const handle: HandleRecord = {
       handleId: randomUUID(),
       reference: continuation.reference,
       format: "text/plain",
       size: Buffer.byteLength(rest, "utf8"),
       content: rest,
-      callerExecutionId: continuation.callerExecutionId,
+      callerExecutionId,
     };
     this.#handles.set(handle.handleId, handle);
     return { handleId: handle.handleId, reference: handle.reference, format: handle.format, size: handle.size };
   }
 
   /** The material a range continuation continues, rechecked against access. */
-  #remainderOf(handleId: string, offset: number, continuationHandle: string): string {
-    const source = this.#handle(handleId);
-    if (!this.#options.authorize(source.reference, source.callerExecutionId)) {
+  #remainderOf(handleId: string, offset: number, continuationHandle: string, callerExecutionId: string): string {
+    const source = this.#handle(handleId, callerExecutionId);
+    if (!this.#options.authorize(source.reference, callerExecutionId)) {
       throw new ContextError("access to the referenced material is no longer permitted");
     }
     this.#continuations.delete(continuationHandle);
@@ -415,7 +420,7 @@ export class ContextTool {
       throw new ContextError("the output ceiling must be positive");
     }
 
-    const handles = request.handleIds.map((handleId) => this.#handle(handleId));
+    const handles = request.handleIds.map((handleId) => this.#handle(handleId, request.callerExecutionId));
     for (const handle of handles) {
       if (!this.#options.authorize(handle.reference, handle.callerExecutionId)) {
         throw new ContextError("access to the referenced material is no longer permitted");
@@ -448,7 +453,7 @@ export class ContextTool {
         if (!named.has(handleId)) {
           throw new ContextError(`the computation did not name the handle ${handleId}`);
         }
-        const handle = this.#handle(handleId);
+        const handle = this.#handle(handleId, request.callerExecutionId);
         // Rechecked on every read against the execution running the computation,
         // not the one that opened the handle: a handle passed to another
         // execution would otherwise be read under the opener's authority, which
@@ -504,7 +509,15 @@ export class ContextTool {
 
   }
 
-  #handle(handleId: string): HandleRecord {
+  /**
+   * The handle a caller addresses, resolving a continuation under that caller.
+   *
+   * `docs/tool-execution.md` §Capability enforcement: "Host checks run at tool
+   * invocation and application resource access." A continuation is materialized
+   * only after the asking execution is authorized, so a continuation passed to
+   * another execution is refused before its content is read rather than after.
+   */
+  #handle(handleId: string, callerExecutionId: string): HandleRecord {
     const handle = this.#handles.get(handleId);
     if (handle !== undefined) return handle;
     // `docs/rlm-runtime.md` §Model Input: "Oversized output reports truncation
@@ -513,8 +526,8 @@ export class ContextTool {
     // caller that had to reach for a separate operation would be using a
     // capability the contract does not name.
     if (this.#continuations.has(handleId)) {
-      const opened = this.openContinuation(handleId);
-      return this.#handle(opened.handleId);
+      const opened = this.openContinuation(handleId, callerExecutionId);
+      return this.#handle(opened.handleId, callerExecutionId);
     }
     throw new ContextError(`unknown context handle: ${handleId}`);
   }

@@ -337,6 +337,7 @@ describe("RlmRuntime", () => {
     // no new child". An assessment that is recorded and then ignored spends a
     // child on a question the retained findings already answer.
     const launched: string[] = [];
+    const persisted: string[] = [];
     const rlm = new RlmRuntime({
       limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
       resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
@@ -351,6 +352,7 @@ describe("RlmRuntime", () => {
         outcome: "reuse",
         supportedFindings: ["ohara://probe/finding-1?revision=1"],
       }),
+      recordInvocation: (record) => persisted.push(record.state),
     });
 
     const result = await rlm.invoke({ ...request, reuseAssessmentRef: "ohara://assessment/a?revision=1" });
@@ -361,6 +363,11 @@ describe("RlmRuntime", () => {
     // supported findings adopted for the request." The assessment reference is
     // the decision, not the material it decided about.
     expect(result.probeRecordRefs).toEqual(["ohara://probe/finding-1?revision=1"]);
+    // `docs/storage.md` §Schema defines durable invocation rows with their state
+    // and result reference. A direct-reuse result that was never written leaves
+    // the row `pending`, and a restart would treat a finished call as awaiting
+    // reconciliation.
+    expect(persisted).toEqual(["pending", "settled"]);
   });
 
   it("launches a child when the reuse assessment says the inquiry must expand", async () => {

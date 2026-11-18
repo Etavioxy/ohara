@@ -88,6 +88,27 @@ describe("ContextTool", () => {
     ).toThrow(/no longer permitted/);
   });
 
+  it("refuses a continuation passed to an execution that may not read it", async () => {
+    // A continuation is materialized only after the asking execution is
+    // authorized, so a continuation passed to another execution is refused
+    // before its content is read rather than after.
+    const permitted = new Set(["execution-1"]);
+    const context = new ContextTool({
+      readMaterial: (ref) => materials.get(ref),
+      authorize: (_ref, callerExecutionId) => permitted.has(callerExecutionId),
+      compute: async () => ({ output: "y".repeat(200), outputRef: "ohara://context/big?revision=1" }),
+      invoke: async () => ({ unresolved: [] }),
+    });
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
+    const computed = await context.compute({
+      handleIds: [handle.handleId], program: "p", maxOutputBytes: 10, callerExecutionId: "execution-1",
+    });
+
+    expect(() =>
+      context.openContinuation(computed.continuationHandle!, "execution-2"),
+    ).toThrow(/no longer permitted/);
+  });
+
   it("inspects a byte range without injecting the whole source", () => {
     const context = tool();
     const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
@@ -171,7 +192,7 @@ describe("ContextTool", () => {
       handleIds: [handle.handleId], program: "p", maxOutputBytes: 10, callerExecutionId: "execution-1",
     });
 
-    const continuation = context.openContinuation(result.continuationHandle!);
+    const continuation = context.openContinuation(result.continuationHandle!, "execution-1");
     const rest = context.inspect({ handleId: continuation.handleId, callerExecutionId: "execution-1", range: { start: 10, end: 20 } });
 
     expect(continuation.size).toBe(190);
@@ -181,7 +202,7 @@ describe("ContextTool", () => {
   it("refuses a continuation handle that was never issued", () => {
     const context = tool();
 
-    expect(() => context.openContinuation("not-a-handle")).toThrow(/unknown continuation/);
+    expect(() => context.openContinuation("not-a-handle", "execution-1")).toThrow(/unknown continuation/);
   });
 
   it("does not return the whole source when only terms were asked for", () => {
