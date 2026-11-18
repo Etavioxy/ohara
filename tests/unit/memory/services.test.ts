@@ -65,7 +65,7 @@ describe("buildMemoryServices", () => {
 
     // The link index reads the store it was built with, so a document written
     // through the store is navigable through the index.
-    const navigation = services.links.navigate("doc-a", "doc-b");
+    const navigation = await services.links.navigate("doc-a", "doc-b");
 
     expect(navigation.available).toBe(true);
   });

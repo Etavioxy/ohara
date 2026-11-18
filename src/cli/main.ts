@@ -1616,8 +1616,11 @@ const dependencies: CliDependencies = {
           throw new Error("memory links needs a document ID");
         }
         return {
-          outgoing: memory.links.outgoing(documentId),
-          incoming: memory.links.incoming(documentId),
+          outgoing: await memory.links.outgoing(documentId),
+          incoming: await memory.links.incoming(documentId, {
+            authorize: (sourceId) =>
+              policies === undefined ? true : policies.authorizes("memory-policy", "host-user", sourceId, "read"),
+          }),
         };
       }
       if (action === "change") {

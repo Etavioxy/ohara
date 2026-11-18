@@ -1,146 +1,139 @@
 /**
- * Extracts and queries directed Memory Links.
+ * The Memory links a document's Markdown carries.
  *
- * A link is a Markdown link whose URL has scheme `ohara`, host
- * `memory_revision` and a document UUID path. An optional `revision` query pins
- * a historical revision; otherwise navigation resolves the current
- * publication. Parsing uses a Markdown parser rather than regex extraction.
+ * `docs/memory.md` §Documents and links: "Markdown links whose URL has scheme
+ * `ohara`, host `memory_revision` and a document UUID path create Memory Links.
+ * An optional `revision` query pins a historical revision; otherwise navigation
+ * resolves the current publication. The fragment selects an anchor. Markdown
+ * parsing uses remark-parse rather than regex extraction."
  *
- * Updating Markdown replaces that revision's outgoing-link set. Incoming queries
- * are computed by reversing the relation at read time rather than by writing a
- * reverse edge: the Markdown is the only stored form, so there is no index to
- * keep in step with it.
+ * The extractor lives beside the repository rather than in the composition
+ * root: the link shape it produces is the Memory contract's own, and a second
+ * copy of it in the CLI would drift from the contract.
  */
 
-import { unified } from "unified";
 import remarkParse from "remark-parse";
-import type { Root, RootContent } from "mdast";
+import { unified } from "unified";
 import type { MemoryStore } from "./store.js";
 
 export interface MemoryLink {
-  sourceId: string;
-  targetId: string;
-  sourceRevision: string;
-  targetRevision?: string;
+  documentId: string;
+  /** The pinned historical revision, when the link carries one. */
+  revision?: string;
+  /** The anchor the link selects, when it carries one. */
+  fragment?: string;
 }
 
-export interface LinkNavigation {
-  available: boolean;
-  targetId: string;
-  markdown?: string;
-}
+const parser = unified().use(remarkParse);
 
-/** Collects `ohara://memory_revision/<uuid>` targets from Markdown. */
-export function extractLinkTargets(markdown: string): { targetId: string; revision?: string }[] {
-  const tree = unified().use(remarkParse).parse(markdown);
-  const targets: { targetId: string; revision?: string }[] = [];
-
-  const visit = (node: Root | RootContent): void => {
-    if (node.type === "link") {
-      let url: URL;
-      try {
-        url = new URL(node.url);
-      } catch {
-        // Not a URL; not a Memory Link.
-        return;
-      }
-      if (url.protocol === "ohara:" && url.hostname === "memory_revision") {
-        // A malformed percent-escape is a broken link, not a non-link: the URL
-        // parsed, so the target was meant to be a Memory document.
-        let targetId: string;
-        try {
-          targetId = decodeURIComponent(url.pathname.replace(/^\//, ""));
-        } catch {
-          return;
-        }
-        if (targetId.length > 0) {
-          const revision = url.searchParams.get("revision");
-          targets.push(revision === null ? { targetId } : { targetId, revision });
-        }
-      }
-    }
-    if ("children" in node) {
-      for (const child of node.children) visit(child);
-    }
+function memoryLinkOf(url: string): MemoryLink | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "ohara:" || parsed.host !== "memory_revision") return undefined;
+  const documentId = parsed.pathname.slice(1);
+  if (documentId.length === 0) return undefined;
+  const revision = parsed.searchParams.get("revision") ?? undefined;
+  const fragment = parsed.hash.length > 1 ? parsed.hash.slice(1) : undefined;
+  return {
+    documentId,
+    ...(revision === undefined ? {} : { revision }),
+    ...(fragment === undefined ? {} : { fragment }),
   };
-
-  visit(tree);
-  return targets;
 }
 
+function walk(node: unknown, links: MemoryLink[]): void {
+  if (typeof node !== "object" || node === null) return;
+  const candidate = node as { type?: string; url?: unknown; children?: unknown[] };
+  if (candidate.type === "link" && typeof candidate.url === "string") {
+    const link = memoryLinkOf(candidate.url);
+    if (link !== undefined) links.push(link);
+  }
+  for (const child of candidate.children ?? []) walk(child, links);
+}
+
+/** The Memory links a document's Markdown carries, in document order. */
+export function memoryLinksOf(markdown: string): MemoryLink[] {
+  const tree = parser.parse(markdown);
+  const links: MemoryLink[] = [];
+  walk(tree, links);
+  return links;
+}
+
+export interface MemoryNavigation {
+  available: boolean;
+  documentId: string;
+  markdown?: string;
+  repositoryRevision?: string;
+}
+
+/**
+ * Navigates one document's links through the store it was built with.
+ *
+ * `docs/memory.md` §Documents and links: a link "whose URL has scheme `ohara`,
+ * host `memory_revision` and a document UUID path" navigates to that document;
+ * a pinned revision reads the target there, an unpinned one at the current
+ * publication. The index reads the store it was built with, so a document
+ * written through the store is navigable through the index.
+ */
 export class MemoryLinks {
-  readonly #memory: MemoryStore;
+  readonly #store: MemoryStore;
 
-  constructor(memory: MemoryStore) {
-    this.#memory = memory;
+  constructor(store: MemoryStore) {
+    this.#store = store;
+  }
+
+  async navigate(documentId: string, targetDocumentId: string, repositoryRevision?: string): Promise<MemoryNavigation> {
+    const source = await this.#store.read({ documentId, repositoryRevision });
+    if (!source.available || source.markdown === undefined) {
+      return { available: false, documentId: targetDocumentId };
+    }
+    const link = memoryLinksOf(source.markdown).find((candidate) => candidate.documentId === targetDocumentId);
+    if (link === undefined) {
+      return { available: false, documentId: targetDocumentId };
+    }
+    const target = await this.#store.read({
+      documentId: targetDocumentId,
+      ...(link.revision === undefined ? {} : { repositoryRevision: link.revision }),
+    });
+    return {
+      available: target.available,
+      documentId: targetDocumentId,
+      ...(target.markdown === undefined ? {} : { markdown: target.markdown }),
+      ...(target.repositoryRevision === undefined ? {} : { repositoryRevision: target.repositoryRevision }),
+    };
+  }
+
+  /** The links a document carries, in document order. */
+  async outgoing(documentId: string, repositoryRevision?: string): Promise<MemoryLink[]> {
+    const source = await this.#store.read({ documentId, repositoryRevision });
+    if (!source.available || source.markdown === undefined) return [];
+    return memoryLinksOf(source.markdown);
   }
 
   /**
-   * Outgoing links of the document at its current published revision.
+   * The documents whose links name the target, with the links that name it.
    *
-   * Both the source and each target are authorized: a link does not grant access
-   * to a target protected by the Identity Gate, and a restricted target's
-   * identity is not disclosed by listing it.
+   * The sources are the documents the caller may read: a document the caller
+   * cannot read is absent rather than named, so the incoming query does not
+   * disclose the shape of material the caller has no access to.
    */
-  outgoing(documentId: string): MemoryLink[] {
-    if (!this.#memory.isReadable(documentId)) return [];
-    const revision = this.#memory.currentRevision();
-    const documents = this.#memory.documentsAt(revision, (id) => this.#memory.isReadable(id));
-    const document = documents.get(documentId);
-    if (document === undefined) return [];
-
-    return extractLinkTargets(document.markdown)
-      .filter((target) => this.#memory.isReadable(target.targetId))
-      .map((target) => ({
-        sourceId: documentId,
-        targetId: target.targetId,
-        sourceRevision: revision,
-        ...(target.revision === undefined ? {} : { targetRevision: target.revision }),
-      }));
-  }
-
-  /**
-   * Incoming references, computed by reversing the stored directed relation.
-   *
-   * Both the source and the target are authorized before any count is exposed: a
-   * restricted target does not leak its identity through the links that point at
-   * it, and a restricted source is excluded.
-   */
-  incoming(documentId: string): MemoryLink[] {
-    if (!this.#memory.isReadable(documentId)) return [];
-    const revision = this.#memory.currentRevision();
-    const documents = this.#memory.documentsAt(revision, (id) => this.#memory.isReadable(id));
-    const links: MemoryLink[] = [];
-
+  async incoming(
+    documentId: string,
+    options: { repositoryRevision?: string; authorize(documentId: string): boolean },
+  ): Promise<{ documentId: string; link: MemoryLink }[]> {
+    const revision = options.repositoryRevision ?? this.#store.currentRevision();
+    const documents = this.#store.documentsAt(revision, options.authorize);
+    const incoming: { documentId: string; link: MemoryLink }[] = [];
     for (const [sourceId, document] of documents) {
       if (sourceId === documentId) continue;
-      const targets = extractLinkTargets(document.markdown);
-      if (!targets.some((target) => target.targetId === documentId)) continue;
-      // A restricted source is excluded before any count is exposed.
-      if (!this.#memory.isReadable(sourceId)) continue;
-      links.push({ sourceId, targetId: documentId, sourceRevision: revision });
+      for (const link of memoryLinksOf(document.markdown)) {
+        if (link.documentId === documentId) incoming.push({ documentId: sourceId, link });
+      }
     }
-    return links;
-  }
-
-  /**
-   * Resolves a link target, reporting an unavailable target rather than
-   * substituting one.
-   *
-   * The target is authorized before its body is returned: following a link is a
-   * read of the target, so it goes through the same gate as a direct read, and a
-   * target the caller may not read is reported as unavailable rather than
-   * distinguished from one that does not exist.
-   */
-  navigate(sourceId: string, targetId: string): LinkNavigation {
-    const link = this.outgoing(sourceId).find((candidate) => candidate.targetId === targetId);
-    if (link === undefined) return { available: false, targetId };
-
-    const revision = link.targetRevision ?? this.#memory.currentRevision();
-    const documents = this.#memory.documentsAt(revision, (id) => this.#memory.isReadable(id));
-    const document = documents.get(targetId);
-    if (document === undefined) return { available: false, targetId };
-
-    return { available: true, targetId, markdown: document.markdown };
+    return incoming;
   }
 }
