@@ -94,18 +94,19 @@ export const EXIT_CODES = {
  * against, so a documented argument and an accepted argument cannot drift apart."
  */
 const PI_OPERATIONS = {
-  list: { args: "", positional: 0, grant: false, summary: "Lists recorded extensions with state and installed version" },
-  add: { args: "<extension-id> --source <location> [--ref <ref>]", positional: 1, grant: false, summary: "Records a source; leaves the extension available" },
-  install: { args: "<extension-id> --grant <grant-id>", positional: 1, grant: true, summary: "Resolves the source through the fetch policy, then runs the recorded install command" },
-  update: { args: "<extension-id> --grant <grant-id>", positional: 1, grant: true, summary: "Same, for the recorded update command" },
-  remove: { args: "<extension-id>", positional: 1, grant: false, summary: "Removes the record; does not delete files the extension installed" },
+  list: { args: "", positional: 0, flags: [] as const, grant: false, summary: "Lists recorded extensions with state and installed version" },
+  add: { args: "<extension-id> --source <location> [--ref <ref>]", positional: 1, flags: ["--source", "--ref"] as const, grant: false, summary: "Records a source; leaves the extension available" },
+  install: { args: "<extension-id> --grant <grant-id>", positional: 1, flags: ["--grant"] as const, grant: true, summary: "Resolves the source through the fetch policy, then runs the recorded install command" },
+  update: { args: "<extension-id> --grant <grant-id>", positional: 1, flags: ["--grant"] as const, grant: true, summary: "Same, for the recorded update command" },
+  remove: { args: "<extension-id>", positional: 1, flags: [] as const, grant: false, summary: "Removes the record; does not delete files the extension installed" },
   commands: {
     args: "<extension-id> --grant <grant-id> --install <command> --update <command> [--version <command>]",
     positional: 1,
+    flags: ["--grant", "--install", "--update", "--version"] as const,
     grant: true,
     summary: "Writes the command fields",
   },
-  hook: { args: "<extension-id> run <hook-name>", positional: 3, grant: false, summary: "Runs one recorded hook in the extension directory" },
+  hook: { args: "<extension-id> run <hook-name>", positional: 3, flags: [] as const, grant: false, summary: "Runs one recorded hook in the extension directory" },
 } as const;
 
 const PI_HELP = [
@@ -275,8 +276,11 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         }
         // One walk validates flags and collects positionals: a flag's value is
         // not a positional, so a source URL after `--source` must not count
-        // toward the operation's arity.
-        const acceptedFlags = new Set(["--source", "--ref", "--grant", "--install", "--update", "--version"]);
+        // toward the operation's arity. The accepted flags are the operation's
+        // own — the same declaration the help text is generated from — so a
+        // flag another operation takes is refused here rather than accepted
+        // and ignored.
+        const acceptedFlags = new Set(PI_OPERATIONS[operation as keyof typeof PI_OPERATIONS]?.flags ?? []);
         const positional: string[] = [];
         for (let index = 0; index < args.length; index += 1) {
           const argument = args[index]!;

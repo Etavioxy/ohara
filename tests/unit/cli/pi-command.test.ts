@@ -157,6 +157,16 @@ describe("ohara pi", () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ code: "malformed_arguments" });
   });
 
+  it("refuses a flag the operation does not take", async () => {
+    // The accepted flags are the operation's own, not a family-wide set: a flag
+    // another operation takes is absent from this one's help, so accepting it
+    // here would be accepting an argument the user cannot document.
+    const result = await runExecutable(["pi", "list", "--grant", "grant-1"], dependencies());
+
+    expect(result.exitCode).toBe(EXIT_CODES.malformed);
+    expect(JSON.parse(result.stdout)).toMatchObject({ code: "malformed_arguments" });
+  });
+
   it("refuses extra positionals on an operation that takes one", async () => {
     const result = await runExecutable(["pi", "remove", "extension-1", "extra"], dependencies());
 
