@@ -71,6 +71,15 @@ export interface ComputeRequest {
    * than read from the tool instance: one `ContextTool` serves every session.
    */
   callerExecutionId: string;
+  /**
+   * The compute tool call the program runs inside.
+   *
+   * `docs/rlm-runtime.md` §Model Input: "child requests derive idempotency from
+   * computation ID and an explicit call key." The tool call is the computation's
+   * identity, and a checkpoint-branch replay re-issues it with the same id, so
+   * the bridge's request ids are stable across a replay.
+   */
+  computationId: string;
   /** Cancels the computation when the owning call is cancelled. */
   signal?: AbortSignal;
 }
@@ -154,6 +163,16 @@ export type ComputeCapability = (request: ComputeCapabilityRequest) => Promise<{
  */
 export type ComputeInvokeBridge = (request: {
   callerExecutionId: string;
+  /**
+   * The computation this call belongs to.
+   *
+   * `docs/rlm-runtime.md` §Model Input: "child requests derive idempotency from
+   * computation ID and an explicit call key." The computation id is the compute
+   * tool call the program runs inside, which a checkpoint-branch replay
+   * re-issues with the same identity — so a replayed program's call reuses the
+   * recorded child result instead of launching a second one.
+   */
+  computationId: string;
   task: string;
   requestedScopeRef: string;
   /** The program's own stable identity for this call, stable across replay. */
@@ -490,6 +509,7 @@ export class ContextTool {
         }
         return bridge({
           callerExecutionId: request.callerExecutionId,
+          computationId: request.computationId,
           task: childRequest.task,
           requestedScopeRef: childRequest.requestedScopeRef,
           callKey: childRequest.callKey,

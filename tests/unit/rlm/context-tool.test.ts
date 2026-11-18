@@ -110,7 +110,7 @@ describe("ContextTool", () => {
 
     await expect(
       context.compute({
-        handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-2",
+        handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-2", computationId: "call-1",
       }),
     ).rejects.toMatchObject({ code: "access_denied" });
   });
@@ -128,7 +128,7 @@ describe("ContextTool", () => {
     });
     const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
     const computed = await context.compute({
-      handleIds: [handle.handleId], program: "p", maxOutputBytes: 10, callerExecutionId: "execution-1",
+      handleIds: [handle.handleId], program: "p", maxOutputBytes: 10, callerExecutionId: "execution-1", computationId: "call-1",
     });
 
     expect(() =>
@@ -181,7 +181,7 @@ describe("ContextTool", () => {
     const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     const result = await context.compute({
-      handleIds: [handle.handleId], program: "count", maxOutputBytes: 1024, callerExecutionId: "execution-1",
+      handleIds: [handle.handleId], program: "count", maxOutputBytes: 1024, callerExecutionId: "execution-1", computationId: "call-1",
     });
 
     expect(result.outputRef).toBe("ohara://context/out?revision=1");
@@ -198,7 +198,7 @@ describe("ContextTool", () => {
     const handle = context.open("ohara://material/doc-4?revision=1", "execution-1");
 
     const result = await context.compute({
-      handleIds: [handle.handleId], program: "p", maxOutputBytes: 10, callerExecutionId: "execution-1",
+      handleIds: [handle.handleId], program: "p", maxOutputBytes: 10, callerExecutionId: "execution-1", computationId: "call-1",
     });
 
     expect(result.truncated).toBe(true);
@@ -216,7 +216,7 @@ describe("ContextTool", () => {
     });
     const handle = context.open("ohara://material/doc-4?revision=1", "execution-1");
     const result = await context.compute({
-      handleIds: [handle.handleId], program: "p", maxOutputBytes: 10, callerExecutionId: "execution-1",
+      handleIds: [handle.handleId], program: "p", maxOutputBytes: 10, callerExecutionId: "execution-1", computationId: "call-1",
     });
 
     const continuation = context.openContinuation(result.continuationHandle!, "execution-1");
@@ -299,7 +299,7 @@ describe("the computation bridge", () => {
     const context = bridge(reads);
     const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
-    await context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1" });
+    await context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1", computationId: "call-1" });
 
     // The range the program asked for, not the whole 16-byte source.
     expect(reads).toEqual(["0123"]);
@@ -318,7 +318,7 @@ describe("the computation bridge", () => {
     const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     await expect(
-      context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1" }),
+      context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1", computationId: "call-1" }),
     ).rejects.toThrow(/did not name the handle/);
   });
 
@@ -338,7 +338,7 @@ describe("the computation bridge", () => {
     const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     await expect(
-      context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1" }),
+      context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1", computationId: "call-1" }),
     ).rejects.toMatchObject({ code: "access_denied" });
   });
 
@@ -356,7 +356,7 @@ describe("the computation bridge", () => {
 
     // `é` is two bytes; cutting at 1 lands mid-character.
     await expect(
-      context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1" }),
+      context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1", computationId: "call-1" }),
     ).rejects.toThrow(/not UTF-8 aligned/);
   });
 
@@ -379,7 +379,7 @@ describe("the computation bridge", () => {
     const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     await context.compute({
-      handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1",
+      handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1", computationId: "call-1",
     });
 
     expect(received).toBe(64);
@@ -404,7 +404,7 @@ describe("the computation bridge", () => {
 
     await context.compute({
       handleIds: [handle.handleId], program: "p", maxOutputBytes: 64,
-      callerExecutionId: "execution-1", signal: controller.signal,
+      callerExecutionId: "execution-1", computationId: "call-1", signal: controller.signal,
     });
 
     expect(received).toBe(controller.signal);
@@ -425,7 +425,7 @@ describe("the computation bridge", () => {
     const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     const result = await context.compute({
-      handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1",
+      handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1", computationId: "call-1",
     });
 
     expect(result.output).toBe("0123456789abcdef");
@@ -449,7 +449,7 @@ describe("the computation bridge", () => {
     // which rule refused, and the state it leaves is a computation that ran
     // and was refused at the child call, not one refused wholesale.
     const error = await context
-      .compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1" })
+      .compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1", computationId: "call-1" })
       .catch((thrown: unknown) => thrown);
 
     expect(error).toBeInstanceOf(ContextError);
@@ -475,7 +475,7 @@ describe("the computation bridge", () => {
     const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     const result = await context.compute({
-      handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1",
+      handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1", computationId: "call-1",
     });
 
     // The child belongs to the caller the request named, not to whoever
@@ -483,7 +483,7 @@ describe("the computation bridge", () => {
     // travels with it, because `docs/rlm-runtime.md` §Model Input derives replay
     // idempotency from it.
     expect(calls).toEqual([
-      { callerExecutionId: "execution-1", task: "investigate", requestedScopeRef: "scope-child", callKey: "call-1" },
+      { callerExecutionId: "execution-1", computationId: "call-1", task: "investigate", requestedScopeRef: "scope-child", callKey: "call-1" },
     ]);
     expect(result.output).toBe("ohara://report/child?revision=1");
   });

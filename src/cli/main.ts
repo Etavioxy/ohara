@@ -920,11 +920,11 @@ const dependencies: CliDependencies = {
       invoke: async (request) => {
         // `docs/rlm-runtime.md` §Model Input: "child requests derive idempotency
         // from computation ID and an explicit call key, so replay reuses
-        // recorded child results instead of launching duplicates." The request
-        // identity is therefore derived from the caller and the program's own
-        // call key, not generated: a random id would make every replay a new
-        // child.
-        const requestId = `context-${request.callerExecutionId}-${request.callKey}`;
+        // recorded child results instead of launching duplicates." The
+        // computation id is the compute tool call the program runs inside, and
+        // the call key is the program's own: together they are the request
+        // identity, so a replayed program's call reuses the recorded result.
+        const requestId = `context-${request.computationId}-${request.callKey}`;
         const result = await rlm.invoke({
           requestId,
           callerExecutionId: request.callerExecutionId,

@@ -111,6 +111,10 @@ export function contextTool(options: ContextToolOptions): ApplicationTool {
               // The caller is the session, so a child the program launches
               // belongs to it rather than to whoever constructed the tool.
               callerExecutionId: context.scope.executionId,
+              // The compute tool call is the computation's identity: child
+              // requests derive idempotency from it and the program's call key,
+              // and a checkpoint-branch replay re-issues the same call id.
+              computationId: context.toolCallId,
               // The tool call's own signal, so a cancelled call stops the
               // computation rather than leaving it running.
               ...(context.signal === undefined ? {} : { signal: context.signal }),
