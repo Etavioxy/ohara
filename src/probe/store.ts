@@ -417,11 +417,15 @@ export class ProbeStore {
       producerExecutionId: publication.producerExecutionId,
     };
 
+    // The durable half is written first. `docs/storage.md` makes the revision row
+    // and its tags authoritative metadata, so a revision this process publishes
+    // must be one a restart can read back; committing the in-memory record before
+    // that would expose a revision no restart can reproduce when the write fails.
+    await this.#persist(record);
     const revisions = this.#records.get(probeId) ?? [];
     revisions.push(record);
     this.#records.set(probeId, revisions);
     this.#byRequest.set(publication.requestId, { probeId, revision });
-    await this.#persist(record);
     return record;
   }
 
@@ -504,8 +508,8 @@ export class ProbeStore {
         ...(current.applicability.period === undefined ? {} : { period: { ...current.applicability.period } }),
       },
     };
-    revisions!.push(record);
     await this.#persist(record);
+    revisions!.push(record);
     return record;
   }
 
