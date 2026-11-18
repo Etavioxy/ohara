@@ -295,4 +295,33 @@ describe("MemoryStore writes", () => {
 
     expect(memory.currentRevision()).toBe(second.repositoryRevision);
   });
+
+  it("reauthorizes the pinned candidate's own edits on retry", async () => {
+    // A retry that supplies different edits than the pinned candidate carries
+    // is authorized against the CANDIDATE's edits: the pinned commit is what
+    // publication would advance, so those are the documents whose access must
+    // still hold.
+    const directory = memoryDirectory();
+    let allowDoc1 = true;
+    const first = new MemoryStore({
+      repositoryDirectory: directory,
+      authorize: () => allowDoc1,
+    });
+    const created = await first.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# Travel\n\nprefers trains" }],
+      rationale: "record a preference",
+    });
+
+    allowDoc1 = false;
+    await expect(
+      first.change({
+        requestId: "request-1",
+        expectedRepositoryRevision: created.repositoryRevision,
+        edits: [{ documentId: "doc-2", markdown: "# Other" }],
+        rationale: "a retry naming different documents",
+      }),
+    ).rejects.toThrow(/doc-1/);
+  });
 });

@@ -122,9 +122,17 @@ export class MemoryRepository {
    * body it now holds, a removed one is a deletion.
    */
   async editsOf(commit: string): Promise<MemoryChangeRequest["edits"]> {
-    // The root commit has no parent to diff against, so it introduces no edits
-    // this store records.
-    const listing = await this.#git(["diff", "--name-status", `${commit}^`, commit]).catch(() => "");
+    // The root commit has no parent to diff against: everything in its tree is
+    // an addition it introduced, and the authorization of a retry has to see
+    // those documents rather than an empty edit set.
+    const listing = await this.#git(["diff", "--name-status", `${commit}^`, commit]).catch(async () => {
+      const treeListing = await this.#git(["ls-tree", "-r", commit]);
+      return treeListing
+        .split("\n")
+        .filter((line) => line.length > 0)
+        .map((line) => `A\t${line.split("\t")[1]}`)
+        .join("\n");
+    });
     const edits: MemoryChangeRequest["edits"] = [];
     for (const line of listing.split("\n")) {
       if (line.length === 0) continue;

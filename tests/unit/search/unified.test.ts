@@ -112,6 +112,40 @@ describe("UnifiedSearch", () => {
     }
   });
 
+  it("does not let an embedded quote become FTS grammar", async () => {
+    const { search, store } = await searchWith([
+      sourceOf("memory", "ohara://memory/doc-1", 'Travel "notes"', "the visa route needs a sponsor"),
+    ]);
+    try {
+      // A quote in the query is a literal character to match, not the end of
+      // the FTS quoted term: the compiler doubles it before interpolation.
+      const result = search.search({ text: '"notes' });
+
+      expect(result.completeness).toBe("complete");
+      expect(result.hits.map((hit) => hit.reference)).toEqual(["ohara://memory/doc-1"]);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("counts distinct matched terms once", async () => {
+    const { search, store } = await searchWith([
+      sourceOf("memory", "ohara://memory/doc-1", "Travel", "the visa route needs a sponsor"),
+    ]);
+    try {
+      // "visa route" repeated in the terms list is one distinct term: the
+      // matched-term count does not inflate with the query's repetition.
+      const result = search.search({
+        text: "visa route",
+        terms: ["visa", "route", "visa", "route"],
+      });
+
+      expect(result.hits[0]?.matchedTerms).toBe(2);
+    } finally {
+      await store.close();
+    }
+  });
+
   it("excludes kinds the filter does not select", async () => {
     const { search, store } = await searchWith([
       sourceOf("memory", "ohara://memory/doc-1", "Travel", "the visa route"),

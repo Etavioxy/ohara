@@ -362,7 +362,10 @@ export class MemoryStore {
       listener({ kind: "published", commit, repositoryRevision: commit });
     }
 
-    const first = change.edits[0]!;
+    // The returned edit is the candidate's own first edit: a retry that named
+    // different documents published the pinned candidate, whose edits are what
+    // the revision carries.
+    const first = snapshot.edits[0] ?? change.edits[0]!;
     return {
       documentId: first.documentId,
       repositoryRevision: commit,
