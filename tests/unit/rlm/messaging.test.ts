@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { Messaging } from "../../../src/rlm/messaging.js";
+import { testInbox } from "../../support/test-inbox.js";
 
 describe("Messaging", () => {
   it("accepts a message with identity, endpoints and source references", () => {
@@ -7,6 +8,7 @@ describe("Messaging", () => {
       authorizeRecipient: () => true,
       authorizeSource: () => true,
       authenticateSender: () => true,
+      inbox: testInbox(),
     });
 
     const accepted = messaging.send({
@@ -25,6 +27,7 @@ describe("Messaging", () => {
       authorizeRecipient: () => true,
       authorizeSource: (_recipient, sourceRef) => !sourceRef.includes("restricted"),
       authenticateSender: () => true,
+      inbox: testInbox(),
     });
 
     expect(() =>
@@ -43,6 +46,7 @@ describe("Messaging", () => {
       authorizeRecipient: () => true,
       authorizeSource: () => undefined,
       authenticateSender: () => true,
+      inbox: testInbox(),
     });
 
     expect(() =>
@@ -57,7 +61,7 @@ describe("Messaging", () => {
   });
 
   it("delivers at a settled input boundary without interrupting a tool call", () => {
-    const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true, authenticateSender: () => true });
+    const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true, authenticateSender: () => true, inbox: testInbox() });
     messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
@@ -72,7 +76,7 @@ describe("Messaging", () => {
   });
 
   it("prevents duplicate injection through the delivery ID", () => {
-    const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true, authenticateSender: () => true });
+    const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true, authenticateSender: () => true, inbox: testInbox() });
     messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
@@ -89,8 +93,81 @@ describe("Messaging", () => {
     expect(second).toHaveLength(0);
   });
 
+  it("writes an accepted message to the inbox before reporting it accepted", () => {
+    // `docs/rlm-runtime.md` §Agent Messaging: "Accepted messages enter a durable
+    // recipient inbox." An acceptance that reached the caller but not the inbox
+    // is a message the host reported as taken and then lost.
+    const inbox = testInbox();
+    const messaging = new Messaging({
+      authorizeRecipient: () => true,
+      authorizeSource: () => true,
+      authenticateSender: () => true,
+      inbox,
+    });
+
+    const accepted = messaging.send({
+      messageId: "message-1",
+      senderId: "agent-1",
+      recipientId: "agent-2",
+      sourceRefs: [],
+      derivesFromNothing: true,
+      content: "progress",
+    });
+
+    expect(inbox.recorded).toEqual([accepted]);
+  });
+
+  it("reads the waiting messages from the inbox rather than from memory", () => {
+    // A second service over the same inbox is what a restart looks like: the
+    // messages it delivers are the ones the first process accepted.
+    const inbox = testInbox();
+    const options = {
+      authorizeRecipient: () => true,
+      authorizeSource: () => true,
+      authenticateSender: () => true,
+      inbox,
+    };
+    new Messaging(options).send({
+      messageId: "message-1",
+      senderId: "agent-1",
+      recipientId: "agent-2",
+      sourceRefs: [],
+      derivesFromNothing: true,
+      content: "progress",
+    });
+
+    const afterRestart = new Messaging(options);
+
+    expect(afterRestart.pending("agent-2")).toHaveLength(1);
+    expect(afterRestart.deliver("agent-2", { atSettledBoundary: true })).toHaveLength(1);
+  });
+
+  it("records the delivery before handing the message back", () => {
+    // A crash between the two would deliver the same message twice on the next
+    // turn, so the record is written first.
+    const inbox = testInbox();
+    const messaging = new Messaging({
+      authorizeRecipient: () => true,
+      authorizeSource: () => true,
+      authenticateSender: () => true,
+      inbox,
+    });
+    messaging.send({
+      messageId: "message-1",
+      senderId: "agent-1",
+      recipientId: "agent-2",
+      sourceRefs: [],
+      derivesFromNothing: true,
+      content: "progress",
+    });
+
+    const delivered = messaging.deliver("agent-2", { atSettledBoundary: true });
+
+    expect(inbox.delivered).toEqual([delivered[0]?.deliveryId]);
+  });
+
   it("cannot resolve an invocation result slot or merge a fork", () => {
-    const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true, authenticateSender: () => true });
+    const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true, authenticateSender: () => true, inbox: testInbox() });
 
     expect(() =>
       messaging.send({
@@ -111,6 +188,7 @@ describe("Messaging", () => {
       authorizeRecipient: () => allowed,
       authorizeSource: () => true,
       authenticateSender: () => true,
+      inbox: testInbox(),
     });
     messaging.send({
       messageId: "message-1",
@@ -136,6 +214,7 @@ describe("Messaging", () => {
       authorizeRecipient: (senderId) => allowed.has(senderId),
       authorizeSource: () => true,
       authenticateSender: () => true,
+      inbox: testInbox(),
     });
     for (const [messageId, senderId] of [["message-1", "agent-1"], ["message-2", "agent-3"]] as const) {
       messaging.send({
@@ -163,6 +242,7 @@ describe("Messaging", () => {
       authenticateSender: (senderId) => live.has(senderId),
       authorizeRecipient: () => true,
       authorizeSource: () => true,
+      inbox: testInbox(),
     });
     messaging.send({
       messageId: "message-1", senderId: "agent-1", recipientId: "agent-2",
@@ -179,6 +259,7 @@ describe("Messaging", () => {
       authorizeRecipient: () => true,
       authorizeSource: () => false,
       authenticateSender: () => true,
+      inbox: testInbox(),
     });
 
     let message = "";
@@ -209,6 +290,7 @@ describe("Messaging sender authentication", () => {
       authorizeRecipient: () => true,
       authorizeSource: options.authorizeSource ?? (() => true),
       authenticateSender: options.authenticateSender ?? ((senderId) => options.authenticatedSenders.includes(senderId)),
+      inbox: testInbox(),
     });
   }
 
@@ -297,5 +379,39 @@ describe("Messaging sender authentication", () => {
     messaging.send(request);
 
     expect(() => messaging.send(request)).toThrow(/messageId/);
+  });
+
+  it("refuses a duplicate message ID after a restart", () => {
+    // The refusal is the inbox's, not this service's: a set of accepted IDs
+    // held by the service would restart from nothing, while the inbox is
+    // durable, so the identity a second process sends is checked against the
+    // same records the first process wrote.
+    const options = {
+      authorizeRecipient: () => true,
+      authorizeSource: () => true,
+      authenticateSender: () => true,
+      inbox: testInbox(),
+    };
+    new Messaging(options).send({
+      messageId: "message-1",
+      senderId: "agent-1",
+      recipientId: "agent-2",
+      sourceRefs: [],
+      derivesFromNothing: true,
+      content: "progress",
+    });
+
+    const afterRestart = new Messaging(options);
+
+    expect(() =>
+      afterRestart.send({
+        messageId: "message-1",
+        senderId: "agent-1",
+        recipientId: "agent-2",
+        sourceRefs: [],
+        derivesFromNothing: true,
+        content: "progress",
+      }),
+    ).toThrow(/messageId/);
   });
 });

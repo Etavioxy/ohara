@@ -728,6 +728,7 @@ const dependencies: CliDependencies = {
       }
     };
     const { Messaging } = await import("../rlm/messaging.js");
+    const { storeInbox } = await import("../rlm/store-inbox.js");
     const messaging = new Messaging({
       authenticateSender: (senderId) => sessions.isLive(senderId),
       // `docs/rlm-runtime.md` §Agent Messaging: "The host authenticates both
@@ -758,6 +759,35 @@ const dependencies: CliDependencies = {
         if (principalId === undefined) return undefined;
         return authorizesReference(store, policies, principalId, sourceRef);
       },
+      // `docs/rlm-runtime.md` §Agent Messaging: "Accepted messages enter a
+      // durable recipient inbox." The inbox is the store's own table, so a
+      // message the host accepted survives a restart and its delivery is not
+      // repeated. The row is keyed by the message identity, so the store's
+      // primary key refuses a repeated send and the identity a recipient reads
+      // back is the sender's, not a per-acceptance receipt.
+      inbox: storeInbox({
+        store,
+        dataRoot: dataRoot(),
+        publishPayload: (message, payloadRef) => {
+          void records
+            .publish(
+              {
+                id: `ohara://message/${message.messageId}`,
+                revision: "1",
+                kind: "message",
+                content: message.content,
+                policyRef: ensureExecutionPolicy(policies, message.recipientId),
+                recordedAt: new Date().toISOString(),
+              },
+              () => true,
+            )
+            .catch(() => {
+              // The row still records the acceptance; a payload that could not
+              // be published leaves the reference unresolvable, which the
+              // delivery path reports rather than delivering empty content.
+            });
+        },
+      }),
     });
     // `docs/rlm-runtime.md` §Agent Messaging: "Accepted messages enter a durable
     // recipient inbox and are delivered at a settled input boundary without

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { messageTool } from "../../../src/pi/message-tool.js";
 import { Messaging } from "../../../src/rlm/messaging.js";
 import type { ApplicationToolContext } from "../../../src/pi/application-tools.js";
+import { testInbox } from "../../support/test-inbox.js";
 
 /**
  * `docs/rlm-runtime.md` §Agent Messaging: "A message contains `messageId`,
@@ -28,6 +29,7 @@ function messaging(options: {
     authenticateSender: (senderId) => live.has(senderId),
     authorizeRecipient: (recipientId) => live.has(recipientId),
     authorizeSource: (_recipientId, sourceRef) => (unknown.has(sourceRef) ? undefined : readable.has(sourceRef)),
+    inbox: testInbox(),
   });
 }
 

@@ -47,6 +47,35 @@ export interface AcceptedMessage extends MessageRequest {
   state: "accepted" | "delivered";
 }
 
+/**
+ * The durable inbox a message is accepted into.
+ *
+ * `docs/rlm-runtime.md` §Agent Messaging: "Accepted messages enter a durable
+ * recipient inbox and are delivered at a settled input boundary." An inbox that
+ * lived only in this process would lose every accepted message on restart, and
+ * the delivery deduplication would restart from nothing.
+ *
+ * The port is required rather than optional: an optional store is skipped by
+ * every caller that omits it, and a message accepted into no inbox is exactly
+ * the loss the contract forbids.
+ */
+export interface MessageInbox {
+  /**
+   * Writes an accepted message before the sender is told it was accepted, and
+   * refuses a message identity that is already recorded, so a repeated send
+   * cannot be accepted twice.
+   *
+   * The refusal is the deduplication: a set of accepted IDs held by this
+   * service would restart from nothing, while the inbox is durable, so the
+   * identity check lives where the message lives.
+   */
+  record(message: AcceptedMessage): void;
+  /** The messages waiting for a recipient, in acceptance order. */
+  waiting(recipientId: string): AcceptedMessage[];
+  /** Marks one delivery as consumed, so a restart does not deliver it twice. */
+  markDelivered(deliveryId: string): void;
+}
+
 export interface MessagingOptions {
   /**
    * Reports whether `senderId` may send to `recipientId`.
@@ -71,6 +100,14 @@ export interface MessagingOptions {
    * says the host verifies.
    */
   authenticateSender(senderId: string): boolean;
+  /**
+   * The durable inbox accepted messages are written to.
+   *
+   * `docs/rlm-runtime.md` §Agent Messaging: "Accepted messages enter a durable
+   * recipient inbox." Required, not optional: a service constructed without one
+   * would accept messages into memory and lose them on restart.
+   */
+  inbox: MessageInbox;
 }
 
 export class MessagingError extends Error {
@@ -82,9 +119,6 @@ export class MessagingError extends Error {
 
 export class Messaging {
   readonly #options: MessagingOptions;
-  readonly #inbox = new Map<string, AcceptedMessage[]>();
-  readonly #delivered = new Set<string>();
-  readonly #acceptedMessageIds = new Set<string>();
 
   constructor(options: MessagingOptions) {
     this.#options = options;
@@ -112,9 +146,6 @@ export class Messaging {
     if (request.sourceRefs.length === 0 && request.derivedFrom === undefined && request.derivesFromNothing !== true) {
       throw new MessagingError("the message has unknown provenance and is rejected");
     }
-    if (this.#acceptedMessageIds.has(request.messageId)) {
-      throw new MessagingError(`the messageId ${request.messageId} was already accepted`);
-    }
 
     for (const sourceRef of [...request.sourceRefs, ...(request.derivedFrom ?? [])]) {
       const allowed = this.#options.authorizeSource(request.recipientId, sourceRef);
@@ -135,10 +166,11 @@ export class Messaging {
       deliveryId: randomUUID(),
       state: "accepted",
     };
-    this.#acceptedMessageIds.add(request.messageId);
-    const inbox = this.#inbox.get(request.recipientId) ?? [];
-    inbox.push(accepted);
-    this.#inbox.set(request.recipientId, inbox);
+    // Written before the sender is told the message was accepted: an acceptance
+    // that reached the caller but not the inbox is a message the host reported
+    // as taken and then lost. A repeated identity is refused by the inbox, so
+    // the duplicate cannot be accepted twice.
+    this.#options.inbox.record(accepted);
     return accepted;
   }
 
@@ -151,11 +183,9 @@ export class Messaging {
   deliver(recipientId: string, options: { atSettledBoundary: boolean }): AcceptedMessage[] {
     if (!options.atSettledBoundary) return [];
 
-    const inbox = this.#inbox.get(recipientId) ?? [];
+    const waiting = this.#options.inbox.waiting(recipientId);
     const delivered: AcceptedMessage[] = [];
-    for (const message of inbox) {
-      if (message.state === "delivered") continue;
-      if (this.#delivered.has(message.deliveryId)) continue;
+    for (const message of waiting) {
       // Both endpoints are rechecked per message. `docs/rlm-runtime.md` §Agent
       // Messaging: "The host authenticates both endpoints ... Recipient
       // authorization is checked again at delivery." A sender that was live when
@@ -164,15 +194,16 @@ export class Messaging {
       // attribute.
       if (!this.#options.authenticateSender(message.senderId)) continue;
       if (!this.#options.authorizeRecipient(message.senderId, recipientId)) continue;
-      message.state = "delivered";
-      this.#delivered.add(message.deliveryId);
-      delivered.push(message);
+      // The delivery is recorded before it is handed back, so a crash between
+      // the two does not deliver the same message twice on the next turn.
+      this.#options.inbox.markDelivered(message.deliveryId);
+      delivered.push({ ...message, state: "delivered" });
     }
     return delivered;
   }
 
   /** Messages still waiting for a settled boundary. */
   pending(recipientId: string): AcceptedMessage[] {
-    return (this.#inbox.get(recipientId) ?? []).filter((message) => message.state === "accepted");
+    return this.#options.inbox.waiting(recipientId);
   }
 }
