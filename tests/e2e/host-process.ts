@@ -23,6 +23,14 @@ export interface HostProcess {
   child: ChildProcess;
   /** Stops the host and removes its data root. */
   stop(): Promise<void>;
+  /**
+   * Ends the host and leaves its data root in place.
+   *
+   * A restart observation asks what a fresh process reads from the root the previous
+   * one wrote, so the root must survive this call and be removed by the last process's
+   * `stop` — a root removed here would leave the next process nothing to read.
+   */
+  kill(): Promise<void>;
 }
 
 export interface StartHostOptions {
@@ -34,6 +42,13 @@ export interface StartHostOptions {
   timeoutMs?: number;
   /** The About Me and Whither content the run reads. */
   inputs?: { aboutMe: string; whither: string };
+  /**
+   * An existing data root to start over.
+   *
+   * Supplied rather than created for a restart: the question is what a fresh process
+   * reads from the root the previous one wrote, and a new root answers a different one.
+   */
+  dataRoot?: string;
 }
 
 /**
@@ -87,11 +102,10 @@ async function writeInputs(
  * fail fast rather than consume the round.
  */
 export async function startHost(options: StartHostOptions = {}): Promise<HostProcess> {
-  const dataRoot = await mkdtemp(join(tmpdir(), "ohara-e2e-"));
-  // The inputs a start resolves live under the data root. A scenario that does
-  // not supply its own gets the fixture the plan pins to the concrete-insight
-  // document, so the content a run reads is the content the scenario expects.
-  await writeInputs(dataRoot, options.inputs);
+  const dataRoot = options.dataRoot ?? (await mkdtemp(join(tmpdir(), "ohara-e2e-")));
+  // Written only for a root this call created: a restart must read what the previous
+  // process wrote, not a fixture's copy of it.
+  if (options.dataRoot === undefined) await writeInputs(dataRoot, options.inputs);
   // Each host asks for its own port. The host increments from the port it is
   // given when that one is taken, so two scenarios starting at the same default
   // would race for the same range.
@@ -113,6 +127,16 @@ export async function startHost(options: StartHostOptions = {}): Promise<HostPro
     origin: published.origin,
     credential,
     child,
+    async kill() {
+      child.kill("SIGTERM");
+      await new Promise<void>((resolve) => {
+        child.once("exit", () => resolve());
+        setTimeout(() => {
+          child.kill("SIGKILL");
+          resolve();
+        }, 2_000).unref();
+      });
+    },
     async stop() {
       child.kill("SIGTERM");
       await new Promise<void>((resolve) => {
