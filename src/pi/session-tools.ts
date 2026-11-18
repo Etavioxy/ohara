@@ -3,13 +3,10 @@
  *
  * The SDK's `tools` option is an allowlist: a tool the session does not name is
  * denied. `docs/tool-execution.md` §Capability enforcement: "Scope controls
- * both Pi model-side tools and permitted resource operations", so the list is
- * the execution's scope intersected with what the host can load — a tool the
- * scope does not name is not in the session at all, and a deployment without
- * the Web Search extension loads no extension rather than a stub.
- *
- * The Web Search tools enter as one surface: the extension loads as a unit, so
- * a scope that does not admit all four names admits none of them.
+ * both Pi model-side tools and permitted resource operations", and admission is
+ * per tool name — an extension's tools are not an all-or-none bundle, so a
+ * scope that names one extension tool admits that one. A deployment without the
+ * Web Search extension loads no extension rather than a stub.
  */
 
 const NATIVE_TOOLS = ["read", "bash", "edit", "write"] as const;
@@ -26,6 +23,6 @@ export interface SessionToolsOptions {
 export function sessionTools(options: SessionToolsOptions): string[] {
   const native = NATIVE_TOOLS.filter((name) => options.scopeToolNames.includes(name));
   if (options.webSearchExtensionPath === undefined) return [...native];
-  const admitted = WEB_SEARCH_TOOLS.every((name) => options.scopeToolNames.includes(name));
-  return [...native, ...(admitted ? [...WEB_SEARCH_TOOLS] : [])];
+  const web = WEB_SEARCH_TOOLS.filter((name) => options.scopeToolNames.includes(name));
+  return [...native, ...web];
 }

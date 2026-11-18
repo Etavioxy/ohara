@@ -20,25 +20,24 @@ describe("sessionTools", () => {
     expect(sessionTools({ scopeToolNames: ["rlm"], webSearchExtensionPath: undefined })).toEqual([]);
   });
 
-  it("admits the Web Search tools as one surface when the scope names them all", () => {
-    const web = ["web_search", "fetch_content", "get_search_content", "source_check"];
-    expect(
-      sessionTools(
-        {
-          scopeToolNames: ["read", "bash", "web_search", "fetch_content", "get_search_content", "source_check"],
-          webSearchExtensionPath: "/extensions/pi-web-access/dist",
-        },
-      ),
-    ).toEqual(["read", "bash", ...web]);
-  });
-
-  it("admits no Web Search tool when the scope names only some of them", () => {
+  it("admits the Web Search tools the scope names, per tool", () => {
+    // Admission is per tool name, not an all-or-none bundle: a scope that
+    // grants only the search call admits that one.
     expect(
       sessionTools({
-        scopeToolNames: ["read", "web_search", "fetch_content"],
+        scopeToolNames: ["read", "web_search"],
         webSearchExtensionPath: "/extensions/pi-web-access/dist",
       }),
-    ).toEqual(["read"]);
+    ).toEqual(["read", "web_search"]);
+  });
+
+  it("admits no Web Search tool when the scope names none of them", () => {
+    expect(
+      sessionTools({
+        scopeToolNames: ["read", "bash"],
+        webSearchExtensionPath: "/extensions/pi-web-access/dist",
+      }),
+    ).toEqual(["read", "bash"]);
   });
 
   it("admits no Web Search tool when the extension is not installed", () => {

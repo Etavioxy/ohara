@@ -196,7 +196,13 @@ export class ResourcePolicyResolver {
         ...(loaderOptions.additionalExtensionPaths ?? []),
         request.webSearch.extensionPath,
       ];
-      loaderOptions.extensionFactories = [request.webSearch.cacheGuard];
+      // Composed, not replaced: the guard joins the factories the resource
+      // request already carries, so enabling Web Search cannot silently drop
+      // another declared factory extension.
+      loaderOptions.extensionFactories = [
+        ...(loaderOptions.extensionFactories ?? []),
+        request.webSearch.cacheGuard,
+      ];
     }
     if (instructions.length > 0) {
       // The loader resolves each entry as a file path when one exists and as
