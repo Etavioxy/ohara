@@ -1,0 +1,71 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { buildMemoryServices } from "../../../src/memory/services.js";
+
+/**
+ * `docs/memory.md` §Memory Links: "Queries authorize the source and target
+ * before exposing link metadata or counts. Restricted incoming links do not
+ * leak their existence through totals." And
+ * `docs/testing/verification.md` §Memory workspace: "An incoming-link query
+ * excludes an unreadable target from both entries and totals."
+ */
+
+const roots: string[] = [];
+
+async function root(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "ohara-memory-links-"));
+  roots.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+async function seeded(authorize: (documentId: string) => boolean) {
+  const services = buildMemoryServices({ repositoryDirectory: await root(), authorize: () => true });
+  await services.store.change({
+    requestId: "request-1",
+    expectedRepositoryRevision: "0",
+    edits: [
+      { documentId: "doc-a", markdown: "# A\n\nsee [B](ohara://memory_revision/doc-b)" },
+      { documentId: "doc-c", markdown: "# C\n\nsee [B](ohara://memory_revision/doc-b)" },
+      { documentId: "doc-b", markdown: "# B\n\nno links" },
+    ],
+    rationale: "seed",
+  });
+  return services;
+}
+
+describe("MemoryLinks incoming authorization", () => {
+  it("excludes an unreadable target from both entries and totals", async () => {
+    const services = await seeded(() => true);
+    const readable = (documentId: string) => documentId !== "doc-c";
+
+    const incoming = await services.links.incoming("doc-b", { authorize: readable });
+
+    // One of the two sources is unreadable, so it contributes neither an entry
+    // nor a count: the total cannot disclose that a restricted document links
+    // here.
+    expect(incoming.map((entry) => entry.documentId)).toEqual(["doc-a"]);
+  });
+
+  it("lists the sources whose link to the target the caller may read", async () => {
+    const services = await seeded(() => true);
+
+    const incoming = await services.links.incoming("doc-b", { authorize: () => true });
+
+    expect(incoming.map((entry) => entry.documentId)).toEqual(["doc-a", "doc-c"]);
+  });
+
+  it("omits an outgoing link whose target the caller may not read", async () => {
+    const services = await seeded(() => true);
+
+    const outgoing = await services.links.outgoing("doc-a", { authorize: (target) => target !== "doc-b" });
+
+    // A link whose target is unreadable is omitted rather than named.
+    expect(outgoing).toEqual([]);
+  });
+});

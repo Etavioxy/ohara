@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { ExecutionStore } from "../../../src/storage/execution-store.js";
 import { UnifiedSearch, type UnifiedSource } from "../../../src/search/unified.js";
 
@@ -16,6 +16,13 @@ import { UnifiedSearch, type UnifiedSource } from "../../../src/search/unified.j
  */
 
 const directories: string[] = [];
+
+// `docs/testing/AGENTS.md` §Fixtures own their resources: a fixture that creates
+// a temporary directory removes it on every exit path. The store is closed per
+// test; the directory is what this array exists to reclaim.
+afterEach(() => {
+  for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 function sourceOf(kind: string, reference: string, title: string, body: string, recordedAt = "2026-01-01T00:00:00Z"): UnifiedSource {
   return { kind, reference, revision: "1", title, body, recordedAt, authorize: () => true };

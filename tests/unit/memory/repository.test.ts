@@ -38,11 +38,17 @@ describe("MemoryRepository", () => {
 
       const published = await repo.change(change, () => true);
 
-      // The published revision is the commit the transaction produced: a Git
-      // commit identity the published ref resolves. The document's content is
-      // asserted through the authorized interface (the store's read).
-      const revision = published.repositoryRevision;
-      expect(revision).toMatch(/^[0-9a-f]{40}$/);
+      // "One independent Git commit": the identity matches the published ref,
+      // the history holds exactly that one commit, it has no parent (nothing
+      // else was folded into it), it carries the transaction's rationale and
+      // its edits — the digest shape alone would pass for any 40-hex string.
+      expect((await repo.log()).map((commit) => commit.commit)).toEqual([published.repositoryRevision]);
+      expect(await repo.publishedRevision()).toBe(published.repositoryRevision);
+      expect((await repo.log())[0]).toMatchObject({ parent: "", rationale: "record the visa route" });
+      expect(await repo.editsOf(published.repositoryRevision)).toEqual([
+        { documentId: "doc-1", markdown: "# Doc one\n\nthe visa route" },
+      ]);
+      expect([...(await repo.documentsAt(published.repositoryRevision)).keys()]).toEqual(["doc-1"]);
     } finally {
       cleanup(root);
     }

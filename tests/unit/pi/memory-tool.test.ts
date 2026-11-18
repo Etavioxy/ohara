@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, afterEach } from "vitest";
 import { buildMemoryServices, type MemoryServices } from "../../../src/memory/services.js";
 import { memoryTool } from "../../../src/pi/memory-tool.js";
 import type { ApplicationToolContext } from "../../../src/pi/application-tools.js";
@@ -13,6 +13,12 @@ import type { ApplicationToolContext } from "../../../src/pi/application-tools.j
  */
 
 const directories: string[] = [];
+
+// `docs/testing/AGENTS.md` §Fixtures own their resources: each Git repository
+// this fixture creates is removed after its test, on every exit path.
+afterEach(() => {
+  for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
 
 function services(): MemoryServices {
   const dir = mkdtempSync(join(tmpdir(), "ohara-memory-tool-"));
