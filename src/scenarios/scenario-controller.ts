@@ -55,7 +55,25 @@ export interface ScenarioTraceEntry {
   code?: string;
 }
 
-export type ScenarioEffectResult = { status: "applied" } | { status: "unsupported"; code: string };
+/**
+ * What one step's effect came to.
+ *
+ * `docs/testing/agent-scenario-generator.md` §Developer surface and trace requires a
+ * trace of "resulting domain references, request IDs, emitted facts"; those are facts
+ * only the effect knows, so the effect reports them beside its status rather than
+ * having the controller invent them.
+ */
+export type ScenarioEffectResult =
+  | {
+      status: "applied";
+      /** The request identity this step carried, when it issued one. */
+      requestId?: string;
+      /** Domain references the step produced, when it produced records. */
+      domainReferences?: string[];
+      /** Facts the step emitted, as short readable strings. */
+      emittedFacts?: string[];
+    }
+  | { status: "unsupported"; code: string };
 
 interface CallSlot {
   actor: string;
@@ -187,7 +205,7 @@ export class ScenarioPlayer {
         return this.#progress();
       }
       if (result.status !== "applied") {
-        this.#record(step, result.status, result.code);
+        this.#record(step, result.status, { code: result.code });
         this.#blockedOn = `${result.status}:${result.code}`;
         this.#halted = true;
         return this.#progress();
@@ -202,17 +220,27 @@ export class ScenarioPlayer {
       try {
         result = await this.#effects.apply(step, { logicalTime: this.#logicalTime, seed: this.#program.seed });
       } catch {
-        this.#record(step, "failed", "scenario_effect_failed");
+        this.#record(step, "failed", { code: "scenario_effect_failed" });
         this.#blockedOn = "failed:scenario_effect_failed";
         this.#halted = true;
         return this.#progress();
       }
       if (result.status === "unsupported") {
-        this.#record(step, "unsupported", result.code);
+        this.#record(step, "unsupported", { code: result.code });
         this.#blockedOn = `unsupported:${result.code}`;
         this.#halted = true;
         return this.#progress();
       }
+      // The effect's own facts travel with its status: the trace is where a later
+      // reader finds the request it issued and the references it produced.
+      this.#record(step, "applied", {
+        ...(result.requestId === undefined ? {} : { requestId: result.requestId }),
+        ...(result.domainReferences === undefined ? {} : { domainReferences: result.domainReferences }),
+        ...(result.emittedFacts === undefined ? {} : { emittedFacts: result.emittedFacts }),
+      });
+      this.#position += 1;
+      this.#blockedOn = undefined;
+      return this.#progress();
     }
     this.#record(step, "applied");
     this.#position += 1;
@@ -262,7 +290,11 @@ export class ScenarioPlayer {
     return { position: this.#position, ...(this.#blockedOn === undefined ? {} : { blockedOn: this.#blockedOn }) };
   }
 
-  #record(step: ScriptedStep, status: ScenarioTraceEntry["status"], code?: string): void {
+  #record(
+    step: ScriptedStep,
+    status: ScenarioTraceEntry["status"],
+    outcome?: { code?: string; requestId?: string; domainReferences?: string[]; emittedFacts?: string[] },
+  ): void {
     this.#entries.push({
       position: this.#position,
       logicalTime: this.#logicalTime,
@@ -275,9 +307,17 @@ export class ScenarioPlayer {
       // than only which kind of step ran. Copied rather than referenced: a recorded
       // trace must not change when the program object is reused.
       sourceAction: { ...step },
+      // Facts only the effect knows. Absent when it reported none, rather than
+      // present and empty: an empty list would read as "the step emitted nothing"
+      // when the truth is "this step does not report emissions".
+      ...(outcome?.requestId === undefined ? {} : { requestId: outcome.requestId }),
+      ...(outcome?.domainReferences === undefined ? {} : { domainReferences: outcome.domainReferences }),
+      ...(outcome?.emittedFacts === undefined ? {} : { emittedFacts: outcome.emittedFacts }),
       status,
-      ...(code === undefined ? {} : { code }),
-      ...(status === "unsupported" && code !== undefined ? { failedExpectation: code } : {}),
+      ...(outcome?.code === undefined ? {} : { code: outcome.code }),
+      ...(status === "unsupported" && outcome?.code !== undefined
+        ? { failedExpectation: outcome.code }
+        : {}),
     });
   }
 }

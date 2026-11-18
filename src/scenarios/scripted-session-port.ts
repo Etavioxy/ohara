@@ -104,7 +104,10 @@ class ScriptedSession implements ControllableSession {
         content: result.content, isError: result.isError === true, timestamp: Date.parse(logicalTime),
       });
       if (result.isError === true) throw new ScenarioError("scenario_tool_failed");
-      return { status: "applied" };
+      // The request identity the tool call went out under, reported so the trace can
+      // name it: `docs/testing/agent-scenario-generator.md` §Developer surface and
+      // trace lists request IDs among the facts a run yields.
+      return { status: "applied", requestId: step.callKey };
     }
     if (step.kind === "fail") {
       this.publish(fauxAssistantMessage([], {

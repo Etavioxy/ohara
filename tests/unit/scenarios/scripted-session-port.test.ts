@@ -154,7 +154,9 @@ describe("ScriptedSessionPort through SessionHost", () => {
       kind: "call", actor: "main", tool: "lookup", callKey: "call-1", parameters: { question: "transport" },
     }, { logicalTime: scenario.epoch, seed: scenario.seed });
 
-    expect(result).toEqual({ status: "applied" });
+    // The result also names the request the call went out under, which is the fact the
+    // trace records; the status alone would leave that identity unseen.
+    expect(result).toMatchObject({ status: "applied", requestId: "call-1" });
     expect(observed).toContainEqual(expect.objectContaining({
       kind: "tool_execution_end", executionId: "root-execution", toolCallId: "call-1", isError: false,
     }));
