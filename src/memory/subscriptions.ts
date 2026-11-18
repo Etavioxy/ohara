@@ -69,6 +69,16 @@ export type SubscriberAuthorization = (executionId: string, documentId: string, 
 export interface SubscriptionStore {
   query<T>(sql: string, ...parameters: unknown[]): T[];
   run(sql: string, ...parameters: unknown[]): unknown;
+  /**
+   * Runs several statements as one durable unit.
+   *
+   * `docs/storage.md` §Durability: SQLite transactions are the durability unit.
+   * An acknowledgement that removed the pending batch and advanced the cursor in
+   * two separate writes would leave a crash window where the batch is gone and the
+   * cursor never moved — `docs/memory.md` §Memory Subscription requires the host to
+   * reconcile the input "before resending or advancing".
+   */
+  transaction?<T>(work: () => T): T;
 }
 
 export class MemorySubscriptions {
@@ -228,6 +238,13 @@ export class MemorySubscriptions {
     const deliveryId = `${subscriptionId}:${fromRevision}..${toRevision}`;
     const existing = this.#batches.get(deliveryId);
     if (existing !== undefined) return existing;
+    // `docs/memory.md` §Memory Subscription: a batch "cannot be ... duplicated
+    // merely because a viewer disconnected." A second delivery for the same
+    // subscription before its acknowledgement would build a batch over an
+    // overlapping range, because the cursor only moves on acknowledgement; the
+    // already-submitted one is what the host is reconciling.
+    const outstanding = this.pending(subscriptionId);
+    if (outstanding !== undefined) return outstanding;
 
     const changes = this.#changesBetween(subscription, fromRevision, toRevision);
     const batch: DeliveryBatch = {
@@ -287,13 +304,24 @@ export class MemorySubscriptions {
     // the position only advances.
     if (this.#isAfter(batch.toRevision, subscription.deliveredRevision)) {
       subscription.deliveredRevision = batch.toRevision;
-      // The acknowledged batch is no longer pending, so a restart cannot reconcile
-      // something already reconciled.
-      this.#store?.run(`delete from subscription_batches where delivery_id = ?`, batch.deliveryId);
-      this.#batches.delete(batch.deliveryId);
-      // The position is written when it moves, not when the batch is built: a
-      // batch that is never acknowledged must not advance a restart's cursor.
-      this.#write(subscription);
+      // The acknowledgement and the cursor are one durable fact: removing the
+      // pending batch without moving the cursor would let a restart resend input
+      // that was already reconciled, and moving the cursor while keeping the batch
+      // would reconcile it twice.
+      const acknowledge = (): void => {
+        // The acknowledged batch is no longer pending, so a restart cannot reconcile
+        // something already reconciled.
+        this.#store?.run(`delete from subscription_batches where delivery_id = ?`, batch.deliveryId);
+        this.#batches.delete(batch.deliveryId);
+        // The position is written when it moves, not when the batch is built: a
+        // batch that is never acknowledged must not advance a restart's cursor.
+        this.#write(subscription);
+      };
+      if (this.#store?.transaction === undefined) {
+        acknowledge();
+        return;
+      }
+      this.#store.transaction(acknowledge);
     }
   }
 

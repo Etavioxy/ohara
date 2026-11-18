@@ -331,8 +331,12 @@ class SubscriptionRecorder implements SubscriptionStore {
 
   #open(): ExecutionStore {
     // `openForReader` requires an existing database; the recorder creates one
-    // through the asynchronous opener and caches it.
-    this.#store ??= ExecutionStore.openForReader(this.directory);
+    // through the asynchronous opener and caches it. The handle is tracked so the
+    // file-wide cleanup closes it: a store this fixture opened is its resource.
+    if (this.#store === undefined) {
+      this.#store = ExecutionStore.openForReader(this.directory);
+      stores.push(this.#store);
+    }
     return this.#store;
   }
 }
@@ -610,5 +614,84 @@ describe("pending delivery reconciliation", () => {
     const restored = restarted.pending(subscription.subscriptionId);
     expect(restored?.deliveryId).toBe(batch.deliveryId);
     expect(restored?.toRevision).toBe(batch.toRevision);
+  });
+});
+
+describe("delivery reconciliation", () => {
+  it("does not build a second batch over the same range before the first is acknowledged", async () => {
+    // `docs/memory.md` §Memory Subscription: a batch "cannot be ... duplicated
+    // merely because a viewer disconnected." The cursor only moves on
+    // acknowledgement, so a second delivery would cover an overlapping range.
+    const memory = await seeded();
+    const subscriptions = new MemorySubscriptions(memory, undefined, () => true);
+    const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
+    const contentRef = (await memory.read({ documentId: "doc-1" })).contentRef;
+    await memory.change({
+      requestId: "change-1",
+      expectedRepositoryRevision: memory.currentRevision(),
+      edits: [{ documentId: "doc-1", expectedContentRef: contentRef, markdown: "# Two" }],
+      rationale: "second",
+    });
+
+    const first = subscriptions.deliver(subscription.subscriptionId)!;
+    // The repository moves on; a second delivery must still be the outstanding one.
+    await memory.change({
+      requestId: "change-2",
+      expectedRepositoryRevision: memory.currentRevision(),
+      edits: [{ documentId: "doc-1", expectedContentRef: (await memory.read({ documentId: "doc-1" })).contentRef, markdown: "# Three" }],
+      rationale: "third",
+    });
+    const second = subscriptions.deliver(subscription.subscriptionId)!;
+
+    expect(second.deliveryId).toBe(first.deliveryId);
+    expect(second.toRevision).toBe(first.toRevision);
+  });
+});
+
+describe("acknowledgement atomicity", () => {
+  it("advances the cursor and clears the pending batch as one durable fact", async () => {
+    // `docs/storage.md` §Durability: SQLite transactions are the unit. Removing the
+    // pending batch while the cursor write fails would leave a restart with no batch
+    // to reconcile and no position to resume from.
+    const directory = memoryDirectory();
+    const subscriptionDatabase = join(directory, "atomic.db");
+    const opened = await ExecutionStore.open(subscriptionDatabase);
+    stores.push(opened);
+    opened.run(
+      `insert into executions (id, root_run_id, role, active_generation, state, revision)
+       values (?, ?, ?, ?, ?, ?)`,
+      "execution-1",
+      "execution-1",
+      "main",
+      "1",
+      "running",
+      1,
+    );
+    const memory = new MemoryStore({ repositoryDirectory: directory, authorize: () => true });
+    await memory.change({
+      requestId: "seed",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "seed",
+    });
+    const subscriptions = new MemorySubscriptions(memory, opened, () => true);
+    const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
+    const contentRef = (await memory.read({ documentId: "doc-1" })).contentRef;
+    await memory.change({
+      requestId: "change-1",
+      expectedRepositoryRevision: memory.currentRevision(),
+      edits: [{ documentId: "doc-1", expectedContentRef: contentRef, markdown: "# Two" }],
+      rationale: "second",
+    });
+    const batch = subscriptions.deliver(subscription.subscriptionId)!;
+
+    // Refusing the cursor write must leave the pending batch in place, because the
+    // acknowledgement is one unit: either both halves happened or neither did.
+    opened.run(`create trigger refuse_cursor before update on subscriptions
+                begin select raise(abort, 'cursor write refused'); end`);
+    expect(() =>
+      subscriptions.acknowledge(batch.deliveryId, { nativeInputObserved: true }),
+    ).toThrow();
+    expect(opened.query(`select count(*) as n from subscription_batches`)[0]).toMatchObject({ n: 1 });
   });
 });
