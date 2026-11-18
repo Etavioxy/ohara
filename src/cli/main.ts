@@ -541,6 +541,7 @@ const dependencies: CliDependencies = {
     // below; the resolver keeps the two from having to be constructed in order.
     const { buildRlmRuntime } = await import("../rlm/services.js");
     const { invocationStateOf } = await import("../rlm/runtime.js");
+    const { readInvocationResult } = await import("../rlm/invocation-result.js");
     const rlm = buildRlmRuntime({
       // The ceilings the configuration document prints, not a literal beside them: the
       // host writes `[limits] max_depth = 4` on first run, and serving `3` made the user's
@@ -636,6 +637,12 @@ const dependencies: CliDependencies = {
           state: invocationStateOf(row.state),
           parentToolCallId: row.parentToolCallId,
           payloadHash: row.payloadHash,
+          // The result is read back with the row. `docs/rlm-runtime.md`
+          // §Invocation Interface: reconciliation "delivers a persisted result to
+          // the reconstructed caller as ordinary follow-up input." A row adopted
+          // without its payload would be delivered as an empty completion, which
+          // reports a result the caller never received.
+          ...(row.resultRef === undefined ? {} : { result: readInvocationResult(row.resultRef, store, dataRoot()) }),
         };
       },
       launchChild: async (request) => {
