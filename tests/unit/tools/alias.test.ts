@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AliasTool, AliasError } from "../../../src/tools/alias.js";
+import { AliasTool, AliasError, type AliasMutation } from "../../../src/tools/alias.js";
 
 const catalog = () => ({
   nodes: [
@@ -88,48 +88,80 @@ describe("AliasTool", () => {
     expect(() => alias.execute({ operation: "execute" } as never, configuring)).toThrow(AliasError);
   });
 
-  it("binds a CLI with an expected revision and records the mutation", () => {
-    const alias = new AliasTool(catalog());
+  it("binds a CLI with an expected revision and records the mutation", async () => {
+    const recorded: AliasMutation[] = [];
+    const alias = new AliasTool(catalog(), async (mutation) => {
+      recorded.push(mutation);
+    });
 
-    const binding = alias.bind(
+    const binding = await alias.bind(
       { cliId: "cli-e-tax", promptTemplateRef: "ohara://configuration/template?revision=1", expectedRevision: "3" },
       configuring,
     );
 
     expect(binding.cliId).toBe("cli-e-tax");
     expect(alias.describe("node-1").binding?.promptTemplateRef).toBe("ohara://configuration/template?revision=1");
+    // `docs/tool-execution.md` §Alias tool: `bind` and `unbind` "compare the
+    // expected revision and record the mutation."
+    expect(recorded).toEqual([{ operation: "bind", binding, catalogRevision: "4" }]);
   });
 
-  it("rejects a bind whose expected revision is stale", () => {
+  it("waits for the record before reporting the binding", async () => {
+    // A recorder that ran in the background would let a successful `bind` report
+    // a binding that was never written.
+    let settled = false;
+    const alias = new AliasTool(catalog(), async () => {
+      await Promise.resolve();
+      settled = true;
+    });
+
+    await alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" }, configuring);
+
+    expect(settled).toBe(true);
+  });
+
+  it("reports a binding whose record could not be written as a failure", async () => {
+    // The record is the durable half of the mutation. A publish that fails must
+    // reach the caller rather than being swallowed after the in-memory write.
+    const alias = new AliasTool(catalog(), async () => {
+      throw new Error("the record could not be published");
+    });
+
+    await expect(
+      alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" }, configuring),
+    ).rejects.toThrow(/could not be published/);
+  });
+
+  it("rejects a bind whose expected revision is stale", async () => {
     const alias = new AliasTool(catalog());
 
-    expect(() =>
+    await expect(
       alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "2" }, configuring),
-    ).toThrow(/revision/);
+    ).rejects.toThrow(/revision/);
   });
 
-  it("does not let a read of a description authorize editing a binding", () => {
+  it("does not let a read of a description authorize editing a binding", async () => {
     const alias = new AliasTool(catalog());
     alias.describe("node-1");
 
-    expect(() =>
+    await expect(
       alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" }, reading),
-    ).toThrow(/authority/);
+    ).rejects.toThrow(/authority/);
   });
 
-  it("takes the authority from the call rather than from the catalog", () => {
+  it("takes the authority from the call rather than from the catalog", async () => {
     // One catalog serves every session, so an authority captured at
     // construction would answer for whichever session built it. The same
     // catalog therefore accepts a write from a configuring caller and refuses
     // one from a reading caller.
     const alias = new AliasTool(catalog());
 
-    expect(() =>
+    await expect(
       alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" }, reading),
-    ).toThrow(/authority/);
-    expect(() =>
+    ).rejects.toThrow(/authority/);
+    await expect(
       alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" }, configuring),
-    ).not.toThrow();
+    ).resolves.toBeDefined();
   });
 
   it("cannot create a catalog node", () => {
@@ -138,16 +170,16 @@ describe("AliasTool", () => {
     expect(() => alias.execute({ operation: "add", node: {} } as never, configuring)).toThrow(AliasError);
   });
 
-  it("unbinds with an expected revision", () => {
+  it("unbinds with an expected revision", async () => {
     const alias = new AliasTool(catalog());
-    alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" }, configuring);
+    await alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" }, configuring);
 
-    alias.unbind({ cliId: "cli-e-tax", expectedRevision: alias.catalogRevision() }, configuring);
+    await alias.unbind({ cliId: "cli-e-tax", expectedRevision: alias.catalogRevision() }, configuring);
 
     expect(alias.describe("node-1").binding).toBeUndefined();
   });
 
-  it("does not advance the revision for an unbind that removes nothing", () => {
+  it("does not advance the revision for an unbind that removes nothing", async () => {
     // `docs/tool-execution.md` §Alias tool: `bind` and `unbind` "compare the
     // expected revision and record the mutation." An unbind that removed nothing
     // is not a mutation, so a revision that moved would make the next writer's
@@ -155,35 +187,35 @@ describe("AliasTool", () => {
     const alias = new AliasTool(catalog());
     const before = alias.catalogRevision();
 
-    expect(() => alias.unbind({ cliId: "cli-absent", expectedRevision: before }, configuring)).toThrow(
+    await expect(alias.unbind({ cliId: "cli-absent", expectedRevision: before }, configuring)).rejects.toThrow(
       /no binding to remove/,
     );
     expect(alias.catalogRevision()).toBe(before);
   });
 
-  it("advances the catalog revision on every accepted mutation", () => {
+  it("advances the catalog revision on every accepted mutation", async () => {
     // A revision that never advances accepts the same expected revision twice,
     // so two writers editing from one read both succeed and the second silently
     // overwrites the first.
     const alias = new AliasTool(catalog());
     const before = alias.catalogRevision();
 
-    alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: before }, configuring);
+    await alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: before }, configuring);
     const afterBind = alias.catalogRevision();
 
     expect(afterBind).not.toBe(before);
-    expect(() =>
+    await expect(
       alias.bind({ cliId: "cli-pdfcpu", promptTemplateRef: "t", expectedRevision: before }, configuring),
-    ).toThrow(/revision/);
+    ).rejects.toThrow(/revision/);
 
-    alias.unbind({ cliId: "cli-e-tax", expectedRevision: afterBind }, configuring);
+    await alias.unbind({ cliId: "cli-e-tax", expectedRevision: afterBind }, configuring);
     expect(alias.catalogRevision()).not.toBe(afterBind);
   });
 
-  it("records the revision a binding was made at", () => {
+  it("records the revision a binding was made at", async () => {
     const alias = new AliasTool(catalog());
 
-    const binding = alias.bind(
+    const binding = await alias.bind(
       {
         cliId: "cli-e-tax",
         promptTemplateRef: "ohara://configuration/template?revision=1",
@@ -195,10 +227,10 @@ describe("AliasTool", () => {
     expect(binding.revision).toBe(alias.catalogRevision());
   });
 
-  it("rejects a binding that carries executable code or an argv mapping", () => {
+  it("rejects a binding that carries executable code or an argv mapping", async () => {
     const alias = new AliasTool(catalog());
 
-    expect(() =>
+    await expect(
       alias.bind(
         {
           cliId: "cli-e-tax",
@@ -208,6 +240,6 @@ describe("AliasTool", () => {
         } as never,
         configuring,
       ),
-    ).toThrow(/argv/);
+    ).rejects.toThrow(/argv/);
   });
 });

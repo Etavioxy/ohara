@@ -929,26 +929,22 @@ const dependencies: CliDependencies = {
           // by an execution's: a binding is host configuration, and attaching it
           // to whichever execution happened to make the change would let that
           // execution's revocation take the catalog with it.
-          (mutation) => {
+          async (mutation) => {
             const revision = mutation.catalogRevision;
-            void records
-              .publish(
-                {
-                  id: "ohara://configuration/toolset-bindings",
-                  revision,
-                  kind: "configuration",
-                  content: JSON.stringify(mutation),
-                  policyRef: toolsetPolicyRef,
-                  recordedAt: new Date().toISOString(),
-                },
-                () => true,
-              )
-              .catch(() => {
-                // The binding is already in memory, so a failed publish leaves
-                // the catalog ahead of its record. Reporting the failure to the
-                // model would be the honest answer, but the tool has already
-                // returned; the next `describe` reads the in-memory binding.
-              });
+            // Awaited, not fired and forgotten: a `bind` that returned before
+            // its record was written would report a binding the host does not
+            // hold, and a restart would rebuild an empty list.
+            await records.publish(
+              {
+                id: "ohara://configuration/toolset-bindings",
+                revision,
+                kind: "configuration",
+                content: JSON.stringify(mutation),
+                policyRef: toolsetPolicyRef,
+                recordedAt: new Date().toISOString(),
+              },
+              () => true,
+            );
           },
         );
       } catch {

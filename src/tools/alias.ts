@@ -101,8 +101,13 @@ export type AliasCallAuthority = AliasAuthority;
  * revision and record the mutation." A binding that lived only in this process
  * would be gone after a restart, and the catalog revision it advanced would
  * describe a change nothing holds.
+ *
+ * The recorder is awaited before the call returns. A recorder that ran in the
+ * background would let a successful `bind` report a binding that was never
+ * written, and a failure would arrive after the model had already been told the
+ * change was accepted.
  */
-export type AliasMutationRecorder = (mutation: AliasMutation) => void;
+export type AliasMutationRecorder = (mutation: AliasMutation) => Promise<void>;
 
 export type AliasMutation =
   | { operation: "bind"; binding: AliasBinding; catalogRevision: string }
@@ -159,10 +164,10 @@ export class AliasTool {
     };
   }
 
-  bind(
+  async bind(
     request: { cliId: string; promptTemplateRef: string; expectedRevision: string } & Record<string, unknown>,
     authority: AliasCallAuthority,
-  ): AliasBinding {
+  ): Promise<AliasBinding> {
     if ("argv" in request || "code" in request) {
       throw new AliasError("an Alias binding accepts no executable code or argv mapping");
     }
@@ -180,11 +185,16 @@ export class AliasTool {
     } else {
       this.#catalog.bindings[existing] = binding;
     }
-    this.#recordMutation?.({ operation: "bind", binding, catalogRevision: this.#catalog.revision });
+    // The record is written before the call returns. A background write would
+    // let a successful `bind` report a binding that was never stored.
+    await this.#recordMutation?.({ operation: "bind", binding, catalogRevision: this.#catalog.revision });
     return binding;
   }
 
-  unbind(request: { cliId: string; expectedRevision: string }, authority: AliasCallAuthority): void {
+  async unbind(
+    request: { cliId: string; expectedRevision: string },
+    authority: AliasCallAuthority,
+  ): Promise<void> {
     requireConfigurationAuthority(authority);
     this.#requireRevision(request.expectedRevision);
     const index = this.#catalog.bindings.findIndex((candidate) => candidate.cliId === request.cliId);
@@ -198,7 +208,11 @@ export class AliasTool {
     }
     this.#advance();
     this.#catalog.bindings.splice(index, 1);
-    this.#recordMutation?.({ operation: "unbind", cliId: request.cliId, catalogRevision: this.#catalog.revision });
+    await this.#recordMutation?.({
+      operation: "unbind",
+      cliId: request.cliId,
+      catalogRevision: this.#catalog.revision,
+    });
   }
 
   /**

@@ -94,7 +94,7 @@ export function aliasTool(options: AliasToolOptions): ApplicationTool {
             if (request.expectedRevision === undefined) {
               return toolFailure("bind needs the catalog revision the caller read");
             }
-            const binding = alias.bind(
+            const binding = await alias.bind(
               {
                 cliId: request.cliId,
                 promptTemplateRef: request.promptTemplateRef,
@@ -109,7 +109,7 @@ export function aliasTool(options: AliasToolOptions): ApplicationTool {
             if (request.expectedRevision === undefined) {
               return toolFailure("unbind needs the catalog revision the caller read");
             }
-            alias.unbind({ cliId: request.cliId, expectedRevision: request.expectedRevision }, authority);
+            await alias.unbind({ cliId: request.cliId, expectedRevision: request.expectedRevision }, authority);
             return { content: `unbound ${request.cliId}`, details: { cliId: request.cliId } };
           }
         }
