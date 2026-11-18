@@ -8,17 +8,18 @@
  * authorization. Referring to an old revision therefore cannot restore revoked
  * access, provided the callback resolves the historical policy itself.
  *
- * One accepted modification transaction produces one independent commit
+ * One accepted modification transaction produces one independent Git commit
  * containing that transaction's edits and rationale. The candidate is invisible
- * to readers until publication.
- *
- * This store keeps its history in memory. It is not a Git repository: a commit
- * here is an identity for a revision, not a Git object, and there is no ref to
- * resolve. The `repositoryDirectory` option names where a Git-backed
- * implementation would live; this one does not read it.
+ * to readers until publication. The history lives in the Git repository that
+ * `repositoryDirectory` names: the published ref is what Git alone decides
+ * readers see, and this store mirrors it — hydrated from the repository when the
+ * store is constructed, and extended when a change is accepted. The transaction
+ * semantics (conflict, content references, authorization ordering) are the
+ * store's own; the commit mechanics are the repository's.
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
+import { MemoryRepository } from "./repository.js";
 
 export interface MemoryRevision {
   documentId: string;
@@ -98,15 +99,23 @@ interface RevisionSnapshot {
 /** The revision before any change; a named constant so callers do not spell it. */
 export const INITIAL_REVISION = "0";
 
+const contentRefOf = (markdown: string): string => createHash("sha256").update(markdown).digest("hex");
+
 export class MemoryStore {
   readonly #options: MemoryStoreOptions;
+  readonly #repository: MemoryRepository;
   readonly #revisions: RevisionSnapshot[] = [];
   readonly #commitByRequest = new Map<string, string>();
   readonly #listeners = new Set<(event: MemoryEvent) => void>();
   #published = INITIAL_REVISION;
+  #hydration?: Promise<void>;
 
   constructor(options: MemoryStoreOptions) {
     this.#options = options;
+    this.#repository = new MemoryRepository({ repositoryDirectory: options.repositoryDirectory });
+    // The revision before any change is part of the store's own history: a
+    // subscription may compare against it, and the first Git commit's parent is
+    // this revision.
     this.#revisions.push({
       commit: INITIAL_REVISION,
       parent: "",
@@ -117,11 +126,53 @@ export class MemoryStore {
   }
 
   /**
+   * Hydrates the mirror from the repository, once.
+   *
+   * The published ref is what Git alone decides readers see, so the store's
+   * view of the history is rebuilt from it: the commit list, each commit's
+   * documents and each commit's edits. A candidate pinned by a request whose
+   * publication never finished is adopted too, so a retry can finish it.
+   */
+  #hydrate(): Promise<void> {
+    this.#hydration ??= this.#hydrateNow();
+    return this.#hydration;
+  }
+
+  async #hydrateNow(): Promise<void> {
+    const published = await this.#repository.publishedRevision();
+    if (published === undefined) return;
+    const log = await this.#repository.log();
+    for (const entry of [...log].reverse()) {
+      this.#revisions.push(
+        await this.#snapshotOf(entry.commit, entry.parent === "" ? INITIAL_REVISION : entry.parent, entry.rationale),
+      );
+    }
+    this.#published = published;
+    for (const [requestId, commit] of await this.#repository.candidates()) {
+      this.#commitByRequest.set(requestId, commit);
+    }
+  }
+
+  /** Mirrors one Git commit into the store's snapshot list. */
+  async #snapshotOf(commit: string, parent: string, rationale: string): Promise<RevisionSnapshot> {
+    const documents = new Map<string, DocumentState>();
+    for (const [documentId, markdown] of await this.#repository.documentsAt(commit)) {
+      documents.set(documentId, { markdown, contentRef: contentRefOf(markdown) });
+    }
+    return {
+      commit,
+      parent,
+      rationale,
+      edits: await this.#repository.editsOf(commit),
+      documents,
+    };
+  }
+
+  /**
    * The current published revision.
    *
-   * The revision is the identity of the latest accepted commit; it is a field
-   * here because this store keeps its history in memory rather than in a Git
-   * repository.
+   * The revision is the identity of the latest accepted commit, which the
+   * published ref carries.
    */
   currentRevision(): string {
     return this.#published;
@@ -173,6 +224,7 @@ export class MemoryStore {
    * cannot restore revoked access.
    */
   async read(input: { documentId: string; repositoryRevision?: string }): Promise<MemoryReadResult> {
+    await this.#hydrate();
     const unavailable: MemoryReadResult = { available: false, documentId: input.documentId };
     if (!this.#options.authorize(input.documentId, input.repositoryRevision)) {
       return unavailable;
@@ -200,32 +252,27 @@ export class MemoryStore {
    * Order: compare the expected repository revision, authorize each edited
    * document, build the candidate, then publish it as one commit. Authorization
    * runs before the conflict is reported, so an unauthorized caller cannot learn
-   * from a conflict whether the published revision has moved.
+   * from a conflict whether the published revision has moved. The commit
+   * mechanics are the repository's, and the repository re-checks the conflict
+   * against the published ref, so an out-of-band repository change stops the
+   * write instead of being silently discarded.
    */
   async change(change: MemoryChange): Promise<MemoryRevision> {
-    const recordedCommit = this.#commitByRequest.get(change.requestId);
-    if (recordedCommit !== undefined) {
-      const snapshot = this.#revisions.find((candidate) => candidate.commit === recordedCommit)!;
-      const firstEdit = snapshot.edits[0];
-      return {
-        documentId: firstEdit?.documentId ?? "",
-        repositoryRevision: recordedCommit,
-        contentRef: firstEdit === undefined ? "" : (snapshot.documents.get(firstEdit.documentId)?.contentRef ?? ""),
-      };
+    await this.#hydrate();
+    const recorded = this.#commitByRequest.get(change.requestId);
+    if (recorded !== undefined) {
+      // The request already produced a candidate. The repository publishes it
+      // idempotently — a crash between pinning the candidate and publication
+      // finishes here — and the mirrored snapshot answers the retry without
+      // running the validation again.
+      return this.#publishAndMirror(change);
     }
 
     if (change.edits.length === 0) {
       throw new MemoryError("invalid_change", "an empty change is rejected");
     }
-    if (change.expectedRepositoryRevision !== this.#published) {
-      throw new MemoryError(
-        "conflict",
-        `expected repository revision ${change.expectedRepositoryRevision} but the published revision is ${this.#published}`,
-      );
-    }
-
-    const current = this.#revisions[this.#revisions.length - 1]!;
-    const candidate = new Map(current.documents);
+    const current = this.#revisions[this.#revisions.length - 1];
+    const candidate = new Map(current?.documents ?? []);
 
     for (const edit of change.edits) {
       if (edit.markdown !== undefined && edit.delete === true) {
@@ -258,23 +305,48 @@ export class MemoryStore {
       const markdown = edit.markdown!;
       candidate.set(edit.documentId, {
         markdown,
-        contentRef: createHash("sha256").update(markdown).digest("hex"),
+        contentRef: contentRefOf(markdown),
         ...(existing?.policyRef === undefined ? {} : { policyRef: existing.policyRef }),
       });
     }
 
-    const commit = randomUUID();
-    const snapshot: RevisionSnapshot = {
-      commit,
-      parent: this.#published,
-      rationale: change.rationale,
-      edits: change.edits.map((edit) => ({ ...edit })),
-      documents: candidate,
-    };
+    return this.#publishAndMirror(change);
+  }
 
-    // The candidate is invisible to readers until publication.
-    this.#revisions.push(snapshot);
-    this.#published = commit;
+  /**
+   * Runs the repository's transaction and mirrors the commit it produced.
+   *
+   * A retry lands on the snapshot the request already produced, whether that
+   * snapshot was hydrated or is being mirrored now; the repository's own
+   * idempotency guarantees it is the same commit either way.
+   */
+  async #publishAndMirror(change: MemoryChange): Promise<MemoryRevision> {
+    const result = await this.#repository.change(
+      {
+        requestId: change.requestId,
+        expectedRepositoryRevision: this.#published === INITIAL_REVISION ? "unpublished" : this.#published,
+        edits: change.edits,
+        rationale: change.rationale,
+      },
+      () => true,
+    );
+    const commit = result.repositoryRevision;
+    const existing = this.#revisions.find((candidate) => candidate.commit === commit);
+    const snapshot =
+      existing ??
+      (await this.#snapshotOf(
+        commit,
+        this.#published === commit ? "" : this.#published,
+        change.rationale,
+      ));
+    if (existing === undefined) {
+      this.#revisions.push(snapshot);
+      this.#published = commit;
+    } else if (this.#published !== commit) {
+      // The candidate was pinned by an earlier process and is only now being
+      // published; the published ref moves to it here.
+      this.#published = commit;
+    }
     this.#commitByRequest.set(change.requestId, commit);
 
     for (const listener of this.#listeners) {
@@ -285,7 +357,7 @@ export class MemoryStore {
     return {
       documentId: first.documentId,
       repositoryRevision: commit,
-      contentRef: candidate.get(first.documentId)?.contentRef ?? "",
+      contentRef: snapshot.documents.get(first.documentId)?.contentRef ?? "",
     };
   }
 

@@ -1,9 +1,17 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MemoryStore } from "../../../src/memory/store.js";
 import { MemorySubscriptions } from "../../../src/memory/subscriptions.js";
 
+/** Each store gets its own repository directory, so tests do not share history. */
+function memoryDirectory(): string {
+  return mkdtempSync(join(tmpdir(), "ohara-memory-sub-"));
+}
+
 async function seeded(): Promise<MemoryStore> {
-  const memory = new MemoryStore({ repositoryDirectory: "/tmp/memory", authorize: () => true });
+  const memory = new MemoryStore({ repositoryDirectory: memoryDirectory(), authorize: () => true });
   await memory.change({
     requestId: "request-1",
     expectedRepositoryRevision: "0",
@@ -49,7 +57,7 @@ describe("MemorySubscriptions", () => {
 
   it("returns an empty batch when a change is not readable, and advances only on acknowledgement", async () => {
     let allowed = true;
-    const memory = new MemoryStore({ repositoryDirectory: "/tmp/memory", authorize: () => allowed });
+    const memory = new MemoryStore({ repositoryDirectory: memoryDirectory(), authorize: () => allowed });
     await memory.change({
       requestId: "request-1",
       expectedRepositoryRevision: "0",
@@ -124,7 +132,7 @@ describe("MemorySubscriptions", () => {
 
   it("contributes no content from a revoked document", async () => {
     let allowed = true;
-    const memory = new MemoryStore({ repositoryDirectory: "/tmp/memory", authorize: () => allowed });
+    const memory = new MemoryStore({ repositoryDirectory: memoryDirectory(), authorize: () => allowed });
     await memory.change({
       requestId: "request-1",
       expectedRepositoryRevision: "0",

@@ -76,6 +76,87 @@ export class MemoryRepository {
     }
   }
 
+  /** The current published revision, or `undefined` before the first publication. */
+  async publishedRevision(): Promise<string | undefined> {
+    return this.#publishedRevision();
+  }
+
+  /**
+   * The published commits, newest first.
+   *
+   * A hydration walks this list backwards to rebuild each revision's snapshot
+   * from Git alone: the commit identity, its parent and its rationale are the
+   * commit's own metadata.
+   */
+  async log(): Promise<{ commit: string; parent: string; rationale: string }[]> {
+    const published = await this.#publishedRevision();
+    if (published === undefined) return [];
+    const listing = await this.#git(["log", "--format=%H%x00%p%x00%s", published]);
+    return listing
+      .split("\n")
+      .filter((line) => line.length > 0)
+      .map((line) => {
+        const [commit, parent, rationale] = line.split("\x00");
+        return { commit: commit ?? "", parent: parent ?? "", rationale: rationale ?? "" };
+      });
+  }
+
+  /** The documents a commit's tree holds, keyed by document id. */
+  async documentsAt(commit: string): Promise<Map<string, string>> {
+    const listing = await this.#git(["ls-tree", "-r", commit]);
+    const documents = new Map<string, string>();
+    for (const line of listing.split("\n")) {
+      if (line.length === 0) continue;
+      const path = line.split("\t")[1];
+      if (path === undefined || !path.endsWith(".md")) continue;
+      const documentId = path.slice(0, -3);
+      documents.set(documentId, await this.#git(["show", `${commit}:${path}`]));
+    }
+    return documents;
+  }
+
+  /**
+   * The edits a commit introduced, compared with its parent.
+   *
+   * The paths are the document identities; an added or modified path carries the
+   * body it now holds, a removed one is a deletion.
+   */
+  async editsOf(commit: string): Promise<MemoryChangeRequest["edits"]> {
+    // The root commit has no parent to diff against, so it introduces no edits
+    // this store records.
+    const listing = await this.#git(["diff", "--name-status", `${commit}^`, commit]).catch(() => "");
+    const edits: MemoryChangeRequest["edits"] = [];
+    for (const line of listing.split("\n")) {
+      if (line.length === 0) continue;
+      const [status, path] = line.split("\t");
+      if (path === undefined || !path.endsWith(".md")) continue;
+      const documentId = path.slice(0, -3);
+      if (status === "D") {
+        edits.push({ documentId, delete: true });
+        continue;
+      }
+      const content = await this.#git(["show", `${commit}:${path}`]);
+      edits.push({ documentId, markdown: content });
+    }
+    return edits;
+  }
+
+  /** The request IDs whose candidates are pinned, mapped to their commits. */
+  async candidates(): Promise<Map<string, string>> {
+    const listing = await this.#git(["for-each-ref", "--format=%(refname)%x00%(objectname)", "refs/ohara/memory/candidates/"]).catch(
+      () => "",
+    );
+    const candidates = new Map<string, string>();
+    for (const line of listing.split("\n")) {
+      if (line.length === 0) continue;
+      const [refname, objectname] = line.split("\x00");
+      const requestId = refname?.replace("refs/ohara/memory/candidates/", "");
+      if (requestId === undefined || requestId.length === 0 || objectname === undefined) continue;
+      candidates.set(requestId, objectname);
+    }
+    return candidates;
+  }
+
   /** Hashes content into the object store from a temporary file, never stdin. */
   async #blobOf(content: string): Promise<string> {
     const file = join(this.#directory, `.ohara-object-${randomUUID()}`);

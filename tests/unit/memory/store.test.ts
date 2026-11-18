@@ -1,16 +1,51 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MemoryStore, MemoryError } from "../../../src/memory/store.js";
 
+/**
+ * Each store gets its own repository directory: the Git-backed history is
+ * shared through the directory, so two stores over one directory would see
+ * each other's documents.
+ */
+function memoryDirectory(): string {
+  const dir = mkdtempSync(join(tmpdir(), "ohara-memory-store-"));
+  return dir;
+}
+
 function store(): MemoryStore {
   return new MemoryStore({
-    repositoryDirectory: "/tmp/memory",
+    repositoryDirectory: memoryDirectory(),
     authorize: () => true,
   });
 }
 
 describe("MemoryStore reads", () => {
-  it("resolves a document at the latest published revision", async () => {
-    const memory = store();
+  it("reads a document a separate process published", async () => {
+    // `docs/memory.md` §Transactional writes: the published ref is what Git
+    // alone decides readers see. A second store over the same directory is
+    // what a restart looks like: it hydrates from the repository and reads
+    // what the first process published.
+    const directory = memoryDirectory();
+    const first = new MemoryStore({ repositoryDirectory: directory, authorize: () => true });
+    await first.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# Travel\n\nprefers trains" }],
+      rationale: "record a preference",
+    });
+
+    const second = new MemoryStore({ repositoryDirectory: directory, authorize: () => true });
+
+    const read = await second.read({ documentId: "doc-1" });
+
+    expect(read.available).toBe(true);
+    expect(read.markdown).toContain("prefers trains");
+    expect(second.currentRevision()).toBe(first.currentRevision());
+  });
+
+  it("resolves a document at the latest published revision", async () => {    const memory = store();
     await memory.change({
       requestId: "request-1",
       expectedRepositoryRevision: "0",
@@ -46,7 +81,7 @@ describe("MemoryStore reads", () => {
 
   it("makes denial and unavailability indistinguishable", async () => {
     let allowed = true;
-    const memory = new MemoryStore({ repositoryDirectory: "/tmp/memory", authorize: () => allowed });
+    const memory = new MemoryStore({ repositoryDirectory: memoryDirectory(), authorize: () => allowed });
     await memory.change({
       requestId: "request-1",
       expectedRepositoryRevision: "0",
@@ -73,7 +108,7 @@ describe("MemoryStore reads", () => {
 
   it("cannot restore revoked access by referring to an old revision", async () => {
     let allowed = true;
-    const memory = new MemoryStore({ repositoryDirectory: "/tmp/memory", authorize: () => allowed });
+    const memory = new MemoryStore({ repositoryDirectory: memoryDirectory(), authorize: () => allowed });
     const first = await memory.change({
       requestId: "request-1",
       expectedRepositoryRevision: "0",
