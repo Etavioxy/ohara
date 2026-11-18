@@ -106,10 +106,10 @@ export class ArchiveService {
   bundlePathOf(reference: string): string {
     const entry = this.#entries.get(reference);
     if (entry === undefined) {
-      throw new ArchiveError(`reference is not archived: `);
+      throw new ArchiveError(`reference is not archived: ${reference}`);
     }
     if (!this.#options.authorize(reference, entry.policyRef)) {
-      throw new ArchiveError(`reference is not archived: `);
+      throw new ArchiveError(`reference is not archived: ${reference}`);
     }
     return join(this.#root(), entry.bundleLocator);
   }
@@ -139,7 +139,7 @@ export class ArchiveService {
 
     const policyRef = this.#options.policyOfRecord(request.reference);
     if (policyRef === undefined) {
-      throw new ArchiveError(`the reference has no resolvable policy: `);
+      throw new ArchiveError(`the reference has no resolvable policy: ${request.reference}`);
     }
 
     const content = await this.#options.objects.read(request.sha256);
@@ -288,7 +288,7 @@ export class ArchiveService {
     for (const entry of this.#entries.values()) {
       if (!declared.has(entry.sha256)) continue;
       if (!this.#options.authorize(entry.reference, entry.policyRef)) {
-        throw new ArchiveError(`archive member is not readable: `);
+        throw new ArchiveError(`archive member is not readable: ${entry.reference}`);
       }
     }
 
@@ -393,10 +393,13 @@ export class ArchiveService {
   async removeActiveCopy(reference: string): Promise<void> {
     const entry = this.#entries.get(reference);
     if (entry === undefined || entry.state !== "archived") {
-      throw new ArchiveError(`reference is not published to an archive: `);
+      throw new ArchiveError(`reference is not published to an archive: ${reference}`);
     }
     if (!this.#options.authorize(reference, entry.policyRef)) {
-      throw new ArchiveError(`reference is not published to an archive: `);
+      // A caller who may not read it learns nothing about what the archive holds, so the
+      // refusal says the reference is not published rather than that it exists and is
+      // protected. That is the same answer absence gives, on purpose.
+      throw new ArchiveError(`reference is not published to an archive: ${reference}`);
     }
     await rm(join(this.#root(), "objects", entry.sha256.slice(0, 2), entry.sha256), { force: true });
   }

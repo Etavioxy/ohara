@@ -278,7 +278,11 @@ describe("ArchiveService authorization", () => {
 
     allowed = false;
 
-    expect(() => archive.bundlePathOf("ohara://report/report-1?revision=1")).toThrow(/not archived/);
+    // The refusal names the reference it refused. A message ending in an empty suffix
+    // tells a caller which rule fired but not which of its references did, and every
+    // archive refusal carries the same shape.
+    expect(() => archive.bundlePathOf("ohara://report/report-1?revision=1"))
+      .toThrow(/^reference is not archived: ohara:\/\/report\/report-1\?revision=1$/);
   });
 
   it("refuses to restore a bundle whose declared member the caller may not read", async () => {
