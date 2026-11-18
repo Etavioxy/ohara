@@ -7,8 +7,11 @@
  * a mixture of moments.
  */
 
-import { readdir } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import type { ExecutionStore } from "./execution-store.js";
 import type { BackupSources } from "./backup.js";
 
@@ -60,12 +63,27 @@ export class HostBackupSources implements BackupSources {
   async memoryCommitFiles(): Promise<string[]> {
     const directory = this.#options.memoryDirectory;
     if (directory === undefined) return [];
+    // `docs/storage.md` §Storage Extension and backup: the bundle copies
+    // "reachable Memory commits". The Memory repository is a bare Git repository,
+    // so its documents are blobs rather than files beside the database — listing
+    // `*.md` produced nothing and a restore could not rebuild Memory at all. A
+    // bundle carries every reachable commit in one file the manifest can name.
+    const entries = await readdir(directory).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined;
+      throw error;
+    });
+    if (entries === undefined) return [];
+    const staging = await mkdtemp(join(tmpdir(), "ohara-memory-bundle-"));
+    const bundle = join(staging, "memory.bundle");
     try {
-      const entries = await readdir(directory);
-      return entries.filter((entry) => entry.endsWith(".md")).map((entry) => join(directory, entry));
+      // `--all` includes every ref, so a candidate pinned by an interrupted write
+      // and a published revision both survive the round trip.
+      await promisify(execFile)("git", ["-C", directory, "bundle", "create", bundle, "--all"], { timeout: 30_000 });
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      await rm(staging, { recursive: true, force: true });
       throw error;
     }
+    // The staged file outlives this call: the caller copies it into the bundle.
+    return [bundle];
   }
 }

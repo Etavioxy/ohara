@@ -14,9 +14,11 @@
  * deleting the local bundle.
  */
 
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { extname, join, resolve } from "node:path";
+import { promisify } from "node:util";
 import type { ContentObjectStore } from "./content-objects.js";
 
 export interface BackupObject {
@@ -138,7 +140,9 @@ export class BackupService {
 
       const memoryCommits: string[] = [];
       for (const [index, file] of (await request.sources.memoryCommitFiles()).entries()) {
-        const name = `memory/${index}`;
+        // The member keeps the source's own extension: restore tells a Git bundle
+        // from a plain document by it, and a numbered name would lose that.
+        const name = `memory/${index}${extname(file)}`;
         await copyFile(file, join(stagingPath, name));
         memoryCommits.push(name);
       }
@@ -208,9 +212,26 @@ export class BackupService {
       await copyFile(join(bundlePath, name), join(destination, name));
     }
 
-    await mkdir(join(destination, "memory"), { recursive: true, mode: 0o700 });
+    // `docs/storage.md` §Storage Extension and backup: restore "verifies all
+    // hashes into a new private root". A Memory member is a Git bundle, so
+    // restoring it means rebuilding the repository rather than leaving an opaque
+    // file where a repository is expected: a bundle that stayed a file would make
+    // Memory unreadable after a restore.
+    const memoryDirectory = join(destination, "memory");
     for (const name of manifest.memoryCommits) {
-      await copyFile(join(bundlePath, name), join(destination, name));
+      const from = join(bundlePath, name);
+      if (name.endsWith(".bundle")) {
+        await mkdir(memoryDirectory, { recursive: true, mode: 0o700 });
+        await promisify(execFile)("git", ["init", "--bare", memoryDirectory], { timeout: 30_000 });
+        // `unbundle` only reports what a bundle holds; fetching it is what writes
+        // the refs, so the restored repository actually has the commits.
+        await promisify(execFile)("git", ["-C", memoryDirectory, "fetch", resolve(from), "+refs/*:refs/*"], {
+          timeout: 60_000,
+        });
+        continue;
+      }
+      await mkdir(memoryDirectory, { recursive: true, mode: 0o700 });
+      await copyFile(from, join(memoryDirectory, name.split("/").at(-1)!));
     }
 
     await copyFile(join(bundlePath, "state.sqlite"), join(destination, "state.sqlite"));

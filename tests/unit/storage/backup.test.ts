@@ -1,9 +1,14 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { BackupService, BackupError, type BackupSources } from "../../../src/storage/backup.js";
 import { ContentObjectStore } from "../../../src/storage/content-objects.js";
+import { HostBackupSources } from "../../../src/storage/host-backup-sources.js";
+import { ExecutionStore } from "../../../src/storage/execution-store.js";
+import { MemoryStore } from "../../../src/memory/store.js";
 
 const roots: string[] = [];
 
@@ -230,5 +235,81 @@ describe("BackupService", () => {
 
     expect(exported.manifest.excluded).toEqual(["runtime", "browser_sessions", "provider_credentials"]);
     await expect(readFile(join(exported.bundlePath, "runtime", "cursor.key"), "utf8")).rejects.toThrow();
+  });
+});
+
+describe("backup of the Memory repository", () => {
+  it("carries the reachable Memory commits as a bundle a restore can rebuild from", async () => {
+    // `docs/storage.md` §Storage Extension and backup: the bundle copies "reachable
+    // Memory commits". The Memory repository is a bare Git repository, so its
+    // documents are blobs, not `.md` files beside the database.
+    const directory = await root();
+    const memoryDirectory = join(directory, "memory");
+    await mkdir(memoryDirectory, { recursive: true });
+    await promisify(execFile)("git", ["init", "--bare", memoryDirectory]);
+    // One reachable commit, written the way the Memory repository writes one.
+    const git = promisify(execFile);
+    const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    const commitResult = await git("git", [
+      "-C",
+      memoryDirectory,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit-tree",
+      emptyTree,
+      "-m",
+      "initial",
+    ]);
+    await git("git", ["-C", memoryDirectory, "update-ref", "refs/heads/main", commitResult.stdout.trim()]);
+
+    const store = await ExecutionStore.open(join(directory, "state"));
+    stores.push(store);
+    const sources = new HostBackupSources({ store, sessionsDirectory: join(directory, "sessions"), memoryDirectory });
+    const files = await sources.memoryCommitFiles();
+
+    // One bundle, not a list of documents that does not exist.
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatch(/memory\.bundle$/);
+  });
+});
+
+const stores: ExecutionStore[] = [];
+
+describe("Memory repository round trip", () => {
+  it("rebuilds a readable Memory repository from the restored bundle", async () => {
+    // `docs/storage.md` §Storage Extension and backup: the bundle copies reachable
+    // Memory commits and restore verifies every member "into a new private root".
+    // A restored repository has to be a repository, not a file where one is
+    // expected.
+    const directory = await root();
+    const memoryDirectory = join(directory, "memory");
+    await promisify(execFile)("git", ["init", "--bare", memoryDirectory]);
+    const git = promisify(execFile);
+    const writer = new MemoryStore({ repositoryDirectory: memoryDirectory, authorize: () => true });
+    await writer.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "first",
+    });
+
+    const store = await ExecutionStore.open(join(directory, "state"));
+    stores.push(store);
+    const sources = new HostBackupSources({ store, sessionsDirectory: join(directory, "sessions"), memoryDirectory });
+    const service = new BackupService(join(directory, "data"), new ContentObjectStore(join(directory, "objects")), async () => true);
+
+    const exported = await service.export({
+      destination: "local",
+      objects: [],
+      policyMetadata: {},
+      sources,
+    });
+    const restored = await service.restore(exported.bundlePath, join(directory, "restored"));
+
+    // The restored repository answers the same commit.
+    const listing = await git("git", ["-C", join(restored, "memory"), "rev-list", "--all"]);
+    expect(listing.stdout.trim().split("\n").filter((line) => line.length > 0)).toHaveLength(1);
   });
 });
