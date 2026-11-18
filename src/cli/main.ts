@@ -1400,6 +1400,10 @@ const dependencies: CliDependencies = {
     // metadata changes enqueue revision-specific index updates." A Memory edit
     // publishes a new revision, and a projection built once at startup would keep
     // serving the body the edit replaced.
+    //
+    // The returned unsubscribe is not kept: the Memory store and this index are
+    // built by the same composition root and live as long as it does, so there is
+    // no lifetime in which the listener outlives the thing it calls.
     memory.store.subscribe(() => unifiedSearch.reindex());
 
     control = new ControlService({
@@ -1908,8 +1912,11 @@ const dependencies: CliDependencies = {
             authorize: (targetId: string, targetRevision?: string) => memoryAuthorizes(targetId, targetRevision),
           }),
           incoming: await memory.links.incoming(documentId, {
-            authorize: (sourceId) =>
-              policies === undefined ? true : policies.authorizes("memory-policy", "host-user", sourceId, "read"),
+            // `docs/memory.md` §Documents and links: "Queries authorize the source
+            // and target before exposing link metadata or counts." The sources are
+            // checked through the same gate as every other reader, at the revision
+            // the query resolves, rather than by the collection alone.
+            authorize: (sourceId: string, sourceRevision?: string) => memoryAuthorizes(sourceId, sourceRevision),
           }),
         };
       }
