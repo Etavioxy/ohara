@@ -1,4 +1,11 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import { AuditLog } from "../../../src/storage/audit-log.js";
+import { ContentObjectStore } from "../../../src/storage/content-objects.js";
+import { ExecutionStore } from "../../../src/storage/execution-store.js";
+import { RecordService } from "../../../src/storage/records.js";
 import { normalizeTag, ProbeError, ProbeStore } from "../../../src/probe/store.js";
 
 /**
@@ -23,8 +30,21 @@ const publication = {
   policyRef: "ohara://policy/probe?revision=1",
 };
 
-function store(tagsMaxCharacters = 40): ProbeStore {
-  return new ProbeStore({ authorize: () => true, briefMaxCharacters: 200, tagsMaxCharacters, resolveSource: () => true });
+async function store(tagsMaxCharacters = 40): Promise<ProbeStore> {
+  const directory = mkdtempSync(join(tmpdir(), "ohara-probe-tags-"));
+  roots.push(directory);
+  const executionStore = await ExecutionStore.open(directory);
+  stores.push(executionStore);
+  const audit = new AuditLog(executionStore);
+  return new ProbeStore({
+    authorize: () => true,
+    briefMaxCharacters: 200,
+    tagsMaxCharacters,
+    resolveSource: () => true,
+    store: executionStore,
+    records: new RecordService(executionStore, new ContentObjectStore(join(directory, "objects"))),
+    audit,
+  });
 }
 
 describe("Probe tag normalization", () => {
@@ -41,7 +61,7 @@ describe("Probe tag normalization", () => {
 
 describe("Probe tags at publication", () => {
   it("stores the published tags under the same revision as report and brief", async () => {
-    const probes = store();
+    const probes = await store();
 
     const record = await probes.publish(publication);
 
@@ -54,7 +74,7 @@ describe("Probe tags at publication", () => {
 
 describe("Probe tag editing", () => {
   it("creates a new revision when a user corrects the tags", async () => {
-    const probes = store();
+    const probes = await store();
     const first = await probes.publish(publication);
 
     const corrected = await probes.setTags({
@@ -71,7 +91,7 @@ describe("Probe tag editing", () => {
   });
 
   it("returns a conflict and leaves the published revision intact when the expected revision is stale", async () => {
-    const probes = store();
+    const probes = await store();
     const first = await probes.publish(publication);
     await probes.setTags({ requestId: "edit-1", probeId: first.probeId, expectedRevision: first.revision, tags: ["visa route"] });
 
@@ -81,4 +101,52 @@ describe("Probe tag editing", () => {
     ).rejects.toThrow(/conflict/);
     expect(probes.latest(first.probeId)?.tags).toEqual(["visa route"]);
   });
+});
+
+describe("Probe tag audit", () => {
+  it("records a tag correction in the log with the change it describes", async () => {
+    // `docs/storage.md` §Audit log: "The log is written in the same transaction as
+    // the change it records. A change that commits without its entry, or an entry
+    // without its change, is a defect rather than a recoverable state." `probe_tag`
+    // is one of the subject kinds.
+    const probes = await store();
+    const first = await probes.publish(publication);
+
+    const corrected = await probes.setTags({
+      requestId: "edit-1",
+      probeId: first.probeId,
+      expectedRevision: first.revision,
+      tags: ["visa route"],
+    });
+
+    const entries = probes.auditEntriesOf(first.probeId, corrected.revision);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ subjectKind: "probe_tag", subjectId: first.probeId, revision: "2" });
+    // The change shape is the subject's own: which tags came and went.
+    expect(entries[0]?.change).toMatchObject({ added: [], removed: ["family route"], expectedRevision: "1" });
+  });
+
+  it("writes no audit entry when the edit is refused", async () => {
+    const probes = await store();
+    const first = await probes.publish(publication);
+    await probes.setTags({ requestId: "edit-1", probeId: first.probeId, expectedRevision: "1", tags: ["visa route"] });
+
+    // A refused edit is not a change, so it is not an entry.
+    expect(() =>
+      probes.auditEntriesOf(first.probeId, "2"),
+    ).not.toThrow();
+    try {
+      await probes.setTags({ requestId: "edit-2", probeId: first.probeId, expectedRevision: "1", tags: ["other"] });
+    } catch {
+      // The conflict is the expected result; the assertion is about the log.
+    }
+    expect(probes.auditEntriesOf(first.probeId, "3")).toEqual([]);
+  });
+});
+
+const roots: string[] = [];
+const stores: ExecutionStore[] = [];
+
+afterAll(async () => {
+  await Promise.all(stores.splice(0).map((store) => store.close()));
 });

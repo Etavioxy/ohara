@@ -10,6 +10,7 @@
 
 import type { ExecutionStore } from "../storage/execution-store.js";
 import type { RecordService } from "../storage/records.js";
+import type { AuditLog } from "../storage/audit-log.js";
 import { LexicalIndex } from "../storage/lexical-index.js";
 import { ProbeStore } from "./store.js";
 import { RetrievalService } from "./retrieval.js";
@@ -39,6 +40,14 @@ export interface ProbeServicesOptions {
    * process.
    */
   records?: RecordService;
+  /**
+   * The audit log a tag correction is recorded in.
+   *
+   * `docs/storage.md` §Audit log makes `probe_tag` a subject kind and requires the
+   * entry to commit with the change, so the log travels with the store that
+   * performs the change.
+   */
+  audit?: AuditLog;
 }
 
 export interface ProbeServices {
@@ -64,6 +73,7 @@ export function buildProbeServices(options: ProbeServicesOptions): ProbeServices
     // The revision rows and their tags go through the same durable store, so a
     // restart reads back the revisions this process published.
     ...(options.records === undefined ? {} : { records: options.records }),
+    ...(options.audit === undefined ? {} : { audit: options.audit }),
   });
   const retrieval = new RetrievalService({
     probes,

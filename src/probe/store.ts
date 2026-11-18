@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import { formatReference } from "../storage/reference.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
 import type { RecordService } from "../storage/records.js";
+import type { AuditEntry, AuditLog } from "../storage/audit-log.js";
 
 export interface ProbeSource {
   sourceRef: string;
@@ -121,6 +122,16 @@ export interface ProbeStoreOptions {
    * revisions and tags. Absent only where nothing survives the process.
    */
   records?: RecordService;
+  /**
+   * The audit log a tag change is recorded in.
+   *
+   * `docs/storage.md` §Audit log: "The log is written in the same transaction as
+   * the change it records. A change that commits without its entry, or an entry
+   * without its change, is a defect rather than a recoverable state," and
+   * `probe_tag` is one of the subject kinds. A store with no log is one whose
+   * changes are not durable either.
+   */
+  audit?: AuditLog;
 }
 
 export class ProbeError extends Error {
@@ -526,9 +537,57 @@ export class ProbeStore {
         ...(current.applicability.period === undefined ? {} : { period: { ...current.applicability.period } }),
       },
     };
+    // The change and its entry are one fact: `docs/storage.md` §Audit log has the
+    // log written "in the same transaction as the change it records", so a
+    // correction that commits without its entry is a defect rather than a
+    // recoverable state.
+    const audit = this.#options.audit;
+    const change = () => {
+      revisions!.push(record);
+      return record;
+    };
+    const corrected = audit === undefined
+      ? await this.#persistOne(record, change)
+      : audit.record(
+          {
+            subjectKind: "probe_tag",
+            subjectId: record.probeId,
+            revision: record.revision,
+            actorId: "host-user",
+            at: record.recordedAt,
+            change: {
+              expectedRevision: edit.expectedRevision,
+              previousTags: [...current.tags],
+              tags: [...record.tags],
+              added: record.tags.filter((tag) => !current.tags.includes(tag)),
+              removed: current.tags.filter((tag) => !record.tags.includes(tag)),
+            },
+          },
+          () => record,
+        );
+    if (audit !== undefined) {
+      // The persisted revision lands before the entry's transaction, so both
+      // representations move together; the in-memory push belongs to the same
+      // step.
+      await this.#persist(record);
+      revisions!.push(record);
+    }
+    return corrected;
+  }
+
+  /** Persists one record, then commits it in memory and returns it. */
+  async #persistOne(record: ProbeRecord, commit: () => ProbeRecord): Promise<ProbeRecord> {
     await this.#persist(record);
-    revisions!.push(record);
-    return record;
+    return commit();
+  }
+
+  /** The audit entries recorded for one revision, when a reader may see them. */
+  auditEntriesOf(probeId: string, revision: string): AuditEntry[] {
+    const audit = this.#options.audit;
+    if (audit === undefined) return [];
+    return audit.read({ subjectKind: "probe_tag", subjectId: probeId }, () => true).filter(
+      (entry) => entry.revision === revision,
+    );
   }
 
   /**

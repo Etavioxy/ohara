@@ -117,3 +117,45 @@ describe("ProbeActivity calendar", () => {
     expect(calendar.days.every((day) => day.count === 0)).toBe(true);
   });
 });
+
+describe("Probe tag candidates", () => {
+  it("counts tags over readable Probes only and names the last use", async () => {
+    // `docs/probe-retrieval.md` §Probe Tags: "Tag counts, suggestions and filters
+    // are computed over readable Probes only, so an aggregate cannot disclose a
+    // restricted record's tags." `docs/views/probe-workspace.md` gives the
+    // candidate a `key`, a `count` and a `lastUsedAt`.
+    const { probes } = await rig(
+      ["2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", "2026-01-03T00:00:00Z"],
+      (probeId) => probeId !== "restricted",
+    );
+    await probes.publish({ ...publication, tags: ["visa route"] });
+    await probes.publish({ ...publication, requestId: "publish-2", inquiry: "second", tags: ["visa route", "companies"] });
+
+    const candidates = new ProbeActivity(probes, { authorize: () => true }).tagCandidates();
+
+    // Two readable revisions carry "visa route": the count is over revisions,
+    // and the last use is the newest one's instant.
+    expect(candidates).toEqual([
+      { key: "companies", count: 1, lastUsedAt: "2026-01-02T00:00:00Z" },
+      { key: "visa route", count: 2, lastUsedAt: "2026-01-02T00:00:00Z" },
+    ]);
+  });
+
+  it("omits every tag a restriction makes unreadable", async () => {
+    const { probes } = await rig(["2026-01-01T00:00:00Z"]);
+    await probes.publish({ ...publication, tags: ["visa route"] });
+
+    // A reader who may read nothing gets no candidates: a tag appearing here
+    // would disclose that some record carries it.
+    expect(new ProbeActivity(probes, { authorize: () => false }).tagCandidates()).toEqual([]);
+  });
+
+  it("filters candidates by the query text the reader typed", async () => {
+    const { probes } = await rig(["2026-01-01T00:00:00Z"]);
+    await probes.publish({ ...publication, tags: ["visa route", "companies"] });
+
+    const filtered = new ProbeActivity(probes, { authorize: () => true }).tagCandidates("comp");
+
+    expect(filtered.map((candidate) => candidate.key)).toEqual(["companies"]);
+  });
+});

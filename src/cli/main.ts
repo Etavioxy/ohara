@@ -227,6 +227,7 @@ const dependencies: CliDependencies = {
       // service and object store the rest of the host publishes payloads to, so
       // a restart reads them back rather than an empty in-memory map.
       records,
+      audit,
       authorize: (probeId, policyRef) =>
         // A registered member is authorized through its collection and member
         // policies; an unregistered one falls back to the record's own policy, so

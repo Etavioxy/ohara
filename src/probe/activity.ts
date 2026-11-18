@@ -12,7 +12,7 @@
  * identity, and this module only groups them.
  */
 
-import type { ProbeStore } from "./store.js";
+import { normalizeTag, type ProbeStore } from "./store.js";
 
 /** The metric a calendar cell counts. */
 export type ProbeCalendarMetric = "published" | "read" | "adopted";
@@ -22,6 +22,13 @@ export interface ProbeCalendarRequest {
   month: string;
   timeZone: string;
   metric: ProbeCalendarMetric;
+}
+
+/** One tag the reader can select, as the workspace's `TagCandidate` describes it. */
+export interface TagCandidate {
+  key: string;
+  count: number;
+  lastUsedAt: string;
 }
 
 export interface ProbeCalendarDay {
@@ -115,6 +122,41 @@ export class ProbeActivity {
       days,
       total: days.reduce((total, day) => total + day.count, 0),
     };
+  }
+
+  /**
+   * The tag candidates a reader's query text selects.
+   *
+   * `docs/probe-retrieval.md` §Probe Tags: "Tag counts, suggestions and filters
+   * are computed over readable Probes only, so an aggregate cannot disclose a
+   * restricted record's tags." Each candidate is the normalized key, the number
+   * of readable revisions carrying it and the newest such revision's instant —
+   * the shape `docs/views/probe-workspace.md` gives `TagCandidate`. The text is
+   * matched as a normalized substring, because the control filters a list rather
+   * than running a search.
+   */
+  tagCandidates(query = ""): TagCandidate[] {
+    // An empty query is the whole candidate list, not a rejected tag: the
+    // normalizer refuses empty tags because a stored tag cannot be one, while a
+    // reader's empty filter is simply no filter.
+    const normalizedQuery = query.trim().length === 0 ? "" : normalizeTag(query);
+    const candidates = new Map<string, { count: number; lastUsedAt: string }>();
+    for (const record of this.#probes.publishedRevisions()) {
+      if (!this.#options.authorize(record.probeId, record.policyRef)) continue;
+      for (const tag of record.tags) {
+        if (normalizedQuery.length > 0 && !tag.includes(normalizedQuery)) continue;
+        const existing = candidates.get(tag);
+        if (existing === undefined) {
+          candidates.set(tag, { count: 1, lastUsedAt: record.recordedAt });
+          continue;
+        }
+        existing.count += 1;
+        if (record.recordedAt > existing.lastUsedAt) existing.lastUsedAt = record.recordedAt;
+      }
+    }
+    return [...candidates.entries()]
+      .map(([key, value]) => ({ key, count: value.count, lastUsedAt: value.lastUsedAt }))
+      .sort((left, right) => left.key.localeCompare(right.key));
   }
 
   /** The recorded events for one metric, as `(revision, instant, probe, policy)`. */
