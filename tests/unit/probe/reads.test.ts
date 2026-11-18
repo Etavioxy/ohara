@@ -43,8 +43,8 @@ const publication = {
   policyRef: "ohara://policy/probe?revision=1",
 };
 
-async function rig(now?: () => string) {
-  const directory = await root();
+async function rig(now?: (() => string) | null, existing?: string) {
+  const directory = existing ?? (await root());
   const store = await ExecutionStore.open(directory);
   stores.push(store);
   const probes = new ProbeStore({
@@ -53,7 +53,7 @@ async function rig(now?: () => string) {
     resolveSource: () => true,
     store,
     records: new RecordService(store, new ContentObjectStore(join(directory, "objects"))),
-    ...(now === undefined ? {} : { now }),
+    ...(now === undefined || now === null ? {} : { now }),
   });
   return { probes, store };
 }
@@ -105,5 +105,50 @@ describe("Probe reads", () => {
       probes.read({ actorId: "host-user", requestId: "request-1", probeId: "probe-1", revision: "1" }),
     ).rejects.toThrow();
     expect(probes.readsOf("probe-1", "1")).toEqual([]);
+  });
+});
+
+describe("Probe reads durability", () => {
+  it("reads a recorded read event back through a second process's store", async () => {
+    const directory = await root();
+    const first = await rig(null, directory);
+    let record;
+    try {
+      record = await first.probes.publish(publication);
+      await first.probes.read({
+        actorId: "host-user",
+        requestId: "request-1",
+        probeId: record.probeId,
+        revision: record.revision,
+      });
+    } finally {
+      await first.store.close();
+    }
+
+    const second = await rig(null, directory);
+    try {
+      await second.probes.ready();
+
+      // `docs/storage.md` makes `probe_reads` durable; a calendar that reads
+      // zero after a restart despite the rows is reading a map, not the record.
+      expect(second.probes.readsOf(record.probeId, record.revision)).toHaveLength(1);
+    } finally {
+      await second.store.close();
+    }
+  });
+
+  it("records nothing in memory when the durable insert fails", async () => {
+    const { probes, store } = await rig();
+    const record = await probes.publish(publication);
+    // The table is replaced after the store is built, so the insert fails while
+    // the store's own bookkeeping still works: a read that only lived in the map
+    // would be visible here and absent after a restart.
+    store.run(`drop table probe_reads`);
+    store.run(`create table probe_reads (id text primary key, impossible text not null)`);
+
+    await expect(
+      probes.read({ actorId: "host-user", requestId: "request-1", probeId: record.probeId, revision: record.revision }),
+    ).rejects.toThrow();
+    expect(probes.readsOf(record.probeId, record.revision)).toEqual([]);
   });
 });

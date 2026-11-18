@@ -263,6 +263,24 @@ export class ProbeStore {
        )`,
     );
     for (const row of this.#options.store?.query<{
+      id: string;
+      actor_id: string;
+      probe_id: string;
+      probe_revision: string;
+      request_id: string;
+      recorded_at: string;
+    }>(`select * from probe_reads`) ?? []) {
+      const key = `${row.actor_id}\u0000${row.request_id}\u0000${row.probe_id}\u0000${row.probe_revision}`;
+      this.#reads.set(key, {
+        id: row.id,
+        actorId: row.actor_id,
+        probeId: row.probe_id,
+        revision: row.probe_revision,
+        requestId: row.request_id,
+        recordedAt: row.recorded_at,
+      });
+    }
+    for (const row of this.#options.store?.query<{
       adoption_id: string;
       execution_id: string;
       decision_id: string;
@@ -648,13 +666,17 @@ export class ProbeStore {
       requestId: input.requestId,
       recordedAt: this.#options.now?.() ?? new Date().toISOString(),
     };
-    this.#reads.set(key, read);
+    // The durable row first: `docs/storage.md` makes `probe_reads` authoritative,
+    // so an event the calendar counts must be one a restart reads back. A failed
+    // insert leaves the map untouched and surfaces, rather than counting a read
+    // that no process will see again.
     this.#options.store?.run(
       `insert into probe_reads (id, actor_id, probe_id, probe_revision, request_id, recorded_at)
        values (?, ?, ?, ?, ?, ?)
        on conflict(actor_id, request_id, probe_id, probe_revision) do nothing`,
       [read.id, read.actorId, read.probeId, read.revision, read.requestId, read.recordedAt],
     );
+    this.#reads.set(key, read);
     return read;
   }
 
