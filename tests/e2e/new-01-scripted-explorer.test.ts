@@ -13,6 +13,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { ScenarioHost } from "../../src/scenarios/scenario-host.js";
 import { builtAssets, openBrowserLane, type BrowserLane } from "./browser-lane.js";
+import { recordingBaselines } from "./record-baseline.js";
 
 const hosts: ScenarioHost[] = [];
 const lanes: BrowserLane[] = [];
@@ -80,6 +81,22 @@ describe("new set 01: explore a scripted agent without a provider key", () => {
     expect(stated).toContain("recursive-work");
     expect(stated).toContain("seed fixed");
 
+    // `docs/testing/agent-scenario-generator.md` requires a golden screenshot. It is
+    // taken at the workspace before the program runs, because a picture of a run that
+    // is still streaming is not the same picture twice: a scenario's own sample frames
+    // show it, and a baseline recorded over moving content compares nothing.
+    const opening = await lane.capture("at-the-workspace");
+    lane.record("capture at-the-workspace", { screenshot: opening });
+    // A baseline is an agreement made deliberately, not a side effect of a failing
+    // run: `OHARA_RECORD_BASELINE=1` records it, and every other run compares against
+    // it. Comparing on one path and recording on another would let a check pass by
+    // rewriting its own expectation.
+    const golden = recordingBaselines()
+      ? await lane.recordBaseline("at-the-workspace")
+      : await lane.compareToBaseline("at-the-workspace");
+    lane.record("golden comparison", golden);
+    expect(golden, JSON.stringify(golden)).toMatchObject({ status: "matches" });
+
     const development = async (init: { method?: string; body?: unknown } = {}): Promise<Response> =>
       fetch(new URL("/api/development/scenario", session.origin), {
         method: init.method ?? "GET",
@@ -115,15 +132,11 @@ describe("new set 01: explore a scripted agent without a provider key", () => {
     const afterRun = (await indicator.textContent()) ?? "";
     lane.record("verdicts after the run", { verdicts: described.verdicts, indicator: afterRun });
 
+    // The latch is recorded, not compared: the child executions are still streaming
+    // there, so the picture is evidence of the state, and the golden baseline above
+    // is the comparison the contract asks for.
     const screenshot = await lane.capture("at-the-waiting-latch");
     lane.record("run to the waiting latch", { position: described.position, screenshot });
-
-    // `docs/testing/agent-scenario-generator.md` requires a golden screenshot. A run
-    // with no baseline cannot exercise that comparison, and §Failure is a result has a
-    // check say so rather than pass on the weaker substitute of having recorded a file.
-    const golden = await lane.compareToBaseline("at-the-waiting-latch");
-    lane.record("golden comparison", golden);
-    expect(golden.status).not.toBe("differs");
 
     // The same program and seed at the same position produces the same trace:
     // the generator's own replay rule, read from the surface a browser has.

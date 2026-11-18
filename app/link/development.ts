@@ -63,6 +63,15 @@ export interface DevelopmentState {
    */
   runId: string;
   packs: ScenarioPackSummary[];
+  /**
+   * The scenario's logical time.
+   *
+   * `docs/testing/agent-scenario-generator.md` §Developer surface and trace has a
+   * golden screenshot pin logical time. A picture can only be pinned to it if the
+   * document knows it, so the state the host already reports is carried here and the
+   * shell publishes it rather than leaving a capture to record its absence.
+   */
+  logicalTime?: string;
 }
 
 export interface DevelopmentTransport {
@@ -126,9 +135,17 @@ function parseState(value: unknown): DevelopmentState | undefined {
   const gates = Array.isArray(body["gates"]) ? body["gates"].filter((gate): gate is string => typeof gate === "string") : [];
   const packs = Array.isArray(body["packs"]) ? body["packs"].flatMap(parsePack) : [];
   const blockedOn = typeof body["blockedOn"] === "string" ? body["blockedOn"] : undefined;
+  // Rejected rather than defaulted when present but not a date: a marker standing in
+  // for an instant would pin a screenshot to something that is not the scenario's
+  // time, which is the absence this field exists to remove.
+  const logicalTime = body["logicalTime"];
+  if (logicalTime !== undefined && (typeof logicalTime !== "string" || Number.isNaN(Date.parse(logicalTime)))) {
+    return undefined;
+  }
   return {
     source: "scripted-session", scenarioId, seed, position, runId, gates, packs,
     ...(blockedOn === undefined ? {} : { blockedOn }),
+    ...(logicalTime === undefined ? {} : { logicalTime }),
     unsupported: parseUnsupported(body["unsupported"]),
     verdicts: parseVerdicts(body["verdicts"]),
   };

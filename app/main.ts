@@ -25,7 +25,7 @@ import { publishViewState, viewState } from "./app-state.svelte.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentCommand } from "./link/development.ts";
 import { ControlClient, ControlRefusal, type ControlOutcome } from "./link/control.ts";
-import { applyAppearance, readAppearance, writeAppearance, type Appearance } from "./link/appearance.ts";
+import { applyAppearance, applyLogicalTime, readAppearance, writeAppearance, type Appearance } from "./link/appearance.ts";
 import {
   applyIntent, emptyWorkspace, openView,
   type OpenPlacement, type ViewDescriptor, type WorkspaceIntent, type WorkspaceSnapshot,
@@ -182,6 +182,9 @@ function viewInputs(): ViewInputs {
 
 /** Re-derives the view model and publishes it to the reactive cell. */
 function refresh(): void {
+  // The document states the scenario's logical time beside its appearance, so a
+  // capture reads the time the run is at rather than noting that none is pinned.
+  applyLogicalTime(simulated?.logicalTime);
   publishViewState(deriveViewModel(store.state(), viewInputs()));
 }
 

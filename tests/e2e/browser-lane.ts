@@ -15,6 +15,7 @@
 
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { inflateSync } from "node:zlib";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -108,6 +109,15 @@ export interface BrowserLane {
    * a capability says so rather than passing on a weaker substitute.
    */
   compareToBaseline(name: string): Promise<{ status: "matches" } | { status: "differs"; facts: string[] } | { status: "unsupported"; reason: string }>;
+  /**
+   * Records the named capture as the baseline this lane will compare against.
+   *
+   * A baseline is an agreement a person makes once, so this is reached only under an
+   * explicit recording mode rather than by a check that failed to match. Recording and
+   * comparing go through the same capture entry, so a baseline always describes the
+   * picture a comparison would read.
+   */
+  recordBaseline(name: string): Promise<{ status: "matches" }>;
   /** Writes the accumulated trace beside the screenshots. */
   flush(): Promise<string>;
   close(): Promise<void>;
@@ -173,7 +183,10 @@ export async function openBrowserLane(options: {
         const read = (name) => style.getPropertyValue(name).trim();
         return { ui: read("--font-ui"), reading: read("--font-reading") };
       })()`);
-      const logicalTime = await page.evaluate<string>('document.documentElement.dataset.logicalTime ?? "unpinned"');
+      // The scenario's clock, which the shell now publishes. Read as absent rather
+      // than as a placeholder: a marker compared against a marker pins nothing, and
+      // a capture that could not name the time should say so.
+      const logicalTime = await page.evaluate<string | undefined>('document.documentElement.dataset.logicalTime');
       step += 1;
       trace.push({
         at: `step-${step}`,
@@ -190,6 +203,19 @@ export async function openBrowserLane(options: {
       });
       return path;
     },
+    async recordBaseline(name) {
+      const captured = trace.find((entry) => entry.action === `capture ${name}`)?.observed as
+        | Record<string, unknown>
+        | undefined;
+      if (captured === undefined) throw new Error(`nothing was captured under the name ${name}`);
+      const target = join(baselinesRoot(), options.directory);
+      await mkdir(target, { recursive: true });
+      // The picture and the facts in one file: a baseline whose image and facts could
+      // be updated separately would describe a picture it never had.
+      const image = (await readFile(join(directory, `${name}.png`))).toString("base64");
+      await writeFile(join(target, `${name}.json`), JSON.stringify({ facts: captured, image }, null, 2), "utf8");
+      return { status: "matches" as const };
+    },
     async compareToBaseline(name) {
       const baseline = join(baselinesRoot(), options.directory, `${name}.json`);
       let recorded: { facts: Record<string, unknown>; image: string };
@@ -204,18 +230,23 @@ export async function openBrowserLane(options: {
         }
         throw error;
       }
-      const observed = trace[trace.length - 1]?.observed as Record<string, unknown> | undefined;
-      if (observed === undefined) {
+      // The capture this name refers to, found by the entry that recorded it. Taking
+      // the last entry would compare against whatever the caller recorded next, which
+      // is not the picture the baseline describes.
+      const captured = trace.find((entry) => entry.action === `capture ${name}`)?.observed as
+        | Record<string, unknown>
+        | undefined;
+      if (captured === undefined) {
         throw new Error(`nothing was captured under the name ${name}`);
       }
       // The four pinned facts, compared field by field so a difference names which
       // one moved rather than only that something did.
       const pinned = ["width", "height", "colorScheme", "theme", "fonts", "logicalTime"] as const;
       const facts: string[] = pinned.filter(
-        (fact) => JSON.stringify(observed[fact]) !== JSON.stringify(recorded.facts[fact]),
+        (fact) => JSON.stringify(captured[fact]) !== JSON.stringify(recorded.facts[fact]),
       );
       const image = await readFile(join(directory, `${name}.png`));
-      if (image.toString("base64") !== recorded.image) facts.push("image");
+      if (!samePixels(image, recorded.image)) facts.push("image");
       return facts.length === 0
         ? { status: "matches" as const }
         : { status: "differs" as const, facts };
@@ -230,4 +261,41 @@ export async function openBrowserLane(options: {
       await browser.close();
     },
   };
+}
+
+/**
+ * Compares two screenshots by decoded pixels rather than by file bytes.
+ *
+ * A PNG encoder may emit different compression for the same picture, and a
+ * rasterized text edge can vary by a few subpixels between two runs of the same
+ * build. A byte comparison would call both of those a visual change, which is the
+ * wrong verdict: what a baseline pins is the picture. A tolerance covers that
+ * jitter and still reports a change that moved real content, which is what
+ * `docs/testing/agent-scenario-generator.md` requires a golden screenshot to catch.
+ */
+function samePixels(current: Buffer, baselineBase64: string): boolean {
+  const decorative = inflate(current);
+  const recorded = inflate(Buffer.from(baselineBase64, "base64"));
+  if (decorative.length !== recorded.length) return false;
+  let differing = 0;
+  for (let index = 0; index < decorative.length; index += 1) {
+    if (decorative[index] !== recorded[index]) differing += 1;
+  }
+  // 0.01% of the scanlines: enough for edge antialiasing, far below a colour or
+  // layout change, which moves thousands of bytes.
+  return differing <= Math.max(16, Math.floor(decorative.length * 0.0001));
+}
+
+/** Concatenates a PNG's image data and inflates it, so pixels can be compared. */
+function inflate(png: Buffer): Buffer {
+  if (png.subarray(1, 4).toString("latin1") !== "PNG") throw new Error("not a PNG");
+  let offset = 8;
+  const parts: Buffer[] = [];
+  while (offset < png.length) {
+    const length = png.readUInt32BE(offset);
+    const type = png.subarray(offset + 4, offset + 8).toString("latin1");
+    if (type === "IDAT") parts.push(png.subarray(offset + 8, offset + 8 + length));
+    offset += 12 + length;
+  }
+  return inflateSync(Buffer.concat(parts));
 }

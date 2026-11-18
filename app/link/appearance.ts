@@ -58,6 +58,23 @@ export function applyAppearance(
   root.setAttribute("data-density", appearance.density);
 }
 
+/**
+ * Publishes the scenario's logical time on the document.
+ *
+ * `docs/testing/agent-scenario-generator.md` §Developer surface and trace has a golden
+ * screenshot pin logical time; a capture can only read what the document carries, so
+ * the shell states it here instead of leaving a capture to record its absence. With no
+ * scenario running, the attribute is removed rather than set to a placeholder: a marker
+ * would let a baseline compare equal while pinning nothing.
+ */
+export function applyLogicalTime(
+  logicalTime: string | undefined,
+  root: AttributeTarget = (globalThis as { document?: { documentElement: AttributeTarget } }).document!.documentElement,
+): void {
+  if (logicalTime === undefined) root.removeAttribute("data-logical-time");
+  else root.setAttribute("data-logical-time", logicalTime);
+}
+
 function isTheme(value: unknown): value is ThemeSelection {
   return value === "system" || value === "warm-paper" || value === "deep-charcoal";
 }
