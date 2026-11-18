@@ -569,3 +569,48 @@ describe("registering a host-created execution", () => {
     expect(control.revisionOf("child-1")).toBe(4);
   });
 });
+
+describe("ControlService durable state", () => {
+  it("reports every transition so a restart reads the state that was reached", () => {
+    // `docs/storage.md` §Durability makes the execution's state authoritative: a host that
+    // restarts reads the row, not the process it lost. A transition that only moved the
+    // in-memory object left the row saying `running`, so a stopped execution came back
+    // running in a second process.
+    const written: { executionId: string; state: string; revision: number; generation: string }[] = [];
+    const control = service({
+      persistExecution: (executionId, state, revision, generation) => {
+        written.push({ executionId, state, revision, generation });
+      },
+    });
+    control.registerHostedExecution({ executionId: "child-1", generation: "1", state: "running", revision: 1 });
+
+    control.settleExecution("child-1", "completed");
+
+    // Every transition, not only the first: the state and revision that were reached are
+    // the ones a restart has to find.
+    expect(written).toEqual([{ executionId: "child-1", state: "completed", revision: 2, generation: "1" }]);
+    expect(control.stateOf("child-1")).toBe("completed");
+  });
+
+  it("reports the new generation a resume moved the execution onto", () => {
+    // The row records which generation the state belongs to; writing the previous one would
+    // name a branch the row does not hold.
+    const written: { state: string; generation: string }[] = [];
+    const control = service({
+      persistExecution: (_executionId, state, _revision, generation) => {
+        written.push({ state, generation });
+      },
+      resumeCheckpoint: () => ({ branchSessionPath: "/tmp/branch" }),
+    });
+    control.registerHostedExecution({ executionId: "child-1", generation: "1", state: "stopped", revision: 1 });
+
+    const outcome = control.submit({
+      requestId: "resume-1",
+      actor,
+      action: { kind: "resume", executionId: "child-1", checkpointId: "checkpoint-1" },
+    });
+
+    expect(outcome.accepted).toBe(true);
+    expect(written.at(-1)).toEqual({ state: "running", generation: "2" });
+  });
+});

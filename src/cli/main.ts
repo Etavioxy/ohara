@@ -1441,6 +1441,23 @@ const dependencies: CliDependencies = {
 
     control = new ControlService({
       readInput: readInputFor(dataRoot()),
+      // `docs/storage.md` §Durability: the execution's state is authoritative, so a host
+      // that restarts reads the row rather than losing the state with the process. Without
+      // this the row keeps the state it was created with, and a stopped execution reads as
+      // `running` in a second process.
+      persistExecution: (executionId, state, revision, generation) => {
+        const existing = store.readExecution(executionId);
+        if (existing === undefined) return;
+        store.recordExecution({
+          id: existing.id,
+          rootRunId: existing.rootRunId,
+          role: existing.role,
+          ...(existing.parentId === undefined ? {} : { parentId: existing.parentId }),
+          activeGeneration: generation,
+          state,
+          revision,
+        });
+      },
       // An accepted start is what makes the execution run; without this the
       // execution stays running with no session behind it.
       startExecution: (request) => {

@@ -114,6 +114,15 @@ export interface ControlServiceOptions {
   /** Cancels work owned by an execution when it stops. */
   cancelOwnedWork?(executionId: string): void;
   /**
+   * Writes an execution's current state and revision durably.
+   *
+   * `docs/storage.md` §Durability has the execution's state be authoritative, and a host
+   * that restarts reads the row rather than the process it lost. Without this the row keeps
+   * the state it was created with — a stopped or failed execution reads as `running` after
+   * a restart — so every transition is reported here after the in-memory move.
+   */
+  persistExecution?(executionId: string, state: ExecutionState, revision: number, generation: string): void;
+  /**
    * Hands a `wake`'s prompt to the work it wakes.
    *
    * `activate` asks a waiting execution to start; `follow_up` queues the text at the next
@@ -366,8 +375,7 @@ export class ControlService {
           action.prompt,
           execution.state === "waiting" ? "activate" : "follow_up",
         );
-        execution.state = "running";
-        execution.revision += 1;
+        this.#moveTo(execution, "running");
         return {
           ...this.#outcome(request, execution),
           ...(delivered === undefined ? {} : { delivered }),
@@ -382,8 +390,7 @@ export class ControlService {
         // `settleStop` immediately — and `settleStop` returns early unless the state is
         // already `stopping`. Asking for cancellation while still `running` therefore left
         // an idle execution at `stopping` forever, and no later event could move it.
-        execution.state = "stopping";
-        execution.revision += 1;
+        this.#moveTo(execution, "stopping");
         // Stop disables new deliveries and child launches before it requests
         // cancellation, so nothing new starts while the stop is settling.
         this.#options.invalidateDeliveries?.(execution.id, execution.generation);
@@ -401,9 +408,11 @@ export class ControlService {
         // The superseded generation's pending deliveries are invalidated, not
         // deleted: they stay inspectable but can no longer be delivered.
         this.#options.invalidateDeliveries?.(execution.id, execution.generation);
-        execution.state = "running";
-        execution.revision += 1;
+        // The generation moves first: the durable row records which generation the new
+        // state belongs to, and writing the old one would name a branch the row does not
+        // hold.
         execution.generation = String(Number(execution.generation) + 1);
+        this.#moveTo(execution, "running");
         this.#options.publishGeneration?.(execution.id, execution.generation, branch);
         return this.#outcome(request, execution);
       }
@@ -513,8 +522,7 @@ export class ControlService {
   recordWaiting(executionId: string): void {
     const execution = this.#require(executionId);
     if (TERMINAL.has(execution.state) || execution.state === "stopping") return;
-    execution.state = "waiting";
-    execution.revision += 1;
+    this.#moveTo(execution, "waiting");
   }
 
   /** Records a progress event without advancing the control revision. */
@@ -530,26 +538,37 @@ export class ControlService {
    * An unknown execution is an error: a lost settlement would leave the
    * execution reported as `stopping` forever.
    */
+  /**
+   * Moves an execution to a state and reports it durably.
+   *
+   * One place rather than six: every transition in this service goes through here, so a
+   * host that restarts reads the state the previous process actually reached. The
+   * in-memory move happens first only because `persistExecution` reads the row it is
+   * asked to write; the durable write is not deferred.
+   */
+  #moveTo(execution: ExecutionRecord, state: ExecutionState): void {
+    execution.state = state;
+    execution.revision += 1;
+    this.#options.persistExecution?.(execution.id, execution.state, execution.revision, execution.generation);
+  }
+
+  /** Records a stop request, which is `stopping` until the work confirms it. */
   settleStop(executionId: string): void {
     const execution = this.#require(executionId);
     if (execution.state !== "stopping") return;
-    execution.state = "stopped";
-    execution.revision += 1;
+    this.#moveTo(execution, "stopped");
   }
 
   /** Records a terminal state reached by the execution itself. */
   settleExecution(executionId: string, state: ExecutionState): void {
-    const execution = this.#require(executionId);
-    execution.state = state;
-    execution.revision += 1;
+    this.#moveTo(this.#require(executionId), state);
   }
 
   /** A host loss without a reconciled completion record is `interrupted`. */
   recordHostLoss(executionId: string): void {
     const execution = this.#require(executionId);
     if (TERMINAL.has(execution.state)) return;
-    execution.state = "interrupted";
-    execution.revision += 1;
+    this.#moveTo(execution, "interrupted");
   }
 
   /** Records a failure that has no reconciled completion record. */
