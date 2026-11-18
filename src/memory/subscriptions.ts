@@ -321,8 +321,12 @@ export class MemorySubscriptions {
         // promise that, so an acknowledgement against one is refused rather than
         // performed as two writes.
         if (this.#store.transaction === undefined) {
+          // `docs/storage.md` §Durability makes a transaction the unit, so this is
+          // an unavailable capability rather than a failed acknowledgement — the
+          // distinction `docs/testing/AGENTS.md` §Failure is a result draws, and
+          // `unknown_delivery` already means something else: no such batch.
           throw new MemoryError(
-            "unknown_delivery",
+            "unavailable",
             "the store cannot acknowledge atomically: it offers no transaction",
           );
         }
