@@ -18,7 +18,7 @@
  * reindex replaces them wholesale from the sources the host supplies.
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { ExecutionStore } from "../storage/execution-store.js";
 
 export interface UnifiedSource {
@@ -58,6 +58,46 @@ export interface UnifiedSearchOptions {
   pageSize: number;
   /** The sources the projections are rebuilt from; supplied by the host. */
   sources(): UnifiedSource[];
+  /**
+   * The host, principal and policy revision a cursor is bound to.
+   *
+   * `docs/views/global-search.md` §Ordering and snapshots: "A cursor binds
+   * canonical request, host, principal, policy revision and source-index
+   * snapshot." A caller that cannot name these still gets a cursor bound to the
+   * request and the snapshot; it does not get one that ignores them.
+   */
+  binding?(): { hostId: string; principalId: string; policyRevision: string };
+}
+
+/** Bookkeeping the projections cannot carry themselves: the snapshot identity. */
+const SNAPSHOT_META_KEY = "snapshot";
+
+const cursorDigest = (body: string): string => createHash("sha256").update(`ohara-search-cursor\n${body}`).digest("hex").slice(0, 16);
+
+interface CursorPayload {
+  version: 1;
+  queryId: string;
+  /** The canonical request the cursor belongs to, as a digest. */
+  request: string;
+  snapshotRevision: string;
+  /** Where the continuation resumes: a position in the projection the scan walked. */
+  offset: number;
+  /** The host, principal and policy revision, as a digest, when the host names them. */
+  binding?: string;
+}
+
+/**
+ * A continuation that cannot be used for the request it was presented with.
+ *
+ * `docs/views/global-search.md` §Ordering and snapshots: "Expired or invalidated
+ * snapshots request a visible restart" — the refusal is what tells the client
+ * to restart rather than answer from two revisions at once.
+ */
+export class UnifiedCursorError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnifiedCursorError";
+  }
 }
 
 interface NormalizedDocument {
@@ -138,6 +178,7 @@ export class UnifiedSearch {
          recorded_at text not null
        )`,
     );
+    store.run(`create table if not exists search_meta (key text primary key, value text not null)`);
   }
 
   /**
@@ -183,6 +224,14 @@ export class UnifiedSearch {
           ]);
         }
       }
+      // The snapshot identity is derived from what the rebuild wrote, so a
+      // rebuild that replaced the same rows under the same revisions keeps its
+      // snapshot — the contract's "recovery rebuilds from authorized source
+      // records while preserving identities".
+      this.#options.store.run(`insert or replace into search_meta (key, value) values (?, ?)`, [
+        SNAPSHOT_META_KEY,
+        this.#snapshotOfSources(authorized),
+      ]);
     });
     this.#documents.clear();
   }
@@ -203,40 +252,67 @@ export class UnifiedSearch {
     recordedUntil?: string;
     cursor?: string;
   }): UnifiedResult {
-    const queryId = randomUUID();
-    const snapshotRevision = this.#snapshotRevision();
     const normalizedQuery = normalize(input.text);
     const characters = [...normalizedQuery];
     const kinds = input.kinds;
+    const terms = (input.terms ?? input.text.split(/\s+/)).map((term) => normalize(term)).filter((term) => term.length > 0);
+    const dates = {
+      ...(input.recordedFrom === undefined ? {} : { from: input.recordedFrom }),
+      ...(input.recordedUntil === undefined ? {} : { until: input.recordedUntil }),
+    };
+    const request = this.#requestDigest(normalizedQuery, kinds, terms, dates);
+    const snapshotRevision = this.#snapshotRevision();
+    // A cursor names its own query, so a continuation returns the query it
+    // continues rather than a new identity every page.
+    const continuation = input.cursor === undefined ? undefined : this.#decodeCursor(input.cursor, request, snapshotRevision);
+    const queryId = continuation?.cursor.queryId ?? randomUUID();
     // `docs/views/global-search.md`: "Revocation invalidates results, snippets,
     // facets and cached pages." The authorized set is re-evaluated at query
     // time — not at index time — so a permission revoked after indexing leaves
     // the results with the revocation applied.
     const authorized = this.#authorizedReferences();
-    this.#dates = {
-      ...(input.recordedFrom === undefined ? {} : { from: input.recordedFrom }),
-      ...(input.recordedUntil === undefined ? {} : { until: input.recordedUntil }),
-    };
+    this.#dates = dates;
 
-    const terms = (input.terms ?? input.text.split(/\s+/)).map((term) => normalize(term)).filter((term) => term.length > 0);
-
-    if (characters.length >= 3) {
-      const hits = this.#projectedSearch(normalizedQuery, kinds, authorized, terms);
-      return this.#paged(queryId, snapshotRevision, hits);
-    }
-    if (characters.length === 2) {
-      const hits = this.#bigramSearch(normalizedQuery, kinds, authorized, terms);
-      return this.#paged(queryId, snapshotRevision, hits);
-    }
-    if (characters.length === 1) {
-      return this.#boundedScan(normalizedQuery[0]!, kinds, authorized, input.cursor, terms);
-    }
     // Whitespace-only text requests filtered browsing, not a body scan.
-    return { queryId, snapshotRevision, hits: [], completeness: "complete" };
+    if (characters.length === 0) {
+      return { queryId, snapshotRevision, hits: [], completeness: "complete" };
+    }
+
+    const hits =
+      characters.length >= 3
+        ? this.#projectedSearch(normalizedQuery, kinds, authorized, terms)
+        : characters.length === 2
+          ? this.#bigramSearch(normalizedQuery, kinds, authorized, terms)
+          : [];
+    if (characters.length >= 2) {
+      return this.#paged(queryId, snapshotRevision, request, hits, continuation?.cursor.offset ?? 0);
+    }
+    return this.#boundedScan(normalizedQuery[0]!, kinds, authorized, continuation?.cursor, terms, {
+      queryId,
+      request,
+      snapshotRevision,
+    });
   }
 
   /**
-   * The references the sources' current authorization admits.
+   * The identity of a request, so a cursor cannot be replayed against another.
+   *
+   * `docs/views/global-search.md` §Ordering and snapshots: "Changes to a filter
+   * start a new query." Kinds, dates, terms, the text and the page size are the
+   * canonical request; changing any of them makes a different query.
+   */
+  #requestDigest(
+    text: string,
+    kinds: string[] | undefined,
+    terms: string[],
+    dates: { from?: string; until?: string },
+  ): string {
+    return cursorDigest(
+      JSON.stringify([text, [...(kinds ?? [])].sort(), [...new Set(terms)].sort(), dates.from ?? "", dates.until ?? "", this.#options.pageSize]),
+    );
+  }
+
+  /** The references the sources' current authorization admits.
    *
    * Evaluated per query against the sources the host supplies, so a permission
    * revoked after indexing is applied here rather than only at the next
@@ -252,24 +328,110 @@ export class UnifiedSearch {
   }
 
   /** Bounds every search to the configured page size, with a continuation. */
-  #paged(queryId: string, snapshotRevision: string, hits: UnifiedHit[]): UnifiedResult {
-    if (hits.length <= this.#options.pageSize) {
-      return { queryId, snapshotRevision, hits, completeness: "complete" };
+  #paged(
+    queryId: string,
+    snapshotRevision: string,
+    request: string,
+    hits: UnifiedHit[],
+    offset: number,
+  ): UnifiedResult {
+    const page = hits.slice(offset, offset + this.#options.pageSize);
+    const consumed = offset + page.length;
+    if (consumed >= hits.length && offset === 0) {
+      return { queryId, snapshotRevision, hits: page, completeness: "complete" };
     }
+    const cursor =
+      consumed >= hits.length
+        ? undefined
+        : this.#encodeCursor({ version: 1, queryId, request, snapshotRevision, offset: consumed, ...this.#bindingDigest() });
     return {
       queryId,
       snapshotRevision,
-      hits: hits.slice(0, this.#options.pageSize),
-      nextCursor: String(this.#options.pageSize),
-      completeness: "partial",
+      hits: page,
+      ...(cursor === undefined ? {} : { nextCursor: cursor }),
+      completeness: consumed >= hits.length ? "complete" : "partial",
     };
   }
 
+  /**
+   * The current snapshot identity.
+   *
+   * `docs/views/global-search.md` §Ordering and snapshots: a cursor binds "the
+   * source-index snapshot", and an expired or invalidated one "request[s] a
+   * visible restart". The identity is derived from what the rebuild wrote — the
+   * references, revisions and kinds it published — so a rebuild that reproduces
+   * the same projection keeps its snapshot and a changed one does not.
+   */
   #snapshotRevision(): string {
     const row = this.#options.store
-      .query<{ count: number }>(`select count(*) as count from search_documents`)
+      .query<{ value: string }>(`select value from search_meta where key = ?`, SNAPSHOT_META_KEY)
       .at(0);
-    return `index-${row?.count ?? 0}`;
+    return `index-${row?.value ?? "empty"}`;
+  }
+
+  /** The digest of what the rebuild published, used as the snapshot identity. */
+  #snapshotOfSources(sources: UnifiedSource[]): string {
+    return cursorDigest(
+      [...sources]
+        .map((source) => `${source.kind}\u0000${source.reference}\u0000${source.revision}`)
+        .sort()
+        .join("\u0001"),
+    );
+  }
+
+  /** The host, principal and policy revision this query runs under, when named. */
+  #bindingDigest(): { binding?: string } {
+    const binding = this.#options.binding?.();
+    if (binding === undefined) return {};
+    return { binding: cursorDigest(`${binding.hostId}\u0000${binding.principalId}\u0000${binding.policyRevision}`) };
+  }
+
+  /**
+   * Encodes a continuation.
+   *
+   * The payload is returned with a digest of its own body so a caller cannot
+   * edit another query's positions into this one; the fields themselves are
+   * opaque to the client, which is all the contract asks of them.
+   */
+  #encodeCursor(payload: CursorPayload): string {
+    const body = JSON.stringify(payload);
+    return Buffer.from(JSON.stringify({ body, digest: cursorDigest(body) }), "utf8").toString("base64url");
+  }
+
+  /**
+   * Decodes a continuation, refusing one that belongs to another request or a
+   * superseded snapshot.
+   *
+   * `docs/views/global-search.md` §Ordering and snapshots: "Expired or
+   * invalidated snapshots request a visible restart; an old page never silently
+   * mixes revisions." A refusal is how the client learns to restart: answering
+   * the page anyway would mix the two revisions in one result set.
+   */
+  #decodeCursor(
+    cursor: string,
+    request: string,
+    snapshotRevision: string,
+  ): { cursor: CursorPayload } {
+    let payload: CursorPayload;
+    try {
+      const envelope = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as { body?: unknown; digest?: unknown };
+      if (typeof envelope.body !== "string" || typeof envelope.digest !== "string") throw new Error("malformed");
+      if (envelope.digest !== cursorDigest(envelope.body)) throw new Error("malformed");
+      payload = JSON.parse(envelope.body) as CursorPayload;
+    } catch {
+      throw new UnifiedCursorError("the cursor is not a continuation this search issued");
+    }
+    if (payload.version !== 1 || payload.request !== request) {
+      throw new UnifiedCursorError("the cursor belongs to a different query; restart the search");
+    }
+    if (payload.snapshotRevision !== snapshotRevision) {
+      throw new UnifiedCursorError("the cursor was bound to a superseded snapshot; restart the search");
+    }
+    const binding = this.#bindingDigest().binding;
+    if (payload.binding !== binding) {
+      throw new UnifiedCursorError("the cursor was bound to another host, principal or policy revision; restart the search");
+    }
+    return { cursor: payload };
   }
 
   #admits(
@@ -421,53 +583,64 @@ export class UnifiedSearch {
     character: string,
     kinds: string[] | undefined,
     authorized: Set<string>,
-    cursor: string | undefined,
+    continuation: CursorPayload | undefined,
     terms: string[],
+    identity: { queryId: string; request: string; snapshotRevision: string },
   ): UnifiedResult {
-    const offset = cursor === undefined ? 0 : Number.parseInt(cursor, 10) || 0;
-    // The scan pages through the authorized documents under the work ceiling:
-    // one row past the ceiling tells the response it is partial. The page the
-    // scan returns is bounded by the configured page size like every other
-    // path.
-    const rows = this.#options.store
-      .query<{
-        reference: string;
-        revision: string;
-        kind: string;
-        title: string;
-        normalized_title: string;
-        normalized_body: string;
-        body: string;
-        recorded_at: string;
-      }>(
-        `select reference, revision, kind, title, normalized_title, normalized_body, body, recorded_at
-         from search_documents order by reference limit ? offset ?`,
-        this.#options.workCeiling + 1,
-        offset,
-      )
-      .map((row) => this.#documentOfRow(row));
+    // The scan resumes where the previous page's work ended, not at a count of
+    // rows it happened to pass: a page whose window held only excluded rows
+    // would otherwise skip the rows after it.
+    const offset = continuation?.offset ?? 0;
     const hits: UnifiedHit[] = [];
+    let consumedRows = offset;
     let scanned = 0;
-    let complete = true;
-    for (const document of rows) {
-      if (scanned >= this.#options.workCeiling) {
-        complete = false;
+    let exhausted = false;
+    // The scan pages through the authorized documents under the work ceiling.
+    // It reads one row at a time so the ceiling is spent on the rows it
+    // actually examined, and it keeps going past rows the filters exclude:
+    // those cost no authorization work and cannot end the scan.
+    while (scanned < this.#options.workCeiling) {
+      const row = this.#options.store
+        .query<Record<string, unknown>>(
+          `select reference, revision, kind, title, normalized_title, normalized_body, body, recorded_at
+           from search_documents order by reference limit 1 offset ?`,
+          consumedRows,
+        )
+        .at(0);
+      if (row === undefined) {
+        exhausted = true;
         break;
       }
+      consumedRows += 1;
+      const document = this.#documentOfRow(row);
       if (!this.#admits(document.kind, kinds, document.recordedAt, this.#dates) || !authorized.has(document.reference)) continue;
       scanned += 1;
       const inTitle = document.normalizedTitle.includes(character);
       const inBody = document.normalizedBody.includes(character);
-      if (inTitle || inBody) hits.push(this.#hitOf(document, character, inTitle, terms));
+      if (!inTitle && !inBody) continue;
+      hits.push(this.#hitOf(document, character, inTitle, terms));
+      // A full page ends this response; the continuation carries the position
+      // after the row it stopped on.
+      if (hits.length >= this.#options.pageSize) break;
     }
-    const bounded = hits.slice(0, this.#options.pageSize);
-    const nextCursor = !complete || hits.length > bounded.length ? String(offset + this.#options.workCeiling) : undefined;
+    const ranked = this.#rank(hits, character);
+    const complete = exhausted;
+    const cursor = complete
+      ? undefined
+      : this.#encodeCursor({
+          version: 1,
+          queryId: identity.queryId,
+          request: identity.request,
+          snapshotRevision: identity.snapshotRevision,
+          offset: consumedRows,
+          ...this.#bindingDigest(),
+        });
     return {
-      queryId: randomUUID(),
-      snapshotRevision: this.#snapshotRevision(),
-      hits: this.#rank(bounded, character),
-      ...(nextCursor === undefined ? {} : { nextCursor }),
-      completeness: complete && hits.length <= bounded.length ? "complete" : "partial",
+      queryId: identity.queryId,
+      snapshotRevision: identity.snapshotRevision,
+      hits: ranked,
+      ...(cursor === undefined ? {} : { nextCursor: cursor }),
+      completeness: complete ? "complete" : "partial",
     };
   }
 

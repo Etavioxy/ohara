@@ -119,6 +119,80 @@ describe("UnifiedSearch", () => {
     }
   });
 
+  it("pages through a longer result set instead of repeating the first page", async () => {
+    // `docs/views/global-search.md` §Ordering and snapshots: a cursor is a
+    // continuation, so the second page must carry the results the first page
+    // left out rather than the same ones again.
+    const sources = Array.from({ length: 30 }, (_, index) =>
+      sourceOf("memory", `ohara://memory/doc-${index}`, `Doc ${index}`, `the visa route ${index}`),
+    );
+    const { search, store } = await searchWith(sources, 200, 5);
+    try {
+      const first = search.search({ text: "visa route" });
+      expect(first.hits).toHaveLength(5);
+      expect(first.completeness).toBe("partial");
+      expect(first.nextCursor).toBeDefined();
+
+      const second = search.search({ text: "visa route", cursor: first.nextCursor });
+
+      // The continuation carries different results: no page repeats a hit the
+      // previous page already returned.
+      expect(second.hits.length).toBeGreaterThan(0);
+      const seen = new Set(first.hits.map((hit) => hit.reference));
+      expect(second.hits.every((hit) => !seen.has(hit.reference))).toBe(true);
+      // The second page is a page of the same query, not a fresh one.
+      expect(second.queryId).toBe(first.queryId);
+      expect(second.snapshotRevision).toBe(first.snapshotRevision);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("refuses a cursor whose query or snapshot no longer matches", async () => {
+    // A cursor "binds canonical request, host, principal, policy revision and
+    // source-index snapshot": reusing one across a different query or after the
+    // index moved on would mix revisions into one result set.
+    const sources = Array.from({ length: 12 }, (_, index) =>
+      sourceOf("memory", `ohara://memory/doc-${index}`, `Doc ${index}`, `the visa route ${index}`),
+    );
+    const { search, store } = await searchWith(sources, 200, 5);
+    try {
+      const first = search.search({ text: "visa route" });
+
+      // A different query with the same cursor is a different request.
+      expect(() => search.search({ text: "visa", cursor: first.nextCursor })).toThrow(/snapshot|query/i);
+      // A reindex moves the snapshot the cursor was bound to. The rebuild keeps
+      // the same number of documents and changes only their revisions, so a
+      // snapshot derived from a row count alone would not notice.
+      search.reindex(sources.map((source) => ({ ...source, revision: `${source.revision}v2` })));
+      expect(() => search.search({ text: "visa route", cursor: first.nextCursor })).toThrow(/snapshot|query/i);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("does not report complete when filtered rows hide later matches from the bounded scan", async () => {
+    // The single-character scan walks the projection in reference order. The
+    // excluded rows sort ahead of the only match, so a window that stops at the
+    // ceiling holds nothing the filters admit — and ending the scan there
+    // would answer "complete" with no hit while a match sits just past it.
+    const sources = [
+      ...Array.from({ length: 12 }, (_, index) =>
+        sourceOf("probe", `ohara://aaa/excluded-${index}`, `Probe ${index}`, "no match here"),
+      ),
+      sourceOf("memory", "ohara://zzz/memory-match", "Doc match", "the letter 火 appears here"),
+    ];
+    const { search, store } = await searchWith(sources, 5, 20);
+    try {
+      const result = search.search({ text: "火", kinds: ["memory"] });
+
+      expect(result.hits.map((hit) => hit.reference)).toEqual(["ohara://zzz/memory-match"]);
+      expect(result.completeness).toBe("complete");
+    } finally {
+      await store.close();
+    }
+  });
+
   it("does not let an embedded quote become FTS grammar", async () => {
     const { search, store } = await searchWith([
       sourceOf("memory", "ohara://memory/doc-1", 'Travel "notes"', "the visa route needs a sponsor"),
