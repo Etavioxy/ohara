@@ -74,6 +74,9 @@ describe("buildMemoryServices", () => {
     const services = buildMemoryServices({
       repositoryDirectory: await root(),
       authorize: () => true,
+      // A batch is judged as the subscriber execution; this fixture's gate allows
+      // everything, so the execution reads what the store allows.
+      subscriberAuthority: (_executionId, documentId) => documentId === "doc-1",
     });
     const subscription = services.subscriptions.subscribe({
       executionId: "execution-1",

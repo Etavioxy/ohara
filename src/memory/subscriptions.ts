@@ -311,9 +311,18 @@ export class MemorySubscriptions {
     };
   }
 
-  /** Whether the subscriber's execution may read one revision of a document. */
+  /**
+   * Whether the subscriber's execution may read one revision of a document.
+   *
+   * With no subscriber authority there is no one who can answer for an execution,
+   * and the store's own callback answers for the host. Falling back to it would
+   * silently judge a batch by the host's grants, which `docs/storage.md` §Policies
+   * forbids — "effective access intersects the resource grant with execution
+   * scope". So an absent authority delivers nothing, and a composition that wants
+   * to deliver batches supplies one.
+   */
   #isReadableFor(executionId: string, documentId: string, repositoryRevision?: string): boolean {
-    if (this.#authority === undefined) return this.#memory.isReadable(documentId, repositoryRevision);
+    if (this.#authority === undefined) return false;
     return this.#authority(executionId, documentId, repositoryRevision);
   }
 

@@ -35,7 +35,7 @@ async function seeded(): Promise<MemoryStore> {
 describe("MemorySubscriptions", () => {
   it("records the subscriber, selected documents, delivered position and enabled state", async () => {
     const memory = await seeded();
-    const subscriptions = new MemorySubscriptions(memory);
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId, revision) => memory.isReadable(documentId, revision));
 
     const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
 
@@ -49,7 +49,7 @@ describe("MemorySubscriptions", () => {
 
   it("delivers an authorized difference batch at wake-up rather than interrupting", async () => {
     const memory = await seeded();
-    const subscriptions = new MemorySubscriptions(memory);
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId, revision) => memory.isReadable(documentId, revision));
     const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
 
     const current = await memory.read({ documentId: "doc-1" });
@@ -75,7 +75,7 @@ describe("MemorySubscriptions", () => {
       edits: [{ documentId: "doc-1", markdown: "# Travel" }],
       rationale: "seed",
     });
-    const subscriptions = new MemorySubscriptions(memory);
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId, revision) => memory.isReadable(documentId, revision));
     const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
 
     // A change happens, but the document becomes unreadable: the batch is empty
@@ -101,7 +101,7 @@ describe("MemorySubscriptions", () => {
 
   it("advances the cursor only after the corresponding native input is durably observed", async () => {
     const memory = await seeded();
-    const subscriptions = new MemorySubscriptions(memory);
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId, revision) => memory.isReadable(documentId, revision));
     const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
     const current = await memory.read({ documentId: "doc-1" });
     await memory.change({
@@ -121,7 +121,7 @@ describe("MemorySubscriptions", () => {
 
   it("does not duplicate a batch merely because a viewer disconnected", async () => {
     const memory = await seeded();
-    const subscriptions = new MemorySubscriptions(memory);
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId, revision) => memory.isReadable(documentId, revision));
     const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
     const current = await memory.read({ documentId: "doc-1" });
     await memory.change({
@@ -150,7 +150,7 @@ describe("MemorySubscriptions", () => {
       edits: [{ documentId: "doc-1", markdown: "# Travel" }],
       rationale: "seed",
     });
-    const subscriptions = new MemorySubscriptions(memory);
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId, revision) => memory.isReadable(documentId, revision));
     const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
     const current = await memory.read({ documentId: "doc-1" });
     await memory.change({
@@ -169,7 +169,7 @@ describe("MemorySubscriptions", () => {
 
   it("retains the position while paused and resumes from it", async () => {
     const memory = await seeded();
-    const subscriptions = new MemorySubscriptions(memory);
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId, revision) => memory.isReadable(documentId, revision));
     const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
     const position = subscriptions.positionOf(subscription.subscriptionId);
 
@@ -192,7 +192,7 @@ describe("MemorySubscriptions", () => {
 
   it("does not create a subscription when supplying a recovery batch", async () => {
     const memory = await seeded();
-    const subscriptions = new MemorySubscriptions(memory);
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId, revision) => memory.isReadable(documentId, revision));
 
     const batch = subscriptions.recoveryBatch({ executionId: "execution-1", fromRevision: "0" });
 
@@ -202,7 +202,7 @@ describe("MemorySubscriptions", () => {
 
   it("removes a subscription when its owner unsubscribes", async () => {
     const memory = await seeded();
-    const subscriptions = new MemorySubscriptions(memory);
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId, revision) => memory.isReadable(documentId, revision));
     const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
 
     subscriptions.unsubscribe(subscription.subscriptionId, "execution-1");
@@ -221,7 +221,7 @@ describe("MemorySubscriptions", () => {
     // another execution's subscription. The refusal does not say whether the
     // ID names anything.
     const memory = await seeded();
-    const subscriptions = new MemorySubscriptions(memory);
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId, revision) => memory.isReadable(documentId, revision));
     const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
 
     expect(() => subscriptions.unsubscribe(subscription.subscriptionId, "execution-2")).toThrow(
@@ -255,10 +255,18 @@ describe("MemorySubscriptions", () => {
     );
     opened.close();
     const subscriptionStore = new SubscriptionRecorder(subscriptionDatabase);
+    const subscribers = (_executionId: string, documentId: string) => documentId === "doc-1";
     const first = buildMemoryServices({
       repositoryDirectory: directory,
       authorize: () => true,
       subscriptionStore,
+      subscriberAuthority: subscribers,
+    });
+    await first.store.change({
+      requestId: "seed",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "seed",
     });
     const subscription = first.subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
     first.subscriptions.pause(subscription.subscriptionId);
@@ -267,6 +275,7 @@ describe("MemorySubscriptions", () => {
       repositoryDirectory: directory,
       authorize: () => true,
       subscriptionStore,
+      subscriberAuthority: subscribers,
     });
 
     // The subscription survives with the position it had reached and still
@@ -279,6 +288,21 @@ describe("MemorySubscriptions", () => {
     // A paused subscription is not delivering, which is the consequence of the
     // state a restart read back.
     expect(second.subscriptions.deliver(subscription.subscriptionId)).toBeUndefined();
+
+    // Resuming after the restart continues from that position and delivers the
+    // change recorded since it — the behaviour `verification.md` names, not only
+    // the restored fields.
+    const contentRef = (await second.store.read({ documentId: "doc-1" })).contentRef;
+    await second.store.change({
+      requestId: "request-after-restart",
+      expectedRepositoryRevision: second.store.currentRevision(),
+      edits: [{ documentId: "doc-1", expectedContentRef: contentRef, markdown: "# Two" }],
+      rationale: "after restart",
+    });
+    second.subscriptions.resume(subscription.subscriptionId);
+    const batch = second.subscriptions.deliver(subscription.subscriptionId)!;
+
+    expect(batch.changes.map((change) => change.documentId)).toContain("doc-1");
   });
 
 /**
@@ -318,7 +342,7 @@ class SubscriptionRecorder implements SubscriptionStore {
       repositoryDirectory: memoryDirectory(),
       authorize: () => true,
     });
-    const subscriptions = new MemorySubscriptions(memory);
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId, revision) => memory.isReadable(documentId, revision));
 
     return (async () => {
       const first = await memory.change({
@@ -369,7 +393,7 @@ class SubscriptionRecorder implements SubscriptionStore {
         return !(documentId === "doc-1" && revision === oldRevision);
       },
     });
-    const subscriptions = new MemorySubscriptions(memory);
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId, revision) => memory.isReadable(documentId, revision));
     const first = await memory.change({
       requestId: "request-1",
       expectedRepositoryRevision: "0",
@@ -403,7 +427,7 @@ class SubscriptionRecorder implements SubscriptionStore {
       repositoryDirectory: memoryDirectory(),
       authorize: (documentId, revision) => revision === undefined || revision !== newestRevision,
     });
-    const subscriptions = new MemorySubscriptions(memory);
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId, revision) => memory.isReadable(documentId, revision));
     const first = await memory.change({
       requestId: "request-1",
       expectedRepositoryRevision: "0",
@@ -436,7 +460,7 @@ class SubscriptionRecorder implements SubscriptionStore {
       authorize: (documentId, revision) =>
         revision === undefined || !(documentId === "doc-1" && revision === deletedFromRevision),
     });
-    const subscriptions = new MemorySubscriptions(memory);
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId, revision) => memory.isReadable(documentId, revision));
 
     return (async () => {
       const first = await memory.change({
@@ -495,5 +519,33 @@ class SubscriptionRecorder implements SubscriptionStore {
     // The authority was consulted as the subscriber, and the body was withheld.
     expect(seen).toContain("execution-1");
     expect(batch.changes).toEqual([]);
+  });
+});
+
+describe("MemorySubscriptions without a subscriber authority", () => {
+  it("delivers nothing rather than judging a batch by the host's grants", async () => {
+    // `docs/storage.md` §Policies: "Effective access intersects the resource grant
+    // with execution scope. User access authenticated by the host and Agent
+    // identities are distinct." With no authority, nothing can answer for an
+    // execution — the store's own callback answers for the host — so a batch is not
+    // delivered. Silently falling back would hand an execution the host's access.
+    const memory = new MemoryStore({ repositoryDirectory: memoryDirectory(), authorize: () => true });
+    const subscriptions = new MemorySubscriptions(memory);
+    const first = await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "first",
+    });
+    const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
+    const contentRef = (await memory.read({ documentId: "doc-1" })).contentRef;
+    await memory.change({
+      requestId: "request-2",
+      expectedRepositoryRevision: first.repositoryRevision,
+      edits: [{ documentId: "doc-1", expectedContentRef: contentRef, markdown: "# Two" }],
+      rationale: "second",
+    });
+
+    expect(subscriptions.deliver(subscription.subscriptionId)?.changes).toEqual([]);
   });
 });
