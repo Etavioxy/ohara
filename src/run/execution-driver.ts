@@ -98,6 +98,16 @@ export class ExecutionDriver {
     session.subscribe((event) => {
       this.#options.recordEvent?.(launch.executionId, launch.generation, event);
       if (event.kind === "settled") {
+        // `docs/run-lifecycle.md` §Stopping: "Results arriving during stop are
+        // retained but do not schedule another round." A turn that settles while
+        // the execution is stopping — or already settled by the stop — settles
+        // here; the goal harness's continuation is not followed, because the
+        // stop owns what happens next. Only a live execution schedules a round.
+        const state = this.#options.control().stateOf(launch.executionId);
+        if (state !== "running" && state !== "waiting") {
+          this.#settle(launch, event);
+          return;
+        }
         // The Goal Harness settles the assessment it staged during the turn here,
         // because a settled turn is what decides whether another round follows.
         const continuation = this.#options.onTurnSettled?.(launch.executionId, launch.generation);
@@ -111,10 +121,12 @@ export class ExecutionDriver {
             // boundary are consumed now rather than at the claim.
             this.#options.onContinuationDelivered?.(launch.executionId);
           }).catch(() => {
-            // A follow-up that cannot be delivered leaves the goal unfulfilled
-            // with no continuation pending, which the ordinary settlement below
-            // then records rather than reporting a round that never ran.
-            this.#settle(launch, event);
+            // A follow-up that cannot be delivered leaves the continuation
+            // undelivered: the goal is unfulfilled, and completion is what a
+            // fulfilled goal gets (`docs/run-lifecycle.md` §Lifecycle). The
+            // execution fails with the delivery loss visible instead.
+            this.#options.control().settleExecution(launch.executionId, "failed");
+            this.#sessions.delete(launch.executionId);
           });
           return;
         }

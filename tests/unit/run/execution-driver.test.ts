@@ -296,6 +296,38 @@ describe("ExecutionDriver", () => {
     expect(delivered).toEqual([executionId]);
   });
 
+  it("does not schedule a round for a turn that settles during a stop", async () => {
+    // `docs/run-lifecycle.md` §Stopping: "Results arriving during stop are
+    // retained but do not schedule another round." The stop owns the settlement;
+    // the goal harness's continuation is not followed.
+    const session = new FakeSession();
+    const control = new ControlService({ readInput: () => "input" });
+    const started = control.submit({
+      requestId: "r1",
+      actor: { principalId: "user-1" },
+      action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
+    });
+    const executionId = started.executionId!;
+    const driver = new ExecutionDriver({
+      host: new SessionHost({ async open() { return session; } }),
+      control: () => control,
+      onTurnSettled: () => "read the second source",
+    });
+
+    await driver.start({ ...launch, executionId }, "do the thing");
+    // The stop is accepted through the control first: `stopping` is what the
+    // driver's own stop settles, and it is the state a later settled turn must
+    // not schedule a round from.
+    control.submit({ requestId: "r2", actor: { principalId: "user-1" }, action: { kind: "stop", executionId } });
+    await driver.stop(executionId);
+    session.emit({ type: "agent_settled", aborted: false });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(session.followUps).toEqual([]);
+    expect(control.stateOf(executionId)).toBe("stopped");
+  });
+
   it("does not report the continuation delivered when the follow-up fails", async () => {
     const session = new FakeSession();
     session.followUp = async () => {
@@ -325,8 +357,8 @@ describe("ExecutionDriver", () => {
     await Promise.resolve();
 
     expect(delivered).toEqual([]);
-    // The ordinary settlement records the state the session reported; the
-    // point here is that the failed follow-up consumed nothing.
-    expect(control.stateOf(executionId)).toBe("completed");
+    // A continuation that could not be delivered leaves the goal unfulfilled,
+    // and completion is what a fulfilled goal gets: the execution fails instead.
+    expect(control.stateOf(executionId)).toBe("failed");
   });
 });
