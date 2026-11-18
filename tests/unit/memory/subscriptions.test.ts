@@ -351,3 +351,46 @@ class SubscriptionRecorder implements SubscriptionStore {
       expect(change.documentId).toBe("doc-1");
     })();
   });
+
+  it("authorizes each diff side at its own revision", async () => {
+    // `docs/memory.md` §Memory Subscription: "Both sides of each displayed diff
+    // require access; newly granted access can supply current content without
+    // exposing an unauthorized old version." A callback that only receives the
+    // document ID cannot tell the two sides apart, so it cannot withhold the old
+    // one while supplying the new one.
+    const seen: (string | undefined)[] = [];
+    const memory = new MemoryStore({
+      repositoryDirectory: memoryDirectory(),
+      // Writable and readable, except a read at the first revision: the older side
+      // is the one this gate refuses.
+      authorize: (documentId, revision) => {
+        seen.push(revision);
+        if (revision === undefined) return true;
+        return !(documentId === "doc-1" && revision === oldRevision);
+      },
+    });
+    const subscriptions = new MemorySubscriptions(memory);
+    const first = await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One\n\nfirst body" }],
+      rationale: "first",
+    });
+    oldRevision = first.repositoryRevision;
+    const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
+    const contentRef = (await memory.read({ documentId: "doc-1" })).contentRef;
+    await memory.change({
+      requestId: "request-2",
+      expectedRepositoryRevision: first.repositoryRevision,
+      edits: [{ documentId: "doc-1", expectedContentRef: contentRef, markdown: "# One\n\nsecond body" }],
+      rationale: "second",
+    });
+
+    const batch = subscriptions.deliver(subscription.subscriptionId)!;
+
+    // Both sides were named: the old one refused, the newer one allowed, so the
+    // batch carries the current content and no diff of the old side.
+    expect(seen).toContain(first.repositoryRevision);
+    expect(batch.changes[0]?.unified).toBeUndefined();
+  });
+  let oldRevision: string;

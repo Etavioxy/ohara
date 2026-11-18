@@ -459,3 +459,42 @@ describe("restore rejects links", () => {
     await expect(service.restore(exported.bundlePath, join(directory, "restored"))).rejects.toThrow(/link/i);
   });
 });
+
+describe("restore imports only the Memory repository's own refs", () => {
+  it("does not let a bundle introduce a ref the host never published", async () => {
+    // A bundle is read-only export data. Importing `refs/*` would let it write any
+    // ref it names — including the published ref a Memory read resolves against.
+    const directory = await root();
+    const memoryDirectory = join(directory, "memory");
+    await promisify(execFile)("git", ["init", "--bare", memoryDirectory]);
+    const git = promisify(execFile);
+    const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+    const commitResult = await git("git", [
+      "-C", memoryDirectory, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", emptyTree, "-m", "initial",
+    ]);
+    const commit = commitResult.stdout.trim();
+    await git("git", ["-C", memoryDirectory, "update-ref", "refs/heads/main", commit]);
+    // A ref the host never publishes: nothing in the Memory repository writes
+    // `refs/notes/*`, so a restore that imported `refs/*` would carry it too.
+    await git("git", ["-C", memoryDirectory, "update-ref", "refs/notes/hostile", commit]);
+
+    const store = await ExecutionStore.open(join(directory, "state"));
+    stores.push(store);
+    const objects = new ContentObjectStore(join(directory, "objects"));
+    const service = new BackupService(join(directory, "data"), objects, async () => true);
+    // The real source, so the bundle carries a Memory repository to import.
+    const sources = new HostBackupSources({
+      store,
+      sessionsDirectory: join(directory, "sessions"),
+      memoryDirectory,
+    });
+    const exported = await service.export({ destination: "local", objects: [], policyMetadata: {}, sources });
+    const restored = await service.restore(exported.bundlePath, join(directory, "restored"));
+
+    // The declared refs arrive; nothing outside them does.
+    const refs = await git("git", ["-C", join(restored, "memory"), "for-each-ref", "--format=%(refname)"]);
+    for (const ref of refs.stdout.split("\n").filter((line) => line.length > 0)) {
+      expect(ref).toMatch(/^refs\/(heads|tags|ohara\/memory)\//);
+    }
+  });
+});

@@ -574,12 +574,19 @@ export class MemoryStore {
    * every document at that revision. A document the caller may not read is absent
    * rather than redacted.
    */
-  documentsAt(revision: string, authorize: (documentId: string) => boolean): Map<string, DocumentState> {
+  documentsAt(
+    revision: string,
+    authorize: (documentId: string, repositoryRevision?: string) => boolean,
+  ): Map<string, DocumentState> {
     const snapshot = this.#revisions.find((candidate) => candidate.commit === revision);
     if (snapshot === undefined) {
       throw new MemoryError("unknown_revision", `unknown memory revision: ${revision}`);
     }
-    return new Map([...snapshot.documents].filter(([documentId]) => authorize(documentId)));
+    // The revision is passed through: `docs/memory.md` §Access Interface has the
+    // Identity Gate check "both the historical resource policy and current
+    // authorization", and a callback that only receives the document ID cannot do
+    // the first of those.
+    return new Map([...snapshot.documents].filter(([documentId]) => authorize(documentId, revision)));
   }
 
   /**
@@ -605,7 +612,7 @@ export class MemoryStore {
   }
 
   /** Reports whether the current authorization permits reading a document. */
-  isReadable(documentId: string): boolean {
-    return this.#options.authorize(documentId);
+  isReadable(documentId: string, repositoryRevision?: string): boolean {
+    return this.#options.authorize(documentId, repositoryRevision);
   }
 }

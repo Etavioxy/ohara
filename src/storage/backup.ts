@@ -260,8 +260,10 @@ export class BackupService {
 
     await mkdir(join(destination, "objects"), { recursive: true, mode: 0o700 });
     for (const object of manifest.objects) {
-      // The hash is a manifest field, so it is untrusted like any member name.
-      const content = await readFile(containedPath(join(bundlePath, "objects"), object.sha256));
+      // The hash is a manifest field, so it is untrusted like any member name —
+      // and a bundle could hold `objects/<sha>` as a link out of itself, which a
+      // lexical containment check cannot see.
+      const content = await readFile(await linkedMemberPath(join(bundlePath, "objects"), object.sha256));
       const digest = createHash("sha256").update(content).digest("hex");
       if (digest !== object.sha256) {
         throw new BackupError(`restored object hash mismatch: ${object.sha256}`);
@@ -295,9 +297,23 @@ export class BackupService {
         await promisify(execFile)("git", ["init", "--bare", memoryDirectory], { timeout: 30_000 });
         // `unbundle` only reports what a bundle holds; fetching it is what writes
         // the refs, so the restored repository actually has the commits.
-        await promisify(execFile)("git", ["-C", memoryDirectory, "fetch", resolve(from), "+refs/*:refs/*"], {
-          timeout: 60_000,
-        });
+        // Only the refs the Memory repository itself publishes are imported. A
+        // bundle is read-only export data, and `refs/*` would let it introduce refs
+        // the host never had — including its own `refs/ohara/memory/published`,
+        // which is what a Memory read resolves against.
+        await promisify(execFile)(
+          "git",
+          [
+            "-C",
+            memoryDirectory,
+            "fetch",
+            resolve(from),
+            "+refs/ohara/memory/*:refs/ohara/memory/*",
+            "+refs/heads/*:refs/heads/*",
+            "+refs/tags/*:refs/tags/*",
+          ],
+          { timeout: 60_000 },
+        );
         continue;
       }
       await mkdir(memoryDirectory, { recursive: true, mode: 0o700 });

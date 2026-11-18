@@ -264,7 +264,9 @@ export class MemorySubscriptions {
     for (const documentId of this.#memory.changedBetween(input.fromRevision, toRevision)) {
       // A revoked document contributes no content to the batch.
       if (!this.#memory.isReadable(documentId)) continue;
-      const document = this.#memory.documentsAt(toRevision, (id) => this.#memory.isReadable(id)).get(documentId);
+      const document = this.#memory
+        .documentsAt(toRevision, (id, revision) => this.#memory.isReadable(id, revision))
+        .get(documentId);
       changes.push(
         document === undefined
           ? { documentId, deleted: true }
@@ -286,7 +288,9 @@ export class MemorySubscriptions {
       if (!subscription.documentIds.includes(documentId)) continue;
       // A revoked document contributes no content to the batch.
       if (!this.#memory.isReadable(documentId)) continue;
-      const document = this.#memory.documentsAt(toRevision, (id) => this.#memory.isReadable(id)).get(documentId);
+      const document = this.#memory
+        .documentsAt(toRevision, (id, revision) => this.#memory.isReadable(id, revision))
+        .get(documentId);
       if (document === undefined) {
         changes.push({ documentId, deleted: true });
         continue;
@@ -294,18 +298,25 @@ export class MemorySubscriptions {
       // Both sides require access. The earlier side is the one this subscription
       // was positioned at; an unreadable side means no diff is displayed, which is
       // the shape that cannot leak an unauthorized old version.
-      const diff = this.#memory.diff({
-        documentId,
-        fromRevision,
-        toRevision,
-        authorizeFrom: (id) => this.#memory.isReadable(id),
-        authorizeTo: (id) => this.#memory.isReadable(id),
-      });
+      // Both sides are checked at their own revision: an old side must satisfy the
+      // policy that governed it, and a newly granted access may supply the current
+      // content without exposing the older one. A refused old side is therefore not
+      // an error — it means this change has no diff to display.
+      const olderSideReadable = this.#memory.isReadable(documentId, fromRevision);
+      const diff = olderSideReadable
+        ? this.#memory.diff({
+            documentId,
+            fromRevision,
+            toRevision,
+            authorizeFrom: (id) => this.#memory.isReadable(id, fromRevision),
+            authorizeTo: (id) => this.#memory.isReadable(id, toRevision),
+          })
+        : undefined;
       changes.push({
         documentId,
         markdown: document.markdown,
         deleted: false,
-        ...(diff.changed ? { unified: diff.unified } : {}),
+        ...(diff?.changed === true ? { unified: diff.unified } : {}),
       });
     }
     return changes;
