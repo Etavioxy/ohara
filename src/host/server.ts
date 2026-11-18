@@ -829,16 +829,18 @@ export class HostServer {
   }
 
   #handleExecution(executionId: string, response: ServerResponse): void {
-    const state = this.#options.control.stateOf(executionId);
-    if (state === undefined) {
+    const live = this.#options.control.stateOf(executionId);
+    // `docs/storage.md` §Events and native history: a restart "reconciles request/result
+    // positions and publishes missing metadata before accepting resume". The row is what
+    // the restart reads, so an execution this process did not start is answered from it
+    // rather than reported absent — the alternative would make a stopped execution look
+    // like one that never existed.
+    const stored = this.#options.store?.readExecution(executionId);
+    if (live === undefined && stored === undefined) {
       this.#json(response, 404, { code: "not_found", message: "no such execution" });
       return;
     }
-    // The control service holds the live state; the durable row adds what the
-    // live state does not carry, namely the execution's role and root run. A
-    // restarted host has no live state, so this reports 404 rather than reading
-    // the row back: an execution it no longer remembers is not one it can serve.
-    const stored = this.#options.store?.readExecution(executionId);
+    const state = live ?? stored!.state;
     this.#json(response, 200, {
       id: executionId,
       state,
