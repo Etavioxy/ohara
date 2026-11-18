@@ -95,6 +95,7 @@ describe("ProbeStore adoption", () => {
   const adoption = {
     adoptionId: "adopt-1",
     executionId: "execution-2",
+    decisionId: "decision-1",
     probeId: "",
     revision: "1",
     findingRefs: ["ohara://probe/finding-1?revision=1"],
@@ -121,6 +122,7 @@ describe("ProbeStore adoption", () => {
     const recorded = timed.adopt({
       adoptionId: "adopt-1",
       executionId: "execution-2",
+      decisionId: "decision-1",
       probeId: record.probeId,
       revision: record.revision,
       findingRefs: ["ohara://probe/finding-1?revision=1"],

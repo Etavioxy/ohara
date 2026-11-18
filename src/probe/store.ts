@@ -55,6 +55,8 @@ export interface ProbePublication {
 export interface ProbeAdoptionInput {
   adoptionId: string;
   executionId: string;
+  /** The reuse decision the adoption binds to the output. */
+  decisionId: string;
   probeId: string;
   revision: string;
   findingRefs: string[];

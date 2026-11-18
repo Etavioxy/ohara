@@ -12,6 +12,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { ProbeStore } from "./store.js";
 
 export type ReuseOutcome = "reuse" | "supplement" | "investigate_new";
 
@@ -65,7 +66,7 @@ export interface AdoptionInput {
   decisionId: string;
   probeId: string;
   revision: string;
-  findings: string[];
+  findingRefs: string[];
   outputRef: string;
 }
 
@@ -73,6 +74,8 @@ export interface Adoption extends AdoptionInput {}
 
 export interface ReuseHarnessOptions {
   authorize(probeId: string, revision: string): boolean;
+  /** The Probe store the adoption is recorded in, with its candidate check and own time. */
+  probes: ProbeStore;
 }
 
 export class ReuseError extends Error {
@@ -85,7 +88,6 @@ export class ReuseError extends Error {
 export class ReuseHarness {
   readonly #options: ReuseHarnessOptions;
   readonly #assessments = new Map<string, ReuseAssessment>();
-  readonly #adoptions = new Map<string, Adoption>();
 
   constructor(options: ReuseHarnessOptions) {
     this.#options = options;
@@ -135,18 +137,23 @@ export class ReuseHarness {
   /**
    * Binds an assessment to a produced output.
    *
-   * Recording the same adoption ID twice does not inflate reuse counts.
+   * The adoption is recorded in the Probe store, which checks that the
+   * candidate resolves and is readable and gives the adoption its own time;
+   * recording the same adoption ID twice does not inflate reuse counts.
    */
   adopt(input: AdoptionInput): Adoption {
     if (!this.#assessments.has(input.decisionId)) {
       throw new ReuseError(`unknown decision: ${input.decisionId}`);
     }
-    const existing = this.#adoptions.get(input.adoptionId);
-    if (existing !== undefined) return existing;
-
-    const adoption: Adoption = { ...input };
-    this.#adoptions.set(input.adoptionId, adoption);
-    return adoption;
+    return this.#options.probes.adopt({
+      adoptionId: input.adoptionId,
+      executionId: input.executionId,
+      decisionId: input.decisionId,
+      probeId: input.probeId,
+      revision: input.revision,
+      findingRefs: input.findingRefs,
+      outputRef: input.outputRef,
+    });
   }
 
   assessments(): ReuseAssessment[] {
@@ -154,6 +161,8 @@ export class ReuseHarness {
   }
 
   adoptions(): Adoption[] {
-    return [...this.#adoptions.values()];
+    return this.#options.probes.adoptions().map((adoption) => ({
+      ...adoption,
+    }));
   }
 }

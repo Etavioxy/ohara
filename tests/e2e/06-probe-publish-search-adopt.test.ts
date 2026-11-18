@@ -52,7 +52,7 @@ async function harness(): Promise<Harness> {
     index,
     authorize: () => true,
   });
-  const reuse = new ReuseHarness({ authorize: () => true });
+  const reuse = new ReuseHarness({ authorize: () => true, probes });
   return { store, probes, retrieval, reuse, index };
 }
 
@@ -134,7 +134,7 @@ describe("old set 06: a Probe is published, searched, expanded and adopted", () 
       decisionId: assessment.decisionId,
       probeId: published.probeId,
       revision: published.revision,
-      findings: ["the sponsor requirement"],
+      findingRefs: ["the sponsor requirement"],
       outputRef: "ohara://report/visa?revision=1",
     });
 
@@ -147,7 +147,7 @@ describe("old set 06: a Probe is published, searched, expanded and adopted", () 
       decisionId: assessment.decisionId,
       probeId: published.probeId,
       revision: published.revision,
-      findings: ["the sponsor requirement"],
+      findingRefs: ["the sponsor requirement"],
       outputRef: "ohara://report/visa?revision=1",
     });
     expect(replay.adoptionId).toBe(adoption.adoptionId);
