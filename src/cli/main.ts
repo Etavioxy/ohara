@@ -209,16 +209,21 @@ const dependencies: CliDependencies = {
     const records = new RecordService(store, new ContentObjectStore(join(dataRoot(), "objects")));
     const policies = new PolicyStore(store);
     // `docs/run-lifecycle.md` §Checkpoints names `configurationRef` among the references a
-    // checkpoint has to resolve, and nothing published the runtime configuration it points
-    // at — so a checkpoint could not resolve it and reported itself non-resumable. What is
-    // recorded here is the configuration this host is actually running with, not a
-    // placeholder: a reference that resolves to nothing is what the resolver reported.
+    // checkpoint has to resolve, and nothing published the configuration it points at — so
+    // a checkpoint could not resolve it and reported itself non-resumable. What is recorded
+    // is the configuration document itself: `docs/views/app-configuration.md` §Configuration
+    // file, "One file, one truth — Configuration is a TOML document… There is no second
+    // representation that could disagree with the file." A synthesized payload would be
+    // exactly that second representation.
+    const runtimeDocument = new ConfigurationFileService(dataRoot()).read();
     const runtimePayload = await new ContentObjectStore(join(dataRoot(), "objects")).write(
-      Buffer.from(JSON.stringify({ host: "serve" }, null, 2)),
+      Buffer.from(runtimeDocument.text, "utf8"),
     );
     store.recordConfiguration({
       id: "runtime",
-      revision: "1",
+      // The document's own revision, so a reference names the text that was published
+      // rather than a constant that outlives an edit.
+      revision: runtimeDocument.revision,
       kind: "runtime",
       payloadRef: `objects/${runtimePayload.sha256.slice(0, 2)}/${runtimePayload.sha256}`,
     });
@@ -684,18 +689,23 @@ const dependencies: CliDependencies = {
       const revision = memory.store.currentRevision();
       await records.publish(
         {
-          id: "current",
+          // `docs/storage.md:47`: "A Memory revision is its Git commit." The identity is
+          // the commit itself rather than a mutable label like `current` — the source also
+          // says application IDs are UUIDs and that the latest is resolved to a concrete
+          // reference before use, so naming one here is the resolution, not a second
+          // convention.
+          id: revision,
           revision,
           kind: "memory_revision",
-          // The record states the revision it is: a reader that resolves the reference
-          // learns which published commit this checkpoint saw.
-          content: JSON.stringify({ revision }),
+          // The record names the commit it is; a reader that resolves the reference learns
+          // which published revision this checkpoint saw without copying Memory's contents.
+          content: JSON.stringify({ commit: revision }),
           policyRef: memoryPolicyRef,
           recordedAt: new Date().toISOString(),
         },
         () => true,
       );
-      return formatReference({ kind: "memory_revision", id: "current", revision });
+      return formatReference({ kind: "memory_revision", id: revision, revision });
     };
     const history = new SessionHistory({
       store,
@@ -795,7 +805,7 @@ const dependencies: CliDependencies = {
           generation,
           continuationRef,
           memoryVersionRef: await publishMemoryRevision(),
-          configurationRef: "ohara://configuration/runtime?revision=1",
+          configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
         });
       },
     });
@@ -988,7 +998,7 @@ const dependencies: CliDependencies = {
             agentDir: join(dataRoot(), "agent"),
             modelProfileRef: request.modelProfileRef,
             scopeRef: request.scopeRef,
-            configurationRef: "ohara://configuration/runtime?revision=1",
+            configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
           },
           `${request.task}${selection}`,
         );
@@ -1592,7 +1602,7 @@ const dependencies: CliDependencies = {
               modelProfileRef:
                 process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
               scopeRef: "ohara://scope/main?revision=1",
-              configurationRef: "ohara://configuration/runtime?revision=1",
+              configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
             },
             request.prompt,
           )
@@ -1687,7 +1697,7 @@ const dependencies: CliDependencies = {
           // row names it rather than the source session the branch was cut out of.
           sessionId: sessionManagerSessionIdOf(branch.branchSessionPath),
           scopeRef: "ohara://scope/main?revision=1",
-          configurationRef: "ohara://configuration/runtime?revision=1",
+          configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
           readPolicies: [],
           state: "running",
         });
@@ -1706,7 +1716,7 @@ const dependencies: CliDependencies = {
               modelProfileRef:
                 process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
               scopeRef: "ohara://scope/main?revision=1",
-              configurationRef: "ohara://configuration/runtime?revision=1",
+              configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
               // The branch is the session: opening it by path is what continues the
               // conversation rather than starting a second, unrelated one.
               sourceSessionId: branch.branchSessionPath,
@@ -1759,7 +1769,7 @@ const dependencies: CliDependencies = {
               modelProfileRef:
                 process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
               scopeRef: "ohara://scope/main?revision=1",
-              configurationRef: "ohara://configuration/runtime?revision=1",
+              configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
               // A continuation fork continues the branch; an initial fork starts a fresh
               // session, which is the absence of a source.
               ...(request.branchSessionPath === undefined ? {} : { sourceSessionId: request.branchSessionPath }),
