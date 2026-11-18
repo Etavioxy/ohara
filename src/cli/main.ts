@@ -338,12 +338,14 @@ const dependencies: CliDependencies = {
     // The archive service moves inactive payloads into bundles and records where
     // they went; its authorization and policy both come from the store.
     const { buildArchiveService } = await import("../storage/archive-services.js");
+    const { executionOfPolicy } = await import("../host/execution-policy.js");
     const archive = buildArchiveService({
       root: dataRoot(),
       store,
       objects: new ContentObjectStore(join(dataRoot(), "objects")),
       records,
       policies,
+      resourceOfPolicy: executionOfPolicy,
     });
 
     // The session port resolves a Model Profile from the configuration store and
@@ -1997,6 +1999,7 @@ const dependencies: CliDependencies = {
     const { PolicyStore } = await import("../storage/policies.js");
     const { buildArchiveService } = await import("../storage/archive-services.js");
     const { parseReference } = await import("../storage/reference.js");
+    const { executionOfPolicy } = await import("../host/execution-policy.js");
 
     // Archiving writes: it moves a payload and records where it went, so it needs
     // a writable handle. It does not need the host lease, because it does not
@@ -2006,7 +2009,9 @@ const dependencies: CliDependencies = {
       const objects = new ContentObjectStore(join(dataRoot(), "objects"));
       const records = new RecordService(store, objects);
       const policies = new PolicyStore(store);
-      const archive = buildArchiveService({ root: dataRoot(), store, objects, records, policies });
+      const archive = buildArchiveService({
+        root: dataRoot(), store, objects, records, policies, resourceOfPolicy: executionOfPolicy,
+      });
 
       const parsed = parseReference(reference);
       const row = records.describe(parsed.id, parsed.revision, () => true);

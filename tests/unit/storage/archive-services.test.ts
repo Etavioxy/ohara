@@ -101,3 +101,59 @@ describe("buildArchiveService", () => {
     await store.close();
   });
 });
+
+describe("buildArchiveService under an execution policy", () => {
+  it("archives a record whose id is not the resource its policy grants on", async () => {
+    // A policy that governs one execution grants on that execution, and the records filed
+    // under it carry their own ids. Asking by record id never matches, so every such
+    // record used to be refused — the archive was written, the manifest said `archived`,
+    // and the command still failed. The caller now supplies the resource.
+    const dir = await root();
+    const store = await ExecutionStore.open(dir);
+    const objects = new ContentObjectStore(join(dir, "objects"));
+    const records = new RecordService(store, objects);
+    const policies = new PolicyStore(store);
+    const executionId = "execution-7";
+    const policyRef = `ohara://policy/execution/${executionId}`;
+    policies.publish({
+      id: policyRef,
+      grants: [{ principalId: "host-user", resourceId: executionId, actions: ["read", "write"] }],
+      inheritedRefs: [],
+    });
+
+    const published = await records.publish(
+      {
+        id: "checkpoint-abc",
+        revision: "1",
+        kind: "checkpoint",
+        content: "checkpoint body",
+        policyRef,
+        recordedAt: "2026-01-01T00:00:00.000Z",
+      },
+      () => true,
+    );
+    const reference = "ohara://checkpoint/checkpoint-abc?revision=1";
+
+    const archive = buildArchiveService({
+      root: dir,
+      store,
+      objects,
+      records,
+      policies,
+      resourceOfPolicy: (policy) => policy.startsWith("ohara://policy/execution/")
+        ? policy.slice("ohara://policy/execution/".length)
+        : undefined,
+    });
+    await archive.archive({
+      reference,
+      sha256: published.sha256,
+      active: false,
+      originalLocator: published.sha256,
+    });
+
+    // The move completed: the reference resolves from the archive, and the row says so.
+    expect(await archive.resolve(reference)).toEqual(Buffer.from("checkpoint body"));
+    expect(store.readArchive(reference)).toBeDefined();
+    await store.close();
+  });
+});

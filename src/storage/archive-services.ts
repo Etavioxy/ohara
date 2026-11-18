@@ -24,6 +24,16 @@ export interface ArchiveServicesOptions {
   policies: PolicyStore;
   /** The principal an archive operation runs as. */
   principalId?: string;
+  /**
+   * The resource an execution policy grants on.
+   *
+   * A policy that governs one execution grants on the execution, not on the record filed
+   * under it: a checkpoint's own id is its UUID and never equals the execution it belongs
+   * to, so asking by record id refused every such record. The caller supplies this rather
+   * than storage importing the rule, which would invert the dependency between the
+   * storage layer and the host that owns execution identity.
+   */
+  resourceOfPolicy?: (policyRef: string) => string | undefined;
 }
 
 export function buildArchiveService(options: ArchiveServicesOptions): ArchiveService {
@@ -36,13 +46,22 @@ export function buildArchiveService(options: ArchiveServicesOptions): ArchiveSer
     // reference sees the same result as one asking for a reference that is not
     // archived.
     authorize: (reference, policyRef) => {
-      let id: string;
-      try {
-        id = parseReference(reference).id;
-      } catch {
-        return false;
+      // The resource a policy grants on comes from the caller: an execution policy grants
+      // on its execution, and a checkpoint's own id never equals that execution, so asking
+      // by record id refused records filed under such a policy. A policy that grants on a
+      // named resource falls back to the record's own id, which is that resource.
+      const owner = options.resourceOfPolicy?.(policyRef);
+      let resource: string;
+      if (owner !== undefined) {
+        resource = owner;
+      } else {
+        try {
+          resource = parseReference(reference).id;
+        } catch {
+          return false;
+        }
       }
-      return options.policies.authorizes(policyRef, principalId, id, "read");
+      return options.policies.authorizes(policyRef, principalId, resource, "read");
     },
     // The policy comes from the record, not from the caller.
     policyOfRecord: (reference) => {
