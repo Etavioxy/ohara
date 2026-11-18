@@ -92,13 +92,12 @@ export interface UnifiedResult {
    *
    * §Observable checks: "Tests distinguish no result, partial scan, unavailable
    * storage and missing permission." `ok` with an empty page is no result;
-   * `partial` is a bounded scan; `unavailable` means the index could not be read;
-   * `permission` means everything that would have matched is unreadable to this
-   * principal. The three are not interchangeable: a permission answer must not
-   * read as "nothing exists", and an unavailable one must not read as "nothing
-   * matched".
+   * `partial` is a bounded scan; `unavailable` means the index could not be read.
+   * An unavailable answer must not read as "nothing matched", which is why it
+   * carries `partial` rather than `complete`. Inaccessible records are excluded
+   * rather than reported, so there is no fourth state for them.
    */
-  state: "ok" | "partial" | "unavailable" | "permission";
+  state: "ok" | "partial" | "unavailable";
   /**
    * Why a filter removed kinds from the result, when one did.
    *
@@ -618,11 +617,13 @@ export class UnifiedSearch {
       return { queryId, snapshotRevision, hits: [], completeness: "partial", state: "unavailable" };
     }
     const sources = this.#options.sources();
-    const readable = sources.filter((source) => source.authorize());
-    const authorized = new Set(readable.map((source) => source.reference));
-    if (authorized.size === 0 && sources.length > 0) {
-      return { queryId, snapshotRevision, hits: [], completeness: "complete", state: "permission" };
-    }
+    // `docs/views/global-search.md` §Indexed material: "inaccessible records are
+    // excluded." Excluded means indistinguishable from absent: a state that said
+    // "records exist but you may not read them" would disclose their existence,
+    // which §Authorized discovery and the host protocol both forbid. A query whose
+    // every candidate is unreadable therefore answers as an ordinary complete
+    // empty result.
+    const authorized = new Set(sources.filter((source) => source.authorize()).map((source) => source.reference));
     this.#dates = dates;
 
     // §Query and result: "Whitespace-only text requests filtered browsing;
@@ -1010,7 +1011,12 @@ export class UnifiedSearch {
     for (const segment of segmenter.segment(original)) {
       const normalizedSegment = segment.segment.normalize("NFKC").toLowerCase();
       const normalizedLength = [...normalizedSegment].length;
-      if (normalizedIndex < position) {
+      // The last segment whose expansion covers the match start. A compatibility
+      // character can expand (NFKC turns `ﬃ` into `ffi`), so a match inside that
+      // expansion begins after this segment's normalized start while still being
+      // produced by this segment's own characters.
+      const coversStart = normalizedIndex + normalizedLength > position;
+      if (!coversStart) {
         normalizedIndex += normalizedLength;
         cursor += segment.segment.length;
         continue;

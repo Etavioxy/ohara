@@ -14,7 +14,13 @@ import { HostEndpoint, type PublishedEndpoint } from "./endpoint.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
 import type { DiagnosticStore, RecordedOutcome } from "../storage/diagnostics.js";
 import type { ConfigurationFileService } from "./configuration-service.js";
-import { parseUnifiedSearchRequest, UnifiedRequestError, type UnifiedSearch, type UnifiedResult } from "../search/unified.js";
+import {
+  parseUnifiedSearchRequest,
+  UnifiedCursorError,
+  UnifiedRequestError,
+  type UnifiedSearch,
+  type UnifiedResult,
+} from "../search/unified.js";
 import { parseScenarioDevelopmentCommand, type ScenarioDevelopmentSurface } from "../scenarios/development-protocol.js";
 import {
   ControlError,
@@ -409,12 +415,20 @@ export class HostServer {
         this.#json(response, 400, { code: "malformed_input", message: error.message });
         return;
       }
-      // A cursor the search refuses is a restart request, not a server fault:
-      // `docs/views/global-search.md` §Ordering and snapshots wants the client to
-      // start a new query rather than page from a superseded one.
-      this.#json(response, 409, {
-        code: "search_cursor_invalid",
-        message: (error as Error).message,
+      if (error instanceof UnifiedCursorError) {
+        // A cursor the search refuses is a restart request, not a server fault:
+        // `docs/views/global-search.md` §Ordering and snapshots wants the client to
+        // start a new query rather than page from a superseded one.
+        this.#json(response, 409, { code: "search_cursor_invalid", message: error.message });
+        return;
+      }
+      // Anything else is the index being unreadable. `docs/host-connection-protocol.md`
+      // §HTTP surface: 503 is "unavailable host capability", and answering it here
+      // keeps a storage failure from being reported as a malformed request or as
+      // a stale cursor, either of which would send the client to the wrong remedy.
+      this.#json(response, 503, {
+        code: "unified_search_unavailable",
+        message: "the search index could not be read",
       });
       return;
     }

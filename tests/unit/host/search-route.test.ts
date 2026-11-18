@@ -296,3 +296,36 @@ describe("POST /api/search date boundaries", () => {
     }
   });
 });
+
+describe("POST /api/search failure kinds", () => {
+  it("answers an unreadable index as an unavailable capability, not a stale cursor", async () => {
+    // `docs/host-connection-protocol.md` §HTTP surface: 503 is "unavailable host
+    // capability". A storage failure reported as 400 or 409 would send the client
+    // to the wrong remedy.
+    const directory = await root();
+    const store = await ExecutionStore.open(directory);
+    stores.push(store);
+    const search = {
+      search: () => {
+        throw new Error("the index cannot be read");
+      },
+    };
+    const control = new ControlService({ store, readInput: () => Promise.resolve(""), startExecution: () => Promise.resolve() } as never);
+    const server = new HostServer({ port: 0, control, store, search: search as never });
+    const published = await server.listen();
+    servers.push({ close: () => server.close() });
+    try {
+      const response = await fetch(`${published.origin}/api/search`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${server.credential}`, origin: published.origin },
+        body: JSON.stringify({ queryId: "q-1", text: "visa", kinds: [], tagKeys: [], tagMode: "all", pageSize: 20 }),
+      });
+
+      expect(response.status).toBe(503);
+      const body = (await response.json()) as { code: string };
+      expect(body.code).toBe("unified_search_unavailable");
+    } finally {
+      await store.close();
+    }
+  });
+});

@@ -130,6 +130,9 @@ describe("UnifiedSearch", () => {
       // complete zero.
       expect(result.hits.length).toBeGreaterThan(0);
       expect(result.completeness).toBe("partial");
+      // The state names the same fact the completeness does: a bounded scan that
+      // stopped at its ceiling, not a window that was read to the end.
+      expect(result.state).toBe("partial");
       expect(result.nextCursor).toBeDefined();
     } finally {
       await store.close();
@@ -429,15 +432,73 @@ describe("UnifiedSearch result states", () => {
     }
   });
 
-  it("reports missing permission as its own state, not as no result", async () => {
-    // Every object the query would match is one this principal may not read. That
-    // is not "nothing matched": the answer must not claim it searched them.
-    const { search, store } = await searchWith([
+  it("excludes a record the caller may not read so the answer matches absence", async () => {
+    // `docs/views/global-search.md` §Indexed material: "inaccessible records are
+    // excluded." Excluded must be indistinguishable from absent — a state naming
+    // the denial would disclose that the record exists, which §Authorized
+    // discovery forbids. So this answers exactly as a search over no records.
+    const denied = await searchWith([
       { ...sourceOf("memory", "ohara://memory/denied", "Title", "the visa route"), authorize: () => false },
     ]);
+    const absent = await searchWith([]);
     try {
-      const result = search.search({ text: "visa route" });
-      expect(result.state).toBe("permission");
+      const withDenied = denied.search.search({ text: "visa route" });
+      const withNothing = absent.search.search({ text: "visa route" });
+
+      expect(withDenied.hits).toEqual([]);
+      // The observable answer is the same one an empty index gives.
+      expect(withDenied.state).toBe(withNothing.state);
+      expect(withDenied.completeness).toBe(withNothing.completeness);
+    } finally {
+      await denied.store.close();
+      await absent.store.close();
+    }
+  });
+});
+
+describe("UnifiedSearch byte ranges under compatibility expansion", () => {
+  it("does not attribute a match inside an expansion to a later grapheme", async () => {
+    // `docs/views/global-search.md` §Ngram storage requires NFKC and §Unified
+    // Search requires the original byte range. A compatibility character expands
+    // under NFKC: `ﬃ` normalizes to `ffi`, so a query matching `fi` starts inside
+    // that expansion and its range must still be that one character.
+    const body = "the oﬃce holds the visa route";
+    const { search, store } = await searchWith([sourceOf("memory", "ohara://memory/ligature", "Ligature", body)]);
+    try {
+      const hit = search.search({ text: "ffi" }).hits[0];
+      expect(hit).toBeDefined();
+      const range = hit!.originalByteRanges[0]!;
+      const matched = Buffer.from(body, "utf8").subarray(range.start, range.end).toString("utf8");
+      // The range covers the character that produced the match, not a later one.
+      expect(matched).toContain("ﬃ");
+      // And a query matching a substring inside the expansion is still attributed
+      // to the same character.
+      const inner = search.search({ text: "fi" }).hits[0];
+      expect(inner).toBeDefined();
+      const innerRange = inner!.originalByteRanges[0]!;
+      const innerMatched = Buffer.from(body, "utf8").subarray(innerRange.start, innerRange.end).toString("utf8");
+      expect(innerMatched).toContain("ﬃ");
+    } finally {
+      await store.close();
+    }
+  });
+});
+
+describe("UnifiedSearch anchor stability", () => {
+  it("yields the same anchor for the same revision after an index rebuild", async () => {
+    // `docs/views/global-search.md` §Observable checks: "The same source revision
+    // must yield stable anchors before and after index rebuild."
+    const sources = [sourceOf("memory", "ohara://memory/anchor-stable", "Anchor", "the visa route needs a sponsor")];
+    const { search, store } = await searchWith(sources);
+    try {
+      const before = search.search({ text: "visa route" }).hits[0]!;
+      // A rebuild replaces every projection row; the anchor must not move.
+      search.reindex(sources);
+      const after = search.search({ text: "visa route" }).hits[0]!;
+
+      expect(before.anchor).toBeDefined();
+      expect(after.anchor).toBe(before.anchor);
+      expect(after.originalByteRanges).toEqual(before.originalByteRanges);
     } finally {
       await store.close();
     }
