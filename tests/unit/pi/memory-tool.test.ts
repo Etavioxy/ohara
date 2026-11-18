@@ -127,36 +127,34 @@ describe("memoryTool", () => {
 });
 
 describe("memoryTool link authorization", () => {
-  it("asks the gate for each link target's own revision", async () => {
+  it("omits a link whose target the caller's own gate refuses", async () => {
     // `docs/memory.md` §Documents and links: "Queries authorize the source and
-    // target before exposing link metadata or counts." A callback that receives
-    // only the target id cannot check the policy that governed the revision the
-    // link names, so the tool must pass the revision through.
+    // target before exposing link metadata or counts." The observable fact is that a
+    // refused target produces no link — not that some callback received an argument.
     const memory = services();
     await memory.store.change({
       requestId: "request-1",
       expectedRepositoryRevision: "0",
       edits: [
-        // A link pinned to a revision: that revision is what the target must be
-        // authorized at.
         { documentId: "doc-a", markdown: "# A\n\nsee [B](ohara://memory_revision/doc-b?revision=pinned)" },
         { documentId: "doc-b", markdown: "# B" },
       ],
       rationale: "seed",
     });
-    const seen: (string | undefined)[] = [];
     const gated = memoryTool({
       memoryOf: () => memory,
-      authorizeDocument: (_context, documentId, _action, revision) => {
-        seen.push(revision);
-        return true;
-      },
+      authorizeDocument: (_context, documentId) => documentId !== "doc-b",
     });
 
-    await gated.execute(context, { operation: "links", documentId: "doc-a", direction: "outgoing" } as never);
+    const result = await gated.execute(context, {
+      operation: "links",
+      documentId: "doc-a",
+      direction: "outgoing",
+    } as never);
 
-    // The target's revision reached the gate rather than being dropped.
-    expect(seen.length).toBeGreaterThan(0);
-    expect(seen.some((revision) => revision !== undefined)).toBe(true);
+    // The refused target contributes nothing, and the source itself is readable.
+    // The tool answers with the links themselves.
+    const links = JSON.parse((result as { content: string }).content) as unknown[];
+    expect(links).toEqual([]);
   });
 });

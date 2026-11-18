@@ -292,6 +292,22 @@ const dependencies: CliDependencies = {
     };
     const memory = buildMemoryServices({
       repositoryDirectory: join(dataRoot(), "memory"),
+      // `docs/storage.md` §Policies: "Effective access intersects the resource
+      // grant with execution scope. User access authenticated by the host and Agent
+      // identities are distinct." A delivered batch is content an execution
+      // receives, so it is judged as that execution — the collection grant, the
+      // document's own policy, and the execution's own scope.
+      subscriberAuthority: (executionId, documentId, revision) => {
+        const principalId = principalOfExecution(executionId);
+        if (principalId === undefined) return false;
+        const action = revision === undefined ? "write" : "read";
+        if (!policies.authorizes(memoryPolicyRef, principalId, MEMORY_RESOURCE, action)) return false;
+        const documentPolicy = memory.policyOf(documentId, revision);
+        if (documentPolicy === undefined) return true;
+        return revision === undefined
+          ? policies.authorizes(documentPolicy, principalId, documentId, action)
+          : policies.authorizesRevision(documentPolicy, revision, principalId, documentId, action);
+      },
       // `docs/storage.md` declares `subscriptions`, and
       // `docs/testing/verification.md` §Memory workspace requires a paused
       // subscription to resume from its retained position: both live in the

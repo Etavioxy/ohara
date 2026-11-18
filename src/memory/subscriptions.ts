@@ -55,6 +55,17 @@ export interface DeliveryBatch {
  * subscription resumes from its retained position". A position a process holds
  * in a Map is lost on restart, so the position and the paused state are records.
  */
+/**
+ * Authorizes one revision of a document for the executing subscriber.
+ *
+ * `docs/storage.md` §Policies: "Effective access intersects the resource grant with
+ * execution scope. User access authenticated by the host and Agent identities are
+ * distinct." So a delivered batch is judged as the subscriber's execution, not as
+ * the host user: the store-wide callback answers for the host, and a subscription
+ * that used it would hand an execution content its own scope never granted.
+ */
+export type SubscriberAuthorization = (executionId: string, documentId: string, repositoryRevision?: string) => boolean;
+
 export interface SubscriptionStore {
   query<T>(sql: string, ...parameters: unknown[]): T[];
   run(sql: string, ...parameters: unknown[]): unknown;
@@ -65,9 +76,17 @@ export class MemorySubscriptions {
   readonly #subscriptions = new Map<string, Subscription>();
   readonly #batches = new Map<string, DeliveryBatch>();
   readonly #store: SubscriptionStore | undefined;
+  readonly #authority: SubscriberAuthorization | undefined;
 
-  constructor(memory: MemoryStore, store?: SubscriptionStore) {
+  constructor(
+    memory: MemoryStore,
+    store?: SubscriptionStore,
+    authority?: SubscriberAuthorization,
+  ) {
     this.#memory = memory;
+    // A store with no subscriber authority is one whose reader is the host itself;
+    // then the store's own callback is the whole answer.
+    this.#authority = authority;
     this.#store = store;
     if (store !== undefined) {
       // The shape `docs/storage.md` declares: "id PK, execution_id FK,
@@ -262,8 +281,9 @@ export class MemorySubscriptions {
     const toRevision = this.#memory.currentRevision();
     const changes: DeliveryChange[] = [];
     for (const documentId of this.#memory.changedBetween(input.fromRevision, toRevision)) {
-      // A revoked document contributes no content to the batch.
-      if (!this.#memory.isReadable(documentId)) continue;
+      // A revoked document contributes no content to the batch, and the batch is
+      // judged as the subscriber execution rather than as the host.
+      if (!this.#isReadableFor(input.executionId, documentId)) continue;
       // Absent from the newest revision means deleted; filtered by policy means
       // nothing to deliver, not a tombstone.
       if (!this.#memory.hasDocumentAt(documentId, toRevision)) {
@@ -272,12 +292,12 @@ export class MemorySubscriptions {
         // §Memory Subscription asks that "both sides of each displayed diff require
         // access", and a tombstone for a pair the reader could not read would
         // disclose that the document existed and changed.
-        if (!this.#memory.isReadable(documentId, input.fromRevision)) continue;
+        if (!this.#isReadableFor(input.executionId, documentId, input.fromRevision)) continue;
         changes.push({ documentId, deleted: true });
         continue;
       }
       const document = this.#memory
-        .documentsAt(toRevision, (id, revision) => this.#memory.isReadable(id, revision))
+        .documentsAt(toRevision, (id, revision) => this.#isReadableFor(input.executionId, id, revision))
         .get(documentId);
       if (document === undefined) continue;
       changes.push({ documentId, markdown: document.markdown, deleted: false });
@@ -291,12 +311,19 @@ export class MemorySubscriptions {
     };
   }
 
+  /** Whether the subscriber's execution may read one revision of a document. */
+  #isReadableFor(executionId: string, documentId: string, repositoryRevision?: string): boolean {
+    if (this.#authority === undefined) return this.#memory.isReadable(documentId, repositoryRevision);
+    return this.#authority(executionId, documentId, repositoryRevision);
+  }
+
   #changesBetween(subscription: Subscription, fromRevision: string, toRevision: string): DeliveryChange[] {
     const changes: DeliveryChange[] = [];
     for (const documentId of this.#memory.changedBetween(fromRevision, toRevision)) {
       if (!subscription.documentIds.includes(documentId)) continue;
-      // A revoked document contributes no content to the batch.
-      if (!this.#memory.isReadable(documentId)) continue;
+      // A revoked document contributes no content to the batch, and the batch is
+      // judged as the subscriber execution rather than as the host.
+      if (!this.#isReadableFor(subscription.executionId, documentId)) continue;
       // A document absent from the newest revision was deleted; one filtered out
       // by its own policy at that revision was not. Reporting the second as
       // `deleted` would both lie and disclose that the document changed, which is
@@ -307,13 +334,13 @@ export class MemorySubscriptions {
         // tombstone is a displayed fact about a document, and "both sides of each
         // displayed diff require access". A document the reader could not read at
         // that revision leaves no content and no tombstone.
-        if (this.#memory.isReadable(documentId, fromRevision)) {
+        if (this.#isReadableFor(subscription.executionId, documentId, fromRevision)) {
           changes.push({ documentId, deleted: true });
         }
         continue;
       }
       const document = this.#memory
-        .documentsAt(toRevision, (id, revision) => this.#memory.isReadable(id, revision))
+        .documentsAt(toRevision, (id, revision) => this.#isReadableFor(subscription.executionId, id, revision))
         .get(documentId);
       if (document === undefined) continue;
       // Both sides require access. The earlier side is the one this subscription
@@ -323,14 +350,14 @@ export class MemorySubscriptions {
       // policy that governed it, and a newly granted access may supply the current
       // content without exposing the older one. A refused old side is therefore not
       // an error — it means this change has no diff to display.
-      const olderSideReadable = this.#memory.isReadable(documentId, fromRevision);
+      const olderSideReadable = this.#isReadableFor(subscription.executionId, documentId, fromRevision);
       const diff = olderSideReadable
         ? this.#memory.diff({
             documentId,
             fromRevision,
             toRevision,
-            authorizeFrom: (id) => this.#memory.isReadable(id, fromRevision),
-            authorizeTo: (id) => this.#memory.isReadable(id, toRevision),
+            authorizeFrom: (id) => this.#isReadableFor(subscription.executionId, id, fromRevision),
+            authorizeTo: (id) => this.#isReadableFor(subscription.executionId, id, toRevision),
           })
         : undefined;
       changes.push({

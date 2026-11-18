@@ -10,7 +10,11 @@
 
 import { MemoryStore } from "./store.js";
 import { MemoryLinks } from "./links.js";
-import { MemorySubscriptions, type SubscriptionStore } from "./subscriptions.js";
+import {
+  MemorySubscriptions,
+  type SubscriberAuthorization,
+  type SubscriptionStore,
+} from "./subscriptions.js";
 
 export interface MemoryServicesOptions {
   /** Where the Memory repository lives. */
@@ -25,6 +29,15 @@ export interface MemoryServicesOptions {
    * subscription to resume from its retained position.
    */
   subscriptionStore?: SubscriptionStore;
+  /**
+   * Authorizes a document revision for the executing subscriber.
+   *
+   * `docs/storage.md` §Policies: "Effective access intersects the resource grant
+   * with execution scope. User access authenticated by the host and Agent identities
+   * are distinct." A delivered batch is content an execution receives, so it is
+   * judged as that execution rather than as the host whose callback the store holds.
+   */
+  subscriberAuthority?: SubscriberAuthorization;
 }
 
 /**
@@ -60,6 +73,6 @@ export function buildMemoryServices(options: MemoryServicesOptions): MemoryServi
     store,
     policyOf: (documentId, repositoryRevision) => store.policyOf(documentId, repositoryRevision),
     links: new MemoryLinks(store),
-    subscriptions: new MemorySubscriptions(store, options.subscriptionStore),
+    subscriptions: new MemorySubscriptions(store, options.subscriptionStore, options.subscriberAuthority),
   };
 }

@@ -230,7 +230,7 @@ describe("MemorySubscriptions", () => {
     expect(subscriptions.deliver(subscription.subscriptionId)).toBeDefined();
     void subscription;
   });
-});
+
 
   it("resumes from its retained position after a restart", async () => {
     // `docs/testing/verification.md` §Memory workspace: "A paused subscription
@@ -462,3 +462,38 @@ class SubscriptionRecorder implements SubscriptionStore {
   });
   let newestRevision: string;
   let deletedFromRevision: string;
+
+  it("authorizes a delivered batch as the subscriber execution, not as the host", async () => {
+    // `docs/storage.md` §Policies: "Effective access intersects the resource grant
+    // with execution scope. User access authenticated by the host and Agent
+    // identities are distinct." A batch is content an execution receives, so a
+    // subscriber authority that refuses must withhold the body even when the
+    // store-wide (host) callback would allow it.
+    const memory = new MemoryStore({ repositoryDirectory: memoryDirectory(), authorize: () => true });
+    const seen: string[] = [];
+    const subscriptions = new MemorySubscriptions(memory, undefined, (executionId, documentId) => {
+      seen.push(executionId);
+      return documentId !== "doc-1";
+    });
+    const first = await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "first",
+    });
+    const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
+    const contentRef = (await memory.read({ documentId: "doc-1" })).contentRef;
+    await memory.change({
+      requestId: "request-2",
+      expectedRepositoryRevision: first.repositoryRevision,
+      edits: [{ documentId: "doc-1", expectedContentRef: contentRef, markdown: "# Two" }],
+      rationale: "second",
+    });
+
+    const batch = subscriptions.deliver(subscription.subscriptionId)!;
+
+    // The authority was consulted as the subscriber, and the body was withheld.
+    expect(seen).toContain("execution-1");
+    expect(batch.changes).toEqual([]);
+  });
+});
