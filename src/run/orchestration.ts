@@ -172,28 +172,7 @@ export class OrchestrationService {
     const restored = this.#options.store
       .readOrchestrationOf(executionId)
       .filter((row) => !known.has(row.id))
-      .map((row) => {
-        const condition = deliveryConditionOf(JSON.parse(row.conditionJson));
-        const state = deliveryStateOf(row.state);
-        if (condition === undefined) {
-          throw new Error(`the persisted delivery ${row.id} carries a condition this host does not define`);
-        }
-        if (state === undefined) {
-          throw new Error(`the persisted delivery ${row.id} carries a state this host does not define`);
-        }
-        const record: DeliveryRecord = {
-          deliveryId: row.id,
-          executionId: row.executionId,
-          generation: row.generation,
-          promptRef: row.promptRef,
-          condition,
-          state,
-        };
-        // Adopted into the map so a later state change updates the same record
-        // rather than writing a second row for one delivery.
-        this.#deliveries.set(record.deliveryId, record);
-        return record;
-      });
+      .map((row) => this.#adoptRow(row));
     return [...inMemory, ...restored];
   }
 
@@ -228,6 +207,17 @@ export class OrchestrationService {
     if (inMemory !== undefined) return inMemory;
     const row = this.#options.store?.readOrchestration(deliveryId);
     if (row === undefined) throw new Error(`unknown delivery: ${deliveryId}`);
+    return this.#adoptRow(row);
+  }
+
+  /**
+   * Adopts one persisted row into the map.
+   *
+   * Both read paths — by execution and by delivery id — reconstruct the same
+   * record through this one body, so a validation change cannot leave one path
+   * adopting what the other refuses.
+   */
+  #adoptRow(row: { id: string; executionId: string; generation: string; conditionJson: string; promptRef: string; state: string }): DeliveryRecord {
     const condition = deliveryConditionOf(JSON.parse(row.conditionJson));
     const state = deliveryStateOf(row.state);
     if (condition === undefined) {
@@ -244,6 +234,8 @@ export class OrchestrationService {
       condition,
       state,
     };
+    // Adopted into the map so a later state change updates the same record
+    // rather than writing a second row for one delivery.
     this.#deliveries.set(record.deliveryId, record);
     return record;
   }

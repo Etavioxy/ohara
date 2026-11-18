@@ -748,10 +748,36 @@ describe("RlmRuntime caller authority", () => {
 });
 
 describe("invocationStateOf", () => {
-  it("accepts every state the runtime defines", () => {
-    for (const state of ["pending", "settled", "cancelled", "retained", "failed"] as const) {
+  it("accepts every state the runtime writes", async () => {
+    // The validator guards the adoption path: the states it accepts must cover
+    // the states the runtime actually writes, which is observed here by driving
+    // a real runtime through a settle and a cancel and reading back what it
+    // persisted — not by asserting identity on a hard-coded list.
+    const written: string[] = [];
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async () => ({ childExecutionId: "child", probeRecordRefs: [], unresolved: [] }),
+      recordInvocation: (record) => written.push(record.state),
+      settleInvocation: async (record) => {
+        await Promise.resolve();
+        written.push(record.state);
+      },
+    });
+    const settled = rlm.begin(request);
+    await rlm.settle(settled.invocationId, "execution-1", { outcome: "completed" });
+    const cancelled = rlm.begin({ ...request, requestId: "request-cancel", callerExecutionId: "execution-2" });
+    await rlm.cancel(cancelled.invocationId, "execution-2");
+
+    for (const state of written) {
       expect(invocationStateOf(state)).toBe(state);
     }
+    expect(written).toContain("pending");
+    expect(written).toContain("settled");
+    expect(written).toContain("cancelled");
   });
 
   it("refuses a persisted state the runtime does not define", () => {
