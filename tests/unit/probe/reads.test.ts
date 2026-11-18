@@ -101,9 +101,11 @@ describe("Probe reads", () => {
 
     // A denied read is not a read event: recording one would let an unauthorized
     // caller inflate the calendar through the attempt.
+    // `docs/testing/AGENTS.md` §Failure is a result: a check expecting failure
+    // asserts the specific failure, not that something threw.
     await expect(
       probes.read({ actorId: "host-user", requestId: "request-1", probeId: "probe-1", revision: "1" }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/the record is unavailable/);
     expect(probes.readsOf("probe-1", "1")).toEqual([]);
   });
 });
@@ -146,9 +148,15 @@ describe("Probe reads durability", () => {
     store.run(`drop table probe_reads`);
     store.run(`create table probe_reads (id text primary key, impossible text not null)`);
 
-    await expect(
-      probes.read({ actorId: "host-user", requestId: "request-1", probeId: record.probeId, revision: record.revision }),
-    ).rejects.toThrow();
+    const failure = probes.read({
+      actorId: "host-user",
+      requestId: "request-1",
+      probeId: record.probeId,
+      revision: record.revision,
+    });
+    // The specific failure is the storage's, and what did not happen is that no
+    // event was counted or left visible.
+    await expect(failure).rejects.toThrow(/probe_reads|NOT NULL|constraint/i);
     expect(probes.readsOf(record.probeId, record.revision)).toEqual([]);
   });
 });

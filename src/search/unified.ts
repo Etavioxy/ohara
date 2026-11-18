@@ -149,35 +149,74 @@ export interface UnifiedSearchRequest {
  * `2026-01-01` is local midnight in that zone, not UTC midnight; reading it as
  * UTC would shift the window by the zone's offset. A value that already carries
  * an instant is used as given, because the caller named an instant.
+ *
+ * The offset is solved at midnight rather than sampled at noon: a zone whose
+ * transition happens near midnight has a different offset at noon, and applying
+ * noon's offset to the boundary moves the day by an hour. The zone's wall-clock
+ * reading is what is compared, so a day whose midnight does not exist begins at
+ * the transition instead.
  */
 export function instantOfDate(date: string, timeZone: string): string | undefined {
   if (Number.isNaN(Date.parse(date))) return undefined;
   // A date with no time component is a calendar day in the selected zone.
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return new Date(date).toISOString();
-  let offsetMinutes: number;
+  const wallClock = localWallClockOf(date, timeZone);
+  if (wallClock === undefined) return undefined;
+  return wallClock;
+}
+
+/** The UTC instant whose wall clock in `timeZone` reads `date` at its earliest. */
+function localWallClockOf(date: string, timeZone: string): string | undefined {
+  let formatter: Intl.DateTimeFormat;
   try {
-    const parts = new Intl.DateTimeFormat("en-US", {
+    formatter = new Intl.DateTimeFormat("en-CA", {
       timeZone,
-      timeZoneName: "longOffset",
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
-    }).formatToParts(new Date(`${date}T12:00:00Z`));
-    const zoneName = parts.find((part) => part.type === "timeZoneName")?.value ?? "";
-    const match = /GMT(?:\+|-)(\d{2}):?(\d{2})?/.exec(zoneName);
-    if (match === null) {
-      // UTC renders as plain "GMT" with no offset.
-      offsetMinutes = 0;
-    } else {
-      const sign = zoneName.includes("-") ? -1 : 1;
-      offsetMinutes = sign * (Number(match[1]) * 60 + Number(match[2] ?? 0));
-    }
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
   } catch {
     // An unknown time-zone identifier is a malformed request, not UTC.
     return undefined;
   }
-  const localMidnight = new Date(`${date}T00:00:00Z`);
-  return new Date(localMidnight.getTime() - offsetMinutes * 60_000).toISOString();
+
+  // The wall clock a candidate instant reads in this zone, as a comparable string.
+  const readsAs = (instant: number): string => {
+    const parts = formatter.formatToParts(new Date(instant));
+    const field = (type: string): string => parts.find((part) => part.type === type)?.value ?? "00";
+    // `formatToParts` renders midnight as 24 in some locales; normalize it.
+    const hour = field("hour") === "24" ? "00" : field("hour");
+    return `${field("year")}-${field("month")}-${field("day")}T${hour}:${field("minute")}:${field("second")}`;
+  };
+
+  // Search a window around the naive interpretation for the instant that reads
+  // as the requested midnight. The window is two days either side, which covers
+  // every offset in use, including a transition on the day itself.
+  const naive = Date.parse(`${date}T00:00:00Z`);
+  const target = `${date}T00:00:00`;
+  let best: number | undefined;
+  for (let delta = -36 * 60; delta <= 36 * 60; delta += 1) {
+    const candidate = naive + delta * 60_000;
+    const reading = readsAs(candidate);
+    if (reading === target) {
+      // The earliest instant that reads as local midnight: a repeated hour
+      // belongs to its first occurrence.
+      if (best === undefined || candidate < best) best = candidate;
+    }
+  }
+  if (best !== undefined) return new Date(best).toISOString();
+
+  // A day whose midnight does not exist begins at the transition, which is the
+  // first instant whose local date is that date.
+  for (let delta = -36 * 60; delta <= 36 * 60; delta += 1) {
+    const candidate = naive + delta * 60_000;
+    if (readsAs(candidate).startsWith(date)) return new Date(candidate).toISOString();
+  }
+  return undefined;
 }
 
 /**

@@ -531,6 +531,18 @@ export class ProbeStore {
     return record;
   }
 
+  /**
+   * One published revision without an authorization check.
+   *
+   * The calendar needs a revision's policy to authorize it before it counts
+   * anything, so it cannot go through `revision` — which requires the very
+   * policy the caller is asking about. This is the store's own record, used by a
+   * reader that applies its authorization as a count-time filter.
+   */
+  revisionUnchecked(probeId: string, revision: string): ProbeRecord | undefined {
+    return this.#records.get(probeId)?.find((candidate) => candidate.revision === revision);
+  }
+
   /** The normalized tags of one published revision, when the caller may read it. */
   tagsOf(probeId: string, revision: string): string[] | undefined {
     return this.revision(probeId, revision)?.tags;

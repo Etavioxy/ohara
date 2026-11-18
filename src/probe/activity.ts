@@ -1,0 +1,140 @@
+/**
+ * Buckets recorded Probe events into calendar days.
+ *
+ * `docs/views/probe-workspace.md` §Calendar: "One cell is one day ... The three
+ * metrics are separate and are never summed into one 'activity' number ...
+ * An event is bucketed by the day it occurred in `timeZone`, not by the Probe's
+ * publication date ... an unauthorized Probe contributes nothing and is not
+ * represented by a placeholder that reveals its existence."
+ *
+ * The aggregation is a read over the store's recorded events, not a second
+ * record: publication, read and adoption events each carry their own instant and
+ * identity, and this module only groups them.
+ */
+
+import type { ProbeStore } from "./store.js";
+
+/** The metric a calendar cell counts. */
+export type ProbeCalendarMetric = "published" | "read" | "adopted";
+
+export interface ProbeCalendarRequest {
+  /** A calendar month, as `YYYY-MM`. */
+  month: string;
+  timeZone: string;
+  metric: ProbeCalendarMetric;
+}
+
+export interface ProbeCalendarDay {
+  /** The day in `timeZone`, as `YYYY-MM-DD`. */
+  day: string;
+  count: number;
+}
+
+export interface ProbeCalendar {
+  month: string;
+  timeZone: string;
+  metric: ProbeCalendarMetric;
+  days: ProbeCalendarDay[];
+  total: number;
+}
+
+export interface ProbeActivityOptions {
+  /** Authorizes a Probe before it contributes an entry or a count. */
+  authorize(probeId: string, policyRef: string): boolean;
+}
+
+/** The calendar day an instant falls on in the named zone. */
+export function dayOf(instant: string, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(instant));
+  const year = parts.find((part) => part.type === "year")?.value ?? "";
+  const month = parts.find((part) => part.type === "month")?.value ?? "";
+  const day = parts.find((part) => part.type === "day")?.value ?? "";
+  return `${year}-${month}-${day}`;
+}
+
+/** How many days the named month has. */
+function daysInMonth(month: string): number {
+  const [year, monthIndex] = month.split("-").map(Number);
+  return new Date(Date.UTC(year!, monthIndex!, 0)).getUTCDate();
+}
+
+export class ProbeActivity {
+  readonly #probes: ProbeStore;
+  readonly #options: ProbeActivityOptions;
+
+  constructor(probes: ProbeStore, options: ProbeActivityOptions) {
+    this.#probes = probes;
+    this.#options = options;
+  }
+
+  /**
+   * Counts one metric's events per day in the requested month and zone.
+   *
+   * Each metric counts distinct Probe revisions per the contract's table, and
+   * its events are the ones the store recorded for it: a publication's instant is
+   * the revision's, a read's is the read event's, an adoption's is its own rather
+   * than the Probe's. An unauthorized Probe contributes nothing before any
+   * grouping happens, so a cell cannot disclose that it exists.
+   */
+  calendar(request: ProbeCalendarRequest): ProbeCalendar {
+    const [year, monthNumber] = request.month.split("-").map(Number);
+    if (year === undefined || monthNumber === undefined || Number.isNaN(year) || Number.isNaN(monthNumber)) {
+      throw new Error(`a calendar month is YYYY-MM, not ${request.month}`);
+    }
+    const length = daysInMonth(request.month);
+    // Every day of the month is a cell, so a zero cell and an absent one are
+    // distinguishable: zero means counted and nothing happened.
+    const cells = new Map<string, Set<string>>();
+    for (let day = 1; day <= length; day += 1) {
+      cells.set(`${request.month}-${String(day).padStart(2, "0")}`, new Set());
+    }
+
+    for (const [revisionId, instant, probeId, policyRef] of this.#eventsOf(request.metric)) {
+      if (!this.#options.authorize(probeId, policyRef)) continue;
+      const day = dayOf(instant, request.timeZone);
+      const cell = cells.get(day);
+      // An event outside the requested month belongs to another calendar.
+      if (cell === undefined) continue;
+      // "Distinct Probe revisions": two reads of one revision are one.
+      cell.add(revisionId);
+    }
+
+    const days: ProbeCalendarDay[] = [...cells.entries()].map(([day, revisions]) => ({
+      day,
+      count: revisions.size,
+    }));
+    return {
+      month: request.month,
+      timeZone: request.timeZone,
+      metric: request.metric,
+      days,
+      total: days.reduce((total, day) => total + day.count, 0),
+    };
+  }
+
+  /** The recorded events for one metric, as `(revision, instant, probe, policy)`. */
+  #eventsOf(metric: ProbeCalendarMetric): [string, string, string, string][] {
+    if (metric === "published") {
+      return this.#probes
+        .publishedRevisions()
+        .map((record) => [`${record.probeId}@${record.revision}`, record.recordedAt, record.probeId, record.policyRef]);
+    }
+    if (metric === "read") {
+      return this.#probes.reads().map((read) => {
+        const record = this.#probes.revisionUnchecked(read.probeId, read.revision);
+        const key = `${read.probeId}@${read.revision}`;
+        return [key, read.recordedAt, read.probeId, record?.policyRef ?? ""];
+      });
+    }
+    return this.#probes.adoptions().map((adoption) => {
+      const record = this.#probes.revisionUnchecked(adoption.probeId, adoption.revision);
+      const key = `${adoption.probeId}@${adoption.revision}`;
+      return [key, adoption.recordedAt, adoption.probeId, record?.policyRef ?? ""];
+    });
+  }
+}
