@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -215,6 +216,36 @@ describe("UnifiedSearch", () => {
         cursor = next.nextCursor;
       }
       expect(found).toBe(true);
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("does not accept a continuation a caller edited into another position", async () => {
+    // §Ordering and snapshots: "A cursor binds canonical request, host,
+    // principal, policy revision and source-index snapshot ... an old page never
+    // silently mixes revisions." A base64 envelope with a recomputable digest is
+    // not a binding: anyone can edit the position and recompute the digest.
+    const sources = Array.from({ length: 12 }, (_, index) =>
+      sourceOf("memory", `ohara://memory/doc-${index}`, `Doc ${index}`, `the visa route ${index}`),
+    );
+    const { search, store } = await searchWith(sources, 200, 2);
+    try {
+      const first = search.search({ text: "visa route" });
+      const envelope = JSON.parse(Buffer.from(first.nextCursor!, "base64url").toString("utf8")) as {
+        body: string;
+        digest: string;
+      };
+      const payload = JSON.parse(envelope.body) as Record<string, unknown>;
+      payload["offset"] = 0;
+      const body = JSON.stringify(payload);
+      // The attacker recomputes the digest the same way the search does: an
+      // unkeyed hash over a body the attacker controls authenticates nothing.
+      const digest = createHash("sha256").update(`ohara-search-cursor\n${body}`).digest("hex").slice(0, 16);
+      const forged = Buffer.from(JSON.stringify({ body, digest }), "utf8").toString("base64url");
+
+      // An edited continuation is refused rather than replaying page one.
+      expect(() => search.search({ text: "visa route", cursor: forged })).toThrow();
     } finally {
       await store.close();
     }

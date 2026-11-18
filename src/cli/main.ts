@@ -1248,6 +1248,18 @@ const dependencies: CliDependencies = {
     // catalog. Run titles and native entries join when their text is queryable;
     // published presentations join in the presentation phase.
     const { UnifiedSearch } = await import("../search/unified.js");
+    // The key continuity is authenticated with. It lives in the private runtime
+    // directory beside the host's cursor key, created 0600 on first use, so a
+    // restart keeps its own continuations readable and no caller can mint one.
+    const { readFile: readKeyFile, writeFile: writeKeyFile, mkdir: makeKeyDirectory } = await import("node:fs/promises");
+    const { randomBytes: freshKey } = await import("node:crypto");
+    const searchCursorKeyPath = join(runtimeDirectory(), "search-cursor.key");
+    const searchCursorKey = await readKeyFile(searchCursorKeyPath).catch(async () => {
+      await makeKeyDirectory(runtimeDirectory(), { recursive: true, mode: 0o700 });
+      const created = freshKey(32);
+      await writeKeyFile(searchCursorKeyPath, created, { mode: 0o600 });
+      return created;
+    });
     // A catalog entry carries no recorded instant of its own — the catalog file
     // is rewritten rather than versioned — so its recorded time is when this
     // host read it. It is stated once for every entry rather than recomputed per
@@ -1257,6 +1269,7 @@ const dependencies: CliDependencies = {
       store,
       workCeiling: 500,
       pageSize: 20,
+      cursorKey: searchCursorKey,
       sources: () => [
         ...probes.probes.publishedRevisions().map((record) => ({
           kind: "probe" as const,

@@ -18,7 +18,7 @@
  * reindex replaces them wholesale from the sources the host supplies.
  */
 
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { ExecutionStore } from "../storage/execution-store.js";
 
 /**
@@ -95,6 +95,17 @@ export interface UnifiedSearchOptions {
    * request and the snapshot; it does not get one that ignores them.
    */
   binding?(): { hostId: string; principalId: string; policyRevision: string };
+  /**
+   * The key a continuation is authenticated with.
+   *
+   * §Ordering and snapshots binds a cursor to the request, host, principal,
+   * policy revision and snapshot. A digest over the payload is not a binding: the
+   * payload is what a caller controls, so anyone can edit a position and
+   * recompute it. A key the caller does not hold makes an edited continuation
+   * fail authentication instead of resuming from a position the host never
+   * issued. Absent for a store with no host to hold one.
+   */
+  cursorKey?: Buffer;
 }
 
 /** The kinds `docs/views/global-search.md` §Query and result admits. */
@@ -193,10 +204,21 @@ export function parseUnifiedSearchRequest(payload: Record<string, unknown>): Uni
   };
 }
 
+/** Compares two hex tags without leaking where they differ. */
+function timingSafeEqualStrings(left: string, right: string): boolean {
+  if (left.length !== right.length) return false;
+  let difference = 0;
+  for (let index = 0; index < left.length; index += 1) difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
+  return difference === 0;
+}
+
 /** Bookkeeping the projections cannot carry themselves: the snapshot identity. */
 const SNAPSHOT_META_KEY = "snapshot";
 
 const cursorDigest = (body: string): string => createHash("sha256").update(`ohara-search-cursor\n${body}`).digest("hex").slice(0, 16);
+
+/** The key a fresh search signs its continuations with, when the host has none. */
+const FALLBACK_CURSOR_KEY = randomBytes(32);
 
 interface CursorPayload {
   version: 1;
@@ -616,7 +638,13 @@ export class UnifiedSearch {
    */
   #encodeCursor(payload: CursorPayload): string {
     const body = JSON.stringify(payload);
-    return Buffer.from(JSON.stringify({ body, digest: cursorDigest(body) }), "utf8").toString("base64url");
+    return Buffer.from(JSON.stringify({ body, digest: this.#cursorMac(body) }), "utf8").toString("base64url");
+  }
+
+  /** The authentication tag over a continuation's body, keyed by this host. */
+  #cursorMac(body: string): string {
+    const key = this.#options.cursorKey ?? FALLBACK_CURSOR_KEY;
+    return createHmac("sha256", key).update(`ohara-search-cursor\n${body}`).digest("hex").slice(0, 32);
   }
 
   /**
@@ -637,7 +665,9 @@ export class UnifiedSearch {
     try {
       const envelope = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8")) as { body?: unknown; digest?: unknown };
       if (typeof envelope.body !== "string" || typeof envelope.digest !== "string") throw new Error("malformed");
-      if (envelope.digest !== cursorDigest(envelope.body)) throw new Error("malformed");
+      // Authentication before interpretation: an edited body fails here rather
+      // than being read into a position the host never issued.
+      if (!timingSafeEqualStrings(envelope.digest, this.#cursorMac(envelope.body))) throw new Error("unauthenticated");
       payload = JSON.parse(envelope.body) as CursorPayload;
     } catch {
       throw new UnifiedCursorError("the cursor is not a continuation this search issued");
