@@ -74,19 +74,6 @@ export function rlmTool(options: RlmToolOptions): ApplicationTool {
         isError: true,
       };
     }
-    if (result.outcome === "reconciliation_pending") {
-      // `docs/rlm-runtime.md` §Invocation Interface: reconciliation "delivers a
-      // persisted result to the reconstructed caller as ordinary follow-up
-      // input, never as an unpaired native tool result." Reporting this as a
-      // completed call would hand the caller a result it never received, and
-      // reporting it as failed would say work still in flight did not happen.
-      return {
-        content:
-          "the invocation was started by a previous host and awaits reconciliation; its result will arrive as follow-up input",
-        details: { outcome: result.outcome, invocationId: result.invocationId },
-        isError: true,
-      };
-    }
     return {
       content: result.reportRef === undefined ? "the invocation completed without a report" : result.reportRef,
       details: {

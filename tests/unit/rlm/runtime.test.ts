@@ -478,10 +478,10 @@ describe("RlmRuntime", () => {
     expect(received).toEqual([["ohara://probe/finding-1?revision=1"]]);
   });
 
-  it("does not relaunch an adopted invocation that is still pending", async () => {
-    // An adopted `pending` record is work the previous process had already
-    // begun. Launching it again would run the child twice, which is the
-    // duplicate side effect the persisted row exists to prevent.
+  it("relaunches an adopted pending invocation whose child never launched", async () => {
+    // The row is persisted before the launch, so a pending row with no child
+    // identity is a launch the previous process never reached: running it now
+    // cannot repeat a side effect, because nothing ran.
     const launched: string[] = [];
     const rlm = new RlmRuntime({
       limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
@@ -506,19 +506,44 @@ describe("RlmRuntime", () => {
 
     const result = await rlm.invoke(request);
 
+    expect(launched).toEqual(["investigate the visa route"]);
+    expect(result.outcome).toBe("completed");
+  });
+
+  it("fails an adopted pending invocation whose child ran before the restart", async () => {
+    // A pending row with a child identity is work whose child ran and died with
+    // the process: its result was never staged, so there is nothing to deliver,
+    // and launching a second child would repeat the side effects the first one
+    // had.
+    const launched: string[] = [];
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async (childRequest) => {
+        launched.push(childRequest.task);
+        return { childExecutionId: "child", probeRecordRefs: [], unresolved: [] };
+      },
+      findInvocation: () => ({
+        invocationId: "invocation-1",
+        requestId: "request-1",
+        callerExecutionId: "execution-1",
+        depth: 1,
+        state: "pending",
+        parentToolCallId: "call-1",
+        payloadHash: payloadHashFor(request),
+        childExecutionId: "child-from-the-previous-process",
+      }),
+    });
+
+    const result = await rlm.invoke(request);
+
     expect(launched).toEqual([]);
-    // Not `failed`: `docs/rlm-runtime.md` §Invocation Interface has
-    // reconciliation deliver the persisted result as ordinary follow-up input,
-    // so the work may yet complete. A caller that read this as a terminal
-    // failure would report a result it never received.
-    expect(result.outcome).toBe("reconciliation_pending");
-    expect(result.error?.code).toBe("reconciliation_pending");
-    // `docs/run-lifecycle.md` §Checkpoints: "The host restarts from the safe
-    // anchor and supplies the context manifest and persisted child outcomes as
-    // ordinary input." Reconciliation needs the slot still open to fill it, so
-    // the refusal does not decide it: recording `failed` would report work that
-    // may yet complete as work that did not.
-    expect(rlm.status("invocation-1", "execution-1").state).toBe("pending");
+    expect(result.outcome).toBe("failed");
+    expect(result.error?.code).toBe("child_work_lost");
+    expect(rlm.status("invocation-1", "execution-1").state).toBe("failed");
   });
 
   it("reports a decided invocation whose result cannot be resolved as unavailable", async () => {

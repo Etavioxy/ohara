@@ -39,14 +39,8 @@ export interface InvocationResult {
   invocationId: string;
   /**
    * What became of the call.
-   *
-   * `reconciliation_pending` is not a failure: `docs/rlm-runtime.md` §Invocation
-   * Interface has reconciliation "deliver a persisted result to the
-   * reconstructed caller as ordinary follow-up input", so the work may yet
-   * complete. Reporting it as `failed` would tell the caller that work which is
-   * still in flight did not happen.
    */
-  outcome: "completed" | "limited" | "cancelled" | "failed" | "reconciliation_pending";
+  outcome: "completed" | "limited" | "cancelled" | "failed";
   reportRef?: string;
   probeRecordRefs: string[];
   /**
@@ -372,28 +366,30 @@ export class RlmRuntime {
       );
     }
 
-    // An adopted record that is still `pending` is work the previous process had
-    // already begun. Launching it again would run the child twice, which is the
-    // duplicate side effect the persisted row exists to prevent.
-    //
-    // The slot is not decided here. `docs/run-lifecycle.md` §Checkpoints: "The
-    // host restarts from the safe anchor and supplies the context manifest and
-    // persisted child outcomes as ordinary input." Reconciliation is that
-    // restart path, and it needs the slot still open to fill it. Recording
-    // `failed` would report work that may yet complete as work that did not.
+    // An adopted record that is still `pending` splits on whether its child ever
+    // launched. The row is persisted before the launch, so a pending row with no
+    // child identity is a launch the previous process never reached: running it
+    // now cannot repeat a side effect, because nothing ran. A pending row with a
+    // child identity is work whose child ran and died with the process — its
+    // result was never staged, so there is nothing to deliver, and launching a
+    // second child would repeat the side effects the first one had.
     if (this.#adopted.has(record.invocationId)) {
-      return {
-        invocationId: record.invocationId,
-        // Not `failed`: the work may yet complete, and a caller that read this
-        // as a terminal failure would report a result it never received.
-        outcome: "reconciliation_pending",
-        probeRecordRefs: [],
-        unresolved: [],
-        error: {
-          code: "reconciliation_pending",
-          message: "the invocation was already started by a previous host and awaits reconciliation",
-        },
-      };
+      if (record.childExecutionId !== undefined) {
+        return this.#decide(record, {
+          invocationId: record.invocationId,
+          outcome: "failed",
+          probeRecordRefs: [],
+          unresolved: [],
+          error: {
+            code: "child_work_lost",
+            message: "the invocation's child ran before the restart and its result did not survive",
+          },
+        });
+      }
+      // The launch never happened, so the adopted record proceeds down the
+      // ordinary launch path below: the child identity is learned when the new
+      // child is linked, and the row keeps saying `pending` until the slot is
+      // decided.
     }
 
     // A superseded generation that could still launch would keep acting after
