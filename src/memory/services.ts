@@ -10,13 +10,21 @@
 
 import { MemoryStore } from "./store.js";
 import { MemoryLinks } from "./links.js";
-import { MemorySubscriptions } from "./subscriptions.js";
+import { MemorySubscriptions, type SubscriptionStore } from "./subscriptions.js";
 
 export interface MemoryServicesOptions {
   /** Where the Memory repository lives. */
   repositoryDirectory: string;
   /** Current authorization for a document; denial and unavailability look alike. */
   authorize(documentId: string, repositoryRevision?: string): boolean;
+  /**
+   * The durable store a subscription set writes through.
+   *
+   * `docs/storage.md` declares `subscriptions`; a position that lived only in a
+   * process would be lost on restart, and the contract requires a paused
+   * subscription to resume from its retained position.
+   */
+  subscriptionStore?: SubscriptionStore;
 }
 
 /**
@@ -42,6 +50,6 @@ export function buildMemoryServices(options: MemoryServicesOptions): MemoryServi
   return {
     store,
     links: new MemoryLinks(store),
-    subscriptions: new MemorySubscriptions(store),
+    subscriptions: new MemorySubscriptions(store, options.subscriptionStore),
   };
 }

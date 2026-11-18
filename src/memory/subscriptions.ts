@@ -36,13 +36,61 @@ export interface DeliveryBatch {
   changes: DeliveryChange[];
 }
 
+/**
+ * The durable store a subscription set writes through.
+ *
+ * `docs/storage.md` declares `subscriptions` — "id PK, execution_id FK,
+ * documents_json, delivered_commit, enabled" — and
+ * `docs/testing/verification.md` §Memory workspace requires that "a paused
+ * subscription resumes from its retained position". A position a process holds
+ * in a Map is lost on restart, so the position and the paused state are records.
+ */
+export interface SubscriptionStore {
+  query<T>(sql: string, ...parameters: unknown[]): T[];
+  run(sql: string, ...parameters: unknown[]): unknown;
+}
+
 export class MemorySubscriptions {
   readonly #memory: MemoryStore;
   readonly #subscriptions = new Map<string, Subscription>();
   readonly #batches = new Map<string, DeliveryBatch>();
+  readonly #store: SubscriptionStore | undefined;
 
-  constructor(memory: MemoryStore) {
+  constructor(memory: MemoryStore, store?: SubscriptionStore) {
     this.#memory = memory;
+    this.#store = store;
+    if (store !== undefined) {
+      // The shape `docs/storage.md` declares: "id PK, execution_id FK,
+      // documents_json, delivered_commit, enabled". The `executions` table is the
+      // host's, so a caller that cannot write it — a Memory-only store in a
+      // fixture — is not required to for a subscription to be durable.
+      store.run(
+        `create table if not exists subscriptions (
+           id text primary key,
+           execution_id text not null,
+           documents_json text not null,
+           delivered_commit text,
+           enabled integer not null default 1
+         )`,
+      );
+      for (const row of store.query<{
+        id: string;
+        execution_id: string;
+        documents_json: string;
+        delivered_commit: string | null;
+        enabled: number;
+      }>(`select * from subscriptions`)) {
+        this.#subscriptions.set(row.id, {
+          subscriptionId: row.id,
+          executionId: row.execution_id,
+          documentIds: JSON.parse(row.documents_json) as string[],
+          // A subscription that never delivered starts where the repository is
+          // now, which is what an in-process one did when it was created.
+          deliveredRevision: row.delivered_commit ?? memory.currentRevision(),
+          enabled: row.enabled === 1,
+        });
+      }
+    }
   }
 
   subscribe(input: { executionId: string; documentIds: string[] }): Subscription {
@@ -54,6 +102,7 @@ export class MemorySubscriptions {
       enabled: true,
     };
     this.#subscriptions.set(subscription.subscriptionId, subscription);
+    this.#write(subscription);
     return subscription;
   }
 
@@ -81,6 +130,7 @@ export class MemorySubscriptions {
       throw new MemoryError("unknown_subscription", `unknown subscription: ${subscriptionId}`);
     }
     this.#subscriptions.delete(subscriptionId);
+    this.#store?.run(`delete from subscriptions where id = ?`, subscriptionId);
   }
 
   positionOf(subscriptionId: string): string | undefined {
@@ -89,12 +139,16 @@ export class MemorySubscriptions {
 
   pause(subscriptionId: string): void {
     const subscription = this.#subscriptions.get(subscriptionId);
-    if (subscription !== undefined) subscription.enabled = false;
+    if (subscription === undefined) return;
+    subscription.enabled = false;
+    this.#write(subscription);
   }
 
   resume(subscriptionId: string): void {
     const subscription = this.#subscriptions.get(subscriptionId);
-    if (subscription !== undefined) subscription.enabled = true;
+    if (subscription === undefined) return;
+    subscription.enabled = true;
+    this.#write(subscription);
   }
 
   /**
@@ -152,7 +206,27 @@ export class MemorySubscriptions {
     // the position only advances.
     if (this.#isAfter(batch.toRevision, subscription.deliveredRevision)) {
       subscription.deliveredRevision = batch.toRevision;
+      // The position is written when it moves, not when the batch is built: a
+      // batch that is never acknowledged must not advance a restart's cursor.
+      this.#write(subscription);
     }
+  }
+
+  /** Writes one subscription through the durable store, when there is one. */
+  #write(subscription: Subscription): void {
+    this.#store?.run(
+      `insert into subscriptions (id, execution_id, documents_json, delivered_commit, enabled)
+       values (?, ?, ?, ?, ?)
+       on conflict(id) do update set
+         documents_json = excluded.documents_json,
+         delivered_commit = excluded.delivered_commit,
+         enabled = excluded.enabled`,
+      subscription.subscriptionId,
+      subscription.executionId,
+      JSON.stringify(subscription.documentIds),
+      subscription.deliveredRevision,
+      subscription.enabled ? 1 : 0,
+    );
   }
 
   /** Reports whether `candidate` is a later revision than `current`. */

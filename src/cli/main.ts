@@ -255,6 +255,11 @@ const dependencies: CliDependencies = {
     const { buildMemoryServices } = await import("../memory/services.js");
     const memory = buildMemoryServices({
       repositoryDirectory: join(dataRoot(), "memory"),
+      // `docs/storage.md` declares `subscriptions`, and
+      // `docs/testing/verification.md` §Memory workspace requires a paused
+      // subscription to resume from its retained position: both live in the
+      // host's own database rather than a process's memory.
+      subscriptionStore: store,
       // The collection grant is what authorizes ordinary shared Memory; the
       // document identity matters when a document carries its own policy, which
       // the Identity Gate checks beside this grant.

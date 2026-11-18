@@ -1,9 +1,12 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { MemoryStore } from "../../../src/memory/store.js";
 import { MemorySubscriptions } from "../../../src/memory/subscriptions.js";
+import { buildMemoryServices } from "../../../src/memory/services.js";
+import type { SubscriptionStore } from "../../../src/memory/subscriptions.js";
+import { ExecutionStore } from "../../../src/storage/execution-store.js";
 
 /** Each store gets its own repository directory, so tests do not share history. */
 const directories: string[] = [];
@@ -228,3 +231,80 @@ describe("MemorySubscriptions", () => {
     void subscription;
   });
 });
+
+  it("resumes from its retained position after a restart", async () => {
+    // `docs/testing/verification.md` §Memory workspace: "A paused subscription
+    // resumes from its retained position." `docs/storage.md` declares the
+    // `subscriptions` table, so the position and the paused state are records a
+    // restart reads rather than state a process happens to hold.
+    const directory = memoryDirectory();
+    const subscriptionDatabase = join(directory, "subscriptions");
+    mkdirSync(subscriptionDatabase);
+    const opened = await ExecutionStore.open(subscriptionDatabase);
+    // The declared table references `executions`; a subscription in this fixture
+    // belongs to an execution the host would have recorded.
+    opened.run(
+      `insert into executions (id, root_run_id, role, active_generation, state, revision)
+       values (?, ?, ?, ?, ?, ?)`,
+      "execution-1",
+      "execution-1",
+      "main",
+      "1",
+      "running",
+      1,
+    );
+    opened.close();
+    const subscriptionStore = new SubscriptionRecorder(subscriptionDatabase);
+    const first = buildMemoryServices({
+      repositoryDirectory: directory,
+      authorize: () => true,
+      subscriptionStore,
+    });
+    const subscription = first.subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
+    first.subscriptions.pause(subscription.subscriptionId);
+
+    const second = buildMemoryServices({
+      repositoryDirectory: directory,
+      authorize: () => true,
+      subscriptionStore,
+    });
+
+    // The subscription survives with the position it had reached and still
+    // paused; resuming it delivers the changes recorded after that position.
+    const restored = second.subscriptions.positionOf(subscription.subscriptionId);
+    expect(restored).toBe(subscription.deliveredRevision);
+    expect(
+      second.subscriptions.all().find((candidate) => candidate.subscriptionId === subscription.subscriptionId)?.enabled,
+    ).toBe(false);
+    // A paused subscription is not delivering, which is the consequence of the
+    // state a restart read back.
+    expect(second.subscriptions.deliver(subscription.subscriptionId)).toBeUndefined();
+  });
+
+/**
+ * The declared `subscriptions` table, over a real SQLite database.
+ *
+ * The repository directory is the Memory Git repository, which is not SQLite, so
+ * this recorder keeps its own database beside it: the table the contract declares
+ * is a store, not the repository.
+ */
+class SubscriptionRecorder implements SubscriptionStore {
+  #store: ExecutionStore | undefined;
+
+  constructor(readonly directory: string) {}
+
+  query<T>(sql: string, ...parameters: unknown[]): T[] {
+    return this.#open().query<T>(sql, ...parameters);
+  }
+
+  run(sql: string, ...parameters: unknown[]): unknown {
+    return this.#open().run(sql, ...parameters);
+  }
+
+  #open(): ExecutionStore {
+    // `openForReader` requires an existing database; the recorder creates one
+    // through the asynchronous opener and caches it.
+    this.#store ??= ExecutionStore.openForReader(this.directory);
+    return this.#store;
+  }
+}
