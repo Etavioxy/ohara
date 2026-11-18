@@ -657,9 +657,10 @@ const dependencies: CliDependencies = {
         unresolved: invocations.filter((row) => row.state !== "settled").map((row) => row.invocationId),
         goal: goal === undefined ? undefined : { roundsConsumed: goal.roundsConsumed, roundCeiling: goal.roundCeiling },
         orchestration: orchestration.map((row) => ({ id: row.id, conditionJson: row.conditionJson, state: row.state })),
-        // The inbox is the requests this execution has claimed, which is what a resumed
-        // generation has to know it already answered rather than answered twice.
-        inbox: invocations.map((row) => row.requestId),
+        // The inbox is the requests this execution actually claimed. It used to be the
+        // invocation rows' request ids, which is a different set: an invocation is a child
+        // call, while the inbox is every request the execution accepted.
+        inbox: store.readRequestsOf(executionId),
       };
       const id = executionId;
       await records.publish(
@@ -1799,7 +1800,20 @@ const dependencies: CliDependencies = {
             // No outcome yet, and the column is filled by `complete`.
             resultRef: "{}",
           }),
-        complete: (requestId, entry) => store.completeRequest(requestId, entry.state, entry.resultRef),
+        complete: (requestId, entry) => {
+          store.completeRequest(requestId, entry.state, entry.resultRef);
+          // The outcome names the execution this request produced, and the inbox a
+          // continuation resolves is keyed by that execution. Writing the association here
+          // rather than at the claim is what makes it possible: the claim happens before the
+          // effect, when there is no execution to name.
+          try {
+            const outcome = JSON.parse(entry.resultRef) as { executionId?: unknown };
+            if (typeof outcome.executionId === "string") store.recordRequestExecution(requestId, outcome.executionId);
+          } catch {
+            // A result that is not JSON still completed the request; it simply names no
+            // execution, and the inbox keeps ignoring it.
+          }
+        },
       },
     });
 

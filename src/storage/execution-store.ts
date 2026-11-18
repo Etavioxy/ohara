@@ -1372,6 +1372,31 @@ export class ExecutionStore {
     return row?.execution_id ?? undefined;
   }
 
+  /**
+   * The requests an execution has claimed, in the order they were made.
+   *
+   * `docs/run-lifecycle.md:140` lists "inbox and orchestration positions" among the facts
+   * a continuation reference resolves. The inbox is these rows: the requests this execution
+   * accepted and has not forgotten. Reading them by identity rather than by domain id keeps
+   * a continuation from claiming an inbox it inferred.
+   */
+  readRequestsOf(executionId: string): {
+    requestId: string;
+    state: string;
+    resultRef?: string;
+    nativeInputEntryId?: string;
+  }[] {
+    const rows = this.#database
+      .prepare(`select id, state, result_ref, native_input_entry_id from requests where execution_id = ? order by id`)
+      .all(executionId) as Record<string, unknown>[];
+    return rows.map((row) => ({
+      requestId: String(row["id"]),
+      state: String(row["state"]),
+      ...(row["result_ref"] === null ? {} : { resultRef: String(row["result_ref"]) }),
+      ...(row["native_input_entry_id"] === null ? {} : { nativeInputEntryId: String(row["native_input_entry_id"]) }),
+    }));
+  }
+
   readRequest(id: string): { payloadHash: string; resultRef: string; state: string } | undefined {
     const row = this.#database
       .prepare(`select payload_hash, result_ref, state from requests where id = ?`)
@@ -1388,6 +1413,22 @@ export class ExecutionStore {
    */
   completeRequest(id: string, state: string, resultRef: string): void {
     this.#database.prepare(`update requests set state = ?, result_ref = ? where id = ?`).run(state, resultRef, id);
+  }
+
+  /**
+   * Records which execution a completed request produced.
+   *
+   * The claim cannot carry it: a request is claimed before the effect, and the execution it
+   * will produce does not exist yet. The outcome names it, so the association is made after
+   * the effect lands. The guard is not cosmetic — `requests.execution_id` is a foreign key,
+   * so naming an execution that is not on the row yet fails the write. A request whose
+   * outcome names no execution, or one whose execution row is not there, keeps a null
+   * `execution_id` rather than being guessed at.
+   */
+  recordRequestExecution(id: string, executionId: string): void {
+    const exists = this.#database.prepare(`select 1 from executions where id = ?`).get(executionId);
+    if (exists === undefined) return;
+    this.#database.prepare(`update requests set execution_id = ? where id = ?`).run(executionId, id);
   }
 
   /** Releases the database and the host lease. */
