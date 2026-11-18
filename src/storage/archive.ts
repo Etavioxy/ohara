@@ -137,7 +137,18 @@ export class ArchiveService {
       throw new ArchiveError(`only inactive payloads can be archived: ${request.reference}`);
     }
 
+    // Archiving removes the active copy when it finishes, and that removal is itself a
+    // write to the record. Asking here means a caller who may not archive is refused
+    // before anything moves: the check used to sit at the removal, so a refusal arrived
+    // after the bundle was written and the locator published — the manifest said
+    // `archived` while the command reported failure and the active copy stayed.
     const policyRef = this.#options.policyOfRecord(request.reference);
+    if (policyRef === undefined) {
+      throw new ArchiveError(`the reference has no resolvable policy: ${request.reference}`);
+    }
+    if (!this.#options.authorize(request.reference, policyRef)) {
+      throw new ArchiveError(`reference is not archived: ${request.reference}`);
+    }
     if (policyRef === undefined) {
       throw new ArchiveError(`the reference has no resolvable policy: ${request.reference}`);
     }

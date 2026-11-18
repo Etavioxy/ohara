@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -254,6 +255,38 @@ describe("ArchiveService", () => {
 
     expect(recovered).toContain("ohara://report/report-2?revision=1");
     expect(await restarted.resolve("ohara://report/report-2?revision=1")).toEqual(Buffer.from("interrupted"));
+  });
+});
+
+describe("ArchiveService archive refusal", () => {
+  it("refuses before moving anything when the caller may not archive", async () => {
+    // `docs/storage.md` §Archive: the host "writes and verifies the complete bundle,
+    // publishes locator changes transactionally, then removes redundant active payload
+    // copies". The authorization used to be asked at that last removal, so a refusal
+    // arrived after the bundle existed and the manifest said `archived`: the caller was
+    // told the archive failed while it had already happened and the active copy stayed.
+    const dir = await root();
+    const objects = new ContentObjectStore(join(dir, "objects"));
+    const archive = new ArchiveService({
+      root: dir,
+      objects,
+      authorize: () => false,
+      policyOfRecord: () => "ohara://policy/record?revision=1",
+    });
+    const stored = await objects.write(Buffer.from("payload"));
+
+    await expect(
+      archive.archive({
+        reference: "ohara://report/report-unauthorized?revision=1",
+        sha256: stored.sha256,
+        active: false,
+        originalLocator: "objects/original",
+      }),
+    ).rejects.toThrow(/^reference is not archived: ohara:\/\/report\/report-unauthorized\?revision=1$/);
+
+    // Nothing moved: no manifest was written, so a later caller reads the archive as
+    // empty rather than as holding an entry whose active copy is still there.
+    expect(existsSync(join(dir, "archives", "manifest.json"))).toBe(false);
   });
 });
 
