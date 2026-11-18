@@ -48,6 +48,7 @@ async function rig() {
   return {
     store,
     probes,
+    retrieval,
     record,
     context,
     tool: ragTool({ retrievalOf: () => retrieval, reuseOf: () => reuse, executionOf: (c) => c.scope.executionId }),
@@ -139,6 +140,46 @@ describe("ragTool", () => {
       const result = await tool.execute(context, { operation: "rank" } as never);
       expect(result.isError).toBe(true);
       expect(result.content).toContain("does not declare the operation");
+    } finally {
+      cleanup(store);
+    }
+  });
+});
+
+describe("ragTool tag filter", () => {
+  it("forwards the tag filter to the retrieval request", async () => {
+    // `docs/probe-retrieval.md` §Retrieval Interface puts `tagFilter` in the
+    // request, so the tool that forwards a request must not drop it.
+    const { tool, context, probes, retrieval, store } = await rig();
+    try {
+      probes.publish({
+        requestId: "publish-2",
+        inquiry: "how to register a company",
+        brief: "Company registration needs a local address.",
+        report: "The family route admits a family company that holds a local address.",
+        tags: ["companies"],
+        sources: [{ sourceRef: "ohara://material/registry?revision=1", retrievedAt: "2026-01-01T00:00:00Z" }],
+        applicability: { premises: [], coverage: [] },
+        producerExecutionId: "execution-1",
+        policyRef: "ohara://policy/probe?revision=1",
+      });
+      retrieval.reindex();
+
+      const result = await tool.execute(context, {
+        operation: "search",
+        need: "registering a company",
+        // "family" occurs in both reports, so without the filter both would
+        // match: the assertion below isolates what the tag filter did.
+        queryTerms: ["family"],
+        tagFilter: { tags: ["companies"], mode: "all" },
+        matchPolicy: { tolerance: "broad", desiredCandidates: 5 },
+      } as never);
+
+      const page = JSON.parse(result.content) as { candidates: { probeId: string; brief: string }[] };
+      // The company record is the only one carrying the tag, and its brief names
+      // what it is about: the filter selected it rather than passing everything
+      // through.
+      expect(page.candidates.map((candidate) => candidate.brief)).toEqual(["Company registration needs a local address."]);
     } finally {
       cleanup(store);
     }

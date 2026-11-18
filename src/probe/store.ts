@@ -34,6 +34,14 @@ export interface ProbeRecord {
   revision: string;
   inquiry: string;
   brief: string;
+  /**
+   * The normalized tags the revision was published with.
+   *
+   * `docs/probe-retrieval.md` §Probe Tags: "the host validates and stores them
+   * under the same revision identity, so a tag set never refers to a revision
+   * other than the one it was published with."
+   */
+  tags: string[];
   report: string;
   sources: ProbeSource[];
   applicability: ProbeApplicability;
@@ -47,6 +55,15 @@ export interface ProbePublication {
   inquiry: string;
   brief: string;
   report: string;
+  /**
+   * The tags the producer supplies, normalized before storage.
+   *
+   * `docs/probe-retrieval.md` §Probe publication: "Report, brief and tags are
+   * published as one revision." Absent means the revision carries no tags, which
+   * is still a published, retrievable record — the record's own `tags` is never
+   * optional, only this input.
+   */
+  tags?: string[];
   sources: ProbeSource[];
   applicability: ProbeApplicability;
   producerExecutionId: string;
@@ -72,6 +89,14 @@ export interface ProbeStoreOptions {
   /** Authorizes the producer to publish under the record's policy. */
   authorize(producerExecutionId: string, policyRef: string): boolean;
   briefMaxCharacters: number;
+  /**
+   * The longest normalized tag a publication may carry.
+   *
+   * `docs/probe-retrieval.md` §Probe Tags: "tags exceeding the configured length
+   * bound are rejected rather than truncated; the bound is deployment
+   * configuration, not a fixed number here."
+   */
+  tagsMaxCharacters?: number;
   /** Reports whether a source reference resolves; an unresolvable one is rejected. */
   resolveSource(sourceRef: string): boolean;
   now?(): string;
@@ -121,6 +146,33 @@ export function validateBrief(brief: string, maxCharacters: number): void {
   if ([...brief].length > maxCharacters) {
     throw new ProbeError(`a brief exceeds the configured length of ${maxCharacters} characters`);
   }
+}
+
+/**
+ * Normalizes one tag for comparison and storage.
+ *
+ * `docs/probe-retrieval.md` §Probe Tags: "Normalization runs before comparison
+ * and storage: NFKC, trim, collapse internal whitespace runs to one space, then
+ * lowercase. Empty tags and tags exceeding the configured length bound are
+ * rejected rather than truncated."
+ */
+export function normalizeTag(tag: string, maxCharacters?: number): string {
+  const normalized = tag.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+  if (normalized.length === 0) {
+    throw new ProbeError("a tag cannot be empty");
+  }
+  if (maxCharacters !== undefined && [...normalized].length > maxCharacters) {
+    throw new ProbeError(`a tag exceeds the configured length of ${maxCharacters} characters`);
+  }
+  return normalized;
+}
+
+export interface ProbeTagEdit {
+  requestId: string;
+  probeId: string;
+  /** The revision the editor saw; a superseded one is a conflict. */
+  expectedRevision: string;
+  tags: string[];
 }
 
 export class ProbeStore {
@@ -192,6 +244,7 @@ export class ProbeStore {
       throw new ProbeError("a publication needs at least one source reference");
     }
     validateBrief(publication.brief, this.#options.briefMaxCharacters);
+    const tags = this.#normalizeTags(publication.tags ?? []);
 
     // The producer must be authorized under the record's own policy, and every
     // source must resolve; neither check is optional.
@@ -213,6 +266,9 @@ export class ProbeStore {
       revision,
       inquiry: publication.inquiry,
       brief: publication.brief,
+      // Report, brief and tags are published as one revision
+      // (`docs/probe-retrieval.md` §Probe publication).
+      tags,
       report: publication.report,
       sources: publication.sources.map((source) => ({ ...source })),
       applicability: {
@@ -230,6 +286,55 @@ export class ProbeStore {
     this.#records.set(probeId, revisions);
     this.#byRequest.set(publication.requestId, { probeId, revision });
     return record;
+  }
+
+  /**
+   * Replaces a revision's tags as a new revision.
+   *
+   * `docs/probe-retrieval.md` §Probe Tags: "The edit carries the expected Probe
+   * revision and produces a new Probe revision; it does not mutate the published
+   * revision in place. A stale expected revision returns a conflict and leaves
+   * the published revision intact." Report and sources are carried forward, so
+   * the new revision is a correction of the tag set rather than a new report.
+   */
+  setTags(edit: ProbeTagEdit): ProbeRecord {
+    const revisions = this.#records.get(edit.probeId);
+    const current = revisions?.[revisions.length - 1];
+    if (current === undefined || !this.#options.authorize(current.probeId, current.policyRef)) {
+      throw new ProbeError("the record is unavailable");
+    }
+    if (edit.expectedRevision !== current.revision) {
+      throw new ProbeError(`the tag edit conflicts with revision ${current.revision}`);
+    }
+    const record: ProbeRecord = {
+      ...current,
+      revision: String(revisions!.length + 1),
+      tags: this.#normalizeTags(edit.tags),
+      recordedAt: this.#options.now?.() ?? new Date().toISOString(),
+      sources: current.sources.map((source) => ({ ...source })),
+      applicability: {
+        premises: [...current.applicability.premises],
+        coverage: [...current.applicability.coverage],
+        ...(current.applicability.period === undefined ? {} : { period: { ...current.applicability.period } }),
+      },
+    };
+    revisions!.push(record);
+    return record;
+  }
+
+  /** The normalized tags of one published revision, when the caller may read it. */
+  tagsOf(probeId: string, revision: string): string[] | undefined {
+    return this.revision(probeId, revision)?.tags;
+  }
+
+  /** Normalizes a tag set, dropping duplicates that collapse to one string. */
+  #normalizeTags(tags: string[]): string[] {
+    const normalized: string[] = [];
+    for (const tag of tags) {
+      const value = normalizeTag(tag, this.#options.tagsMaxCharacters);
+      if (!normalized.includes(value)) normalized.push(value);
+    }
+    return normalized;
   }
 
   /**

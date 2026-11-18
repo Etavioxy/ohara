@@ -13,11 +13,20 @@
 
 import { randomUUID } from "node:crypto";
 import type { LexicalIndex } from "../storage/lexical-index.js";
-import type { ProbeRecord, ProbeStore } from "./store.js";
+import { normalizeTag, type ProbeRecord, type ProbeStore } from "./store.js";
 
 export interface RetrievalRequest {
   need: string;
   queryTerms: string[];
+  /**
+   * The stored tag associations that narrow the candidate set.
+   *
+   * `docs/probe-retrieval.md` §Retrieval Interface: "`tagFilter` narrows
+   * candidates by stored tag association before lexical matching; `all` requires
+   * every listed tag, `any` requires at least one, and an empty tag list is
+   * rejected rather than treated as no filter."
+   */
+  tagFilter?: { tags: string[]; mode: "all" | "any" };
   matchPolicy: { tolerance: "strict" | "broad"; desiredCandidates: number };
   temporalWeight: { basis: "recorded" | "applicability" | "verified"; referenceTime: string; influence: "none" | "prefer_near" };
 }
@@ -103,6 +112,19 @@ export function normalizeSegments(text: string): NormalizedText {
   return { normalized: segments.join(""), segmentByteOffsets, segmentByteEnds, segmentNormalizedStarts };
 }
 
+/**
+ * Whether a record's published tags satisfy the filter.
+ *
+ * `all` requires every listed tag; `any` requires at least one. The tags are
+ * already normalized on both sides, so the comparison is string equality rather
+ * than a second normalization pass that could disagree with the stored form.
+ */
+function admitsTags(recordTags: readonly string[], filter: { tags: string[]; mode: "all" | "any" }): boolean {
+  return filter.mode === "all"
+    ? filter.tags.every((tag) => recordTags.includes(tag))
+    : filter.tags.some((tag) => recordTags.includes(tag));
+}
+
 /** Counts left-to-right non-overlapping occurrences of `term` in `text`. */
 export function countOccurrences(text: string, term: string): number {
   if (term.length === 0) return 0;
@@ -153,6 +175,18 @@ export class RetrievalService {
     if (!Number.isInteger(request.matchPolicy.desiredCandidates) || request.matchPolicy.desiredCandidates <= 0) {
       throw new RetrievalError("desiredCandidates must be a positive integer");
     }
+    // An empty tag list is rejected rather than treated as no filter: the caller
+    // asked to narrow by tags and named none.
+    if (request.tagFilter !== undefined && request.tagFilter.tags.length === 0) {
+      throw new RetrievalError("a tag filter needs at least one tag; an empty list is not no filter");
+    }
+    const tagFilter =
+      request.tagFilter === undefined
+        ? undefined
+        : {
+            tags: request.tagFilter.tags.map((tag) => normalizeTag(tag)),
+            mode: request.tagFilter.mode,
+          };
 
     const hits = this.#options.index.search({
       terms: request.queryTerms,
@@ -167,6 +201,7 @@ export class RetrievalService {
       const record = this.#options.probes.revision(hit.probeId, hit.revision);
       if (record === undefined) continue;
       if (!this.#options.authorize(record.probeId, record.policyRef)) continue;
+      if (tagFilter !== undefined && !admitsTags(record.tags, tagFilter)) continue;
 
       const { normalized } = normalizeSegments(record.report);
       const matchedTerms = normalizedTerms.filter((term) => normalized.includes(term)).length;

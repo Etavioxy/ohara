@@ -39,6 +39,12 @@ export function ragTool(options: RagToolOptions): ApplicationTool {
       ),
       need: Type.Optional(Type.String({ description: "What the request needs, in the caller's words." })),
       queryTerms: Type.Optional(Type.Array(Type.String(), { description: "The terms the search matches." })),
+      tagFilter: Type.Optional(
+        Type.Object({
+          tags: Type.Array(Type.String(), { description: "The stored tags the candidate set narrows by." }),
+          mode: Type.Union([Type.Literal("all"), Type.Literal("any")]),
+        }),
+      ),
       matchPolicy: Type.Optional(
         Type.Object({
           tolerance: Type.Union([Type.Literal("strict"), Type.Literal("broad")]),
@@ -110,6 +116,12 @@ export function ragTool(options: RagToolOptions): ApplicationTool {
             const page = retrieval.search({
               need: request.need,
               queryTerms: (request.queryTerms as string[] | undefined) ?? [],
+              // `docs/probe-retrieval.md` §Retrieval Interface names `tagFilter`
+              // as part of the request, so the tool that forwards a request
+              // forwards this field too.
+              ...(request.tagFilter === undefined
+                ? {}
+                : { tagFilter: request.tagFilter as { tags: string[]; mode: "all" | "any" } }),
               matchPolicy: (request.matchPolicy as { tolerance: "strict" | "broad"; desiredCandidates: number } | undefined) ?? {
                 tolerance: "broad",
                 desiredCandidates: 5,
