@@ -12,7 +12,7 @@
 
 import { Type } from "typebox";
 import type { ApplicationTool, ApplicationToolContext, ApplicationToolResult } from "./application-tools.js";
-import { toolFailure } from "./tool-result.js";
+import { toolFailure, undeclaredOperationMessage } from "./tool-result.js";
 import type { GoalAssessment, GoalHarness } from "../rlm/goal-harness.js";
 
 const DECLARED_OPERATIONS = ["assess", "transition"] as const;
@@ -54,9 +54,8 @@ export function goalTool(options: GoalToolOptions): ApplicationTool {
         reason?: string;
       };
       const operation = request.operation ?? "";
-      if (!(DECLARED_OPERATIONS as readonly string[]).includes(operation)) {
-        return toolFailure(`the goal tool does not declare the operation ${operation}`);
-      }
+      const undeclared = undeclaredOperationMessage(operation, DECLARED_OPERATIONS, "goal");
+      if (undeclared !== undefined) return toolFailure(undeclared);
 
       const harness = options.harnessOf(context);
       if (harness === undefined) {

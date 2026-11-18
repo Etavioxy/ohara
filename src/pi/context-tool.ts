@@ -14,7 +14,7 @@
 
 import { Type } from "typebox";
 import type { ApplicationTool, ApplicationToolContext, ApplicationToolResult } from "./application-tools.js";
-import { toolFailure } from "./tool-result.js";
+import { toolFailure, undeclaredOperationMessage } from "./tool-result.js";
 import type { ContextTool } from "../rlm/context-tool.js";
 
 const DECLARED_OPERATIONS = ["open", "inspect", "compute"] as const;
@@ -63,10 +63,9 @@ export function contextTool(options: ContextToolOptions): ApplicationTool {
     }),
     async execute(context: ApplicationToolContext, params): Promise<ApplicationToolResult> {
       const request = params as ContextToolArguments;
-      const operation = request.operation ?? "";
-      if (!(DECLARED_OPERATIONS as readonly string[]).includes(operation)) {
-        return toolFailure(`the context tool does not declare the operation ${operation}`);
-      }
+      const undeclared = undeclaredOperationMessage(request.operation, DECLARED_OPERATIONS, "context");
+      if (undeclared !== undefined) return toolFailure(undeclared);
+      const operation = request.operation as (typeof DECLARED_OPERATIONS)[number];
 
       try {
         switch (operation) {

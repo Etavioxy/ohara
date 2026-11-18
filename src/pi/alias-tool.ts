@@ -13,7 +13,7 @@
 
 import { Type } from "typebox";
 import type { ApplicationTool, ApplicationToolContext, ApplicationToolResult } from "./application-tools.js";
-import { toolFailure } from "./tool-result.js";
+import { toolFailure, undeclaredOperationMessage } from "./tool-result.js";
 import type { AliasTool } from "../tools/alias.js";
 
 const DECLARED_OPERATIONS = ["list", "describe", "bind", "unbind"] as const;
@@ -66,14 +66,13 @@ export function aliasTool(options: AliasToolOptions): ApplicationTool {
     }),
     async execute(context: ApplicationToolContext, params): Promise<ApplicationToolResult> {
       const request = params as AliasToolArguments;
-      const operation = request.operation ?? "";
-      if (!(DECLARED_OPERATIONS as readonly string[]).includes(operation)) {
-        return toolFailure(`the alias tool does not declare the operation ${operation}`);
-      }
+      const undeclared = undeclaredOperationMessage(request.operation, DECLARED_OPERATIONS, "alias");
+      if (undeclared !== undefined) return toolFailure(undeclared);
 
       const alias = options.aliasOf(context);
       if (alias === undefined) return toolFailure("this session has no toolset catalog");
       const authority = { mayConfigureToolset: options.mayConfigureToolset(context) };
+      const operation = request.operation as (typeof DECLARED_OPERATIONS)[number];
 
       try {
         switch (operation) {

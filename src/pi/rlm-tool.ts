@@ -12,7 +12,7 @@
 
 import { Type } from "typebox";
 import type { ApplicationTool, ApplicationToolContext, ApplicationToolResult } from "./application-tools.js";
-import { toolFailure } from "./tool-result.js";
+import { toolFailure, undeclaredOperationMessage } from "./tool-result.js";
 import type { InvocationRecord, RlmRuntime } from "../rlm/runtime.js";
 
 export interface RlmToolOptions {
@@ -159,10 +159,9 @@ export function rlmTool(options: RlmToolOptions): ApplicationTool {
     }),
     async execute(context: ApplicationToolContext, params): Promise<ApplicationToolResult> {
       const request = params as RlmToolArguments;
-      const operation = request.operation ?? "invoke";
-      if (!(DECLARED_OPERATIONS as readonly string[]).includes(operation)) {
-        return toolFailure(`the rlm tool does not declare the operation ${operation}`);
-      }
+      const undeclared = undeclaredOperationMessage(request.operation ?? "invoke", DECLARED_OPERATIONS, "rlm");
+      if (undeclared !== undefined) return toolFailure(undeclared);
+      const operation = (request.operation ?? "invoke") as (typeof DECLARED_OPERATIONS)[number];
       switch (operation) {
         case "status":
           return reportOwnedInvocation(context, request.invocationId);
