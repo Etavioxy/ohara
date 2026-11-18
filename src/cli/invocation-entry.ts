@@ -33,6 +33,13 @@ if (path === undefined) {
     } else {
       process.stdout.write(result.stdout);
       process.stderr.write(result.stderr);
+      // `docs/tool-execution.md` §Capability enforcement: "Output limits,
+      // truncation flags and authorized result references apply to native tool
+      // results as well as application tools." A caller that cannot see the flag
+      // reads a cut result as the child's whole output.
+      if (result.truncated === true) {
+        process.stderr.write("\n[ohara: output truncated at the configured ceiling]\n");
+      }
       process.exitCode = result.exitCode;
     }
   } catch (error) {

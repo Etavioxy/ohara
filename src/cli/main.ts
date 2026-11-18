@@ -286,7 +286,10 @@ const dependencies: CliDependencies = {
       commandPaths: [],
       resources: [],
       mayInvoke: true,
-      messageRecipientIds: [],
+      // `docs/presentation-harness.md` §Recipients: `messageRecipientIds` names
+      // principals. This host has one principal, so the main scope may message
+      // it; a child that narrows its scope narrows this list with it.
+      messageRecipientIds: ["host-user"],
       presentationRecipientIds: [],
     });
     const scopeResolution = hostScopeResolution({ store, scopes });
@@ -409,6 +412,12 @@ const dependencies: CliDependencies = {
       roundCeiling: configuredGoalRoundCeiling(dataRoot()),
       store,
     });
+    // `docs/rlm-runtime.md` §Agent Messaging: "Accepted messages enter a durable
+    // recipient inbox and are delivered at a settled input boundary without
+    // interrupting a tool call." The settled turn is that boundary, and the
+    // messaging service is built later in this composition, so the delivery is
+    // late-bound rather than captured.
+    let deliverMessages: ((executionId: string) => string | undefined) | undefined;
     const driver = new ExecutionDriver({
       host: sessions,
       control: () => control,
@@ -435,13 +444,17 @@ const dependencies: CliDependencies = {
       // a round recorded after delivery would be lost by a crash between the two,
       // and the goal would get the same round twice.
       onTurnSettled: (executionId) => {
+        // Messages first: a settled turn is the boundary they were waiting for,
+        // and a continuation the goal asks for should carry them rather than
+        // leave them queued behind another round.
+        const delivered = deliverMessages?.(executionId);
         const harness = goalHarnesses.find(executionId);
-        if (harness === undefined) return undefined;
+        if (harness === undefined) return delivered;
         harness.settleTurn();
         const next = harness.next();
-        if (next.kind !== "continue") return undefined;
+        if (next.kind !== "continue") return delivered;
         goalHarnesses.persist(executionId);
-        return next.nextDirection;
+        return delivered === undefined ? next.nextDirection : `${delivered}\n\n${next.nextDirection}`;
       },
       // A stop is the observable task transition the checkpoint hook listens for.
       // The capture runs before the abort, so the position it records is one the
@@ -635,6 +648,19 @@ const dependencies: CliDependencies = {
     // Messaging authenticates both endpoints against the host's own records and
     // checks provenance against the recipient's read policy, so the tool carries
     // no authorization of its own.
+    //
+    // The principal a policy grants to is not the execution id: a grant names
+    // `host-user`, while an execution id names a session. The scope carries the
+    // principal, so it is read from there rather than assumed.
+    const principalOfExecution = (executionId: string): string | undefined => {
+      const scopeRef = scopeResolution.callerScopeOf(executionId);
+      if (scopeRef === undefined) return undefined;
+      try {
+        return scopes.require(scopeRef).principalId;
+      } catch {
+        return undefined;
+      }
+    };
     const { Messaging } = await import("../rlm/messaging.js");
     const messaging = new Messaging({
       authenticateSender: (senderId) => sessions.isLive(senderId),
@@ -648,10 +674,41 @@ const dependencies: CliDependencies = {
       // session. Comparing the two would be comparing namespaces that never
       // intersect, and the main scope's list is empty, so every message would be
       // refused.
-      authorizeRecipient: (_senderId, recipientId) => sessions.isLive(recipientId),
-      authorizeSource: (recipientId, sourceRef) =>
-        authorizesReference(store, policies, recipientId, sourceRef),
+      // `concepts.md` §4g: "Agent Messaging is governed by Capability Scope."
+      // The scope's `messageRecipientIds` names principals, so the recipient's
+      // principal is what the list is compared against — not its execution id,
+      // which is a different namespace.
+      authorizeRecipient: (senderId, recipientId) => {
+        if (!sessions.isLive(recipientId)) return false;
+        const senderScopeRef = scopeResolution.callerScopeOf(senderId);
+        if (senderScopeRef === undefined) return false;
+        const recipientPrincipal = principalOfExecution(recipientId);
+        if (recipientPrincipal === undefined) return false;
+        try {
+          return scopes.require(senderScopeRef).messageRecipientIds.includes(recipientPrincipal);
+        } catch {
+          return false;
+        }
+      },
+      // The recipient is an execution; a policy grants to a principal. Passing
+      // the execution id here would compare two namespaces that never intersect,
+      // so the principal is resolved the same way the context tool resolves it.
+      authorizeSource: (recipientId, sourceRef) => {
+        const principalId = principalOfExecution(recipientId);
+        if (principalId === undefined) return undefined;
+        return authorizesReference(store, policies, principalId, sourceRef);
+      },
     });
+    // `docs/rlm-runtime.md` §Agent Messaging: "Accepted messages enter a durable
+    // recipient inbox and are delivered at a settled input boundary without
+    // interrupting a tool call." This is that boundary's delivery: the messages
+    // waiting for the execution are handed back as the prompt the driver
+    // delivers, so they arrive as ordinary input rather than mid-turn.
+    deliverMessages = (executionId) => {
+      const waiting = messaging.deliver(executionId, { atSettledBoundary: true });
+      if (waiting.length === 0) return undefined;
+      return waiting.map((message) => message.content).join("\n\n");
+    };
     const { messageTool } = await import("../pi/message-tool.js");
     tools.register(messageTool({ messaging }));
 
@@ -660,18 +717,6 @@ const dependencies: CliDependencies = {
     // and a read is authorized against the caller's policy rather than against
     // the reference string.
     const { ContextTool } = await import("../rlm/context-tool.js");
-    // The principal a policy grants to is not the execution id: a grant names
-    // `host-user`, while an execution id names a session. The scope carries the
-    // principal, so it is read from there rather than assumed.
-    const principalOfExecution = (executionId: string): string | undefined => {
-      const scopeRef = scopeResolution.callerScopeOf(executionId);
-      if (scopeRef === undefined) return undefined;
-      try {
-        return scopes.require(scopeRef).principalId;
-      } catch {
-        return undefined;
-      }
-    };
     const contextToolInstance = new ContextTool({
       // The caller is the execution the tool call belongs to, so the read is
       // authorized against that execution's principal rather than against a
@@ -1563,9 +1608,17 @@ const dependencies: CliDependencies = {
     // A child killed by a signal has no exit code. The CLI contract reports one
     // number, so a terminated child is reported as a rejected action rather than
     // as an arbitrary code that would look like the child's own.
+    //
+    // `docs/tool-execution.md` §Capability enforcement: "Output limits,
+    // truncation flags and authorized result references apply to native tool
+    // results as well as application tools." The flag travels with the output,
+    // because a caller that cannot see it reads a cut result as the child's
+    // whole output.
     return {
       exitCode: result.exitCode ?? EXIT_CODES.rejected,
-      stdout: result.stdout,
+      stdout: result.truncated === true
+        ? `${result.stdout}\n[ohara: output truncated at the configured ceiling]`
+        : result.stdout,
     };
   },
 };
