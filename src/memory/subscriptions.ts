@@ -61,6 +61,19 @@ export class MemorySubscriptions {
     return [...this.#subscriptions.values()];
   }
 
+  /**
+   * Removes a subscription, so it delivers no further batch.
+   *
+   * `docs/memory.md` §Access Interface: the `memory` tool exposes
+   * `unsubscribe`, which "takes the subscription ID". A subscription that no
+   * longer exists is refused by name rather than silently ignored, so a caller
+   * that unsubscribes twice learns the second time that nothing is subscribed.
+   */
+  unsubscribe(subscriptionId: string): void {
+    if (this.#subscriptions.delete(subscriptionId)) return;
+    throw new MemoryError("unknown_subscription", `unknown subscription: ${subscriptionId}`);
+  }
+
   positionOf(subscriptionId: string): string | undefined {
     return this.#subscriptions.get(subscriptionId)?.deliveredRevision;
   }

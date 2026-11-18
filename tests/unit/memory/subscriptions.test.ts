@@ -188,4 +188,17 @@ describe("MemorySubscriptions", () => {
     expect(batch.changes.length).toBeGreaterThan(0);
     expect(subscriptions.all()).toHaveLength(0);
   });
+
+  it("removes a subscription when it is unsubscribed", async () => {
+    const memory = await seeded();
+    const subscriptions = new MemorySubscriptions(memory);
+    const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
+
+    subscriptions.unsubscribe(subscription.subscriptionId);
+
+    // The subscription is gone: no further delivery, and a second unsubscribe
+    // names what no longer exists.
+    expect(subscriptions.deliver(subscription.subscriptionId)).toBeUndefined();
+    expect(() => subscriptions.unsubscribe(subscription.subscriptionId)).toThrow(/unknown subscription/);
+  });
 });

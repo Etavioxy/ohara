@@ -232,12 +232,28 @@ const dependencies: CliDependencies = {
         ]) || policies.authorizes(policyRef, "host-user", probeId, "read"),
     });
     // The Memory services are one unit: a document written through the store is
-    // navigable through the link index and delivered to a subscription.
+    // navigable through the link index and delivered to a subscription. The
+    // memory policy is the shared collection's grant: `docs/memory.md`
+    // §Access Interface — "An absent `policyRef` means ordinary shared Memory,
+    // still subject to execution scope" — so a principal the collection grants
+    // may read and write its documents, and a restricted document's own policy
+    // tightens that per document when one exists.
+    const memoryPolicyRef = "ohara://policy/memory?revision=1";
+    if (policies.current(memoryPolicyRef) === undefined) {
+      policies.publish({
+        id: memoryPolicyRef,
+        inheritedRefs: [],
+        grants: [{ principalId: "host-user", resourceId: "memory", actions: ["read", "write"] }],
+      });
+    }
     const { buildMemoryServices } = await import("../memory/services.js");
     const memory = buildMemoryServices({
       repositoryDirectory: join(dataRoot(), "memory"),
-      authorize: (documentId, revision) =>
-        policies.authorizes("memory-policy", "host-user", documentId, revision === undefined ? "write" : "read"),
+      // The collection grant is what authorizes ordinary shared Memory; the
+      // document identity matters when a document carries its own policy, which
+      // the Identity Gate checks beside this grant.
+      authorize: (_documentId, revision) =>
+        policies.authorizes(memoryPolicyRef, "host-user", "memory", revision === undefined ? "write" : "read"),
     });
     // One composition function rather than an inline literal, so a check can build this
     // and resume through it: the inline version was missing `constructBranch` and every
@@ -297,6 +313,7 @@ const dependencies: CliDependencies = {
         "goal",
         "message",
         "alias",
+        "memory",
         "web_search",
         "fetch_content",
         "get_search_content",
@@ -1131,6 +1148,22 @@ const dependencies: CliDependencies = {
         // principal being the host user — not a constant chosen when the catalog
         // was built, which would answer the same for every session.
         mayConfigureToolset: (context) => principalOfExecution(context.scope.executionId) === "host-user",
+      }),
+    );
+
+    // The memory tool reads and writes the host's own Memory repository, and the
+    // host answers whether the caller's principal may touch each document:
+    // `docs/memory.md` §Access Interface — "The authenticated identity and scope
+    // are supplied by the host."
+    const { memoryTool } = await import("../pi/memory-tool.js");
+    tools.register(
+      memoryTool({
+        memoryOf: () => memory,
+        authorizeDocument: (context, _documentId, action) => {
+          const principalId = principalOfExecution(context.scope.executionId);
+          if (principalId === undefined) return false;
+          return policies.authorizes(memoryPolicyRef, principalId, "memory", action);
+        },
       }),
     );
 
