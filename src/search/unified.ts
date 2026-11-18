@@ -128,9 +128,56 @@ export interface UnifiedSearchRequest {
   kinds?: SearchObjectKind[];
   tagKeys?: string[];
   tagMode?: "all" | "any";
-  date?: { from: string; until: string; timeZone: string };
+  date?: {
+    from: string;
+    until: string;
+    timeZone: string;
+    /** `from` resolved in the selected zone, as the instant a filter compares. */
+    instantFrom?: string;
+    /** `until` resolved in the selected zone, as the instant a filter compares. */
+    instantUntil?: string;
+  };
   cursor?: string;
   pageSize?: number;
+}
+
+/**
+ * Turns a calendar date into the instant a time zone places it at.
+ *
+ * `docs/views/global-search.md` §Ngram storage: date filters use "half-open
+ * `[from, until)` instants derived from the selected timezone". A bare
+ * `2026-01-01` is local midnight in that zone, not UTC midnight; reading it as
+ * UTC would shift the window by the zone's offset. A value that already carries
+ * an instant is used as given, because the caller named an instant.
+ */
+export function instantOfDate(date: string, timeZone: string): string | undefined {
+  if (Number.isNaN(Date.parse(date))) return undefined;
+  // A date with no time component is a calendar day in the selected zone.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return new Date(date).toISOString();
+  let offsetMinutes: number;
+  try {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      timeZoneName: "longOffset",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date(`${date}T12:00:00Z`));
+    const zoneName = parts.find((part) => part.type === "timeZoneName")?.value ?? "";
+    const match = /GMT(?:\+|-)(\d{2}):?(\d{2})?/.exec(zoneName);
+    if (match === null) {
+      // UTC renders as plain "GMT" with no offset.
+      offsetMinutes = 0;
+    } else {
+      const sign = zoneName.includes("-") ? -1 : 1;
+      offsetMinutes = sign * (Number(match[1]) * 60 + Number(match[2] ?? 0));
+    }
+  } catch {
+    // An unknown time-zone identifier is a malformed request, not UTC.
+    return undefined;
+  }
+  const localMidnight = new Date(`${date}T00:00:00Z`);
+  return new Date(localMidnight.getTime() - offsetMinutes * 60_000).toISOString();
 }
 
 /**
@@ -172,7 +219,7 @@ export function parseUnifiedSearchRequest(payload: Record<string, unknown>): Uni
   if (tagMode !== undefined && tagMode !== "all" && tagMode !== "any") return undefined;
 
   const rawDate = payload["date"];
-  let date: { from: string; until: string; timeZone: string } | undefined;
+  let date: UnifiedSearchRequest["date"];
   if (rawDate !== undefined) {
     if (typeof rawDate !== "object" || rawDate === null) return undefined;
     const candidate = rawDate as Record<string, unknown>;
@@ -180,8 +227,12 @@ export function parseUnifiedSearchRequest(payload: Record<string, unknown>): Uni
     const until = candidate["until"];
     const timeZone = candidate["timeZone"];
     if (typeof from !== "string" || typeof until !== "string" || typeof timeZone !== "string") return undefined;
-    if (Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(until))) return undefined;
-    date = { from, until, timeZone };
+    const instantFrom = instantOfDate(from, timeZone);
+    const instantUntil = instantOfDate(until, timeZone);
+    // An unknown time zone or an unparsable bound is malformed input, not a
+    // request to fall back to UTC.
+    if (instantFrom === undefined || instantUntil === undefined) return undefined;
+    date = { from, until, timeZone, instantFrom, instantUntil };
   }
 
   const cursor = payload["cursor"];
@@ -692,10 +743,13 @@ export class UnifiedSearch {
     dates: { from?: string; until?: string } | undefined,
   ): boolean {
     // `docs/views/global-search.md`: date filters use the object's recorded
-    // timestamp and half-open `[from, until)` instants.
+    // timestamp and half-open `[from, until)` instants. The comparison is by
+    // instant, not by string: two spellings of the same moment ("Z" and ".000Z")
+    // would otherwise order against each other, and a time zone's bounds are
+    // converted to instants before they get here.
     if (kinds !== undefined && !kinds.includes(kind)) return false;
-    if (dates?.from !== undefined && recordedAt < dates.from) return false;
-    if (dates?.until !== undefined && recordedAt >= dates.until) return false;
+    if (dates?.from !== undefined && Date.parse(recordedAt) < Date.parse(dates.from)) return false;
+    if (dates?.until !== undefined && Date.parse(recordedAt) >= Date.parse(dates.until)) return false;
     return true;
   }
 

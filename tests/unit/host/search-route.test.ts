@@ -76,6 +76,16 @@ const datedSources: UnifiedSource[] = [
   { kind: "probe", reference: "ohara://probe/february", revision: "1", title: "Route", body: "the visa route needs a sponsor", recordedAt: "2026-02-10T00:00:00Z", tags: [], authorize: () => true },
 ];
 
+const zoneSources: UnifiedSource[] = [
+  // 2025-12-31T20:00Z is 2026-01-01T05:00 in Asia/Tokyo: inside the local day.
+  { kind: "probe", reference: "ohara://probe/tokyo-inside", revision: "1", title: "Route", body: "the visa route needs a sponsor", recordedAt: "2025-12-31T20:00:00Z", tags: [], authorize: () => true },
+  // 2026-01-01T02:00Z is 2026-01-01T11:00 in Tokyo: also inside, so a UTC reading
+  // of the same bounds would wrongly include the first and exclude neither.
+  { kind: "probe", reference: "ohara://probe/tokyo-inside-two", revision: "1", title: "Route two", body: "the visa route needs a sponsor too", recordedAt: "2026-01-01T02:00:00Z", tags: [], authorize: () => true },
+  // 2025-12-30T20:00Z is 2025-12-31T05:00 in Tokyo: outside the local day.
+  { kind: "probe", reference: "ohara://probe/tokyo-outside", revision: "1", title: "Route three", body: "the visa route needs a sponsor as well", recordedAt: "2025-12-30T20:00:00Z", tags: [], authorize: () => true },
+];
+
 describe("POST /api/search", () => {
   it("answers a search request with the view contract's result", async () => {
     const directory = await root();
@@ -235,6 +245,52 @@ describe("POST /api/search", () => {
       expect(kind.status).toBe(400);
       expect(((await kind.json()) as { code: string }).code).toBe("malformed_input");
       expect(mode.status).toBe(400);
+    } finally {
+      await store.close();
+    }
+  });
+});
+
+describe("POST /api/search date boundaries", () => {
+  it("derives the half-open instants from the selected time zone", async () => {
+    const directory = await root();
+    const store = await ExecutionStore.open(directory);
+    stores.push(store);
+    const search = new UnifiedSearch({ store, workCeiling: 100, pageSize: 20, sources: () => zoneSources });
+    search.reindex();
+    const control = new ControlService({ store, readInput: () => Promise.resolve(""), startExecution: () => Promise.resolve() } as never);
+    const server = new HostServer({ port: 0, control, store, search });
+    const published = await server.listen();
+    servers.push({ close: () => server.close() });
+    try {
+      const response = await fetch(`${published.origin}/api/search`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${server.credential}`, origin: published.origin },
+        body: JSON.stringify({
+          queryId: "q-1",
+          text: "visa route",
+          kinds: [],
+          tagKeys: [],
+          tagMode: "all",
+          // A local day in Tokyo: 2026-01-01 local midnight is 2025-12-31T15:00Z,
+          // so this date range must include the 2025-12-31T20:00Z revision and
+          // exclude the one recorded at 2026-01-01T02:00Z (11:00 local, Jan 1 in
+          // UTC-only terms but still inside the Tokyo window's exclusion... it is
+          // inside Jan 1 Tokyo, so it must be EXCLUDED by the until bound).
+          date: { from: "2026-01-01", until: "2026-01-02", timeZone: "Asia/Tokyo" },
+          pageSize: 20,
+        }),
+      });
+
+      expect(response.status).toBe(200);
+      const body = (await response.json()) as { hits: { reference: string }[] };
+      // Under Tokyo, 2025-12-31T20:00Z is 2026-01-01 05:00 local, so it is
+      // inside — and it is the discriminator: a UTC reading of the same bounds
+      // would exclude it. Both in-window revisions are present; the revision
+      // before the local day is not.
+      expect(body.hits.map((hit) => hit.reference).sort()).toEqual(
+        ["ohara://probe/tokyo-inside", "ohara://probe/tokyo-inside-two"].sort(),
+      );
     } finally {
       await store.close();
     }

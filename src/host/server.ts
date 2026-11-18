@@ -392,7 +392,16 @@ export class HostServer {
         ...(parsed.tagKeys === undefined ? {} : { tagKeys: parsed.tagKeys }),
         ...(parsed.tagMode === undefined ? {} : { tagMode: parsed.tagMode }),
         ...(parsed.cursor === undefined ? {} : { cursor: parsed.cursor }),
-        ...(parsed.date === undefined ? {} : { recordedFrom: parsed.date.from, recordedUntil: parsed.date.until }),
+        // §Ngram storage: the date range's instants are "derived from the
+        // selected timezone". A calendar day is local midnight in that zone, so
+        // the bounds are converted where the request is validated rather than
+        // forwarded as bare dates the filter would read as UTC.
+        ...(parsed.date === undefined
+          ? {}
+          : {
+              recordedFrom: parsed.date.instantFrom ?? parsed.date.from,
+              recordedUntil: parsed.date.instantUntil ?? parsed.date.until,
+            }),
         ...(parsed.pageSize === undefined ? {} : { pageSize: parsed.pageSize }),
       });
     } catch (error) {
