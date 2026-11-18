@@ -160,40 +160,70 @@ describe("new set 06: the narrow-window composition", () => {
     const lane = await arrangeNarrow();
     await lane.page.waitForSelector(REGION_SELECTOR, { timeout: 10_000 });
 
-    // The strip is what the rule is about: the region's tab list. Content inside the
-    // active view is that view's own controls, and a check that counted them would be
-    // asserting over the view rather than over the region.
-    const stopsIn = (index: number): Promise<string[]> =>
-      lane.page.locator(REGION_SELECTOR).nth(index).locator('[role="tablist"]').evaluate((strip) =>
-        [...strip.querySelectorAll("button, [tabindex]")]
-          // Read through the element's own fields rather than a DOM type: this file
-          // compiles without the browser library, so the cast is the narrowest one
-          // that reaches `tabIndex` and `checkVisibility`.
-          .filter((node) => {
-            const element = node as unknown as { tabIndex: number; checkVisibility: () => boolean };
-            return element.tabIndex >= 0 && element.checkVisibility();
-          })
-          .map((node) => node.getAttribute("role") ?? node.tagName.toLowerCase()),
-      );
+    // Pressed rather than read: the rule is about where Tab actually goes.
+    const focused = (): Promise<string> =>
+      lane.page.evaluate(`(() => {
+        const node = document.activeElement;
+        if (node === null) return "none";
+        const role = node.getAttribute("role");
+        const strip = node.closest('[role="tablist"]');
+        return [role ?? node.tagName.toLowerCase(), node.textContent?.trim() ?? "",
+          strip?.getAttribute("aria-label") ?? "outside"].join("|");
+      })()`);
+    // From the strip's own stop, which is the active tab: Tab is compared against the
+    // element the sequential order actually visits.
+    await lane.page.locator(REGION_SELECTOR).nth(0).locator('[role="tab"][tabindex="0"]').first().focus();
+    const stopIndexes = await lane.page.locator(REGION_SELECTOR).nth(0)
+      .locator('[role="tablist"], [role="tablist"] button')
+      .evaluateAll((nodes) => nodes
+        .filter((node) => (node as unknown as { checkVisibility: () => boolean }).checkVisibility())
+        .map((node) => ({
+          role: node.getAttribute("role") ?? node.tagName.toLowerCase(),
+          tab: (node as unknown as { tabIndex: number }).tabIndex,
+        })));
+    lane.record("tab stops inside the strip", { stopIndexes });
+    // Exactly one element in the strip is in the page's sequential order: the strip is
+    // the region's single stop, and the arrows move inside it.
+    expect(stopIndexes.filter((node) => node.tab >= 0)).toHaveLength(1);
+    expect(stopIndexes.filter((node) => node.tab >= 0)[0]?.role).toBe("tab");
 
-    const first = await stopsIn(0);
-    // One tab stop, and it is the strip's active tab.
-    expect(first).toEqual(["tab"]);
-    lane.record("tab stops in the first region", { stops: first });
+    // One Tab press moves the reader out of the strip, because nothing else in it is a
+    // stop; the arrows are what reach the other tabs.
+    const start = await focused();
+    await lane.page.keyboard.press("Tab");
+    const next = await focused();
+    expect(start).toContain("tab|");
+    // The next stop is the following region's own strip: one press crossed the whole
+    // strip rather than stepping through its tabs.
+    expect(next, "Tab stayed inside the first region's strip").not.toBe(start);
+    // The next stop is outside the strip: one press crossed it rather than walking its
+    // tabs.
+    expect(next.split("|")[2]).not.toBe(start.split("|")[2]);
+    lane.record("Tab leaves the region in one press", { start, next });
 
-    // Inside it, the arrows move between tabs: the pattern's own way of reaching the
-    // rest without another stop.
-    await lane.page.locator(REGION_SELECTOR).nth(0).locator('[role="tab"]').first().focus();
-    const before = await lane.page.evaluate<string | null>(
-      'document.activeElement?.textContent?.trim() ?? null',
+    // Inside it, the arrows reach the other tabs without another stop, and wrap at the
+    // ends so the last tab is not a dead end.
+    const indexes = await lane.page.locator(REGION_SELECTOR).nth(0).locator('[role="tab"]').evaluateAll(
+      (nodes) => nodes.map((node) => [(node as unknown as { tabIndex: number }).tabIndex, node.textContent?.trim()]),
     );
+    lane.record("tab indexes", { indexes });
+    const tabs = lane.page.locator(REGION_SELECTOR).nth(0).locator('[role="tab"]');
+    const count = await tabs.count();
+    expect(count, "the region has no second tab to move to").toBeGreaterThan(1);
+    await tabs.first().focus();
+    await lane.page.keyboard.press("ArrowLeft");
+    const wrapped = await focused();
     await lane.page.keyboard.press("ArrowRight");
-    const after = await lane.page.evaluate<string | null>(
-      'document.activeElement?.textContent?.trim() ?? null',
-    );
-    expect(after).not.toBe(before);
-    expect(after).not.toBeNull();
-    lane.record("arrow moved inside the region", { before, after });
+    const forward = await focused();
+    lane.record("arrows wrap inside the strip", { wrapped, forward });
+    // The first tab wraps to the last, and one step right returns to the first.
+    expect(wrapped.split("|")[1]).toBe((await tabs.nth(count - 1).textContent())?.trim());
+    expect(forward.split("|")[1]).toBe((await tabs.first().textContent())?.trim());
+
+    // The arrows are the strip's, so they do not scroll the page out from under the
+    // reader while focus moves.
+    const scrolled = await lane.page.evaluate<number>("window.scrollY");
+    expect(scrolled).toBe(0);
 
     await lane.flush();
   }, 60_000);
