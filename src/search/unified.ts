@@ -39,6 +39,15 @@ export interface UnifiedSource {
   title: string;
   body: string;
   recordedAt: string;
+  /**
+   * The normalized tags the source revision carries.
+   *
+   * `docs/views/global-search.md` §Ngram storage: "Tags remain structured
+   * revision-bound relations under [probe-retrieval](../probe-retrieval.md),
+   * not magic words interpolated into MATCH." Present only on kinds that have
+   * tags; a tag filter selects Probe objects and excludes the rest.
+   */
+  tags?: string[];
   authorize(): boolean;
 }
 
@@ -59,6 +68,14 @@ export interface UnifiedResult {
   hits: UnifiedHit[];
   nextCursor?: string;
   completeness: "complete" | "partial";
+  /**
+   * Why a filter removed kinds from the result, when one did.
+   *
+   * `docs/views/global-search.md` §Ngram storage: "Tag filters select Probe
+   * objects; unrelated kinds are excluded with a visible filter explanation
+   * rather than silently ignoring tags."
+   */
+  filterExplanation?: string;
 }
 
 export interface UnifiedSearchOptions {
@@ -111,6 +128,9 @@ export class UnifiedCursorError extends Error {
   }
 }
 
+/** A tag selection: the normalized keys and whether all or any must match. */
+type TagFilter = { keys: string[]; mode: "all" | "any" };
+
 interface NormalizedDocument {
   kind: SearchObjectKind;
   reference: string;
@@ -120,6 +140,7 @@ interface NormalizedDocument {
   normalizedBody: string;
   body: string;
   recordedAt: string;
+  tags: string[];
 }
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -186,9 +207,17 @@ export class UnifiedSearch {
          normalized_title text not null,
          normalized_body text not null,
          body text not null,
-         recorded_at text not null
+         recorded_at text not null,
+         tags_json text not null default '[]'
        )`,
     );
+    // An older database has the table without the tags column: `if not exists`
+    // does not add one, so the projection is migrated here rather than left to
+    // fail every insert.
+    const columns = store.query<{ name: string }>(`pragma table_info(search_documents)`).map((row) => row.name);
+    if (!columns.includes("tags_json")) {
+      store.run(`alter table search_documents add column tags_json text not null default '[]'`);
+    }
     store.run(`create table if not exists search_meta (key text primary key, value text not null)`);
   }
 
@@ -209,8 +238,8 @@ export class UnifiedSearch {
         const normalizedTitle = normalize(source.title);
         const normalizedBody = normalize(source.body);
         this.#options.store.run(
-          `insert into search_documents (reference, revision, kind, title, normalized_title, normalized_body, body, recorded_at)
-           values (?, ?, ?, ?, ?, ?, ?, ?)`,
+          `insert into search_documents (reference, revision, kind, title, normalized_title, normalized_body, body, recorded_at, tags_json)
+           values (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             source.reference,
             source.revision,
@@ -220,6 +249,7 @@ export class UnifiedSearch {
             normalizedBody,
             source.body,
             source.recordedAt,
+            JSON.stringify(source.tags ?? []),
           ],
         );
         this.#options.store.run(
@@ -262,6 +292,8 @@ export class UnifiedSearch {
     recordedFrom?: string;
     recordedUntil?: string;
     cursor?: string;
+    tagKeys?: string[];
+    tagMode?: "all" | "any";
   }): UnifiedResult {
     const normalizedQuery = normalize(input.text);
     const characters = [...normalizedQuery];
@@ -271,7 +303,14 @@ export class UnifiedSearch {
       ...(input.recordedFrom === undefined ? {} : { from: input.recordedFrom }),
       ...(input.recordedUntil === undefined ? {} : { until: input.recordedUntil }),
     };
-    const request = this.#requestDigest(normalizedQuery, kinds, terms, dates);
+    // An empty tag key list is rejected rather than treated as no filter: the
+    // caller asked to narrow by tags and named none.
+    if (input.tagKeys !== undefined && input.tagKeys.length === 0) {
+      throw new UnifiedCursorError("a tag filter needs at least one key; an empty list is not no filter");
+    }
+    const tagFilter =
+      input.tagKeys === undefined ? undefined : { keys: input.tagKeys.map(normalize), mode: input.tagMode ?? "all" };
+    const request = this.#requestDigest(normalizedQuery, kinds, terms, dates, tagFilter);
     const snapshotRevision = this.#snapshotRevision();
     // A cursor names its own query, so a continuation returns the query it
     // continues rather than a new identity every page.
@@ -291,18 +330,26 @@ export class UnifiedSearch {
 
     const hits =
       characters.length >= 3
-        ? this.#projectedSearch(normalizedQuery, kinds, authorized, terms)
+        ? this.#projectedSearch(normalizedQuery, kinds, authorized, terms, tagFilter)
         : characters.length === 2
-          ? this.#bigramSearch(normalizedQuery, kinds, authorized, terms)
+          ? this.#bigramSearch(normalizedQuery, kinds, authorized, terms, tagFilter)
           : [];
+    const explanation =
+      tagFilter === undefined ? undefined : "the tag filter selects Probe objects, so other kinds are excluded";
     if (characters.length >= 2) {
-      return this.#paged(queryId, snapshotRevision, request, hits, continuation?.cursor.offset ?? 0);
+      return this.#withExplanation(
+        this.#paged(queryId, snapshotRevision, request, hits, continuation?.cursor.offset ?? 0),
+        explanation,
+      );
     }
-    return this.#boundedScan(normalizedQuery[0]!, kinds, authorized, continuation?.cursor, terms, {
-      queryId,
-      request,
-      snapshotRevision,
-    });
+    return this.#withExplanation(
+      this.#boundedScan(normalizedQuery[0]!, kinds, authorized, continuation?.cursor, terms, tagFilter, {
+        queryId,
+        request,
+        snapshotRevision,
+      }),
+      explanation,
+    );
   }
 
   /**
@@ -317,9 +364,18 @@ export class UnifiedSearch {
     kinds: readonly SearchObjectKind[] | undefined,
     terms: string[],
     dates: { from?: string; until?: string },
+    tagFilter: TagFilter | undefined,
   ): string {
     return cursorDigest(
-      JSON.stringify([text, [...(kinds ?? [])].sort(), [...new Set(terms)].sort(), dates.from ?? "", dates.until ?? "", this.#options.pageSize]),
+      JSON.stringify([
+        text,
+        [...(kinds ?? [])].sort(),
+        [...new Set(terms)].sort(),
+        dates.from ?? "",
+        dates.until ?? "",
+        this.#options.pageSize,
+        tagFilter === undefined ? "" : [tagFilter.mode, [...tagFilter.keys].sort()],
+      ]),
     );
   }
 
@@ -336,6 +392,11 @@ export class UnifiedSearch {
         .filter((source) => source.authorize())
         .map((source) => source.reference),
     );
+  }
+
+  /** Attaches the filter explanation a tag request owes its reader. */
+  #withExplanation(result: UnifiedResult, explanation: string | undefined): UnifiedResult {
+    return explanation === undefined ? result : { ...result, filterExplanation: explanation };
   }
 
   /** Bounds every search to the configured page size, with a continuation. */
@@ -464,6 +525,7 @@ export class UnifiedSearch {
     kinds: readonly SearchObjectKind[] | undefined,
     authorized: Set<string>,
     terms: string[],
+    tagFilter: TagFilter | undefined,
   ): UnifiedHit[] {
     // The query compiler emits a bound, quoted candidate term: an embedded
     // double quote is doubled, so user quotes, punctuation, `%` and `_` cannot
@@ -473,7 +535,7 @@ export class UnifiedSearch {
       .query<{ reference: string }>(`select reference from search_trigram where search_trigram match ?`, `"${quoted}"`)
       .map((row) => row.reference)
       .filter((reference) => authorized.has(reference));
-    return this.#verifyAndRank(candidates, normalizedQuery, kinds, terms);
+    return this.#verifyAndRank(candidates, normalizedQuery, kinds, terms, tagFilter);
   }
 
   #bigramSearch(
@@ -481,12 +543,13 @@ export class UnifiedSearch {
     kinds: readonly SearchObjectKind[] | undefined,
     authorized: Set<string>,
     terms: string[],
+    tagFilter: TagFilter | undefined,
   ): UnifiedHit[] {
     const candidates = this.#options.store
       .query<{ reference: string }>(`select reference from search_bigram where gram = ?`, normalizedQuery)
       .map((row) => row.reference)
       .filter((reference) => authorized.has(reference));
-    return this.#verifyAndRank(candidates, normalizedQuery, kinds, terms);
+    return this.#verifyAndRank(candidates, normalizedQuery, kinds, terms, tagFilter);
   }
 
   /**
@@ -498,6 +561,7 @@ export class UnifiedSearch {
     normalizedQuery: string,
     kinds: readonly SearchObjectKind[] | undefined,
     terms: string[],
+    tagFilter: TagFilter | undefined,
   ): UnifiedHit[] {
     const hits: UnifiedHit[] = [];
     const seen = new Set<string>();
@@ -505,7 +569,8 @@ export class UnifiedSearch {
       if (seen.has(reference)) continue;
       seen.add(reference);
       const document = this.#documentOf(reference);
-      if (document === undefined || !this.#admits(document.kind, kinds, document.recordedAt, this.#dates)) continue;
+      if (document === undefined || !this.#admitsTags(document, tagFilter)) continue;
+      if (!this.#admits(document.kind, kinds, document.recordedAt, this.#dates)) continue;
       const inTitle = document.normalizedTitle.includes(normalizedQuery);
       const inBody = document.normalizedBody.includes(normalizedQuery);
       if (!inTitle && !inBody) continue;
@@ -514,12 +579,28 @@ export class UnifiedSearch {
     return this.#rank(hits, normalizedQuery);
   }
 
+  /**
+   * Whether a document survives a tag selection.
+   *
+   * `docs/views/global-search.md` §Ngram storage: "Tag filters select Probe
+   * objects; unrelated kinds are excluded with a visible filter explanation
+   * rather than silently ignoring tags." A kind without tags is excluded
+   * instead of passed through as if the filter had not been asked for.
+   */
+  #admitsTags(document: NormalizedDocument, tagFilter: TagFilter | undefined): boolean {
+    if (tagFilter === undefined) return true;
+    if (document.kind !== "probe") return false;
+    return tagFilter.mode === "all"
+      ? tagFilter.keys.every((key) => document.tags.includes(key))
+      : tagFilter.keys.some((key) => document.tags.includes(key));
+  }
+
   #documentOf(reference: string): NormalizedDocument | undefined {
     const cached = this.#documents.get(reference);
     if (cached !== undefined) return cached;
     const row = this.#options.store
       .query(
-        `select reference, revision, kind, title, normalized_title, normalized_body, body, recorded_at
+        `select reference, revision, kind, title, normalized_title, normalized_body, body, recorded_at, tags_json
          from search_documents where reference = ?`,
         reference,
       )
@@ -538,6 +619,7 @@ export class UnifiedSearch {
       normalizedBody: String(row["normalized_body"]),
       body: String(row["body"]),
       recordedAt: String(row["recorded_at"]),
+      tags: JSON.parse(String(row["tags_json"] ?? "[]")) as string[],
     };
     this.#documents.set(document.reference, document);
     return document;
@@ -611,6 +693,7 @@ export class UnifiedSearch {
     authorized: Set<string>,
     continuation: CursorPayload | undefined,
     terms: string[],
+    tagFilter: TagFilter | undefined,
     identity: { queryId: string; request: string; snapshotRevision: string },
   ): UnifiedResult {
     // The scan resumes where the previous page's work ended, not at a count of
@@ -628,7 +711,7 @@ export class UnifiedSearch {
     while (scanned < this.#options.workCeiling) {
       const row = this.#options.store
         .query<Record<string, unknown>>(
-          `select reference, revision, kind, title, normalized_title, normalized_body, body, recorded_at
+          `select reference, revision, kind, title, normalized_title, normalized_body, body, recorded_at, tags_json
            from search_documents order by reference limit 1 offset ?`,
           consumedRows,
         )
@@ -639,6 +722,7 @@ export class UnifiedSearch {
       }
       consumedRows += 1;
       const document = this.#documentOfRow(row);
+      if (!this.#admitsTags(document, tagFilter)) continue;
       if (!this.#admits(document.kind, kinds, document.recordedAt, this.#dates) || !authorized.has(document.reference)) continue;
       scanned += 1;
       const inTitle = document.normalizedTitle.includes(character);

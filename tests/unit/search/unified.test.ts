@@ -24,6 +24,16 @@ afterEach(() => {
   for (const dir of directories.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+function sourceWithTags(
+  kind: SearchObjectKind,
+  reference: string,
+  title: string,
+  body: string,
+  tags: string[],
+): UnifiedSource {
+  return { ...sourceOf(kind, reference, title, body), tags };
+}
+
 function sourceOf(
   kind: SearchObjectKind,
   reference: string,
@@ -194,6 +204,53 @@ describe("UnifiedSearch", () => {
 
       expect(result.hits.map((hit) => hit.reference)).toEqual(["ohara://zzz/memory-match"]);
       expect(result.completeness).toBe("complete");
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("filters Probe objects by tag keys in all and any mode", async () => {
+    // `docs/views/global-search.md` §Ngram storage: "Tags remain structured
+    // revision-bound relations ... An `all` filter requires every selected
+    // normalized key; `any` requires at least one."
+    const sources = [
+      sourceWithTags("probe", "ohara://probe/p-1", "Route one", "the visa route", ["visa route", "companies"]),
+      sourceWithTags("probe", "ohara://probe/p-2", "Route two", "the visa route", ["visa route"]),
+      sourceWithTags("memory", "ohara://memory/doc-1", "Travel", "the visa route", ["visa route"]),
+    ];
+    const { search, store } = await searchWith(sources, 200, 20);
+    try {
+      const all = search.search({ text: "visa route", tagKeys: ["visa route", "companies"], tagMode: "all" });
+      const any = search.search({ text: "visa route", tagKeys: ["visa route", "companies"], tagMode: "any" });
+
+      expect(all.hits.map((hit) => hit.reference)).toEqual(["ohara://probe/p-1"]);
+      expect(any.hits.map((hit) => hit.reference).sort()).toEqual(
+        ["ohara://probe/p-1", "ohara://probe/p-2"].sort(),
+      );
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("explains that a tag filter selects Probe objects rather than silently ignoring other kinds", async () => {
+    // "Tag filters select Probe objects; unrelated kinds are excluded with a
+    // visible filter explanation rather than silently ignoring tags."
+    const sources = [sourceWithTags("memory", "ohara://memory/doc-1", "Travel", "the visa route", ["visa route"])];
+    const { search, store } = await searchWith(sources, 200, 20);
+    try {
+      const result = search.search({ text: "visa route", tagKeys: ["visa route"], tagMode: "all" });
+
+      expect(result.hits).toEqual([]);
+      expect(result.filterExplanation).toBeDefined();
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("rejects an empty tag key list rather than treating it as no filter", async () => {
+    const { search, store } = await searchWith([sourceWithTags("probe", "ohara://probe/p-1", "Route", "text", [])]);
+    try {
+      expect(() => search.search({ text: "text", tagKeys: [], tagMode: "all" })).toThrow(/tag/i);
     } finally {
       await store.close();
     }

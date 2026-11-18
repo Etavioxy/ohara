@@ -1222,6 +1222,10 @@ const dependencies: CliDependencies = {
           title: record.inquiry,
           body: `${record.brief}\n${record.report}`,
           recordedAt: record.recordedAt,
+          // `docs/views/global-search.md` §Ngram storage: tags are structured
+          // revision-bound relations, so the unified search filters by the
+          // published tag set rather than by words in the report.
+          tags: record.tags,
           authorize: () =>
             managedAccess.authorizesStored(record.probeId, "host-user", "read", [
               { resourceId: record.probeId, actions: ["read"] },
