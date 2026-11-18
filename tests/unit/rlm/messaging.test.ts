@@ -152,6 +152,28 @@ describe("Messaging", () => {
     expect(delivered.map((message) => message.messageId)).toEqual(["message-1"]);
   });
 
+  it("reauthenticates the sender at delivery", () => {
+    // `docs/rlm-runtime.md` §Agent Messaging: "The host authenticates both
+    // endpoints ... Recipient authorization is checked again at delivery." A
+    // sender that was live when it wrote the message may be gone by the time it
+    // is delivered, and a message from an execution the host no longer knows is
+    // not one it can attribute.
+    const live = new Set(["agent-1"]);
+    const messaging = new Messaging({
+      authenticateSender: (senderId) => live.has(senderId),
+      authorizeRecipient: () => true,
+      authorizeSource: () => true,
+    });
+    messaging.send({
+      messageId: "message-1", senderId: "agent-1", recipientId: "agent-2",
+      sourceRefs: [], derivesFromNothing: true, content: "x",
+    });
+
+    live.delete("agent-1");
+
+    expect(messaging.deliver("agent-2", { atSettledBoundary: true })).toEqual([]);
+  });
+
   it("exposes no restricted source content in a rejection error", () => {
     const messaging = new Messaging({
       authorizeRecipient: () => true,

@@ -88,6 +88,9 @@ export function contextTool(options: ContextToolOptions): ApplicationTool {
             const inspected = options.context.inspect({
               handleId: request.handleId,
               maxBytes: request.maxBytes,
+              // The caller is the session asking now, so a handle passed to
+              // another execution is rechecked against that execution.
+              callerExecutionId: context.scope.executionId,
               ...(request.range === undefined ? {} : { range: request.range }),
               ...(request.terms === undefined ? {} : { terms: request.terms }),
             });

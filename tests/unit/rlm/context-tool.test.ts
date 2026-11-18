@@ -46,11 +46,9 @@ describe("ContextTool", () => {
     expect(() => context.open("ohara://material/doc-1?revision=1", "execution-1")).toThrow(/access/);
   });
 
-  it("rechecks access against the execution that opened the handle", () => {
+  it("rechecks access on every use", () => {
     // `docs/rlm-runtime.md` §Model Input: "A context handle resolves an immutable
-    // material revision, format and size, with access rechecked on use." The
-    // recheck is against the opener, so a handle cannot be passed to a session
-    // with wider access and read through it.
+    // material revision, format and size, with access rechecked on use."
     const permitted = new Set(["execution-1"]);
     const checked: string[] = [];
     const context = new ContextTool({
@@ -64,18 +62,37 @@ describe("ContextTool", () => {
     });
     const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
-    // The opener's access is withdrawn while the handle is still held.
+    // The caller's access is withdrawn while the handle is still held.
     permitted.delete("execution-1");
 
-    expect(() => context.inspect({ handleId: handle.handleId, maxBytes: 8 })).toThrow(/no longer permitted/);
+    expect(() => context.inspect({ handleId: handle.handleId, callerExecutionId: "execution-1", maxBytes: 8 })).toThrow(/no longer permitted/);
     expect(checked).toEqual(["execution-1", "execution-1"]);
+  });
+
+  it("refuses a handle passed to an execution that may not read it", () => {
+    // `docs/tool-execution.md` §Capability enforcement: "Host checks run at tool
+    // invocation and application resource access." The check is against the
+    // execution asking now: a handle passed to another execution would otherwise
+    // be read under the opener's authority.
+    const permitted = new Set(["execution-1"]);
+    const context = new ContextTool({
+      readMaterial: (ref) => materials.get(ref),
+      authorize: (_ref, callerExecutionId) => permitted.has(callerExecutionId),
+      compute: async () => ({ output: "", outputRef: "r" }),
+      invoke: async () => ({ unresolved: [] }),
+    });
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
+
+    expect(() =>
+      context.inspect({ handleId: handle.handleId, callerExecutionId: "execution-2", maxBytes: 8 }),
+    ).toThrow(/no longer permitted/);
   });
 
   it("inspects a byte range without injecting the whole source", () => {
     const context = tool();
     const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
-    const inspected = context.inspect({ handleId: handle.handleId, range: { start: 2, end: 6 } });
+    const inspected = context.inspect({ handleId: handle.handleId, callerExecutionId: "execution-1", range: { start: 2, end: 6 } });
 
     expect(inspected.text).toBe("2345");
     expect(inspected.text).not.toContain("abcdef");
@@ -85,7 +102,7 @@ describe("ContextTool", () => {
     const context = tool();
     const handle = context.open("ohara://material/doc-2?revision=1", "execution-1");
 
-    const inspected = context.inspect({ handleId: handle.handleId, terms: ["visa"] });
+    const inspected = context.inspect({ handleId: handle.handleId, callerExecutionId: "execution-1", terms: ["visa"] });
 
     expect(inspected.matches[0]?.offset).toBe(4);
   });
@@ -99,14 +116,14 @@ describe("ContextTool", () => {
     });
     const handle = context.open("ohara://material/doc-3?revision=1", "execution-1");
 
-    expect(() => context.inspect({ handleId: handle.handleId, range: { start: 1, end: 4 } })).toThrow(/aligned/);
+    expect(() => context.inspect({ handleId: handle.handleId, callerExecutionId: "execution-1", range: { start: 1, end: 4 } })).toThrow(/aligned/);
   });
 
   it("rejects a non-positive maximum result size", () => {
     const context = tool();
     const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
-    expect(() => context.inspect({ handleId: handle.handleId, range: { start: 0, end: 4 }, maxBytes: 0 })).toThrow(
+    expect(() => context.inspect({ handleId: handle.handleId, callerExecutionId: "execution-1", range: { start: 0, end: 4 }, maxBytes: 0 })).toThrow(
       ContextError,
     );
   });
@@ -155,7 +172,7 @@ describe("ContextTool", () => {
     });
 
     const continuation = context.openContinuation(result.continuationHandle!);
-    const rest = context.inspect({ handleId: continuation.handleId, range: { start: 10, end: 20 } });
+    const rest = context.inspect({ handleId: continuation.handleId, callerExecutionId: "execution-1", range: { start: 10, end: 20 } });
 
     expect(continuation.size).toBe(190);
     expect(rest.text).toBe("y".repeat(10));
@@ -174,7 +191,7 @@ describe("ContextTool", () => {
     const context = tool();
     const handle = context.open("ohara://material/doc-2?revision=1", "execution-1");
 
-    const inspected = context.inspect({ handleId: handle.handleId, terms: ["visa"] });
+    const inspected = context.inspect({ handleId: handle.handleId, callerExecutionId: "execution-1", terms: ["visa"] });
 
     expect(inspected.text).toBe("");
     expect(inspected.matches.length).toBe(1);
@@ -189,7 +206,7 @@ describe("ContextTool", () => {
     });
     const handle = context.open("ohara://material/big?revision=1", "execution-1");
 
-    const inspected = context.inspect({ handleId: handle.handleId, terms: ["a"] });
+    const inspected = context.inspect({ handleId: handle.handleId, callerExecutionId: "execution-1", terms: ["a"] });
 
     // An unbounded match set is the same defect as an unbounded body: the caller
     // asked where something is and received the whole source's worth of results.
@@ -293,6 +310,31 @@ describe("the computation bridge", () => {
     await expect(
       context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1" }),
     ).rejects.toThrow(/not UTF-8 aligned/);
+  });
+
+  it("passes the output ceiling to the computation", async () => {
+    // `docs/rlm-runtime.md` §Model Input: "The executor must support cancellation
+    // and configured resource/output ceilings, or reject the computation when it
+    // cannot enforce the requested scope." A ceiling applied only after the
+    // executor returns bounds the text the host forwards, not the output the
+    // executor produced or held.
+    let received: number | undefined;
+    const context = new ContextTool({
+      readMaterial: (ref) => materials.get(ref),
+      authorize: () => true,
+      compute: async ({ maxOutputBytes }) => {
+        received = maxOutputBytes;
+        return { output: "", outputRef: "r" };
+      },
+      invoke: async () => ({ unresolved: [] }),
+    });
+    const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
+
+    await context.compute({
+      handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1",
+    });
+
+    expect(received).toBe(64);
   });
 
   it("passes the call's cancellation signal to the computation", async () => {

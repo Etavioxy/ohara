@@ -32,6 +32,15 @@ export interface ContextHandle {
 
 export interface InspectRequest {
   handleId: string;
+  /**
+   * The execution inspecting the handle.
+   *
+   * `docs/tool-execution.md` §Capability enforcement: "Host checks run at tool
+   * invocation and application resource access." The check is against the
+   * execution asking now, not the one that opened the handle: a handle passed to
+   * another execution would otherwise be read under the opener's authority.
+   */
+  callerExecutionId: string;
   range?: { start: number; end: number };
   terms?: string[];
   maxBytes?: number;
@@ -78,6 +87,16 @@ export interface ComputeRequest {
  */
 export interface ComputeCapabilityRequest {
   program: string;
+  /**
+   * The output ceiling the executor must honour.
+   *
+   * `docs/rlm-runtime.md` §Model Input: "The executor must support cancellation
+   * and configured resource/output ceilings, or reject the computation when it
+   * cannot enforce the requested scope." A ceiling applied only after the
+   * executor returns bounds the text the host forwards, not the output the
+   * executor produced or held.
+   */
+  maxOutputBytes: number;
   /**
    * Cancels the computation when the owning call is cancelled.
    *
@@ -260,7 +279,7 @@ export class ContextTool {
    */
   inspect(request: InspectRequest): InspectResult {
     const handle = this.#handle(request.handleId);
-    if (!this.#options.authorize(handle.reference, handle.callerExecutionId)) {
+    if (!this.#options.authorize(handle.reference, request.callerExecutionId)) {
       throw new ContextError("access to the referenced material is no longer permitted");
     }
     if (request.maxBytes !== undefined && request.maxBytes <= 0) {
@@ -423,14 +442,18 @@ export class ContextTool {
     const computed = await this.#options.compute({
       program: request.program,
       handleIds: [...request.handleIds],
+      maxOutputBytes: request.maxOutputBytes,
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       read: (handleId, range) => {
         if (!named.has(handleId)) {
           throw new ContextError(`the computation did not name the handle ${handleId}`);
         }
         const handle = this.#handle(handleId);
-        // Rechecked on every read: access can be withdrawn while a program runs.
-        if (!this.#options.authorize(handle.reference, handle.callerExecutionId)) {
+        // Rechecked on every read against the execution running the computation,
+        // not the one that opened the handle: a handle passed to another
+        // execution would otherwise be read under the opener's authority, which
+        // is the delegation the scope exists to bound.
+        if (!this.#options.authorize(handle.reference, request.callerExecutionId)) {
           throw new ContextError("access to the referenced material is no longer permitted");
         }
         const bytes = Buffer.from(handle.content, "utf8");

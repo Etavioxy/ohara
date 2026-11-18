@@ -156,10 +156,13 @@ export class Messaging {
     for (const message of inbox) {
       if (message.state === "delivered") continue;
       if (this.#delivered.has(message.deliveryId)) continue;
-      // Rechecked per message, against the sender that wrote it: the delegation
-      // that admitted it can be withdrawn while it waits, and a recipient that
-      // is still live is not the same fact as a sender still being allowed to
-      // reach it.
+      // Both endpoints are rechecked per message. `docs/rlm-runtime.md` §Agent
+      // Messaging: "The host authenticates both endpoints ... Recipient
+      // authorization is checked again at delivery." A sender that was live when
+      // it wrote the message may be gone by the time it is delivered, and a
+      // message from an execution the host no longer knows is not one it can
+      // attribute.
+      if (!this.#options.authenticateSender(message.senderId)) continue;
       if (!this.#options.authorizeRecipient(message.senderId, recipientId)) continue;
       message.state = "delivered";
       this.#delivered.add(message.deliveryId);
