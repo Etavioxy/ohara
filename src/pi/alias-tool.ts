@@ -22,12 +22,21 @@ export interface AliasToolOptions {
   /**
    * The catalog and bindings for the session the tool is registered on.
    *
-   * The authority travels with the catalog rather than being asked for
-   * separately: `AliasTool` is the module that owns the rule that a binding
-   * change needs Toolset configuration authority, and a second check here would
-   * be a second place for it to be wrong.
+   * The catalog is shared; the authority is not. `docs/tool-execution.md`
+   * §Alias tool: "The host supplies the authenticated execution identity; a
+   * request cannot choose another identity. `bind` and `unbind` require explicit
+   * Toolset configuration authority." The authority is therefore resolved per
+   * call from the session, not captured with the catalog.
    */
   aliasOf(context: ApplicationToolContext): AliasTool | undefined;
+  /**
+   * Whether this session may change a binding.
+   *
+   * Read per call for the same reason the tool authority is: a scope can be
+   * narrowed while a session is live, and a cached answer would keep the old
+   * permission.
+   */
+  mayConfigureToolset(context: ApplicationToolContext): boolean;
 }
 
 interface AliasToolArguments {
@@ -64,6 +73,7 @@ export function aliasTool(options: AliasToolOptions): ApplicationTool {
 
       const alias = options.aliasOf(context);
       if (alias === undefined) return toolFailure("this session has no toolset catalog");
+      const authority = { mayConfigureToolset: options.mayConfigureToolset(context) };
 
       try {
         switch (operation) {
@@ -84,11 +94,14 @@ export function aliasTool(options: AliasToolOptions): ApplicationTool {
             if (request.expectedRevision === undefined) {
               return toolFailure("bind needs the catalog revision the caller read");
             }
-            const binding = alias.bind({
-              cliId: request.cliId,
-              promptTemplateRef: request.promptTemplateRef,
-              expectedRevision: request.expectedRevision,
-            });
+            const binding = alias.bind(
+              {
+                cliId: request.cliId,
+                promptTemplateRef: request.promptTemplateRef,
+                expectedRevision: request.expectedRevision,
+              },
+              authority,
+            );
             return { content: JSON.stringify(binding), details: binding };
           }
           default: {
@@ -96,7 +109,7 @@ export function aliasTool(options: AliasToolOptions): ApplicationTool {
             if (request.expectedRevision === undefined) {
               return toolFailure("unbind needs the catalog revision the caller read");
             }
-            alias.unbind({ cliId: request.cliId, expectedRevision: request.expectedRevision });
+            alias.unbind({ cliId: request.cliId, expectedRevision: request.expectedRevision }, authority);
             return { content: `unbound ${request.cliId}`, details: { cliId: request.cliId } };
           }
         }

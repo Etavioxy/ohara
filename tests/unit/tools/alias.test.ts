@@ -40,6 +40,11 @@ const catalog = () => ({
   revision: "3",
 });
 
+/** A caller that may change a binding. */
+const configuring = { mayConfigureToolset: true };
+/** A caller that may only read. */
+const reading = { mayConfigureToolset: false };
+
 describe("AliasTool", () => {
   it("lists readable catalog nodes with purposes", () => {
     const alias = new AliasTool(catalog());
@@ -80,23 +85,26 @@ describe("AliasTool", () => {
   it("rejects an undeclared operation rather than passing it through", () => {
     const alias = new AliasTool(catalog());
 
-    expect(() => alias.execute({ operation: "execute" } as never)).toThrow(AliasError);
+    expect(() => alias.execute({ operation: "execute" } as never, configuring)).toThrow(AliasError);
   });
 
   it("binds a CLI with an expected revision and records the mutation", () => {
-    const alias = new AliasTool(catalog(), { mayConfigureToolset: true });
+    const alias = new AliasTool(catalog());
 
-    const binding = alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "ohara://configuration/template?revision=1", expectedRevision: "3" });
+    const binding = alias.bind(
+      { cliId: "cli-e-tax", promptTemplateRef: "ohara://configuration/template?revision=1", expectedRevision: "3" },
+      configuring,
+    );
 
     expect(binding.cliId).toBe("cli-e-tax");
     expect(alias.describe("node-1").binding?.promptTemplateRef).toBe("ohara://configuration/template?revision=1");
   });
 
   it("rejects a bind whose expected revision is stale", () => {
-    const alias = new AliasTool(catalog(), { mayConfigureToolset: true });
+    const alias = new AliasTool(catalog());
 
     expect(() =>
-      alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "2" }),
+      alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "2" }, configuring),
     ).toThrow(/revision/);
   });
 
@@ -104,22 +112,37 @@ describe("AliasTool", () => {
     const alias = new AliasTool(catalog());
     alias.describe("node-1");
 
-    expect(() => alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" })).toThrow(
-      /authority/,
-    );
+    expect(() =>
+      alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" }, reading),
+    ).toThrow(/authority/);
+  });
+
+  it("takes the authority from the call rather than from the catalog", () => {
+    // One catalog serves every session, so an authority captured at
+    // construction would answer for whichever session built it. The same
+    // catalog therefore accepts a write from a configuring caller and refuses
+    // one from a reading caller.
+    const alias = new AliasTool(catalog());
+
+    expect(() =>
+      alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" }, reading),
+    ).toThrow(/authority/);
+    expect(() =>
+      alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" }, configuring),
+    ).not.toThrow();
   });
 
   it("cannot create a catalog node", () => {
     const alias = new AliasTool(catalog());
 
-    expect(() => alias.execute({ operation: "add", node: {} } as never)).toThrow(AliasError);
+    expect(() => alias.execute({ operation: "add", node: {} } as never, configuring)).toThrow(AliasError);
   });
 
   it("unbinds with an expected revision", () => {
-    const alias = new AliasTool(catalog(), { mayConfigureToolset: true });
-    alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" });
+    const alias = new AliasTool(catalog());
+    alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" }, configuring);
 
-    alias.unbind({ cliId: "cli-e-tax", expectedRevision: alias.catalogRevision() });
+    alias.unbind({ cliId: "cli-e-tax", expectedRevision: alias.catalogRevision() }, configuring);
 
     expect(alias.describe("node-1").binding).toBeUndefined();
   });
@@ -128,43 +151,49 @@ describe("AliasTool", () => {
     // A revision that never advances accepts the same expected revision twice,
     // so two writers editing from one read both succeed and the second silently
     // overwrites the first.
-    const alias = new AliasTool(catalog(), { mayConfigureToolset: true });
+    const alias = new AliasTool(catalog());
     const before = alias.catalogRevision();
 
-    alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: before });
+    alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: before }, configuring);
     const afterBind = alias.catalogRevision();
 
     expect(afterBind).not.toBe(before);
-    expect(() => alias.bind({ cliId: "cli-pdfcpu", promptTemplateRef: "t", expectedRevision: before })).toThrow(
-      /revision/,
-    );
+    expect(() =>
+      alias.bind({ cliId: "cli-pdfcpu", promptTemplateRef: "t", expectedRevision: before }, configuring),
+    ).toThrow(/revision/);
 
-    alias.unbind({ cliId: "cli-e-tax", expectedRevision: afterBind });
+    alias.unbind({ cliId: "cli-e-tax", expectedRevision: afterBind }, configuring);
     expect(alias.catalogRevision()).not.toBe(afterBind);
   });
 
   it("records the revision a binding was made at", () => {
-    const alias = new AliasTool(catalog(), { mayConfigureToolset: true });
+    const alias = new AliasTool(catalog());
 
-    const binding = alias.bind({
-      cliId: "cli-e-tax",
-      promptTemplateRef: "ohara://configuration/template?revision=1",
-      expectedRevision: alias.catalogRevision(),
-    });
+    const binding = alias.bind(
+      {
+        cliId: "cli-e-tax",
+        promptTemplateRef: "ohara://configuration/template?revision=1",
+        expectedRevision: alias.catalogRevision(),
+      },
+      configuring,
+    );
 
     expect(binding.revision).toBe(alias.catalogRevision());
   });
 
   it("rejects a binding that carries executable code or an argv mapping", () => {
-    const alias = new AliasTool(catalog(), { mayConfigureToolset: true });
+    const alias = new AliasTool(catalog());
 
     expect(() =>
-      alias.bind({
-        cliId: "cli-e-tax",
-        promptTemplateRef: "t",
-        expectedRevision: "3",
-        argv: ["submit"],
-      } as never),
+      alias.bind(
+        {
+          cliId: "cli-e-tax",
+          promptTemplateRef: "t",
+          expectedRevision: "3",
+          argv: ["submit"],
+        } as never,
+        configuring,
+      ),
     ).toThrow(/argv/);
   });
 });

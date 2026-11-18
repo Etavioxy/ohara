@@ -82,13 +82,23 @@ export interface AliasAuthority {
   mayConfigureToolset: boolean;
 }
 
+/**
+ * The authority a caller holds for one call.
+ *
+ * `docs/tool-execution.md` §Alias tool: "The host supplies the authenticated
+ * execution identity; a request cannot choose another identity. `bind` and
+ * `unbind` require explicit Toolset configuration authority." The authority is
+ * therefore an argument to the call rather than state on the catalog: one
+ * catalog serves every session, so an authority captured at construction would
+ * answer for whichever session built it.
+ */
+export type AliasCallAuthority = AliasAuthority;
+
 export class AliasTool {
   readonly #catalog: AliasCatalog;
-  readonly #authority: AliasAuthority;
 
-  constructor(catalog: AliasCatalog, authority: AliasAuthority = { mayConfigureToolset: false }) {
+  constructor(catalog: AliasCatalog) {
     this.#catalog = catalog;
-    this.#authority = authority;
   }
 
   /** The catalog revision a caller must compare against to edit a binding. */
@@ -96,7 +106,7 @@ export class AliasTool {
     return this.#catalog.revision;
   }
 
-  execute(operation: AliasOperation): unknown {
+  execute(operation: AliasOperation, authority: AliasCallAuthority): unknown {
     const name = (operation as { operation?: string }).operation;
     if (name === undefined || !DECLARED_OPERATIONS.has(name)) {
       throw new AliasError(`the alias tool does not declare the operation ${String(name)}`);
@@ -107,9 +117,9 @@ export class AliasTool {
       case "describe":
         return this.describe(operation.nodeId);
       case "bind":
-        return this.bind(operation);
+        return this.bind(operation, authority);
       case "unbind":
-        return this.unbind(operation);
+        return this.unbind(operation, authority);
     }
   }
 
@@ -133,11 +143,14 @@ export class AliasTool {
     };
   }
 
-  bind(request: { cliId: string; promptTemplateRef: string; expectedRevision: string } & Record<string, unknown>): AliasBinding {
+  bind(
+    request: { cliId: string; promptTemplateRef: string; expectedRevision: string } & Record<string, unknown>,
+    authority: AliasCallAuthority,
+  ): AliasBinding {
     if ("argv" in request || "code" in request) {
       throw new AliasError("an Alias binding accepts no executable code or argv mapping");
     }
-    this.#requireConfigurationAuthority();
+    requireConfigurationAuthority(authority);
     this.#requireRevision(request.expectedRevision);
 
     const binding: AliasBinding = {
@@ -154,8 +167,8 @@ export class AliasTool {
     return binding;
   }
 
-  unbind(request: { cliId: string; expectedRevision: string }): void {
-    this.#requireConfigurationAuthority();
+  unbind(request: { cliId: string; expectedRevision: string }, authority: AliasCallAuthority): void {
+    requireConfigurationAuthority(authority);
     this.#requireRevision(request.expectedRevision);
     this.#advance();
     const index = this.#catalog.bindings.findIndex((candidate) => candidate.cliId === request.cliId);
@@ -174,16 +187,24 @@ export class AliasTool {
     return this.#catalog.revision;
   }
 
-  #requireConfigurationAuthority(): void {
-    if (!this.#authority.mayConfigureToolset) {
-      throw new AliasError("binding changes need Toolset configuration authority; reading a description does not grant it");
-    }
-  }
-
   #requireRevision(expected: string): void {
     if (expected !== this.#catalog.revision) {
       throw new AliasError(`expected revision ${expected} but the catalog is at ${this.#catalog.revision}`);
     }
+  }
+}
+
+/**
+ * Refuses a binding change the caller holds no authority for.
+ *
+ * `docs/tool-execution.md` §Alias tool: "Merely reading a description does not
+ * authorize editing a binding." The check is a function of the call rather than
+ * of the catalog, so a caller that read a description still has to present
+ * authority for the write.
+ */
+function requireConfigurationAuthority(authority: AliasCallAuthority): void {
+  if (!authority.mayConfigureToolset) {
+    throw new AliasError("binding changes need Toolset configuration authority; reading a description does not grant it");
   }
 }
 

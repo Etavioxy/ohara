@@ -43,9 +43,12 @@ function catalog() {
 }
 
 function subject(options: { mayConfigureToolset?: boolean; alias?: AliasTool } = {}) {
-  const alias =
-    options.alias ?? new AliasTool(catalog(), { mayConfigureToolset: options.mayConfigureToolset ?? false });
-  return { alias, tool: aliasTool({ aliasOf: () => alias }) };
+  const alias = options.alias ?? new AliasTool(catalog());
+  const mayConfigureToolset = options.mayConfigureToolset ?? false;
+  return {
+    alias,
+    tool: aliasTool({ aliasOf: () => alias, mayConfigureToolset: () => mayConfigureToolset }),
+  };
 }
 
 describe("aliasTool", () => {
@@ -152,11 +155,36 @@ describe("aliasTool", () => {
   });
 
   it("refuses a session with no toolset catalog", async () => {
-    const tool = aliasTool({ aliasOf: () => undefined });
+    const tool = aliasTool({ aliasOf: () => undefined, mayConfigureToolset: () => false });
 
     const result = await tool.execute(context, { operation: "list" } as never);
 
     expect(result.isError).toBe(true);
     expect(result.content).toContain("no toolset catalog");
+  });
+
+  it("reads the authority per call rather than once at registration", async () => {
+    // A scope can be narrowed while a session is live, so an authority captured
+    // when the tool was registered would keep the old permission.
+    const alias = new AliasTool(catalog());
+    let mayConfigure = false;
+    const tool = aliasTool({ aliasOf: () => alias, mayConfigureToolset: () => mayConfigure });
+
+    const refused = await tool.execute(context, {
+      operation: "bind",
+      cliId: "cli-e-tax",
+      promptTemplateRef: "t",
+      expectedRevision: "3",
+    } as never);
+    expect(refused.isError).toBe(true);
+
+    mayConfigure = true;
+    const accepted = await tool.execute(context, {
+      operation: "bind",
+      cliId: "cli-e-tax",
+      promptTemplateRef: "t",
+      expectedRevision: "3",
+    } as never);
+    expect(accepted.isError).toBeUndefined();
   });
 });

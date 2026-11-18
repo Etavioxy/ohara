@@ -790,36 +790,31 @@ const dependencies: CliDependencies = {
     const aliasToolInstance = (() => {
       try {
         const view = loadCatalogView(toolsetRoot);
-        return new AliasTool(
-          {
-            nodes: [...view.executables].map((path) => ({
-              id: path,
-              cliId: path,
-              classificationPath: path.split("/"),
-              desc: {
-                purpose: `the managed CLI at ${path}`,
-                usage: `_ ${path} [arguments]`,
-                inputs: "the arguments the CLI accepts",
-                outputs: "the CLI's own output",
-                dependencies: [],
-                sideEffects: [],
-                failureBehavior: "exits non-zero on failure",
-              },
-              traits: view.traits.get(path) ?? { effects: [], resourceClasses: [] },
-              revision: "1",
-              // The catalog view lists only files that exist under the toolset
-              // root, so a listed node is present. A node whose traits cannot be
-              // resolved is still unavailable, which is the distinction `list`
-              // has to report.
-              available: view.traits.has(path),
-            })),
-            bindings: [],
+        return new AliasTool({
+          nodes: [...view.executables].map((path) => ({
+            id: path,
+            cliId: path,
+            classificationPath: path.split("/"),
+            desc: {
+              purpose: `the managed CLI at ${path}`,
+              usage: `_ ${path} [arguments]`,
+              inputs: "the arguments the CLI accepts",
+              outputs: "the CLI's own output",
+              dependencies: [],
+              sideEffects: [],
+              failureBehavior: "exits non-zero on failure",
+            },
+            traits: view.traits.get(path) ?? { effects: [], resourceClasses: [] },
             revision: "1",
-          },
-          // Catalog registration is a host-user configuration write, so an Agent
-          // identity cannot introduce a command description or its traits.
-          { mayConfigureToolset: false },
-        );
+            // The catalog view lists only files that exist under the toolset
+            // root, so a listed node is present. A node whose traits cannot be
+            // resolved is still unavailable, which is the distinction `list`
+            // has to report.
+            available: view.traits.has(path),
+          })),
+          bindings: [],
+          revision: "1",
+        });
       } catch {
         // No catalog is not an empty catalog: an entry point that silently
         // resolves nothing looks like a working one while every path is
@@ -828,7 +823,17 @@ const dependencies: CliDependencies = {
       }
     })();
     const { aliasTool } = await import("../pi/alias-tool.js");
-    tools.register(aliasTool({ aliasOf: () => aliasToolInstance }));
+    tools.register(
+      aliasTool({
+        aliasOf: () => aliasToolInstance,
+        // `docs/tool-execution.md` §Alias tool: "`bind` and `unbind` require
+        // explicit Toolset configuration authority." Catalog registration is a
+        // host-user configuration write, so the authority is the caller's
+        // principal being the host user — not a constant chosen when the catalog
+        // was built, which would answer the same for every session.
+        mayConfigureToolset: (context) => principalOfExecution(context.scope.executionId) === "host-user",
+      }),
+    );
 
     control = new ControlService({
       readInput: readInputFor(dataRoot()),
