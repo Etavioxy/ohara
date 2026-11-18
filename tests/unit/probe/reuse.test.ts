@@ -28,8 +28,22 @@ describe("ReuseHarness", () => {
       queryId: "query-1",
       outcome: "supplement",
       supportedFindings: ["ohara://report/finding-1?revision=1"],
-      unresolvedGaps: ["family member eligibility"],
     });
+    // The assessor named no dimension, so every one of the seven is unknown and
+    // appears as a gap beside the one it named: "Unknown evidence is a gap, not
+    // assumed agreement."
+    expect(recorded.unresolvedGaps).toEqual(
+      expect.arrayContaining([
+        "family member eligibility",
+        "intent",
+        "premises",
+        "coverage",
+        "sourceChanges",
+        "evidence",
+        "requiredAssurance",
+        "access",
+      ]),
+    );
   });
 
   it("requires reuse to name the supported findings it adopts", () => {
@@ -72,6 +86,8 @@ describe("ReuseHarness", () => {
     });
 
     expect(recorded.unresolvedGaps).toEqual(expect.arrayContaining(["intent", "access"]));
+    // `satisfied` is the only verdict that is not a gap; every other verdict —
+    // `unknown`, `unsatisfied`, or the dimension omitted entirely — is one.
     expect(recorded.unresolvedGaps).not.toContain("evidence");
   });
 

@@ -221,6 +221,29 @@ describe("UnifiedSearch", () => {
     }
   });
 
+  it("names the original byte range of the match and the anchor a revision keeps", async () => {
+    // `docs/views/global-search.md` §Unified Search: a hit carries
+    // `originalByteRanges` and an optional `anchor`, and "the same source revision
+    // must yield stable anchors before and after index rebuild". A byte range into
+    // the original body is what lets a client highlight without re-deriving the
+    // mapping.
+    const body = "前提：家庭签证需要担保人持有长期居留许可。";
+    const sources = [sourceOf("probe", "ohara://probe/anchor", "Anchor", body)];
+    const { search, store } = await searchWith(sources, 200, 20);
+    try {
+      const hit = search.search({ text: "担保人持有" }).hits[0]!;
+
+      expect(hit.originalByteRanges).toHaveLength(1);
+      const range = hit.originalByteRanges![0]!;
+      const matched = Buffer.from(body, "utf8").subarray(range.start, range.end).toString("utf8");
+      expect(matched).toBe("担保人持有");
+      // A stable anchor names this revision's match, not the index's row.
+      expect(hit.anchor).toMatch(/ohara:.*probe.*anchor/);
+    } finally {
+      await store.close();
+    }
+  });
+
   it("does not accept a continuation a caller edited into another position", async () => {
     // §Ordering and snapshots: "A cursor binds canonical request, host,
     // principal, policy revision and source-index snapshot ... an old page never

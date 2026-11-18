@@ -57,6 +57,21 @@ export interface UnifiedHit {
   revision: string;
   title: string;
   excerpt: string;
+  /**
+   * The matched spans in the original body's bytes.
+   *
+   * `docs/views/global-search.md` §Unified Search declares them on every hit, so a
+   * client can highlight without re-deriving the mapping from normalized text.
+   */
+  originalByteRanges: { start: number; end: number }[];
+  /**
+   * A stable reference to this match within this revision.
+   *
+   * The same source revision must yield stable anchors before and after an index
+   * rebuild, so the anchor is derived from the revision and the match position,
+   * never from an index row.
+   */
+  anchor?: string;
   matchedTerms: number;
   occurrences: number;
   recordedAt: string;
@@ -912,6 +927,12 @@ export class UnifiedSearch {
       revision: document.revision,
       title: document.title,
       excerpt,
+      ...(position < 0
+        ? { originalByteRanges: [] }
+        : {
+            originalByteRanges: this.#byteRangesOf(original, haystack, position, normalizedQuery.length),
+            anchor: `ohara://${document.kind}/${encodeURIComponent(document.reference)}?revision=${encodeURIComponent(document.revision)}#match=${this.#byteRangesOf(original, haystack, position, normalizedQuery.length)[0]?.start ?? 0}`,
+          }),
       // `docs/views/global-search.md` §Ordering and snapshots: "within each
       // category use distinct matched terms, occurrence count, recorded time
       // descending and stable kind/reference identity."
@@ -933,6 +954,36 @@ export class UnifiedSearch {
    * normalized match's start and length map back by counting graphemes from the
    * start of the original text.
    */
+  /**
+   * The original byte ranges a normalized match covers.
+   *
+   * The mapping walks the same segments the excerpt does: a normalized character
+   * may correspond to one original character or to several, so the range is the
+   * bytes the matched segments occupy.
+   */
+  #byteRangesOf(original: string, normalized: string, position: number, length: number): { start: number; end: number }[] {
+    let normalizedIndex = 0;
+    let startByte = -1;
+    let endByte = -1;
+    let cursor = 0;
+    for (const segment of segmenter.segment(original)) {
+      const normalizedSegment = segment.segment.normalize("NFKC").toLowerCase();
+      const normalizedLength = [...normalizedSegment].length;
+      if (normalizedIndex < position) {
+        normalizedIndex += normalizedLength;
+        cursor += segment.segment.length;
+        continue;
+      }
+      if (normalizedIndex >= position + length) break;
+      if (startByte < 0) startByte = Buffer.byteLength(original.slice(0, cursor), "utf8");
+      endByte = Buffer.byteLength(original.slice(0, cursor + segment.segment.length), "utf8");
+      normalizedIndex += normalizedLength;
+      cursor += segment.segment.length;
+    }
+    if (startByte < 0) return [];
+    return [{ start: startByte, end: endByte }];
+  }
+
   #excerptAround(original: string, normalized: string, position: number, length: number): string {
     let normalizedIndex = 0;
     let startByte = -1;
@@ -1000,8 +1051,10 @@ export class UnifiedSearch {
         reference: document.reference,
         revision: document.revision,
         title: document.title,
-        // A browse has no matched position, so its excerpt is the body's start.
+        // A browse has no matched position, so its excerpt is the body's start
+        // and its byte ranges are empty: nothing matched, so nothing to highlight.
         excerpt: document.body.slice(0, 80),
+        originalByteRanges: [],
         matchedTerms: 0,
         occurrences: 0,
         recordedAt: document.recordedAt,

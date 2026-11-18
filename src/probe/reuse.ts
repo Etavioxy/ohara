@@ -116,11 +116,15 @@ export class ReuseHarness {
       throw new ReuseError("investigate_new explains why the candidates do not support the request");
     }
 
-    // A dimension the assessor could not check is a gap, not agreement. The
-    // seven dimensions are named so a missing one cannot pass as satisfied.
+    // `docs/probe-retrieval.md` §Reuse Decision Harness: "The assessment addresses
+    // intent, premises, coverage, source changes, evidence, required assurance and
+    // access. Unknown evidence is a gap, not assumed agreement." So an omitted
+    // dimension is unknown, not absent: a missing one cannot count as satisfied,
+    // and it appears among the unresolved gaps exactly as an explicit `unknown`
+    // does.
     const gaps = [...input.unresolvedGaps];
     for (const dimension of DIMENSIONS) {
-      if (input.dimensions?.[dimension] === "unknown" && !gaps.includes(dimension)) {
+      if (input.dimensions?.[dimension] !== "satisfied" && !gaps.includes(dimension)) {
         gaps.push(dimension);
       }
     }
