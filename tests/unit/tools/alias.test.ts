@@ -132,6 +132,53 @@ describe("AliasTool", () => {
     ).rejects.toThrow(/could not be published/);
   });
 
+  it("leaves the catalog unchanged when the record of a bind fails", async () => {
+    // The mutation is applied only after its record is written: a bind whose
+    // record failed must not leave an in-memory binding the durable catalog
+    // does not hold, nor a revision the next writer's expected revision cannot
+    // match.
+    const recorder = (() => {
+      let calls = 0;
+      return async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("the record could not be published");
+      };
+    })();
+    const alias = new AliasTool(catalog(), recorder);
+
+    await expect(
+      alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" }, configuring),
+    ).rejects.toThrow(/could not be published/);
+
+    expect(alias.describe("node-1").binding).toBeUndefined();
+    expect(alias.catalogRevision()).toBe("3");
+
+    // The retry presents the same expected revision: nothing moved while the
+    // record was failing.
+    await expect(
+      alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" }, configuring),
+    ).resolves.toBeDefined();
+  });
+
+  it("leaves the catalog unchanged when the record of an unbind fails", async () => {
+    const recorder = (() => {
+      let calls = 0;
+      return async () => {
+        calls += 1;
+        if (calls === 2) throw new Error("the record could not be published");
+      };
+    })();
+    const alias = new AliasTool(catalog(), recorder);
+    await alias.bind({ cliId: "cli-e-tax", promptTemplateRef: "t", expectedRevision: "3" }, configuring);
+
+    await expect(
+      alias.unbind({ cliId: "cli-e-tax", expectedRevision: "4" }, configuring),
+    ).rejects.toThrow(/could not be published/);
+
+    expect(alias.describe("node-1").binding).toBeDefined();
+    expect(alias.catalogRevision()).toBe("4");
+  });
+
   it("rejects a bind whose expected revision is stale", async () => {
     const alias = new AliasTool(catalog());
 

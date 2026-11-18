@@ -174,20 +174,23 @@ export class AliasTool {
     requireConfigurationAuthority(authority);
     this.#requireRevision(request.expectedRevision);
 
+    // The record is written before the mutation is applied: a bind whose record
+    // failed must not leave an in-memory binding the durable catalog does not
+    // hold, nor a revision the next writer's expected revision cannot match.
+    const revision = this.#nextRevision();
     const binding: AliasBinding = {
       cliId: request.cliId,
       promptTemplateRef: request.promptTemplateRef,
-      revision: this.#advance(),
+      revision,
     };
+    await this.#recordMutation?.({ operation: "bind", binding, catalogRevision: revision });
+    this.#catalog.revision = revision;
     const existing = this.#catalog.bindings.findIndex((candidate) => candidate.cliId === request.cliId);
     if (existing === -1) {
       this.#catalog.bindings.push(binding);
     } else {
       this.#catalog.bindings[existing] = binding;
     }
-    // The record is written before the call returns. A background write would
-    // let a successful `bind` report a binding that was never stored.
-    await this.#recordMutation?.({ operation: "bind", binding, catalogRevision: this.#catalog.revision });
     return binding;
   }
 
@@ -206,25 +209,28 @@ export class AliasTool {
     if (index === -1) {
       throw new AliasError(`no binding to remove for ${request.cliId}`);
     }
-    this.#advance();
-    this.#catalog.bindings.splice(index, 1);
+    const revision = this.#nextRevision();
     await this.#recordMutation?.({
       operation: "unbind",
       cliId: request.cliId,
-      catalogRevision: this.#catalog.revision,
+      catalogRevision: revision,
     });
+    this.#catalog.revision = revision;
+    this.#catalog.bindings.splice(index, 1);
   }
 
   /**
-   * Advances the catalog revision and returns the new value.
+   * The revision the next mutation carries, without moving the catalog yet.
    *
    * The revision is the mutation's identity. A revision that stays put accepts
    * the same expected revision twice, so two writers who read once both pass the
-   * check and the second silently overwrites the first.
+   * check and the second silently overwrites the first. It is computed before
+   * the record is written and applied only after the record succeeds, so a
+   * failed record leaves the catalog where the caller's expected revision can
+   * still reach it.
    */
-  #advance(): string {
-    this.#catalog.revision = String(Number(this.#catalog.revision) + 1);
-    return this.#catalog.revision;
+  #nextRevision(): string {
+    return String(Number(this.#catalog.revision) + 1);
   }
 
   #requireRevision(expected: string): void {
