@@ -4,7 +4,7 @@ import { runExecutable, EXIT_CODES, type CliDependencies } from "../../../src/cl
 function dependencies(): CliDependencies {
   return {
     submit: async () => ({}), status: async () => ({}), serve: async () => ({}),
-    backup: async () => ({}), probe: async () => ({}), memory: async () => ({}),
+    backup: async () => ({}), restore: async () => ({}), probe: async () => ({}), memory: async () => ({}),
     archive: async () => ({}), tool: async () => ({ exitCode: 0, stdout: "{}" }),
     scenario: async () => ({}), onboard: async () => ({}), extension: async () => ({}),
   };

@@ -75,3 +75,40 @@ function dependencies(): Parameters<typeof runExecutable>[1] {
     extension: unavailable,
   } as unknown as Parameters<typeof runExecutable>[1];
 }
+
+describe("a restore command", () => {
+  it("names the directory it verified into", async () => {
+    // `docs/storage.md` §Storage Extension and backup: restore "verifies all hashes into a
+    // new private root… does not merge histories or activate restored work automatically".
+    // The rule lives in the service; the command exists so a caller can reach it, and the
+    // answer has to name where the copy went rather than only that it happened.
+    const result = await runExecutable(["restore", "--from", "/tmp/bundle-1", "--to", "/tmp/restored-1"], {
+      ...dependencies(),
+      restore: async (bundlePath, destination) => ({ bundlePath, destination, state: "restored" }),
+    });
+
+    expect(result.exitCode).toBe(EXIT_CODES.accepted);
+    expect(JSON.parse(result.stdout)).toEqual({
+      bundlePath: "/tmp/bundle-1",
+      destination: "/tmp/restored-1",
+      state: "restored",
+    });
+  });
+
+  it("rejects a restore that does not name both ends", async () => {
+    // Half a restore is not a smaller restore: a caller that names only the bundle would
+    // have the service verify into wherever the service's own root is.
+    const attempted: string[] = [];
+    const result = await runExecutable(["restore", "--from", "/tmp/bundle-1"], {
+      ...dependencies(),
+      restore: async (bundlePath, destination) => {
+        attempted.push(bundlePath, destination);
+        return {};
+      },
+    });
+
+    expect(attempted).toEqual([]);
+    expect(result.exitCode).toBe(EXIT_CODES.malformed);
+    expect(JSON.parse(result.stdout).message).toContain("--to");
+  });
+});

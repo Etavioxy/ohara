@@ -1842,6 +1842,27 @@ const dependencies: CliDependencies = {
     }
   },
 
+  /**
+   * Verifies a backup bundle into a root the caller names.
+   *
+   * `docs/storage.md` §Storage Extension and backup: "Restore verifies all hashes into a
+   * new private root, refuses an active destination and requires explicit user activation.
+   * It does not merge histories or activate restored work automatically." The service owns
+   * every one of those rules, so this reads the bundle and hands the destination over
+   * rather than re-deriving the checks; the destination is deliberately not the current
+   * data root, because the service refuses its own root.
+   */
+  async restore(bundlePath: string, destination: string) {
+    const { BackupService } = await import("../storage/backup.js");
+    const { ContentObjectStore } = await import("../storage/content-objects.js");
+
+    // The service's root is what it refuses to restore over, so the caller's own root is
+    // the one it must be built with. Nothing is read from it.
+    const service = new BackupService(dataRoot(), new ContentObjectStore(join(dataRoot(), "objects")), async () => true);
+    const restoredRoot = await service.restore(bundlePath, destination);
+    return { destination: restoredRoot, state: "restored" };
+  },
+
   async probe(terms: string[]) {
     const { ExecutionStore } = await import("../storage/execution-store.js");
     const { PolicyStore } = await import("../storage/policies.js");

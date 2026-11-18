@@ -7,6 +7,7 @@ function dependencies(overrides: Partial<CliDependencies> = {}): CliDependencies
     status: async () => ({}),
     serve: async () => ({}),
     backup: async () => ({}),
+    restore: async () => ({}),
     probe: async () => ({}),
     memory: async () => ({}),
     archive: async () => ({}),

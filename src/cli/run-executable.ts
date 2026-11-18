@@ -62,6 +62,8 @@ export interface CliDependencies {
   serve(options: { port?: number }): Promise<Record<string, unknown>>;
   /** Exports a backup bundle to a local directory. */
   backup(destination: string): Promise<Record<string, unknown>>;
+  /** Verifies a backup bundle's hashes into a new root the caller names. */
+  restore(bundlePath: string, destination: string): Promise<Record<string, unknown>>;
   /** Searches the published Probe records. */
   probe(terms: string[]): Promise<Record<string, unknown>>;
   /** Reads or changes Memory, or lists a document's links. */
@@ -495,6 +497,20 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
           exitCode: failed ? EXIT_CODES.rejected : EXIT_CODES.accepted,
           stdout: JSON.stringify(exported),
         };
+      }
+      case "restore": {
+        // `docs/storage.md` §Storage Extension and backup: "Restore verifies all hashes
+        // into a new private root… It does not merge histories or activate restored work
+        // automatically." The service enforces both, and the command exists so a caller
+        // can reach it: the restore was implemented and had no entry point, which made the
+        // capability unreachable rather than merely undocumented.
+        const bundle = takeFlag(rest, "--from");
+        const destination = takeFlag(rest, "--to");
+        if (bundle === undefined || destination === undefined) {
+          return fail(EXIT_CODES.malformed, "malformed_arguments", "restore needs --from <bundle> --to <directory>");
+        }
+        const restored = await dependencies.restore(bundle, destination);
+        return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(restored) };
       }
       case "probe": {
         const terms = rest.filter((argument) => !argument.startsWith("--"));
