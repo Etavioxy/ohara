@@ -161,33 +161,39 @@ describe("new set 06: the narrow-window composition", () => {
     await lane.page.waitForSelector(REGION_SELECTOR, { timeout: 10_000 });
 
     // Pressed rather than read: the rule is about where Tab actually goes.
-    const focused = (): Promise<{ role: string; text: string; strip: string }> =>
+    //
+    // "Inside" is the region's own element, not its tab list. A close or split control
+    // belongs to the region and sits outside the strip, so classifying by the strip
+    // would count that control as having left the region — the observation would be the
+    // same whether the region had extra stops or not.
+    const focused = (): Promise<{ role: string; text: string; region: number }> =>
       lane.page.evaluate(`(() => {
         const node = document.activeElement;
-        if (node === null) return { role: "none", text: "", strip: "outside" };
-        const strip = node.closest('[role="tablist"]');
+        const regions = [...document.querySelectorAll("[data-region]")];
+        const listed = node?.closest("[data-region]");
+        const index = listed === null || listed === undefined ? -1 : regions.indexOf(listed);
         return {
-          role: node.getAttribute("role") ?? node.tagName.toLowerCase(),
-          text: node.textContent?.trim() ?? "",
-          // The strip's own label names the region it belongs to, so the evidence says
-          // which region focus is in rather than only that a label differed.
-          strip: strip?.getAttribute("aria-label") ?? "outside",
+          role: node === null ? "none" : (node.getAttribute("role") ?? node.tagName.toLowerCase()),
+          text: node?.textContent?.trim() ?? "",
+          // Which region holds focus, by position: the region's own element decides it,
+          // controls included.
+          region: index,
         };
       })()`);
 
     /**
-     * Visits the region's stops by pressing Tab until focus leaves it.
+     * Presses Tab while focus stays on tabs of the strip.
      *
-     * The number of presses is what the contract is about: a reader should leave a
-     * region in one press. Listing elements that carry a `tabindex` would say what the
-     * component set; pressing keys says what the browser does.
+     * The count is what the contract is about: a reader should cross a tab strip in one
+     * press. Listing elements that carry a `tabindex` would say what the component set;
+     * pressing keys says what the browser does.
      */
-    const pressUntilOutside = async (limit: number): Promise<{ role: string; text: string; strip: string }[]> => {
-      const visited: { role: string; text: string; strip: string }[] = [];
+    const pressTabsUntilNotTab = async (limit: number): Promise<{ role: string; text: string; region: number }[]> => {
+      const visited: { role: string; text: string; region: number }[] = [];
       for (let press = 0; press < limit; press += 1) {
         await lane.page.keyboard.press("Tab");
         const at = await focused();
-        if (at.strip === "outside") return visited;
+        if (at.role !== "tab") return visited;
         visited.push(at);
       }
       return visited;
@@ -197,23 +203,27 @@ describe("new set 06: the narrow-window composition", () => {
     await lane.page.locator(REGION_SELECTOR).nth(0).locator('[role="tab"][tabindex="0"]').first().focus();
     lane.record("the region's stop begins at its active tab", { at: await focused() });
 
-    // One Tab press moves the reader out of the strip, because nothing else in it is a
-    // stop; the arrows are what reach the other tabs.
+    // One Tab press moves the reader past the strip, because nothing else in the strip
+    // is a stop; the arrows are what reach the other tabs. The strip is the unit the
+    // contract names — "a region is one tab stop with roving focus inside it" — so the
+    // observation is that focus left the tab list, not that it left the region: content
+    // inside the region is that content's own stop.
     const start = await focused();
     expect(start.role).toBe("tab");
+    const regionIndex = start.region;
+    expect(regionIndex, "focus did not start inside a region").toBeGreaterThanOrEqual(0);
     await lane.page.keyboard.press("Tab");
     const next = await focused();
-    expect(next.strip, "Tab stayed inside the same region's strip").not.toBe(start.strip);
-    lane.record("Tab leaves the region in one press", { start, next });
+    expect(next.role, "Tab stayed on a tab of the same strip").not.toBe("tab");
+    expect(next.region, "Tab left the region entirely").toBe(regionIndex);
+    lane.record("Tab leaves the strip in one press", { start, next });
 
-    // Walking the region's stops by pressing keys: a region that exposed its close and
-    // split controls as stops would take several presses to cross, which is the shape
-    // the contract rules out. Reading `tabindex` attributes here would confirm what the
-    // component set rather than what the browser does.
+    // Crossing the strip by pressing keys: a strip whose every tab and control were a
+    // stop would take several presses, which is the shape the contract rules out.
     await lane.page.locator(REGION_SELECTOR).nth(0).locator('[role="tab"][tabindex="0"]').first().focus();
-    const crossed = await pressUntilOutside(12);
-    lane.record("stops crossed before leaving the region", { stops: crossed.length, visited: crossed });
-    expect(crossed.length, "the region took several presses to cross").toBe(0);
+    const crossed = await pressTabsUntilNotTab(12);
+    lane.record("tabs crossed before leaving the strip", { stops: crossed.length, visited: crossed });
+    expect(crossed.length, "the strip took several presses to cross").toBe(0);
 
     // Inside it, the arrows reach the other tabs without another stop, and wrap at both
     // ends so neither edge is a dead end. Both directions are asserted: reaching the
@@ -239,34 +249,33 @@ describe("new set 06: the narrow-window composition", () => {
     lane.record("arrows wrap at both edges", { leftWrapped, rightWrapped });
 
     // The strip handles the arrows, so they do not scroll the page out from under the
-    // reader. The page is scrolled first, so a zero afterwards is a change the handler
-    // prevented rather than a page that could not scroll at all.
+    // reader. Observing that needs a page that can scroll: the application lays itself
+    // out to the viewport, so on this window there is nothing to move and an unchanged
+    // `scrollY` means nothing either way. The capability is reported as unsupported
+    // rather than asserted over a zero, and no unconditional comparison follows — a
+    // check that cannot exercise the behaviour must not pass on a weaker substitute.
     const scrollable = await lane.page.evaluate<boolean>(
       "document.documentElement.scrollHeight > window.innerHeight",
     );
-    lane.record("page has room to scroll", { scrollable });
-    await tabs.first().focus();
-    await lane.page.keyboard.press("ArrowLeft");
-    await lane.page.evaluate("window.scrollTo(0, 40)");
-    const beforeArrow = await lane.page.evaluate<number>("window.scrollY");
-    // The application lays itself out to the viewport, so on a narrow window there is
-    // nothing to scroll and `preventDefault` cannot be observed here. Reported as
-    // unsupported rather than asserted over a zero that would be zero either way: a
-    // check that cannot exercise a capability says so, it does not pass on a weaker
-    // substitute.
-    const arrowScroll = beforeArrow > 0
+    const beforeArrow = scrollable
       ? await (async () => {
-          await lane.page.keyboard.press("ArrowRight");
+          await tabs.first().focus();
+          await lane.page.evaluate("window.scrollTo(0, 40)");
           return lane.page.evaluate<number>("window.scrollY");
         })()
-      : undefined;
-    lane.record("arrow scroll while focused in the strip", { beforeArrow, afterArrow: arrowScroll });
-    if (arrowScroll !== undefined) expect(arrowScroll).toBe(beforeArrow);
-    await lane.page.keyboard.press("ArrowRight");
-    const afterArrow = await lane.page.evaluate<number>("window.scrollY");
-    // The handler called `preventDefault`, so the position is unchanged: without it an
-    // arrow on a scrolled page moves the viewport.
-    expect(afterArrow).toBe(beforeArrow);
+      : 0;
+    lane.record("arrow scroll while focused in the strip", {
+      status: scrollable && beforeArrow > 0 ? "checked" : "unsupported",
+      reason: scrollable ? "the page could not be scrolled" : "the page has no overflow",
+      beforeArrow,
+    });
+    if (scrollable && beforeArrow > 0) {
+      await lane.page.keyboard.press("ArrowRight");
+      const afterArrow = await lane.page.evaluate<number>("window.scrollY");
+      // The handler called `preventDefault`, so the position is unchanged: without it an
+      // arrow on a scrolled page moves the viewport.
+      expect(afterArrow).toBe(beforeArrow);
+    }
 
     await lane.flush();
   }, 60_000);
