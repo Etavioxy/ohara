@@ -227,7 +227,7 @@ describe("ArchiveService", () => {
   });
 
   it("recovers an interrupted move from the manifest", async () => {
-    const { service: archive, objects } = await service();
+    const { service: archive, objects, root } = await service();
     const stored = await objects.write(Buffer.from("interrupted"));
 
     await archive.archive({
@@ -237,12 +237,23 @@ describe("ArchiveService", () => {
       active: false,
       originalLocator: "objects/original",
     });
-    archive.simulateInterruptedPublication("ohara://report/report-2?revision=1");
+    await archive.simulateInterruptedPublication("ohara://report/report-2?revision=1");
 
-    const recovered = await archive.recover();
+    // A restarted host holds no entries, so the recovered state has to come from
+    // the manifest the interrupted process wrote. Reusing the live service would
+    // leave `recover` reading its own in-memory entry and prove nothing about
+    // what a restart sees.
+    const restarted = new ArchiveService({
+      root,
+      objects,
+      authorize: () => true,
+      policyOfRecord: () => "ohara://policy/record?revision=1",
+    });
+
+    const recovered = await restarted.recover();
 
     expect(recovered).toContain("ohara://report/report-2?revision=1");
-    expect(await archive.resolve("ohara://report/report-2?revision=1")).toEqual(Buffer.from("interrupted"));
+    expect(await restarted.resolve("ohara://report/report-2?revision=1")).toEqual(Buffer.from("interrupted"));
   });
 });
 

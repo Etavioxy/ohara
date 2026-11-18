@@ -323,7 +323,10 @@ describe("Messaging", async () => {
       inbox: testInbox(),
     });
     for (const [messageId, senderId] of [["message-1", "agent-1"], ["message-2", "agent-3"]] as const) {
-      messaging.send({
+      // Awaiting each acceptance keeps a refused send a test failure: the inbox
+      // here records synchronously, so an un-awaited rejection escapes as an
+      // unhandled error that the run reports but does not fail this check.
+      await messaging.send({
         messageId, senderId, recipientId: "agent-2",
         sourceRefs: [], derivesFromNothing: true, content: "x",
       });
@@ -370,7 +373,10 @@ describe("Messaging", async () => {
 
     let message = "";
     try {
-      messaging.send({
+      // `await` is load-bearing: an un-awaited rejection escapes this `try`, so
+      // `message` stays empty and both assertions below hold without the send
+      // ever being refused.
+      await messaging.send({
         messageId: "message-1",
         senderId: "agent-1",
         recipientId: "agent-2",
@@ -381,6 +387,8 @@ describe("Messaging", async () => {
       message = (error as Error).message;
     }
 
+    // The refusal itself must exist, or "the error names nothing" is vacuous.
+    expect(message).not.toBe("");
     expect(message).not.toContain("200k");
     expect(message).not.toContain("secret-salary");
   });
