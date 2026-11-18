@@ -264,14 +264,17 @@ export class MemorySubscriptions {
     for (const documentId of this.#memory.changedBetween(input.fromRevision, toRevision)) {
       // A revoked document contributes no content to the batch.
       if (!this.#memory.isReadable(documentId)) continue;
+      // Absent from the newest revision means deleted; filtered by policy means
+      // nothing to deliver, not a tombstone.
+      if (!this.#memory.documentsAt(toRevision, () => true).has(documentId)) {
+        changes.push({ documentId, deleted: true });
+        continue;
+      }
       const document = this.#memory
         .documentsAt(toRevision, (id, revision) => this.#memory.isReadable(id, revision))
         .get(documentId);
-      changes.push(
-        document === undefined
-          ? { documentId, deleted: true }
-          : { documentId, markdown: document.markdown, deleted: false },
-      );
+      if (document === undefined) continue;
+      changes.push({ documentId, markdown: document.markdown, deleted: false });
     }
     return {
       deliveryId: randomUUID(),
@@ -288,13 +291,16 @@ export class MemorySubscriptions {
       if (!subscription.documentIds.includes(documentId)) continue;
       // A revoked document contributes no content to the batch.
       if (!this.#memory.isReadable(documentId)) continue;
+      // A document absent from the newest revision was deleted; one filtered out
+      // by its own policy at that revision was not. Reporting the second as
+      // `deleted` would both lie and disclose that the document changed, which is
+      // the tombstone `docs/memory.md` §Memory Subscription forbids: "Revoked
+      // documents contribute no content."
+      if (!this.#memory.documentsAt(toRevision, () => true).has(documentId)) continue;
       const document = this.#memory
         .documentsAt(toRevision, (id, revision) => this.#memory.isReadable(id, revision))
         .get(documentId);
-      if (document === undefined) {
-        changes.push({ documentId, deleted: true });
-        continue;
-      }
+      if (document === undefined) continue;
       // Both sides require access. The earlier side is the one this subscription
       // was positioned at; an unreadable side means no diff is displayed, which is
       // the shape that cannot leak an unauthorized old version.

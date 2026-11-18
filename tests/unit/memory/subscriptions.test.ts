@@ -394,3 +394,35 @@ class SubscriptionRecorder implements SubscriptionStore {
     expect(batch.changes[0]?.unified).toBeUndefined();
   });
   let oldRevision: string;
+
+  it("does not report a policy-refused newer revision as a deletion", async () => {
+    // `docs/memory.md` §Memory Subscription: "Revoked documents contribute no
+    // content." That is not the same as "deleted": a tombstone would both lie about
+    // what happened and disclose that the document changed at all.
+    const memory = new MemoryStore({
+      repositoryDirectory: memoryDirectory(),
+      authorize: (documentId, revision) => revision === undefined || revision !== newestRevision,
+    });
+    const subscriptions = new MemorySubscriptions(memory);
+    const first = await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: "0",
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "first",
+    });
+    const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
+    const contentRef = (await memory.read({ documentId: "doc-1" })).contentRef;
+    const second = await memory.change({
+      requestId: "request-2",
+      expectedRepositoryRevision: first.repositoryRevision,
+      edits: [{ documentId: "doc-1", expectedContentRef: contentRef, markdown: "# Two" }],
+      rationale: "second",
+    });
+    newestRevision = second.repositoryRevision;
+
+    const batch = subscriptions.deliver(subscription.subscriptionId)!;
+
+    // Nothing is delivered, and nothing claims a deletion.
+    expect(batch.changes.some((change) => change.deleted)).toBe(false);
+  });
+  let newestRevision: string;

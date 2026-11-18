@@ -473,9 +473,13 @@ describe("restore imports only the Memory repository's own refs", () => {
       "-C", memoryDirectory, "-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", emptyTree, "-m", "initial",
     ]);
     const commit = commitResult.stdout.trim();
-    await git("git", ["-C", memoryDirectory, "update-ref", "refs/heads/main", commit]);
-    // A ref the host never publishes: nothing in the Memory repository writes
-    // `refs/notes/*`, so a restore that imported `refs/*` would carry it too.
+    // The refs the Memory repository actually writes.
+    await git("git", ["-C", memoryDirectory, "update-ref", "refs/ohara/memory/published", commit]);
+    await git("git", ["-C", memoryDirectory, "update-ref", "refs/ohara/memory/candidates/request-1", commit]);
+    // Refs the host never writes: nothing in the Memory repository creates
+    // branches, tags or notes, so a restore that imported them would carry a
+    // history the host never published.
+    await git("git", ["-C", memoryDirectory, "update-ref", "refs/heads/hostile", commit]);
     await git("git", ["-C", memoryDirectory, "update-ref", "refs/notes/hostile", commit]);
 
     const store = await ExecutionStore.open(join(directory, "state"));
@@ -491,10 +495,12 @@ describe("restore imports only the Memory repository's own refs", () => {
     const exported = await service.export({ destination: "local", objects: [], policyMetadata: {}, sources });
     const restored = await service.restore(exported.bundlePath, join(directory, "restored"));
 
-    // The declared refs arrive; nothing outside them does.
+    // The published ref and the pinned candidate arrive; nothing else does.
     const refs = await git("git", ["-C", join(restored, "memory"), "for-each-ref", "--format=%(refname)"]);
-    for (const ref of refs.stdout.split("\n").filter((line) => line.length > 0)) {
-      expect(ref).toMatch(/^refs\/(heads|tags|ohara\/memory)\//);
-    }
+    const names = refs.stdout.split("\n").filter((line) => line.length > 0);
+    expect(names).toEqual(
+      expect.arrayContaining(["refs/ohara/memory/published", "refs/ohara/memory/candidates/request-1"]),
+    );
+    expect(names.every((ref) => ref.startsWith("refs/ohara/memory/"))).toBe(true);
   });
 });

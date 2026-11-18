@@ -297,21 +297,15 @@ export class BackupService {
         await promisify(execFile)("git", ["init", "--bare", memoryDirectory], { timeout: 30_000 });
         // `unbundle` only reports what a bundle holds; fetching it is what writes
         // the refs, so the restored repository actually has the commits.
-        // Only the refs the Memory repository itself publishes are imported. A
-        // bundle is read-only export data, and `refs/*` would let it introduce refs
-        // the host never had — including its own `refs/ohara/memory/published`,
-        // which is what a Memory read resolves against.
+        // Only the refs the Memory repository itself writes are imported —
+        // `refs/ohara/memory/published` and the pinned candidates. A bundle is
+        // read-only export data, so importing anything else would let it name a
+        // history the host never published, and `docs/memory.md` §Transactional
+        // writes has Git alone decide which revision readers see through that
+        // private ref.
         await promisify(execFile)(
           "git",
-          [
-            "-C",
-            memoryDirectory,
-            "fetch",
-            resolve(from),
-            "+refs/ohara/memory/*:refs/ohara/memory/*",
-            "+refs/heads/*:refs/heads/*",
-            "+refs/tags/*:refs/tags/*",
-          ],
+          ["-C", memoryDirectory, "fetch", resolve(from), "+refs/ohara/memory/*:refs/ohara/memory/*"],
           { timeout: 60_000 },
         );
         continue;

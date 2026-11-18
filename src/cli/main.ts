@@ -275,6 +275,21 @@ const dependencies: CliDependencies = {
       });
     }
     const { buildMemoryServices } = await import("../memory/services.js");
+    // `docs/memory.md` §Access Interface: "Identity Gate checks both the historical
+    // resource policy and current authorization; referring to an old revision
+    // cannot restore revoked access. An absent `policyRef` means ordinary shared
+    // Memory, still subject to execution scope." One function answers for every
+    // reader — the tool, link navigation, subscription delivery and the search
+    // projection — so no path can pass a weaker gate than another.
+    const memoryAuthorizes = (documentId: string, revision?: string): boolean => {
+      const action = revision === undefined ? "write" : "read";
+      if (!policies.authorizes(memoryPolicyRef, "host-user", MEMORY_RESOURCE, action)) return false;
+      const documentPolicy = memory.policyOf(documentId, revision);
+      if (documentPolicy === undefined) return true;
+      return revision === undefined
+        ? policies.authorizes(documentPolicy, "host-user", documentId, action)
+        : policies.authorizesRevision(documentPolicy, revision, "host-user", documentId, action);
+    };
     const memory = buildMemoryServices({
       repositoryDirectory: join(dataRoot(), "memory"),
       // `docs/storage.md` declares `subscriptions`, and
@@ -283,21 +298,7 @@ const dependencies: CliDependencies = {
       // host's own database rather than a process's memory.
       subscriptionStore: store,
       // `docs/memory.md` §Access Interface: "Identity Gate checks both the
-      // historical resource policy and current authorization; referring to an old
-      // revision cannot restore revoked access. An absent `policyRef` means
-      // ordinary shared Memory, still subject to execution scope." So the
-      // collection grant is the floor, a document's own policy is checked beside
-      // it, and a historical revision is evaluated through `authorizesRevision`
-      // — the historical grant must hold and the current one must still hold.
-      authorize: (documentId, revision) => {
-        const action = revision === undefined ? "write" : "read";
-        if (!policies.authorizes(memoryPolicyRef, "host-user", MEMORY_RESOURCE, action)) return false;
-        const documentPolicy = memory.policyOf(documentId, revision);
-        if (documentPolicy === undefined) return true;
-        return revision === undefined
-          ? policies.authorizes(documentPolicy, "host-user", documentId, action)
-          : policies.authorizesRevision(documentPolicy, revision, "host-user", documentId, action);
-      },
+      authorize: memoryAuthorizes,
     });
     // One composition function rather than an inline literal, so a check can build this
     // and resume through it: the inline version was missing `constructBranch` and every
@@ -1341,9 +1342,14 @@ const dependencies: CliDependencies = {
               { resourceId: record.probeId, actions: ["read"] },
             ]) || policies.authorizes(record.policyRef, "host-user", record.probeId, "read"),
         })),
+        // `docs/views/global-search.md` §Indexed material: the index includes
+        // "current Memory titles/body" and excludes "inaccessible records", and
+        // `docs/storage.md` has each managed document carry a member policy whose
+        // effective access intersects the collection grant. Checking only the
+        // collection would index a restricted document's body.
         ...[...memory.store
-          .documentsAt(memory.store.currentRevision(), (documentId) =>
-            policies.authorizes(memoryPolicyRef, "host-user", MEMORY_RESOURCE, "read"),
+          .documentsAt(memory.store.currentRevision(), (documentId, revision) =>
+            memoryAuthorizes(documentId, revision),
           )
           .entries()].map(([documentId, document]) => ({
           kind: "memory" as const,
@@ -1356,7 +1362,9 @@ const dependencies: CliDependencies = {
           // revision's recorded instant is its commit's own time; the commit
           // identity is not a time and sorting by it compares hash prefixes.
           recordedAt: memory.store.recordedAtOf(memory.store.currentRevision()) ?? "",
-          authorize: () => policies.authorizes(memoryPolicyRef, "host-user", MEMORY_RESOURCE, "read"),
+          // Re-evaluated at query time against the same gate: a revocation after
+          // indexing must remove the record rather than leave it in the projection.
+          authorize: () => memoryAuthorizes(documentId, memory.store.currentRevision()),
         })),
         ...[...loadCatalogView(process.env["OHARA_TOOLSET_ROOT"] ?? join(dataRoot(), "toolset")).executables].map(
           (path) => ({
