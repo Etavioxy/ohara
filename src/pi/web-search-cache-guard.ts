@@ -58,6 +58,16 @@ export interface WebSearchCacheAuthorization {
    * so a scope narrowed or revoked mid-session is answered here, per call.
    */
   authorizesToolCall(toolName: string, executionId: string): boolean;
+  /**
+   * Whether the execution may disclose material to the receiving service.
+   *
+   * `docs/tool-execution.md` §Data-flow labels: "External disclosure also
+   * requires authorization for the receiving service; granting a search tool
+   * does not declassify private query content." The query a search or fetch
+   * sends out is that disclosure, so it is answered per call, before the
+   * extension runs.
+   */
+  authorizesOutbound(executionId: string): boolean;
 }
 
 export interface WebSearchCacheGuardOptions {
@@ -91,6 +101,18 @@ export function webSearchCacheGuard(options: WebSearchCacheGuardOptions): Extens
         return {
           block: true,
           reason: `the ${event.toolName} tool is not in this execution's scope`,
+        };
+      }
+      // The tools that send material to the receiving service are the ones the
+      // outbound policy gates: a query or fetch is the disclosure the data-flow
+      // labels require authorization for.
+      if (
+        RESPONSE_PRODUCING_TOOLS.has(event.toolName) &&
+        !options.authorization.authorizesOutbound(options.executionId)
+      ) {
+        return {
+          block: true,
+          reason: `the ${event.toolName} call is not authorized to disclose material to the search service`,
         };
       }
       if (event.toolName !== CACHED_CONTENT_TOOL) return;

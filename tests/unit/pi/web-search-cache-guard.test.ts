@@ -50,6 +50,7 @@ function authorization(overrides: Partial<WebSearchCacheAuthorization> = {}): We
     recordResponse: (responseId, executionId) => recorded.push({ responseId, executionId }),
     authorizesRead: () => true,
     authorizesToolCall: () => true,
+    authorizesOutbound: () => true,
     ...overrides,
   };
 }
@@ -190,5 +191,30 @@ describe("webSearchCacheGuard", () => {
     call({ toolName: "fetch_content", input: { url: "https://example.test" } });
 
     expect(asked).toEqual([{ toolName: "fetch_content", executionId: "execution-1" }]);
+  });
+
+  it("blocks a search whose execution may not disclose material to the service", () => {
+    // `docs/tool-execution.md` §Data-flow labels: "External disclosure also
+    // requires authorization for the receiving service; granting a search tool
+    // does not declassify private query content." The query is the disclosure,
+    // so the outbound policy is answered before the extension runs.
+    const auth = authorization({ authorizesOutbound: () => false });
+    const { api, call } = extensionApi();
+    webSearchCacheGuard({ executionId: "execution-1", authorization: auth })(api);
+
+    const outcome = call({ toolName: "web_search", input: { query: "visa" } });
+
+    expect(outcome).toMatchObject({ block: true });
+    expect((outcome as { reason: string }).reason).toContain("disclose");
+  });
+
+  it("does not gate a cached-content read by the outbound policy", () => {
+    // Reading cached content back sends nothing to the service; its gate is the
+    // cached-read authorization, not the disclosure grant.
+    const auth = authorization({ authorizesOutbound: () => false });
+    const { api, call } = extensionApi();
+    webSearchCacheGuard({ executionId: "execution-1", authorization: auth })(api);
+
+    expect(call({ toolName: "get_search_content", input: { responseId: "response-1" } })).toBeUndefined();
   });
 });

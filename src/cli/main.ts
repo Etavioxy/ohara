@@ -368,6 +368,19 @@ const dependencies: CliDependencies = {
     mkdirSync(webSearchCacheRoot, { recursive: true, mode: 0o700 });
     process.env["PI_WEB_ACCESS_CACHE_ROOT"] = webSearchCacheRoot;
     const webSearchExtensionPath = resolveWebSearchExtension();
+    // `docs/tool-execution.md` §Data-flow labels: "External disclosure also
+    // requires authorization for the receiving service." The service policy is
+    // that grant: the host user holds it, and an execution whose principal does
+    // not cannot send a query or fetch to the extension at all — the tool
+    // grant alone is not the disclosure grant.
+    const webSearchServicePolicyRef = "ohara://policy/web-search?revision=1";
+    if (policies.current(webSearchServicePolicyRef) === undefined) {
+      policies.publish({
+        id: webSearchServicePolicyRef,
+        inheritedRefs: [],
+        grants: [{ principalId: "host-user", resourceId: "web-search", actions: ["invoke"] }],
+      });
+    }
     // The cache root is process-wide, so it cannot tell one session's fetched
     // content from another's. `docs/tool-execution.md` §Web Search extension
     // requires the host to record which execution and policies own each returned
@@ -410,6 +423,16 @@ const dependencies: CliDependencies = {
         } catch {
           return false;
         }
+      },
+      // `docs/tool-execution.md` §Data-flow labels: "External disclosure also
+      // requires authorization for the receiving service; granting a search
+      // tool does not declassify private query content." The service policy is
+      // the receiving service's grant, so an execution whose principal does not
+      // hold it cannot send a query or fetch to the extension at all.
+      authorizesOutbound: (executionId: string) => {
+        const principalId = principalOfExecution(executionId);
+        if (principalId === undefined) return false;
+        return authorizesPolicy(policies, principalId, webSearchServicePolicyRef);
       },
     };
     // The session's tool list is the execution's scope intersected with what
