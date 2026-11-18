@@ -1325,7 +1325,12 @@ const dependencies: CliDependencies = {
       workCeiling: 500,
       pageSize: 20,
       cursorKey: searchCursorKey,
-      sources: () => [
+      sources: () => {
+        // The Memory revision this projection pass indexes at. Every row is bound to
+        // it, including its query-time authorization, so a body is never served
+        // under a revision it was not indexed at.
+        const indexedRevision = memory.store.currentRevision();
+        return [
         ...probes.probes.publishedRevisions().map((record) => ({
           kind: "probe" as const,
           reference: `ohara://probe/${record.probeId}`,
@@ -1348,23 +1353,28 @@ const dependencies: CliDependencies = {
         // effective access intersects the collection grant. Checking only the
         // collection would index a restricted document's body.
         ...[...memory.store
-          .documentsAt(memory.store.currentRevision(), (documentId, revision) =>
+          .documentsAt(indexedRevision, (documentId, revision) =>
             memoryAuthorizes(documentId, revision),
           )
           .entries()].map(([documentId, document]) => ({
           kind: "memory" as const,
           reference: `ohara://memory_revision/${documentId}`,
-          revision: memory.store.currentRevision(),
+          revision: indexedRevision,
           title: document.markdown.split("\n")[0]?.replace(/^#\s*/, "") ?? documentId,
           body: document.markdown,
           // "Date filters use the object's recorded/created timestamp"
           // (`docs/views/global-search.md` §Query and result). A Memory
           // revision's recorded instant is its commit's own time; the commit
           // identity is not a time and sorting by it compares hash prefixes.
-          recordedAt: memory.store.recordedAtOf(memory.store.currentRevision()) ?? "",
-          // Re-evaluated at query time against the same gate: a revocation after
-          // indexing must remove the record rather than leave it in the projection.
-          authorize: () => memoryAuthorizes(documentId, memory.store.currentRevision()),
+          recordedAt: memory.store.recordedAtOf(indexedRevision) ?? "",
+          // Re-evaluated at query time against the revision this row was indexed at,
+          // not the repository's current one: `docs/views/global-search.md`
+          // §Ordering and snapshots has revocation invalidate results, and
+          // `docs/memory.md` §Access Interface forbids "referring to an old
+          // revision" from restoring access. Authorizing the current revision while
+          // serving an older body would let a policy change make stale content
+          // readable.
+          authorize: () => memoryAuthorizes(documentId, indexedRevision),
         })),
         ...[...loadCatalogView(process.env["OHARA_TOOLSET_ROOT"] ?? join(dataRoot(), "toolset")).executables].map(
           (path) => ({
@@ -1379,12 +1389,18 @@ const dependencies: CliDependencies = {
             authorize: () => true,
           }),
         ),
-      ],
+        ];
+      },
     });
     // The unified search's Probe sources are the published revisions, which a
     // process that published nothing reads back from the durable rows.
     await probes.probes.ready();
     unifiedSearch.reindex();
+    // `docs/views/global-search.md` §Ordering and snapshots: "Source publication and
+    // metadata changes enqueue revision-specific index updates." A Memory edit
+    // publishes a new revision, and a projection built once at startup would keep
+    // serving the body the edit replaced.
+    memory.store.subscribe(() => unifiedSearch.reindex());
 
     control = new ControlService({
       readInput: readInputFor(dataRoot()),
@@ -1830,7 +1846,7 @@ const dependencies: CliDependencies = {
   },
 
   async memory(action: string, rest: string[]) {
-    const { buildMemoryServices } = await import("../memory/services.js");
+    const { buildMemoryServices, MEMORY_POLICY_REF, MEMORY_RESOURCE } = await import("../memory/services.js");
     const { PolicyStore } = await import("../storage/policies.js");
     const { ExecutionStore } = await import("../storage/execution-store.js");
 
@@ -1842,17 +1858,26 @@ const dependencies: CliDependencies = {
     const store = hasDatabase ? ExecutionStore.openReadOnly(dataRoot()) : undefined;
     try {
       const policies = store === undefined ? undefined : new PolicyStore(store);
+      // `docs/memory.md` §Access Interface: the collection grant is the floor and "an
+      // absent `policyRef` means ordinary shared Memory", while a document's own
+      // policy is checked beside it and a historical revision is evaluated through
+      // `authorizesRevision`. A reader that only asked the collection would serve a
+      // restricted document's body, so this reuses the same gate as the host rather
+      // than a weaker ID-only callback of its own.
+      const memoryAuthorizes = (documentId: string, revision?: string): boolean => {
+        if (policies === undefined) return true;
+        const action = revision === undefined ? "write" : "read";
+        if (!policies.authorizes(MEMORY_POLICY_REF, "host-user", MEMORY_RESOURCE, action)) return false;
+        const documentPolicy = memory.policyOf(documentId, revision);
+        if (documentPolicy === undefined) return true;
+        return revision === undefined
+          ? policies.authorizes(documentPolicy, "host-user", documentId, action)
+          : policies.authorizesRevision(documentPolicy, revision, "host-user", documentId, action);
+      };
       const memory = buildMemoryServices({
         repositoryDirectory: join(dataRoot(), "memory"),
-        authorize: (documentId, revision) =>
-          policies === undefined
-            ? true
-            : policies.authorizes(
-                "memory-policy",
-                "host-user",
-                documentId,
-                revision === undefined ? "write" : "read",
-              ),
+        subscriptionStore: store,
+        authorize: memoryAuthorizes,
       });
 
       if (action === "read") {
@@ -1880,10 +1905,7 @@ const dependencies: CliDependencies = {
         }
         return {
           outgoing: await memory.links.outgoing(documentId, {
-            authorize: (targetId) =>
-              policies === undefined
-                ? true
-                : policies.authorizes("ohara://policy/memory?revision=1", "host-user", "memory", "read"),
+            authorize: (targetId: string, targetRevision?: string) => memoryAuthorizes(targetId, targetRevision),
           }),
           incoming: await memory.links.incoming(documentId, {
             authorize: (sourceId) =>

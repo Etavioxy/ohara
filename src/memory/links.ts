@@ -122,11 +122,18 @@ export class MemoryLinks {
    */
   async outgoing(
     documentId: string,
-    options: { repositoryRevision?: string; authorize(targetDocumentId: string): boolean },
+    options: {
+      repositoryRevision?: string;
+      authorize(targetDocumentId: string, targetRevision?: string): boolean;
+    },
   ): Promise<MemoryLink[]> {
     const source = await this.#store.read({ documentId, repositoryRevision: options.repositoryRevision });
     if (!source.available || source.markdown === undefined) return [];
-    return memoryLinksOf(source.markdown).filter((link) => options.authorize(link.documentId));
+    // The target is checked at the revision its own link names, when it names one:
+    // `docs/memory.md` §Documents and links has the query authorize "the source and
+    // each target", and an older target revision must satisfy the policy that
+    // governed it.
+    return memoryLinksOf(source.markdown).filter((link) => options.authorize(link.documentId, link.revision));
   }
 
   /**
@@ -138,7 +145,7 @@ export class MemoryLinks {
    */
   async incoming(
     documentId: string,
-    options: { repositoryRevision?: string; authorize(documentId: string): boolean },
+    options: { repositoryRevision?: string; authorize(documentId: string, repositoryRevision?: string): boolean },
   ): Promise<{ documentId: string; link: MemoryLink }[]> {
     const revision = options.repositoryRevision ?? this.#store.currentRevision();
     const documents = this.#store.documentsAt(revision, options.authorize);

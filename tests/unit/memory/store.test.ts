@@ -548,3 +548,34 @@ describe("Memory policy is read at the requested revision", () => {
     expect(memory.policyOf("doc-1", second.repositoryRevision)).toBe("ohara://policy/second?revision=1");
   });
 });
+
+describe("Memory deletion", () => {
+  it("removes a document from the revision it produces", async () => {
+    // `docs/memory.md` §Transactional writes: "Create, replace and delete are
+    // explicit operations." A deletion that silently left the document in the tree
+    // would be a replace with stale content.
+    const memory = new MemoryStore({ repositoryDirectory: memoryDirectory(), authorize: () => true });
+    const first = await memory.change({
+      requestId: "request-1",
+      expectedRepositoryRevision: INITIAL_REVISION,
+      edits: [{ documentId: "doc-1", markdown: "# One" }],
+      rationale: "create",
+    });
+    const contentRef = (await memory.read({ documentId: "doc-1" })).contentRef;
+    const second = await memory.change({
+      requestId: "request-2",
+      expectedRepositoryRevision: first.repositoryRevision,
+      edits: [{ documentId: "doc-1", expectedContentRef: contentRef, delete: true }],
+      rationale: "delete",
+    });
+
+    // The document is gone from the newest revision, and its history remains.
+    expect((await memory.read({ documentId: "doc-1" })).available).toBe(false);
+    expect((await memory.read({ documentId: "doc-1", repositoryRevision: second.repositoryRevision })).available).toBe(
+      false,
+    );
+    expect((await memory.read({ documentId: "doc-1", repositoryRevision: first.repositoryRevision })).markdown).toBe(
+      "# One",
+    );
+  });
+});

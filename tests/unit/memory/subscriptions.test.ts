@@ -425,4 +425,40 @@ class SubscriptionRecorder implements SubscriptionStore {
     // Nothing is delivered, and nothing claims a deletion.
     expect(batch.changes.some((change) => change.deleted)).toBe(false);
   });
+  it("does not report a deletion the reader could not see the document in", () => {
+    // `docs/memory.md` §Memory Subscription: "Both sides of each displayed diff
+    // require access." A deleted document has no policy at the destination, so the
+    // pair is judged at the revision it was deleted from; a tombstone for a document
+    // the reader could not read would disclose that it existed and changed.
+    const memory = new MemoryStore({
+      repositoryDirectory: memoryDirectory(),
+      // Writes allowed; reading at any revision of doc-1 refused.
+      authorize: (documentId, revision) =>
+        revision === undefined || !(documentId === "doc-1" && revision === deletedFromRevision),
+    });
+    const subscriptions = new MemorySubscriptions(memory);
+
+    return (async () => {
+      const first = await memory.change({
+        requestId: "request-1",
+        expectedRepositoryRevision: "0",
+        edits: [{ documentId: "doc-1", markdown: "# One" }],
+        rationale: "first",
+      });
+      deletedFromRevision = first.repositoryRevision;
+      const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
+      const contentRef = (await memory.read({ documentId: "doc-1" })).contentRef;
+      await memory.change({
+        requestId: "request-2",
+        expectedRepositoryRevision: first.repositoryRevision,
+        edits: [{ documentId: "doc-1", expectedContentRef: contentRef, delete: true }],
+        rationale: "delete",
+      });
+
+      const batch = subscriptions.deliver(subscription.subscriptionId)!;
+      // No tombstone: the pair was not readable.
+      expect(batch.changes).toEqual([]);
+    })();
+  });
   let newestRevision: string;
+  let deletedFromRevision: string;

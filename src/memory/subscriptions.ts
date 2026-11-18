@@ -267,6 +267,12 @@ export class MemorySubscriptions {
       // Absent from the newest revision means deleted; filtered by policy means
       // nothing to deliver, not a tombstone.
       if (!this.#memory.documentsAt(toRevision, () => true).has(documentId)) {
+        // A deleted document has no policy at the destination to consult, so the
+        // pair is read at the revision it was deleted from: `docs/memory.md`
+        // §Memory Subscription asks that "both sides of each displayed diff require
+        // access", and a tombstone for a pair the reader could not read would
+        // disclose that the document existed and changed.
+        if (!this.#memory.isReadable(documentId, input.fromRevision)) continue;
         changes.push({ documentId, deleted: true });
         continue;
       }
@@ -296,7 +302,16 @@ export class MemorySubscriptions {
       // `deleted` would both lie and disclose that the document changed, which is
       // the tombstone `docs/memory.md` §Memory Subscription forbids: "Revoked
       // documents contribute no content."
-      if (!this.#memory.documentsAt(toRevision, () => true).has(documentId)) continue;
+      if (!this.#memory.documentsAt(toRevision, () => true).has(documentId)) {
+        // The pair is judged at the revision the document was deleted from: a
+        // tombstone is a displayed fact about a document, and "both sides of each
+        // displayed diff require access". A document the reader could not read at
+        // that revision leaves no content and no tombstone.
+        if (this.#memory.isReadable(documentId, fromRevision)) {
+          changes.push({ documentId, deleted: true });
+        }
+        continue;
+      }
       const document = this.#memory
         .documentsAt(toRevision, (id, revision) => this.#memory.isReadable(id, revision))
         .get(documentId);

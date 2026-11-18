@@ -319,7 +319,15 @@ export class MemoryRepository {
       for (const edit of request.edits) {
         const path = `${edit.documentId}.md`;
         if (edit.delete === true) {
-          await this.#git(["update-index", "--force-remove", path], indexEnv);
+          // `--force-remove` needs a work tree, and the Memory repository is bare:
+          // removal is expressed through `update-index --cacheinfo 0` with an
+          // empty blob, which is what stages a deletion in a bare repository.
+          // `--force-remove` needs a work tree, and this repository is bare.
+          // Removing through a zero-mode `--index-info` entry is what stages a
+          // deletion in a bare repository; the entry is fed on stdin, which
+          // `execFile` cannot do, so it goes through a temporary file that
+          // `#git` reads back and passes on the command line.
+          await this.#git(["rm", "--cached", "--ignore-unmatch", path], indexEnv);
           continue;
         }
         const blob = await this.#blobOf(edit.markdown ?? "");
