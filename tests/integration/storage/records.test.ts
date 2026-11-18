@@ -129,6 +129,67 @@ describe("invocation records", () => {
     }
   });
 
+  it("moves the row to the state a repeated write carries", async () => {
+    // The runtime calls `recordInvocation` on every state it reaches, so the
+    // write is an upsert rather than an insert followed by a separate update.
+    // An insert that ignored the conflict would leave the row at `pending`
+    // forever, and a restart would reconcile a slot the host had already
+    // decided.
+    const dir = await root();
+    const store = await ExecutionStore.open(dir);
+    try {
+      const row = {
+        invocationId: "invocation-1",
+        requestId: "request-1",
+        callerExecutionId: "execution-1",
+        depth: 1,
+        state: "pending",
+        parentToolCallId: "call-1",
+        payloadHash: "hash-1",
+      };
+      store.recordInvocation(row);
+      store.recordInvocation({ ...row, state: "settled" });
+
+      expect(store.readInvocation("invocation-1")?.state).toBe("settled");
+    } finally {
+      await store.close();
+    }
+  });
+
+  it("keeps the child identity a later write does not repeat", async () => {
+    // The runtime learns the child identity after the row exists, and a later
+    // state carries no child. Overwriting with null would erase the identity
+    // cancellation propagates over after a restart.
+    const dir = await root();
+    const store = await ExecutionStore.open(dir);
+    try {
+      store.recordExecution({
+        id: "execution-1", rootRunId: "execution-1", role: "main",
+        activeGeneration: "1", state: "running", revision: 1,
+      });
+      store.recordExecution({
+        id: "child-1", rootRunId: "execution-1", role: "child",
+        parentId: "execution-1", activeGeneration: "1", state: "running", revision: 1,
+      });
+      const row = {
+        invocationId: "invocation-1",
+        requestId: "request-1",
+        callerExecutionId: "execution-1",
+        depth: 1,
+        state: "pending",
+        parentToolCallId: "call-1",
+        payloadHash: "hash-1",
+      };
+      store.recordInvocation(row);
+      store.recordInvocation({ ...row, childExecutionId: "child-1" });
+      store.recordInvocation({ ...row, state: "settled" });
+
+      expect(store.readInvocation("invocation-1")?.childExecutionId).toBe("child-1");
+    } finally {
+      await store.close();
+    }
+  });
+
   it("moves a slot to its settled state and keeps the result reference", async () => {
     const dir = await root();
     const store = await ExecutionStore.open(dir);

@@ -966,8 +966,15 @@ export class ExecutionStore {
    * Records an invocation so a restart can reconcile it.
    *
    * The request identity is unique, so a repeated request cannot create a second
-   * row: the first claim is the one a restart finds. A later state update goes
-   * through `updateInvocation`, which is why this insert does not overwrite.
+   * row: the first claim is the one a restart finds. The runtime calls this on
+   * every state it reaches, so the row is upserted rather than inserted once and
+   * patched afterwards — a caller that had to follow every insert with an update
+   * would be writing the same fields twice, and a caller that forgot the second
+   * write would leave the row at its first state.
+   *
+   * `child_id` and `result_ref` are only overwritten when a value is supplied:
+   * the runtime learns the child identity after the row exists, and a later
+   * state that carries neither must not erase what an earlier one recorded.
    */
   recordInvocation(row: InvocationRow): void {
     this.#database
@@ -975,7 +982,10 @@ export class ExecutionStore {
         `insert into invocations
            (id, request_id, caller_id, child_id, depth, state, result_ref, parent_tool_call_id, payload_hash)
          values (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         on conflict(id) do nothing`,
+         on conflict(id) do update set
+           state = excluded.state,
+           child_id = coalesce(excluded.child_id, invocations.child_id),
+           result_ref = coalesce(excluded.result_ref, invocations.result_ref)`,
       )
       .run(
         row.invocationId,

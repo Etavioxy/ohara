@@ -558,7 +558,11 @@ const dependencies: CliDependencies = {
       // `settled` with no reference is therefore a result a restart must
       // reconcile rather than one it can deliver.
       recordInvocation: (record) => {
-        const row = {
+        // The row is upserted, so one write carries the state the runtime just
+        // reached. A separate update after the insert would write the same
+        // fields twice and leave the row at its first state if the second write
+        // were ever dropped.
+        store.recordInvocation({
           invocationId: record.invocationId,
           requestId: record.requestId,
           callerExecutionId: record.callerExecutionId,
@@ -567,9 +571,7 @@ const dependencies: CliDependencies = {
           state: record.state,
           parentToolCallId: record.parentToolCallId,
           payloadHash: record.payloadHash,
-        };
-        store.recordInvocation(row);
-        store.updateInvocation({ invocationId: record.invocationId, state: record.state, ...(record.childExecutionId === undefined ? {} : { childExecutionId: record.childExecutionId }) });
+        });
         if (record.result === undefined) return;
         const resultRef = `ohara://invocation/${record.invocationId}?revision=1`;
         void records
