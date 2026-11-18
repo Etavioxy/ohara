@@ -138,6 +138,15 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
     const continuation = published.find((candidate) => candidate.resumable === true);
     expect(continuation, "the stopped execution published no resumable checkpoint").toBeDefined();
 
+    // The native session files the run has written so far. `docs/run-lifecycle.md`
+    // §Checkpoints: resume "retains the source generation and later history" — a resume that
+    // dropped or overwrote it would leave a branch indistinguishable from a replacement.
+    const { readdirSync } = await import("node:fs");
+    const sessionFiles = (): string[] =>
+      readdirSync(join(host.dataRoot, "sessions")).filter((name) => name.endsWith(".jsonl"));
+    const sourceFiles = sessionFiles();
+    expect(sourceFiles.length, "the run wrote no native session file before the resume").toBeGreaterThan(0);
+
     const resumed = await post(host, "/api/requests", {
       requestId: "scenario-02-continuation-resume",
       action: { kind: "resume", executionId, checkpointId: continuation!.id },
@@ -155,14 +164,14 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
 
     // `docs/run-lifecycle.md` §Session-branch construction: the host "uses its
     // SessionManager's `createBranchedSession(resumeEntryId)` to create a new native session
-    // file and identity… The referenced native parent file remains resolvable." Two files on
-    // disk with the source still readable is that, seen from outside: a missing source file
-    // would mean the branch replaced what it branched from.
-    const { readdirSync } = await import("node:fs");
-    const sessions = readdirSync(join(host.dataRoot, "sessions")).filter((name) => name.endsWith(".jsonl"));
-    expect(sessions.length, "the resume did not produce a second native session file").toBe(2);
-    const source = (await snapshotOf(host, executionId))?.checkpoints.find((candidate) => candidate.resumable === true);
-    expect(source, "the resumable checkpoint disappeared after the resume").toBeDefined();
+    // file and identity… The referenced native parent file remains resolvable." A second
+    // file alongside the source is that rule seen from outside; the source file must still
+    // be there, because a branch does not replace what it branched from.
+    const afterFiles = sessionFiles();
+    expect(afterFiles.length, "the resume did not produce a second native session file").toBe(2);
+    for (const name of sourceFiles) {
+      expect(afterFiles, `the resume dropped the source session file ${name}`).toContain(name);
+    }
     model.release();
   }, 45_000);
 });
