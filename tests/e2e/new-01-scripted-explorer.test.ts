@@ -118,6 +118,13 @@ describe("new set 01: explore a scripted agent without a provider key", () => {
     const screenshot = await lane.capture("at-the-waiting-latch");
     lane.record("run to the waiting latch", { position: described.position, screenshot });
 
+    // `docs/testing/agent-scenario-generator.md` requires a golden screenshot. A run
+    // with no baseline cannot exercise that comparison, and §Failure is a result has a
+    // check say so rather than pass on the weaker substitute of having recorded a file.
+    const golden = await lane.compareToBaseline("at-the-waiting-latch");
+    lane.record("golden comparison", golden);
+    expect(golden.status).not.toBe("differs");
+
     // The same program and seed at the same position produces the same trace:
     // the generator's own replay rule, read from the surface a browser has.
     const first = await describeScenario();
@@ -125,13 +132,12 @@ describe("new set 01: explore a scripted agent without a provider key", () => {
     expect((await development({ method: "POST", body: { kind: "run_until", gate: "inspect-waiting" } })).status).toBe(200);
     const replayed = await describeScenario();
 
-    // Compared on what is replayable: positions, kinds and statuses. Process
-    // identities are excluded by the generator's contract.
-    const summarized = (trace: unknown[]): unknown[] =>
-      trace.map((entry) => {
-        const row = entry as { position?: number; kind?: string; status?: string };
-        return { position: row.position, kind: row.kind, status: row.status };
-      });
+    // The whole trace entry is compared, not a chosen subset: the generator's
+    // contract says a replay gives "the same normalized trace", and the entry
+    // already carries the fact that matters — position, logical time, kind, actor,
+    // status and code. Transport and process identities are not members of this
+    // type, so nothing nondeterministic is being compared by comparing it.
+    const summarized = (trace: unknown[]): unknown[] => structuredClone(trace);
     lane.record("replay to the same position", {
       firstPosition: first.position, replayedPosition: replayed.position,
     });

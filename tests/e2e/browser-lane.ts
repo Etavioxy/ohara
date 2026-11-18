@@ -14,7 +14,7 @@
  */
 
 import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -35,6 +35,17 @@ export function builtAssets(): string {
 /** Where a run's artifacts go: one directory per run, never shared. */
 export function artifactsRoot(): string {
   return join(repositoryRoot, "tests", "e2e", ".artifacts");
+}
+
+/**
+ * Where a committed baseline lives.
+ *
+ * Separate from `artifactsRoot` because the two answer different questions: an
+ * artifact records what this run showed, a baseline is what a previous run agreed
+ * on. Overwriting one with the other would make every run its own reference.
+ */
+export function baselinesRoot(): string {
+  return join(repositoryRoot, "tests", "e2e", ".baselines");
 }
 
 /**
@@ -81,10 +92,22 @@ export interface BrowserLane {
    * Logical time is recorded and reads `unpinned`, which is the truth: the shell
    * does not publish the scenario clock to the document, so nothing here can read
    * it. Recording the absence is what keeps the gap visible in the artifact
-   * instead of only in a comment. The comparison against a baseline is also still
-   * missing — these runs produce pictures and a trace, and nothing diffs them.
+   * instead of only in a comment.
    */
   capture(name: string): Promise<string>;
+  /**
+   * Compares one capture against its recorded baseline.
+   *
+   * `docs/testing/agent-scenario-generator.md` requires a golden screenshot, and a
+   * screenshot nothing is compared against is a recorded picture, not evidence. The
+   * comparison covers the four facts the contract makes the baseline pin — viewport,
+   * theme, font families, logical time — plus the image bytes.
+   *
+   * A capture with no baseline reports `unsupported`, the distinction
+   * `docs/testing/AGENTS.md` §Failure is a result draws: a check that cannot exercise
+   * a capability says so rather than passing on a weaker substitute.
+   */
+  compareToBaseline(name: string): Promise<{ status: "matches" } | { status: "differs"; facts: string[] } | { status: "unsupported"; reason: string }>;
   /** Writes the accumulated trace beside the screenshots. */
   flush(): Promise<string>;
   close(): Promise<void>;
@@ -166,6 +189,36 @@ export async function openBrowserLane(options: {
         },
       });
       return path;
+    },
+    async compareToBaseline(name) {
+      const baseline = join(baselinesRoot(), options.directory, `${name}.json`);
+      let recorded: { facts: Record<string, unknown>; image: string };
+      try {
+        recorded = JSON.parse(await readFile(baseline, "utf8")) as { facts: Record<string, unknown>; image: string };
+      } catch (error) {
+        // No baseline is a capability this run does not have, which is what
+        // `docs/testing/AGENTS.md` §Failure is a result asks a check to report
+        // instead of passing on a weaker substitute.
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+          return { status: "unsupported" as const, reason: `no baseline recorded at ${baseline}` };
+        }
+        throw error;
+      }
+      const observed = trace[trace.length - 1]?.observed as Record<string, unknown> | undefined;
+      if (observed === undefined) {
+        throw new Error(`nothing was captured under the name ${name}`);
+      }
+      // The four pinned facts, compared field by field so a difference names which
+      // one moved rather than only that something did.
+      const pinned = ["width", "height", "colorScheme", "theme", "fonts", "logicalTime"] as const;
+      const facts: string[] = pinned.filter(
+        (fact) => JSON.stringify(observed[fact]) !== JSON.stringify(recorded.facts[fact]),
+      );
+      const image = await readFile(join(directory, `${name}.png`));
+      if (image.toString("base64") !== recorded.image) facts.push("image");
+      return facts.length === 0
+        ? { status: "matches" as const }
+        : { status: "differs" as const, facts };
     },
     async flush() {
       const path = join(directory, "trace.json");

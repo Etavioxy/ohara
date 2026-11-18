@@ -35,9 +35,10 @@ async function post(host: HostProcess, path: string, body: unknown): Promise<Res
 
 describe("old set 02: a checkpoint resume keeps later history", () => {
   it("stops an execution and reports it stopped rather than completed", async () => {
-    // Slow enough that the stop arrives while the answer is still streaming: one word per
-    // 120ms over a long answer.
-    const model = await scriptedModel({ text: "working ".repeat(120), chunkDelayMs: 120 });
+    // The answer is held at a gate after its first chunk, so it is still streaming
+    // when the stop arrives — a latch the scenario releases, not a duration that
+    // happens to be long enough on this machine.
+    const model = await scriptedModel({ text: "working ".repeat(120), holdAfterChunks: 1 });
     models.push(model);
     const host = await startHost({ env: model.environment() });
     hosts.push(host);
@@ -53,10 +54,11 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
     const outcome = (await started.json()) as { executionId: string };
     const executionId = outcome.executionId;
 
-    // The stop has to arrive while the run is still going. The scripted response
-    // streams slowly, and the scenario waits for the running state rather than
-    // assuming a fixed delay.
+    // The stop has to arrive while the answer is genuinely mid-stream, so the scenario
+    // waits until the stream reports it is held at its gate — a state the model
+    // announces, not a delay long enough to hope the stop lands inside.
     await waitForState(host, executionId, "running");
+    await model.whenHeld();
 
     const stopped = await post(host, "/api/requests", {
       requestId: "scenario-02-stop",
@@ -69,6 +71,11 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
     // so the assertion is on the settlement — which is what the host used to get wrong.
     const body = await waitForState(host, executionId, "stopped");
     expect(body.state).toBe("stopped");
+
+    // The answer is still held at its gate. Releasing it lets the stream end on its own
+    // terms rather than being cut off by teardown, which is what a scenario acting on a
+    // live stream actually leaves behind.
+    model.release();
   }, 30_000);
 });
 

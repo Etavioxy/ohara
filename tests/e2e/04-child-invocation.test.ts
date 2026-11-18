@@ -21,6 +21,15 @@ import { readInvocationResult } from "../../src/rlm/invocation-result.js";
 
 const directories: string[] = [];
 
+/**
+ * The instant these published records are stamped with.
+ *
+ * `docs/testing/AGENTS.md` §Determinism: the same input yields the same output, and a
+ * wall-clock read makes two runs differ for a reason this scenario did not choose. Nothing
+ * here asserts the value, so a fixed logical instant is the whole requirement.
+ */
+const RECORDED_AT = "2024-01-01T00:00:00.000Z";
+
 afterAll(async () => {
   await Promise.all(directories.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
@@ -183,7 +192,7 @@ describe("old set 04: a child invocation returns its result to the caller", () =
               kind: "invocation",
               content: JSON.stringify(record.result),
               policyRef: "ohara://policy/execution-1?revision=1",
-              recordedAt: new Date().toISOString(),
+              recordedAt: RECORDED_AT,
             },
             () => true,
           );
@@ -295,7 +304,7 @@ describe("old set 04: a child invocation returns its result to the caller", () =
               kind: "invocation",
               content: JSON.stringify(record.result),
               policyRef: "ohara://policy/execution-1?revision=1",
-              recordedAt: new Date().toISOString(),
+              recordedAt: RECORDED_AT,
             },
             () => true,
           );
