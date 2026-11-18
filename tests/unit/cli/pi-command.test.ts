@@ -147,6 +147,23 @@ describe("ohara pi", () => {
     expect(result.exitCode).toBe(EXIT_CODES.malformed);
   });
 
+  it("refuses a positional argument the operation does not take", async () => {
+    // "The host defines a finite set of operations, validates each argument."
+    // A positional nothing reads is accepted-and-ignored otherwise: `pi list
+    // extra` would report a listing as if the extra argument had a meaning.
+    const result = await runExecutable(["pi", "list", "extra"], dependencies());
+
+    expect(result.exitCode).toBe(EXIT_CODES.malformed);
+    expect(JSON.parse(result.stdout)).toMatchObject({ code: "malformed_arguments" });
+  });
+
+  it("refuses extra positionals on an operation that takes one", async () => {
+    const result = await runExecutable(["pi", "remove", "extension-1", "extra"], dependencies());
+
+    expect(result.exitCode).toBe(EXIT_CODES.malformed);
+    expect(JSON.parse(result.stdout)).toMatchObject({ code: "malformed_arguments" });
+  });
+
   it("names the missing argument for an operation that needs one", async () => {
     const result = await runExecutable(["pi", "add"], dependencies());
 

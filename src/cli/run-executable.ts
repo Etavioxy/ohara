@@ -94,17 +94,18 @@ export const EXIT_CODES = {
  * against, so a documented argument and an accepted argument cannot drift apart."
  */
 const PI_OPERATIONS = {
-  list: { args: "", grant: false, summary: "Lists recorded extensions with state and installed version" },
-  add: { args: "<extension-id> --source <location> [--ref <ref>]", grant: false, summary: "Records a source; leaves the extension available" },
-  install: { args: "<extension-id> --grant <grant-id>", grant: true, summary: "Resolves the source through the fetch policy, then runs the recorded install command" },
-  update: { args: "<extension-id> --grant <grant-id>", grant: true, summary: "Same, for the recorded update command" },
-  remove: { args: "<extension-id>", grant: false, summary: "Removes the record; does not delete files the extension installed" },
+  list: { args: "", positional: 0, grant: false, summary: "Lists recorded extensions with state and installed version" },
+  add: { args: "<extension-id> --source <location> [--ref <ref>]", positional: 1, grant: false, summary: "Records a source; leaves the extension available" },
+  install: { args: "<extension-id> --grant <grant-id>", positional: 1, grant: true, summary: "Resolves the source through the fetch policy, then runs the recorded install command" },
+  update: { args: "<extension-id> --grant <grant-id>", positional: 1, grant: true, summary: "Same, for the recorded update command" },
+  remove: { args: "<extension-id>", positional: 1, grant: false, summary: "Removes the record; does not delete files the extension installed" },
   commands: {
     args: "<extension-id> --grant <grant-id> --install <command> --update <command> [--version <command>]",
+    positional: 1,
     grant: true,
     summary: "Writes the command fields",
   },
-  hook: { args: "<extension-id> run <hook-name>", grant: false, summary: "Runs one recorded hook in the extension directory" },
+  hook: { args: "<extension-id> run <hook-name>", positional: 3, grant: false, summary: "Runs one recorded hook in the extension directory" },
 } as const;
 
 const PI_HELP = [
@@ -272,15 +273,34 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
             ? fail(EXIT_CODES.malformed, "malformed_arguments", `pi does not have the operation: ${operation}`)
             : { exitCode: EXIT_CODES.accepted, stdout: text };
         }
-        const positional = args.filter((argument) => !argument.startsWith("--"));
+        // One walk validates flags and collects positionals: a flag's value is
+        // not a positional, so a source URL after `--source` must not count
+        // toward the operation's arity.
         const acceptedFlags = new Set(["--source", "--ref", "--grant", "--install", "--update", "--version"]);
+        const positional: string[] = [];
         for (let index = 0; index < args.length; index += 1) {
           const argument = args[index]!;
-          if (!argument.startsWith("--")) continue;
-          if (!acceptedFlags.has(argument)) {
-            return fail(EXIT_CODES.malformed, "malformed_arguments", `pi does not accept ${argument}`);
+          if (argument.startsWith("--")) {
+            if (!acceptedFlags.has(argument)) {
+              return fail(EXIT_CODES.malformed, "malformed_arguments", `pi does not accept ${argument}`);
+            }
+            index += 1;
+            continue;
           }
-          index += 1;
+          positional.push(argument);
+        }
+        // `docs/pi-extensions.md` §Command family: "the host defines a finite set
+        // of operations, validates each argument". A positional nothing reads
+        // would be accepted and ignored, so the user believes it had a meaning.
+        // The arity comes from the same declaration the help text is generated
+        // from, so a documented argument and an accepted one cannot drift.
+        const positionalArity = PI_OPERATIONS[operation as keyof typeof PI_OPERATIONS]?.positional;
+        if (positionalArity !== undefined && positional.length !== positionalArity) {
+          return fail(
+            EXIT_CODES.malformed,
+            "malformed_arguments",
+            `pi ${operation} takes ${positionalArity === 0 ? "no positional arguments" : `${positionalArity} positional argument${positionalArity === 1 ? "" : "s"}`}, received ${positional.length}`,
+          );
         }
         const grantId = takeFlag(args, "--grant");
         const requiresGrant = PI_OPERATIONS[operation as keyof typeof PI_OPERATIONS]?.grant === true;
