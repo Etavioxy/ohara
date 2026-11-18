@@ -270,27 +270,68 @@ describe("the computation bridge", () => {
     ).rejects.toThrow(/not UTF-8 aligned/);
   });
 
-  it("refuses the computation before the program runs when the host has no bridge", async () => {
-    let ran = false;
+  it("passes the call's cancellation signal to the computation", async () => {
+    // `docs/rlm-runtime.md` §Model Input: "The executor must support cancellation
+    // and configured resource/output ceilings." A capability that received no
+    // signal could not stop work the caller had already abandoned.
+    let received: AbortSignal | undefined;
     const context = new ContextTool({
       readMaterial: (ref) => materials.get(ref),
       authorize: () => true,
-      compute: async () => {
-        ran = true;
+      compute: async ({ signal }) => {
+        received = signal;
+        return { output: "", outputRef: "r" };
+      },
+      invoke: async () => ({ unresolved: [] }),
+    });
+    const handle = context.open("ohara://material/doc-1?revision=1");
+    const controller = new AbortController();
+
+    await context.compute({
+      handleIds: [handle.handleId], program: "p", maxOutputBytes: 64,
+      callerExecutionId: "execution-1", signal: controller.signal,
+    });
+
+    expect(received).toBe(controller.signal);
+  });
+
+  it("runs a pure transformation on a host with no bridge", async () => {
+    // `docs/rlm-runtime.md` §Invocation Interface: "Pure context transformation
+    // can run through `context.compute` without inventing an inquiry or Probe."
+    // Requiring the bridge up front would refuse work that never reaches for it.
+    const context = new ContextTool({
+      readMaterial: (ref) => materials.get(ref),
+      authorize: () => true,
+      compute: async ({ read, handleIds }) => ({
+        output: read(handleIds[0]!),
+        outputRef: "r",
+      }),
+    });
+    const handle = context.open("ohara://material/doc-1?revision=1");
+
+    const result = await context.compute({
+      handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1",
+    });
+
+    expect(result.output).toBe("0123456789abcdef");
+  });
+
+  it("refuses a recursive call when the host has no bridge", async () => {
+    const context = new ContextTool({
+      readMaterial: (ref) => materials.get(ref),
+      authorize: () => true,
+      compute: async ({ invoke }) => {
+        await invoke({ task: "investigate", requestedScopeRef: "scope-child", callKey: "call-1" });
         return { output: "", outputRef: "r" };
       },
     });
     const handle = context.open("ohara://material/doc-1?revision=1");
 
-    // `docs/rlm-runtime.md` §Model Input: "The executor must support cancellation
-    // and configured resource/output ceilings, or reject the computation when it
-    // cannot enforce the requested scope." A program that ran half its work
-    // before discovering the bridge is missing has spent the caller's budget on
-    // a computation that could never finish.
+    // The refusal names the missing capability rather than failing the whole
+    // computation before it starts.
     await expect(
       context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1" }),
     ).rejects.toThrow(/no recursive-call bridge/);
-    expect(ran).toBe(false);
   });
 
   it("reaches a child through the bridge with the caller and call key the request named", async () => {

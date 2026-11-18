@@ -62,6 +62,8 @@ export interface ComputeRequest {
    * than read from the tool instance: one `ContextTool` serves every session.
    */
   callerExecutionId: string;
+  /** Cancels the computation when the owning call is cancelled. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -76,6 +78,15 @@ export interface ComputeRequest {
  */
 export interface ComputeCapabilityRequest {
   program: string;
+  /**
+   * Cancels the computation when the owning call is cancelled.
+   *
+   * `docs/rlm-runtime.md` §Model Input: "The executor must support cancellation
+   * and configured resource/output ceilings, or reject the computation when it
+   * cannot enforce the requested scope." A capability that received no signal
+   * could not stop work the caller had already abandoned.
+   */
+  signal?: AbortSignal;
   /**
    * The handles this computation was given, in the order the caller named them.
    *
@@ -370,10 +381,13 @@ export class ContextTool {
     // let it spend the caller's budget on work that could never finish, and the
     // contract says an executor that cannot enforce the requested scope rejects
     // the computation rather than running it partially.
+    // A host without a recursive-call bridge still runs a pure transformation:
+    // `docs/rlm-runtime.md` §Invocation Interface, "Pure context transformation
+    // can run through `context.compute` without inventing an inquiry or Probe."
+    // The bridge is therefore required only when the program actually reaches
+    // for it, and the refusal names the missing capability rather than failing
+    // the whole computation up front.
     const bridge = this.#options.invoke;
-    if (bridge === undefined) {
-      throw new ContextError("the host provides no recursive-call bridge to this computation");
-    }
 
     // The capability receives callbacks, not a pre-loaded copy: a program handed
     // every input at once has already read more than the range it asked for, and
@@ -382,6 +396,7 @@ export class ContextTool {
     const computed = await this.#options.compute({
       program: request.program,
       handleIds: [...request.handleIds],
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
       read: (handleId, range) => {
         if (!named.has(handleId)) {
           throw new ContextError(`the computation did not name the handle ${handleId}`);
@@ -401,13 +416,17 @@ export class ContextTool {
         }
         return bytes.subarray(range.start, range.end).toString("utf8");
       },
-      invoke: (childRequest) =>
-        bridge({
+      invoke: (childRequest) => {
+        if (bridge === undefined) {
+          throw new ContextError("the host provides no recursive-call bridge to this computation");
+        }
+        return bridge({
           callerExecutionId: request.callerExecutionId,
           task: childRequest.task,
           requestedScopeRef: childRequest.requestedScopeRef,
           callKey: childRequest.callKey,
-        }),
+        });
+      },
     });
 
     const outputBytes = Buffer.from(computed.output, "utf8");

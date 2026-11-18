@@ -77,7 +77,9 @@ export interface RlmRuntimeOptions {
    * fill in.
    */
   parentChainOf(callerExecutionId: string): string[];
-  launchChild(request: InvocationRequest & { depth: number; scopeRef: string }): Promise<ChildLaunch>;
+  launchChild(
+    request: InvocationRequest & { depth: number; scopeRef: string; supportedFindings: string[] },
+  ): Promise<ChildLaunch>;
   /** Persists an invocation record so a restart can reconcile it. */
   recordInvocation?(record: InvocationRecord): void;
   /**
@@ -154,6 +156,14 @@ export class RlmRuntime {
   readonly #limits: RecursionLimits;
   readonly #invocations = new Map<string, InvocationRecord>();
   readonly #invocationIdByRequest = new Map<string, string>();
+  /**
+   * Invocations adopted from the store rather than started by this process.
+   *
+   * An adopted `pending` record is work the previous process had already begun.
+   * Launching it again would run the child twice, so `invoke` refuses it rather
+   * than treating it as a fresh request.
+   */
+  readonly #adopted = new Set<string>();
   readonly #supersededCallers = new Set<string>();
   readonly #queuedWorkByInvocation = new Map<string, number>();
   readonly #waitingForPermit = new Map<number, (admitted: boolean) => void>();
@@ -224,6 +234,7 @@ export class RlmRuntime {
       }
       this.#invocations.set(persisted.invocationId, persisted);
       this.#invocationIdByRequest.set(request.requestId, persisted.invocationId);
+      this.#adopted.add(persisted.invocationId);
       return persisted;
     }
 
@@ -293,6 +304,23 @@ export class RlmRuntime {
       );
     }
 
+    // An adopted record that is still `pending` is work the previous process had
+    // already begun. Launching it again would run the child twice, which is the
+    // duplicate side effect the persisted row exists to prevent. The result is
+    // delivered by reconciliation, not by a second launch.
+    if (this.#adopted.has(record.invocationId)) {
+      return this.#decide(record, {
+        invocationId: record.invocationId,
+        outcome: "failed",
+        probeRecordRefs: [],
+        unresolved: [],
+        error: {
+          code: "reconciliation_pending",
+          message: "the invocation was already started by a previous host and awaits reconciliation",
+        },
+      });
+    }
+
     // A superseded generation that could still launch would keep acting after
     // the host replaced it. The retention rule governs work that already ran, so
     // it is checked before the reservation rather than after the launch.
@@ -312,6 +340,14 @@ export class RlmRuntime {
     // direct-reuse result needs no new child". A reference the host cannot
     // resolve is refused, because an unreadable assessment is not a fresh
     // inquiry.
+    //
+    // A `supplement` or `investigate_new` outcome does launch, and the contract
+    // says the caller "passes the assessment reference and supported findings
+    // when supplementation or new investigation is required". The findings are
+    // therefore carried into the launch: a child that received only the task
+    // would re-derive analysis the caller had already established, and could
+    // contradict it without knowing it existed.
+    let supportedFindings: string[] = [];
     if (request.reuseAssessmentRef !== undefined) {
       const assessment = this.#options.reuseAssessmentOf?.(request.reuseAssessmentRef);
       if (assessment === undefined) {
@@ -339,6 +375,7 @@ export class RlmRuntime {
           unresolved: [],
         });
       }
+      supportedFindings = [...assessment.supportedFindings];
     }
 
     let reservation: Reservation;
@@ -451,7 +488,14 @@ export class RlmRuntime {
     // refund the permit it just took. The permit is released only when the child
     // itself waits for its own descendants, which is the child's own decision.
     try {
-      const child = await this.#options.launchChild({ ...request, depth: record.depth, scopeRef });
+      const child = await this.#options.launchChild({
+        ...request,
+        depth: record.depth,
+        scopeRef,
+        // The findings the assessment already supports travel with the launch,
+        // so a supplementing child builds on them instead of re-deriving them.
+        supportedFindings,
+      });
       record.childExecutionId = child.childExecutionId;
       return this.#decide(record, {
         invocationId: record.invocationId,
@@ -660,7 +704,7 @@ export class RlmRuntime {
  * explicitly rather than serialising the whole object, so a field added later
  * does not silently change the identity of requests already recorded.
  */
-function payloadHashOf(request: InvocationRequest): string {
+export function payloadHashOf(request: InvocationRequest): string {
   return createHash("sha256")
     .update(
       JSON.stringify([
@@ -670,6 +714,12 @@ function payloadHashOf(request: InvocationRequest): string {
         request.selectedMaterialRefs,
         request.reuseAssessmentRef ?? null,
         request.requiredCapabilities ?? [],
+        // The native tool call the invocation answers is part of what the
+        // request asks for: `docs/rlm-runtime.md` §Invocation Interface, "The
+        // host settles each result slot once and returns it as the parent Pi
+        // tool result." Adopting a record recorded for a different call would
+        // pair a persisted result with the wrong native call.
+        request.parentToolCallId,
       ]),
     )
     .digest("hex");

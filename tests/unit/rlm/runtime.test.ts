@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { RlmRuntime, RlmError } from "../../../src/rlm/runtime.js";
+import { RlmRuntime, RlmError, payloadHashOf as payloadHashFor } from "../../../src/rlm/runtime.js";
 
 function runtime(): RlmRuntime {
   return new RlmRuntime({
@@ -383,6 +383,92 @@ describe("RlmRuntime", () => {
     // `supplement` adds the missing questions without discarding the supported
     // findings, so the inquiry does expand.
     expect(launched).toEqual(["investigate the visa route"]);
+  });
+
+  it("carries the supported findings into a supplementing launch", async () => {
+    // `docs/rlm-runtime.md` §Invocation Interface: "It passes the assessment
+    // reference and supported findings when supplementation or new investigation
+    // is required." A child that received only the task would re-derive analysis
+    // the caller had already established.
+    const received: string[][] = [];
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async (childRequest) => {
+        received.push(childRequest.supportedFindings);
+        return { childExecutionId: "child", probeRecordRefs: [], unresolved: [] };
+      },
+      reuseAssessmentOf: () => ({
+        outcome: "supplement",
+        supportedFindings: ["ohara://probe/finding-1?revision=1"],
+      }),
+    });
+
+    await rlm.invoke({ ...request, reuseAssessmentRef: "ohara://assessment/a?revision=1" });
+
+    expect(received).toEqual([["ohara://probe/finding-1?revision=1"]]);
+  });
+
+  it("does not relaunch an adopted invocation that is still pending", async () => {
+    // An adopted `pending` record is work the previous process had already
+    // begun. Launching it again would run the child twice, which is the
+    // duplicate side effect the persisted row exists to prevent.
+    const launched: string[] = [];
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async (childRequest) => {
+        launched.push(childRequest.task);
+        return { childExecutionId: "child", probeRecordRefs: [], unresolved: [] };
+      },
+      findInvocation: () => ({
+        invocationId: "invocation-1",
+        requestId: "request-1",
+        callerExecutionId: "execution-1",
+        depth: 1,
+        state: "pending",
+        parentToolCallId: "call-1",
+        payloadHash: payloadHashFor(request),
+      }),
+    });
+
+    const result = await rlm.invoke(request);
+
+    expect(launched).toEqual([]);
+    expect(result.outcome).toBe("failed");
+    expect(result.error?.code).toBe("reconciliation_pending");
+  });
+
+  it("refuses to adopt a record recorded for a different native tool call", async () => {
+    // The native tool call is part of what the request asks for: adopting a
+    // record recorded for another call would pair a persisted result with the
+    // wrong native call.
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async () => ({ childExecutionId: "child", probeRecordRefs: [], unresolved: [] }),
+      findInvocation: () => ({
+        invocationId: "invocation-1",
+        requestId: "request-1",
+        callerExecutionId: "execution-1",
+        depth: 1,
+        state: "settled",
+        parentToolCallId: "a-different-call",
+        // The digest the previous process recorded for its own tool call.
+        payloadHash: payloadHashFor({ ...request, parentToolCallId: "a-different-call" }),
+      }),
+    });
+
+    expect(() => rlm.begin(request)).toThrow(/different payload/);
   });
 
   it("refuses a reuse assessment the host cannot resolve rather than treating it as a fresh inquiry", async () => {
