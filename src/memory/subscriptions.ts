@@ -303,25 +303,34 @@ export class MemorySubscriptions {
     // A late acknowledgement of an older batch must not move the cursor back:
     // the position only advances.
     if (this.#isAfter(batch.toRevision, subscription.deliveredRevision)) {
-      subscription.deliveredRevision = batch.toRevision;
-      // The acknowledgement and the cursor are one durable fact: removing the
-      // pending batch without moving the cursor would let a restart resend input
-      // that was already reconciled, and moving the cursor while keeping the batch
-      // would reconcile it twice.
-      const acknowledge = (): void => {
+      // The durable half commits first, as one transaction, and the in-memory
+      // mirror moves only after it returned: a transaction that rolls back must
+      // leave the process exactly as it was, or a retry would behave as
+      // acknowledged while nothing was written.
+      const nextRevision = batch.toRevision;
+      const writeThrough = (): void => {
         // The acknowledged batch is no longer pending, so a restart cannot reconcile
         // something already reconciled.
         this.#store?.run(`delete from subscription_batches where delivery_id = ?`, batch.deliveryId);
-        this.#batches.delete(batch.deliveryId);
-        // The position is written when it moves, not when the batch is built: a
-        // batch that is never acknowledged must not advance a restart's cursor.
-        this.#write(subscription);
+        this.#write({ ...subscription, deliveredRevision: nextRevision });
       };
-      if (this.#store?.transaction === undefined) {
-        acknowledge();
-        return;
+      if (this.#store !== undefined) {
+        // `docs/storage.md` §Durability makes a SQLite transaction the unit, and
+        // `docs/memory.md` §Memory Subscription requires the input be reconciled
+        // "before resending or advancing". A store without transactions cannot
+        // promise that, so an acknowledgement against one is refused rather than
+        // performed as two writes.
+        if (this.#store.transaction === undefined) {
+          throw new MemoryError(
+            "unknown_delivery",
+            "the store cannot acknowledge atomically: it offers no transaction",
+          );
+        }
+        this.#store.transaction(writeThrough);
       }
-      this.#store.transaction(acknowledge);
+      // Only after the durable transaction returned.
+      subscription.deliveredRevision = nextRevision;
+      this.#batches.delete(batch.deliveryId);
     }
   }
 

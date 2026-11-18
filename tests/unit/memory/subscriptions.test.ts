@@ -684,14 +684,22 @@ describe("acknowledgement atomicity", () => {
       rationale: "second",
     });
     const batch = subscriptions.deliver(subscription.subscriptionId)!;
+    const beforeRevision = subscriptions.positionOf(subscription.subscriptionId);
 
     // Refusing the cursor write must leave the pending batch in place, because the
     // acknowledgement is one unit: either both halves happened or neither did.
     opened.run(`create trigger refuse_cursor before update on subscriptions
                 begin select raise(abort, 'cursor write refused'); end`);
-    expect(() =>
-      subscriptions.acknowledge(batch.deliveryId, { nativeInputObserved: true }),
-    ).toThrow();
+    // The specific failure is the refused cursor write, and what did not happen is
+    // that the batch disappeared or the position moved — in the database or in the
+    // process.
+    expect(() => subscriptions.acknowledge(batch.deliveryId, { nativeInputObserved: true })).toThrow(
+      /cursor write refused/,
+    );
     expect(opened.query(`select count(*) as n from subscription_batches`)[0]).toMatchObject({ n: 1 });
+    expect(subscriptions.pending(subscription.subscriptionId)?.deliveryId).toBe(batch.deliveryId);
+    // The position is read back from the object, not from a borrowed snapshot: a
+    // rolled-back transaction must leave the in-memory cursor where it was.
+    expect(subscriptions.positionOf(subscription.subscriptionId)).toBe(beforeRevision);
   });
 });
