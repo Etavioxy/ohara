@@ -836,6 +836,49 @@ const dependencies: CliDependencies = {
         runtime: rlm,
         childProfileRef:
           process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
+        // `docs/rlm-runtime.md` §Invocation Interface: "A `finish` that carries a
+        // report, sources, a brief and tags also publishes a Probe Record ... the
+        // host owns IDs, publication time, producer and effective policy." The
+        // host reads the report through the record service (so the reference
+        // resolves and the policy is checked), publishes the Probe through the
+        // store that keeps its revisions and tags, and reports back the identity
+        // the finish carries.
+        publishProbe: async (publication) => {
+          const reference = parseReference(publication.reportRef);
+          const report = await records.read(reference.id, reference.revision, (policyRef) =>
+            policies.authorizes(policyRef, "host-user", reference.id, "read"),
+          );
+          if (report === undefined) {
+            throw new Error(`the report reference does not resolve: ${publication.reportRef}`);
+          }
+          // The producer is the child that did the investigation, which is what
+          // the invocation row records; a child-less invocation falls back to the
+          // caller that owns the result slot.
+          const invocation = store.readInvocation(publication.invocationId);
+          const producerExecutionId = invocation?.childExecutionId ?? invocation?.callerExecutionId;
+          if (producerExecutionId === undefined) {
+            throw new Error(`the invocation does not resolve: ${publication.invocationId}`);
+          }
+          const record = await probes.probes.publish({
+            // A retry of the same finish publishes once: the request identity is
+            // the invocation's, not the call's.
+            requestId: `finish-${publication.invocationId}`,
+            inquiry: publication.brief,
+            brief: publication.brief,
+            report: report.toString("utf8"),
+            tags: publication.tags,
+            // The sources are references the report already names; the store
+            // re-checks that each one resolves.
+            sources: publication.sources.map((sourceRef) => ({
+              sourceRef,
+              retrievedAt: new Date().toISOString(),
+            })),
+            applicability: { premises: [], coverage: [] },
+            producerExecutionId,
+            policyRef: ensureExecutionPolicy(policies, producerExecutionId),
+          });
+          return { probeId: record.probeId, revision: record.revision };
+        },
       }),
     );
 

@@ -15,10 +15,37 @@ import type { ApplicationTool, ApplicationToolContext, ApplicationToolResult } f
 import { toolFailure, undeclaredOperationMessage } from "./tool-result.js";
 import type { InvocationRecord, RlmRuntime } from "../rlm/runtime.js";
 
+/**
+ * The publication a `finish` may carry.
+ *
+ * `docs/probe-retrieval.md` §Probe publication: "A `finish` that carries a
+ * report, sources, a brief and tags also publishes a Probe Record"; the host
+ * "owns IDs, publication time, producer and effective policy", which is why the
+ * caller supplies only the content the record describes.
+ */
+export interface ProbeFinishPublication {
+  invocationId: string;
+  reportRef: string;
+  sources: string[];
+  brief: string;
+  tags: string[];
+}
+
 export interface RlmToolOptions {
   runtime: RlmRuntime;
   /** The model profile a child runs under. */
   childProfileRef: string;
+  /**
+   * Publishes a Probe from a `finish` that carries everything a publication
+   * needs.
+   *
+   * `docs/rlm-runtime.md` §Invocation Interface: "A `finish` that carries a
+   * report, sources, a brief and tags also publishes a Probe Record ... A
+   * `finish` without those fields settles the invocation without publishing."
+   * The runtime cannot decide that itself: it owns no report content and no
+   * policy.
+   */
+  publishProbe?(publication: ProbeFinishPublication): Promise<{ probeId: string; revision: string }>;
 }
 
 /** The operations the tool declares. An undeclared one is refused, not passed through. */
@@ -33,6 +60,12 @@ interface RlmToolArguments {
   outcome?: string;
   reportRef?: string;
   unresolved?: string[];
+  /** The sources the report rests on, when the finish publishes a Probe. */
+  sources?: string[];
+  /** The one-sentence brief the publication carries. */
+  brief?: string;
+  /** The tags the publication carries; normalized by the Probe store. */
+  tags?: string[];
 }
 
 export function rlmTool(options: RlmToolOptions): ApplicationTool {
@@ -120,11 +153,34 @@ export function rlmTool(options: RlmToolOptions): ApplicationTool {
   ): Promise<ApplicationToolResult> {
     if (request.invocationId === undefined) return toolFailure("finish needs the invocationId it settles");
     const outcome = (request.outcome ?? "completed") as "completed" | "limited" | "cancelled" | "failed";
+    // `docs/rlm-runtime.md` §Invocation Interface: a finish that carries a
+    // report, sources, a brief and tags also publishes a Probe Record; one that
+    // does not settles without publishing. The report reference is part of the
+    // set, so a finish naming no report has nothing to publish.
+    const publication =
+      request.reportRef === undefined ||
+      request.sources === undefined ||
+      request.sources.length === 0 ||
+      request.brief === undefined ||
+      request.tags === undefined ||
+      request.tags.length === 0
+        ? undefined
+        : {
+            invocationId: request.invocationId,
+            reportRef: request.reportRef,
+            sources: request.sources,
+            brief: request.brief,
+            tags: request.tags,
+          };
+    const published = publication === undefined ? undefined : await options.publishProbe?.(publication);
     return describe(
       context,
       await options.runtime.settle(request.invocationId, context.scope.executionId, {
         outcome,
-        probeRecordRefs: [],
+        // The reference the publication produced travels with the settled
+        // result, so the record it names is reachable from the invocation.
+        probeRecordRefs:
+          published === undefined ? [] : [`ohara://probe/${published.probeId}?revision=${published.revision}`],
         unresolved: request.unresolved ?? [],
         ...(request.reportRef === undefined ? {} : { reportRef: request.reportRef }),
       }),
@@ -154,6 +210,11 @@ export function rlmTool(options: RlmToolOptions): ApplicationTool {
       invocationId: Type.Optional(Type.String({ description: "The invocation status, cancel or finish addresses." })),
       outcome: Type.Optional(Type.String({ description: "The terminal outcome a finish reports." })),
       reportRef: Type.Optional(Type.String({ description: "The report a finish records." })),
+      sources: Type.Optional(
+        Type.Array(Type.String(), { description: "The source references the report rests on." }),
+      ),
+      brief: Type.Optional(Type.String({ description: "The one-sentence brief a publication carries." })),
+      tags: Type.Optional(Type.Array(Type.String(), { description: "The tags a publication carries." })),
       unresolved: Type.Optional(Type.Array(Type.String(), { description: "Work the finish leaves unresolved." })),
     }),
     async execute(context: ApplicationToolContext, params): Promise<ApplicationToolResult> {
