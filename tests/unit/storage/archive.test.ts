@@ -114,9 +114,14 @@ describe("ArchiveService", () => {
   it("rejects an archive containing a traversal member", async () => {
     const { service: archive, root: dir } = await service();
     const malicious = join(dir, "traversal.tar.gz");
+    const destination = join(dir, "restored");
     await archive.writeBundle(malicious, [{ name: "../../escape", content: Buffer.from("x") }]);
 
-    await expect(archive.restoreBundle(malicious, join(dir, "restored"))).rejects.toThrow(/traversal/);
+    await expect(archive.restoreBundle(malicious, destination)).rejects.toThrow(/traversal/);
+    // `docs/storage.md` §Archive: the refusal happens "before writing the staging
+    // directory". A check that only asserts the throw cannot tell that apart from a
+    // refusal that had already created the directory it was about to write into.
+    expect(existsSync(destination)).toBe(false);
   });
 
   it("rejects an archive containing a link member", async () => {
