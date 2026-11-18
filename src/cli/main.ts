@@ -1553,6 +1553,10 @@ const dependencies: CliDependencies = {
       // The browser obtains its session token by exchanging a one-time pairing
       // token, so the host must be able to issue and consume them.
       pairing: new InMemoryPairingTokens(),
+      // `docs/host-connection-protocol.md` §HTTP surface: `POST /api/search` is
+      // Unified Search. The composition supplies the same index the CLI search
+      // reads, so a client and the CLI do not answer from different projections.
+      search: unifiedSearch,
       diagnostics,
       // `docs/host-connection-protocol.md` §HTTP surface: the panel reads the
       // document and saves it against a revision. The store and the writer are the

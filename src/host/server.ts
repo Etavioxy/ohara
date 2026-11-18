@@ -14,6 +14,7 @@ import { HostEndpoint, type PublishedEndpoint } from "./endpoint.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
 import type { DiagnosticStore, RecordedOutcome } from "../storage/diagnostics.js";
 import type { ConfigurationFileService } from "./configuration-service.js";
+import type { UnifiedSearch, UnifiedResult } from "../search/unified.js";
 import { parseScenarioDevelopmentCommand, type ScenarioDevelopmentSurface } from "../scenarios/development-protocol.js";
 import {
   ControlError,
@@ -50,6 +51,17 @@ export interface HostServerOptions {
   development?: ScenarioDevelopmentSurface;
   /** Resolves metadata and content only after authorizing this principal at a concrete revision. */
   readRecord?(principalId: string, id: string, revision: string): Promise<AuthorizedRecordBody | undefined>;
+  /**
+   * The Unified Search this host serves.
+   *
+   * `docs/host-connection-protocol.md` §HTTP surface lists `POST /api/search`
+   * and §Negotiation names `unified_search` as a capability. The route and the
+   * advertisement arrive together: a host that advertised the capability
+   * without serving the route would make a client's feature check succeed where
+   * the request then fails, which is the one thing negotiation exists to
+   * prevent.
+   */
+  search?: Pick<UnifiedSearch, "search">;
   /**
    * Settles a stop the host accepted, once the work it owns has been cancelled.
    *
@@ -218,6 +230,10 @@ export class HostServer {
         await this.#handleConfiguration(request, response);
         return;
       }
+      if (url.pathname === "/api/search") {
+        await this.#handleSearch(request, response);
+        return;
+      }
       if (url.pathname === "/api/development/scenario") {
         await this.#handleDevelopment(request, response);
         return;
@@ -330,6 +346,67 @@ export class HostServer {
   }
 
   /**
+   * Answers a Unified Search request.
+   *
+   * `docs/views/global-search.md` §Query and result gives the request and
+   * response shapes; `docs/host-connection-protocol.md` §HTTP surface says an
+   * absent capability "returns an explicit unavailable capability" rather than
+   * a not-found, so a client can tell "this host cannot search" from "this host
+   * does not know the route". The query text is user content: it is passed to
+   * the search as a value and never compiled here.
+   */
+  async #handleSearch(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    if (request.method !== "POST") {
+      this.#json(response, 405, { code: "unsupported_method", message: "Use POST for a search request." });
+      return;
+    }
+    if (this.#options.search === undefined) {
+      this.#json(response, 503, {
+        code: "unified_search_unavailable",
+        message: "This host cannot search its objects.",
+      });
+      return;
+    }
+    let payload: Record<string, unknown>;
+    try {
+      payload = (await readBody(request).then((body) => JSON.parse(body))) as Record<string, unknown>;
+    } catch {
+      this.#json(response, 400, { code: "malformed_input", message: "The search request must be JSON." });
+      return;
+    }
+    const text = payload["text"];
+    if (typeof text !== "string") {
+      this.#json(response, 400, { code: "malformed_input", message: "The search request needs its text." });
+      return;
+    }
+    const kinds = payload["kinds"];
+    const tagKeys = payload["tagKeys"];
+    const tagMode = payload["tagMode"];
+    let result: UnifiedResult;
+    try {
+      result = this.#options.search.search({
+        text,
+        ...(Array.isArray(kinds) && kinds.length > 0 ? { kinds: kinds as never } : {}),
+        ...(Array.isArray(tagKeys) && tagKeys.length > 0 ? { tagKeys: tagKeys as string[] } : {}),
+        ...(tagMode === "any" || tagMode === "all" ? { tagMode } : {}),
+        ...(typeof payload["cursor"] === "string" ? { cursor: payload["cursor"] } : {}),
+        ...(typeof payload["recordedFrom"] === "string" ? { recordedFrom: payload["recordedFrom"] } : {}),
+        ...(typeof payload["recordedUntil"] === "string" ? { recordedUntil: payload["recordedUntil"] } : {}),
+      });
+    } catch (error) {
+      // A cursor the search refuses is a restart request, not a server fault:
+      // `docs/views/global-search.md` §Ordering and snapshots wants the client to
+      // start a new query rather than page from a superseded one.
+      this.#json(response, 409, {
+        code: "search_cursor_invalid",
+        message: (error as Error).message,
+      });
+      return;
+    }
+    this.#json(response, 200, result);
+  }
+
+  /**
    * Opens a trace for one host operation.
    *
    * A host with no diagnostic store is the ordinary case for the tests that only
@@ -394,7 +471,12 @@ export class HostServer {
       // surface), and this host serves no such route. Advertising it would make a
       // client's feature check succeed where the request would then answer 404 — the
       // exact failure the comment above warns about.
-      capabilities: ["run_control", "observe"],
+      capabilities: [
+        "run_control",
+        "observe",
+        // Advertised only when the route below is served.
+        ...(this.#options.search === undefined ? [] : ["unified_search"]),
+      ],
       configurationRevision: this.#options.configurationRevision?.() ?? "1",
     });
   }
