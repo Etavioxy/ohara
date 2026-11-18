@@ -128,8 +128,13 @@ export class InvocationEntry {
       // results as well as application tools." Concatenating first and bounding
       // afterwards lets a chatty child exhaust memory before the limit applies,
       // which is the failure the limit exists to prevent.
-      const out = new BoundedBuffer(ceiling);
-      const err = new BoundedBuffer(ceiling);
+      //
+      // One budget covers both streams: the ceiling is the most bytes of the
+      // child's output, and a result that kept the ceiling on stdout and again
+      // on stderr would return twice what the caller configured.
+      const budget = new OutputBudget(ceiling);
+      const out = new BoundedBuffer(budget);
+      const err = new BoundedBuffer(budget);
       child.stdout.on("data", (chunk: Buffer) => out.append(chunk));
       child.stderr.on("data", (chunk: Buffer) => err.append(chunk));
 
@@ -153,7 +158,7 @@ export class InvocationEntry {
           stdout: out.text(),
           stderr: err.text(),
           ...(signal === null ? {} : { signal }),
-          ...(out.truncated || err.truncated ? { truncated: true } : {}),
+          ...(budget.truncated ? { truncated: true } : {}),
         });
       });
     });
@@ -161,15 +166,15 @@ export class InvocationEntry {
 }
 
 /**
- * Keeps at most `limit` bytes of a stream, discarding the rest as it arrives.
+ * The bytes one invocation may retain across all of its streams.
  *
- * The retained prefix is cut back to a character boundary when the stream ends,
- * because a byte boundary can land mid-character and the result would then be a
- * replacement character rather than the child's output.
+ * The ceiling belongs to the invocation, not to each stream: a child that wrote
+ * the ceiling to stdout and again to stderr produced twice the configured
+ * output, and a caller that sized its buffers from the ceiling would be wrong
+ * about both.
  */
-class BoundedBuffer {
+class OutputBudget {
   readonly #limit: number | undefined;
-  readonly #chunks: Buffer[] = [];
   #retained = 0;
   #truncated = false;
 
@@ -181,44 +186,84 @@ class BoundedBuffer {
     return this.#truncated;
   }
 
-  append(chunk: Buffer): void {
+  /** Reserves up to `wanted` bytes, reporting how many the budget allows. */
+  take(wanted: number): number {
     if (this.#limit === undefined) {
-      this.#chunks.push(chunk);
-      this.#retained += chunk.byteLength;
-      return;
+      this.#retained += wanted;
+      return wanted;
     }
-    if (this.#retained >= this.#limit) {
-      // Nothing more is kept, but the stream is still drained: a child blocked
-      // on a full pipe would never exit, and the caller would wait forever.
-      this.#truncated = true;
-      return;
+    const room = Math.max(0, this.#limit - this.#retained);
+    if (wanted <= room) {
+      this.#retained += wanted;
+      return wanted;
     }
-    const room = this.#limit - this.#retained;
-    if (chunk.byteLength <= room) {
-      this.#chunks.push(chunk);
-      this.#retained += chunk.byteLength;
-      return;
-    }
-    this.#chunks.push(chunk.subarray(0, room));
     this.#retained = this.#limit;
     this.#truncated = true;
+    return room;
+  }
+}
+
+/**
+ * Keeps at most `limit` bytes of a stream, discarding the rest as it arrives.
+ *
+ * The retained prefix is cut back to a character boundary when the stream ends,
+ * because a byte boundary can land mid-character and the result would then be a
+ * replacement character rather than the child's output.
+ */
+class BoundedBuffer {
+  readonly #budget: OutputBudget;
+  readonly #chunks: Buffer[] = [];
+
+  constructor(budget: OutputBudget) {
+    this.#budget = budget;
+  }
+
+  append(chunk: Buffer): void {
+    // The budget is shared with the other stream, so what this stream keeps
+    // depends on what the other one already took.
+    const allowed = this.#budget.take(chunk.byteLength);
+    if (allowed === 0) {
+      // Nothing more is kept, but the stream is still drained: a child blocked
+      // on a full pipe would never exit, and the caller would wait forever.
+      return;
+    }
+    this.#chunks.push(allowed === chunk.byteLength ? chunk : chunk.subarray(0, allowed));
   }
 
   text(): string {
     const bytes = Buffer.concat(this.#chunks);
-    if (this.#limit === undefined || bytes.byteLength < this.#limit) return bytes.toString("utf8");
-    // The retained prefix ends at the ceiling, which may be mid-character. The
-    // scan starts at the last retained byte, not one past it: `bytes[end]` at
-    // `byteLength` is out of range, and reading it would leave the cut where the
-    // ceiling fell.
-    let end = bytes.byteLength;
-    while (end > 0 && (bytes[end - 1]! & 0b1100_0000) === 0b1000_0000) end -= 1;
-    // A lead byte whose continuation bytes were cut away is not a character
-    // either, so it goes too.
-    if (end > 0 && (bytes[end - 1]! & 0b1110_0000) === 0b1100_0000) end -= 1;
-    else if (end > 0 && (bytes[end - 1]! & 0b1111_0000) === 0b1110_0000) end -= 1;
-    else if (end > 0 && (bytes[end - 1]! & 0b1111_1000) === 0b1111_0000) end -= 1;
-    return bytes.subarray(0, end).toString("utf8");
+    // Only an incomplete trailing character is dropped: a complete one that
+    // happens to end exactly at the ceiling is the child's output and stays.
+    return bytes.subarray(0, completeCharacterEnd(bytes)).toString("utf8");
   }
+}
+
+/**
+ * The end of the last complete UTF-8 character in `bytes`.
+ *
+ * Scans back over at most three continuation bytes to the lead byte, then asks
+ * whether the character that lead byte starts actually fits. A lead byte whose
+ * continuation bytes were cut away is dropped; a complete character is kept,
+ * even when it ends exactly at the last byte.
+ */
+function completeCharacterEnd(bytes: Buffer): number {
+  let end = bytes.byteLength;
+  // Walk back over continuation bytes (10xxxxxx) to the lead byte.
+  let lead = end - 1;
+  while (lead > 0 && (bytes[lead]! & 0b1100_0000) === 0b1000_0000) lead -= 1;
+  const leadByte = bytes[lead]!;
+  const expected =
+    (leadByte & 0b1000_0000) === 0
+      ? 1
+      : (leadByte & 0b1110_0000) === 0b1100_0000
+        ? 2
+        : (leadByte & 0b1111_0000) === 0b1110_0000
+          ? 3
+          : (leadByte & 0b1111_1000) === 0b1111_0000
+            ? 4
+            : 1;
+  // The character is complete only when every byte it declares is present.
+  if (lead + expected <= end) return end;
+  return lead;
 }
 

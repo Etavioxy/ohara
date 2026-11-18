@@ -316,4 +316,62 @@ describe("InvocationEntry failure reporting", () => {
     expect(result.truncated).toBe(true);
     expect(result.exitCode).toBe(0);
   });
+
+  it("shares one output budget across both streams", async () => {
+    // `docs/tool-execution.md` §Capability enforcement: "Output limits,
+    // truncation flags and authorized result references apply to native tool
+    // results as well as application tools." The ceiling is the most bytes of
+    // the child's output, so a result that kept it on stdout and again on stderr
+    // would return twice what the caller configured.
+    const dir = await temporaryDirectory();
+    const toolsetRoot = join(dir, "toolset");
+    await mkdir(join(toolsetRoot, "ops"), { recursive: true });
+    await writeFile(
+      join(toolsetRoot, "ops", "both"),
+      "#!/bin/sh\nprintf 'aaaaaaaaaa'\nprintf 'bbbbbbbbbb' >&2\n",
+      { mode: 0o700 },
+    );
+    await chmod(join(toolsetRoot, "ops", "both"), 0o700);
+
+    const entry = new InvocationEntry({
+      root: toolsetRoot,
+      commandPaths: ["ops/*"],
+      categories: new Set(["ops"]),
+      executables: new Set(["ops/both"]),
+      traits: new Map([["ops/both", { effects: ["read"], resourceClasses: [] }]]),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
+      outputBytes: 12,
+    });
+
+    const result = await entry.run("ops/both", []);
+
+    // Twelve bytes total, not twelve per stream.
+    expect(Buffer.byteLength(result.stdout, "utf8") + Buffer.byteLength(result.stderr, "utf8")).toBeLessThanOrEqual(12);
+    expect(result.truncated).toBe(true);
+  });
+
+  it("keeps a complete character that ends exactly at the ceiling", async () => {
+    // `é` is two bytes. A ceiling of three leaves `A` plus one complete `é`, and
+    // dropping that character would silently omit output the child produced.
+    const dir = await temporaryDirectory();
+    const toolsetRoot = join(dir, "toolset");
+    await mkdir(join(toolsetRoot, "ops"), { recursive: true });
+    await writeFile(join(toolsetRoot, "ops", "exact"), "#!/bin/sh\nprintf 'A\\303\\251\\303\\251'\n", { mode: 0o700 });
+    await chmod(join(toolsetRoot, "ops", "exact"), 0o700);
+
+    const entry = new InvocationEntry({
+      root: toolsetRoot,
+      commandPaths: ["ops/*"],
+      categories: new Set(["ops"]),
+      executables: new Set(["ops/exact"]),
+      traits: new Map([["ops/exact", { effects: ["read"], resourceClasses: [] }]]),
+      scope: { admitsStateChanging: true, resourceClasses: [] },
+      outputBytes: 3,
+    });
+
+    const result = await entry.run("ops/exact", []);
+
+    expect(result.stdout).toBe("Aé");
+    expect(result.truncated).toBe(true);
+  });
 });
