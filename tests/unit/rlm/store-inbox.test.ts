@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -158,14 +158,18 @@ describe("storeInbox", () => {
   it("reads the content through the row's payload reference", () => {
     const store = memoryInboxStore();
     const dataRoot = mkdtempSync(join(tmpdir(), "ohara-inbox-"));
-    writeFileSync(join(dataRoot, "payload-1"), "the family route needs a separate application", "utf8");
-    store.locators.set("message-1@1", "payload-1");
-    const { inbox } = storeInboxOver(store, dataRoot);
-    inbox.record(acceptedMessage());
+    try {
+      writeFileSync(join(dataRoot, "payload-1"), "the family route needs a separate application", "utf8");
+      store.locators.set("message-1@1", "payload-1");
+      const { inbox } = storeInboxOver(store, dataRoot);
+      inbox.record(acceptedMessage());
 
-    const [waiting] = inbox.waiting("agent-2");
+      const [waiting] = inbox.waiting("agent-2");
 
-    expect(waiting?.content).toBe("the family route needs a separate application");
+      expect(waiting?.content).toBe("the family route needs a separate application");
+    } finally {
+      rmSync(dataRoot, { recursive: true, force: true });
+    }
   });
 
   it("reports empty content for a reference that does not resolve", () => {

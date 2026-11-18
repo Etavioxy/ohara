@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -48,11 +48,15 @@ describe("parseRecordReference", () => {
 describe("readInvocationResult", () => {
   it("reads the persisted result back out of its record", () => {
     const dataRoot = mkdtempSync(join(tmpdir(), "ohara-result-"));
-    const result = settledResult({ outcome: "completed", probeRecordRefs: ["ohara://probe/p?revision=1"] });
-    writeFileSync(join(dataRoot, "result-1"), JSON.stringify(result), "utf8");
-    const store = locatorSource(new Map([["invocation-1@1", "result-1"]]));
+    try {
+      const result = settledResult({ outcome: "completed", probeRecordRefs: ["ohara://probe/p?revision=1"] });
+      writeFileSync(join(dataRoot, "result-1"), JSON.stringify(result), "utf8");
+      const store = locatorSource(new Map([["invocation-1@1", "result-1"]]));
 
-    expect(readInvocationResult("ohara://invocation/invocation-1?revision=1", store, dataRoot)).toEqual(result);
+      expect(readInvocationResult("ohara://invocation/invocation-1?revision=1", store, dataRoot)).toEqual(result);
+    } finally {
+      rmSync(dataRoot, { recursive: true, force: true });
+    }
   });
 
   it("reports nothing for a reference that names no record", () => {
@@ -71,8 +75,12 @@ describe("readInvocationResult", () => {
 
   it("reports nothing for a locator whose file is unreadable", () => {
     const dataRoot = mkdtempSync(join(tmpdir(), "ohara-result-"));
-    const store = locatorSource(new Map([["invocation-1@1", "missing-1"]]));
+    try {
+      const store = locatorSource(new Map([["invocation-1@1", "missing-1"]]));
 
-    expect(readInvocationResult("ohara://invocation/invocation-1?revision=1", store, dataRoot)).toBeUndefined();
+      expect(readInvocationResult("ohara://invocation/invocation-1?revision=1", store, dataRoot)).toBeUndefined();
+    } finally {
+      rmSync(dataRoot, { recursive: true, force: true });
+    }
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ContextTool } from "../../../src/rlm/context-tool.js";
+import { ContextTool, ContextError } from "../../../src/rlm/context-tool.js";
 
 const materials = new Map<string, { content: string; format: string }>([
   ["ohara://material/doc-1?revision=1", { content: "0123456789abcdef", format: "text/plain" }],
@@ -432,10 +432,12 @@ describe("the computation bridge", () => {
   });
 
   it("refuses a recursive call when the host has no bridge", async () => {
+    let programRan = false;
     const context = new ContextTool({
       readMaterial: (ref) => materials.get(ref),
       authorize: () => true,
       compute: async ({ invoke }) => {
+        programRan = true;
         await invoke({ task: "investigate", requestedScopeRef: "scope-child", callKey: "call-1" });
         return { output: "", outputRef: "r" };
       },
@@ -443,10 +445,17 @@ describe("the computation bridge", () => {
     const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     // The refusal names the missing capability rather than failing the whole
-    // computation before it starts.
-    await expect(
-      context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1" }),
-    ).rejects.toThrow(/no recursive-call bridge/);
+    // computation before it starts. The failure is a result: its code says
+    // which rule refused, and the state it leaves is a computation that ran
+    // and was refused at the child call, not one refused wholesale.
+    const error = await context
+      .compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1" })
+      .catch((thrown: unknown) => thrown);
+
+    expect(error).toBeInstanceOf(ContextError);
+    expect((error as ContextError).code).toBe("invalid_request");
+    expect((error as ContextError).message).toMatch(/no recursive-call bridge/);
+    expect(programRan).toBe(true);
   });
 
   it("reaches a child through the bridge with the caller and call key the request named", async () => {
