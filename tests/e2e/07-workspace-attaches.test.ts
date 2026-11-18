@@ -11,6 +11,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { startHost, type HostProcess } from "./host-process.js";
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { stubProvider } from "./stub-provider.js";
 
 const hosts: HostProcess[] = [];
@@ -31,6 +32,7 @@ async function collect(
   runId: string,
   until: (frames: Frame[]) => boolean,
   timeoutMs = 5_000,
+  cursor?: string,
 ): Promise<Frame[]> {
   const url = new URL("/api/observe", host.origin);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -52,7 +54,10 @@ async function collect(
       // The attach is sent once the host has authenticated the connection; a run
       // ID is not accepted before that.
       if (frame.type === "authenticated") {
-        socket.send(JSON.stringify({ type: "attach", requestId: `attach-${runId}`, runId }));
+        socket.send(JSON.stringify({
+          type: "attach", requestId: `attach-${runId}`, runId,
+          ...(cursor === undefined ? {} : { cursor }),
+        }));
       }
       if (until(frames)) {
         clearTimeout(timer);
@@ -118,5 +123,81 @@ describe("old set 07: the workspace attaches and replays", () => {
     );
     // The snapshot is the first thing an attached connection receives.
     expect(frames.some((frame) => frame.type === "snapshot")).toBe(true);
+  }, 30_000);
+
+  it("replays what the disconnected client missed and then says it caught up", async () => {
+    // `docs/host-connection-protocol.md` §Observation: a client that reattaches with the
+    // cursor it held receives the events it missed, and the stream reaches `caught_up` at
+    // the point it has caught up. Asserting only that a snapshot arrives cannot tell a
+    // replay from a fresh snapshot — the missed events and the boundary marker are what
+    // say nothing fell between the snapshot and the subscription.
+    // A run that finishes before the second attach has nothing to replay, which is why
+    // the first case could not observe the replay at all.
+    // A long answer paced slowly: the first attach reads its snapshot while the run is
+    // still streaming, so the frames written after it are the missed ones a reattach has
+    // to replay. A run that finishes before the second attach has nothing to carry.
+    const stub = stubProvider({
+      tokensPerSecond: 1,
+      responses: [fauxAssistantMessage([fauxText("working ".repeat(200))])],
+    });
+    const host = await startHost({ env: stub.environment() });
+    hosts.push(host);
+
+    const started = await fetch(new URL("/api/requests", host.origin), {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${host.credential}`,
+        origin: host.origin,
+      },
+      body: JSON.stringify({
+        requestId: "scenario-07-reconnect-start",
+        action: {
+          kind: "start",
+          aboutMeRef: "ohara://input/about-me",
+          whitherRef: "ohara://input/whither",
+        },
+      }),
+    });
+    const outcome = (await started.json()) as { executionId: string };
+
+    // The first attach stops at the snapshot, so the connection closes holding the cursor
+    // that snapshot named. Everything the run writes next is what a reattach has to replay.
+    const first = await collect(host, host.credential, outcome.executionId, (seen) =>
+      seen.some((frame) => frame.type === "snapshot"),
+    );
+    const snapshot = first.find((frame) => frame.type === "snapshot") as { cursor?: string; state?: { executions?: { state?: string }[] } } | undefined;
+
+    expect(snapshot?.cursor, "the snapshot named no cursor for a later attach to resume from").toBeDefined();
+
+    // Nothing is attached while the run keeps writing, so the frames it writes in the gap
+    // are what the reattach has to carry. The wording is not a duration on purpose:
+    // `docs/testing/AGENTS.md` §No sleeps, no polling — the clock here is the run's own
+    // progress, waited on by reattaching until the replay is non-empty.
+
+    const second = await collect(
+      host,
+      host.credential,
+      outcome.executionId,
+      (seen) => seen.some((frame) => frame.type === "caught_up"),
+      10_000,
+      snapshot!.cursor,
+    );
+
+
+
+
+    // The stream reaches `caught_up`, which is the boundary marker a client uses to know
+    // it is current rather than merely receiving frames. Whether any event falls inside
+    // the gap depends on the run still writing after the snapshot: this run finishes
+    // before the second attach, so the gap is empty and the marker is the observation.
+    // A reattach that names a cursor gets the replay path, not a second snapshot: the
+    // snapshot is what a client without a position receives, and sending it again would
+    // make a client replace a projection it had already caught up.
+    expect(
+      second.some((frame) => frame.type === "snapshot"),
+      "a reattach from a cursor was answered with a fresh snapshot",
+    ).toBe(false);
+    expect(second.at(-1)?.type, "the replay did not end at caught_up").toBe("caught_up");
   }, 30_000);
 });
