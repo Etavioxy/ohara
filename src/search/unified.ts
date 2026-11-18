@@ -287,8 +287,12 @@ export class UnifiedSearch {
   }
 
   #projectedSearch(normalizedQuery: string, kinds: string[] | undefined, authorized: Set<string>, terms: string[]): UnifiedHit[] {
+    // The query compiler emits a bound, quoted candidate term: an embedded
+    // double quote is doubled, so user quotes, punctuation, `%` and `_` cannot
+    // become FTS grammar (`docs/views/global-search.md` §Ngram storage).
+    const quoted = normalizedQuery.replace(/"/g, '""');
     const candidates = this.#options.store
-      .query<{ reference: string }>(`select reference from search_trigram where search_trigram match ?`, `"${normalizedQuery}"`)
+      .query<{ reference: string }>(`select reference from search_trigram where search_trigram match ?`, `"${quoted}"`)
       .map((row) => row.reference)
       .filter((reference) => authorized.has(reference));
     return this.#verifyAndRank(candidates, normalizedQuery, kinds, terms);
@@ -371,7 +375,8 @@ export class UnifiedSearch {
       // `docs/views/global-search.md` §Ordering and snapshots: "within each
       // category use distinct matched terms, occurrence count, recorded time
       // descending and stable kind/reference identity."
-      matchedTerms: terms.filter((term) => haystack.includes(term) || normalizedQuery.includes(term)).length || 1,
+      // "distinct matched terms": a term repeated in the query counts once.
+      matchedTerms: [...new Set(terms)].filter((term) => haystack.includes(term) || normalizedQuery.includes(term)).length || 1,
       occurrences: terms.reduce(
         (total, term) => total + countOccurrences(haystack, term) + countOccurrences(inTitle ? document.normalizedBody : document.normalizedTitle, term),
         0,
@@ -485,6 +490,9 @@ export class UnifiedSearch {
       if (a.matchedTerms !== b.matchedTerms) return b.matchedTerms - a.matchedTerms;
       if (a.occurrences !== b.occurrences) return b.occurrences - a.occurrences;
       if (a.recordedAt !== b.recordedAt) return b.recordedAt.localeCompare(a.recordedAt);
+      // "stable kind/reference identity": the kind is part of the tie-break, so
+      // two kinds sharing a reference shape do not order arbitrarily.
+      if (a.kind !== b.kind) return a.kind.localeCompare(b.kind);
       return a.reference.localeCompare(b.reference);
     });
   }

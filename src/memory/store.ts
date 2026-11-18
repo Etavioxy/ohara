@@ -264,9 +264,12 @@ export class MemoryStore {
       // The request already produced a candidate. The repository publishes it
       // idempotently — a crash between pinning the candidate and publication
       // finishes here — but the publication transaction "rechecks authority":
-      // the per-edit authorization runs again, so a caller whose access was
-      // revoked since the first submission does not republish the candidate.
-      for (const edit of change.edits) {
+      // the authorization runs again against the CANDIDATE's own edits (the
+      // ones the pinned commit actually contains), not against whatever edits
+      // the retry happened to supply.
+      const snapshot = this.#revisions.find((candidate) => candidate.commit === recorded);
+      const candidateEdits = snapshot?.edits ?? (await this.#repository.editsOf(recorded));
+      for (const edit of candidateEdits) {
         if (!this.#options.authorize(edit.documentId)) {
           throw new MemoryError("unavailable", `the document is not available: ${edit.documentId}`);
         }
