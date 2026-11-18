@@ -443,6 +443,12 @@ describe("RlmRuntime", () => {
     expect(launched).toEqual([]);
     expect(result.outcome).toBe("failed");
     expect(result.error?.code).toBe("reconciliation_pending");
+    // `docs/run-lifecycle.md` §Checkpoints: "The host restarts from the safe
+    // anchor and supplies the context manifest and persisted child outcomes as
+    // ordinary input." Reconciliation needs the slot still open to fill it, so
+    // the refusal does not decide it: recording `failed` would report work that
+    // may yet complete as work that did not.
+    expect(rlm.status("invocation-1", "execution-1").state).toBe("pending");
   });
 
   it("refuses to adopt a record recorded for a different native tool call", async () => {

@@ -306,10 +306,15 @@ export class RlmRuntime {
 
     // An adopted record that is still `pending` is work the previous process had
     // already begun. Launching it again would run the child twice, which is the
-    // duplicate side effect the persisted row exists to prevent. The result is
-    // delivered by reconciliation, not by a second launch.
+    // duplicate side effect the persisted row exists to prevent.
+    //
+    // The slot is not decided here. `docs/run-lifecycle.md` §Checkpoints: "The
+    // host restarts from the safe anchor and supplies the context manifest and
+    // persisted child outcomes as ordinary input." Reconciliation is that
+    // restart path, and it needs the slot still open to fill it. Recording
+    // `failed` would report work that may yet complete as work that did not.
     if (this.#adopted.has(record.invocationId)) {
-      return this.#decide(record, {
+      return {
         invocationId: record.invocationId,
         outcome: "failed",
         probeRecordRefs: [],
@@ -318,7 +323,7 @@ export class RlmRuntime {
           code: "reconciliation_pending",
           message: "the invocation was already started by a previous host and awaits reconciliation",
         },
-      });
+      };
     }
 
     // A superseded generation that could still launch would keep acting after
