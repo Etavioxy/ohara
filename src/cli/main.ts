@@ -629,9 +629,8 @@ const dependencies: CliDependencies = {
       }),
     );
 
-    // The goal harness is per execution, and its round ceiling is the one the
-    // configuration document prints. A literal here would make the user's own
-    // `[limits] goal_round_ceiling` a number the host ignored.
+    // The goal tool reads the harness the settled-turn hook already owns, so a
+    // round the agent spends and a round the host counts are the same budget.
     const { goalTool } = await import("../pi/goal-tool.js");
     tools.register(
       goalTool({
@@ -665,19 +664,13 @@ const dependencies: CliDependencies = {
     const messaging = new Messaging({
       authenticateSender: (senderId) => sessions.isLive(senderId),
       // `docs/rlm-runtime.md` §Agent Messaging: "The host authenticates both
-      // endpoints ... Recipient authorization is checked again at delivery." The
-      // recipient is an execution, and the host's answer is whether that
-      // execution is live.
+      // endpoints ... Recipient authorization is checked again at delivery."
       //
-      // A scope's `messageRecipientIds` is not this check: `docs/presentation-harness.md`
-      // §Recipients says it "names principals", while an execution id names a
-      // session. Comparing the two would be comparing namespaces that never
-      // intersect, and the main scope's list is empty, so every message would be
-      // refused.
       // `concepts.md` §4g: "Agent Messaging is governed by Capability Scope."
-      // The scope's `messageRecipientIds` names principals, so the recipient's
-      // principal is what the list is compared against — not its execution id,
-      // which is a different namespace.
+      // The scope's `messageRecipientIds` names principals
+      // (`docs/presentation-harness.md` §Recipients), while an execution id names
+      // a session, so the recipient's principal is what the list is compared
+      // against — not its execution id, which is a different namespace.
       authorizeRecipient: (senderId, recipientId) => {
         if (!sessions.isLive(recipientId)) return false;
         const senderScopeRef = scopeResolution.callerScopeOf(senderId);
