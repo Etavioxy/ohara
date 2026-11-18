@@ -54,10 +54,28 @@ export interface OnboardingAnswers {
    * different case from one that never reached the next.
    */
   stopAfter?: OnboardingStep;
+  /**
+   * Whether the user saved the input documents this run offered to open.
+   *
+   * `docs/onboarding.md:141`: inputs "Offers to open the editor; writes only if the user
+   * saves". Nothing here can save for them, so a run that offered and was not told the
+   * user saved has not finished that step — it passed it.
+   */
+  inputsSaved?: boolean;
 }
 
 export interface OnboardingProgress {
   completedStepIds: string[];
+  /**
+   * Steps the run passed without the user doing them.
+   *
+   * `docs/onboarding.md:162` requires "a step that was skipped is recorded as skipped
+   * rather than as completed". They are separate lists because they are separate facts:
+   * a step counts as done only when the user did it, and a resume starts at the first
+   * step that is neither done nor skipped — otherwise a step the run walked past would
+   * be indistinguishable from one the user finished.
+   */
+  skippedStepIds?: string[];
   interruptedAt?: string;
   updatedAt: string;
 }
@@ -109,7 +127,11 @@ export class OnboardingService {
     try {
       const text = readFileSync(this.#progressPath(), "utf8");
       const parsed = JSON.parse(text) as OnboardingProgress;
-      return { completedStepIds: parsed.completedStepIds ?? [], updatedAt: parsed.updatedAt ?? this.#now() };
+      return {
+        completedStepIds: parsed.completedStepIds ?? [],
+        ...(parsed.skippedStepIds === undefined ? {} : { skippedStepIds: parsed.skippedStepIds }),
+        updatedAt: parsed.updatedAt ?? this.#now(),
+      };
     } catch {
       return { completedStepIds: [], updatedAt: this.#now() };
     }
@@ -123,8 +145,8 @@ export class OnboardingService {
    * would re-send the completion.
    */
   resumeStep(): OnboardingStep | undefined {
-    const completed = new Set(this.progress().completedStepIds);
-    return ONBOARDING_STEPS.find((step) => !completed.has(step));
+    const done = new Set([...this.progress().completedStepIds, ...(this.progress().skippedStepIds ?? [])]);
+    return ONBOARDING_STEPS.find((step) => !done.has(step));
   }
 
   /** What the run reports. Never contains the credential. */
@@ -144,13 +166,24 @@ export class OnboardingService {
     // fresh list here would make every resume restart and the progress record a lie
     // about work that was already done.
     const stepIds = [...this.progress().completedStepIds];
-    const record = (step: OnboardingStep): void => {
-      if (!stepIds.includes(step)) stepIds.push(step);
+    const skippedIds = [...(this.progress().skippedStepIds ?? [])];
+    // `docs/onboarding.md:162`: "a step that was skipped is recorded as skipped rather
+    // than as completed". The two lists stay apart because they are different facts — a
+    // resume finishes at the first step that is neither, and a panel that showed them as
+    // one would report work the user never did.
+    const record = (step: OnboardingStep, outcome: "completed" | "skipped" = "completed"): void => {
+      const target = outcome === "completed" ? stepIds : skippedIds;
+      if (!target.includes(step)) target.push(step);
       // The order is the flow's, not the order steps happened to be recorded in,
       // because `resumeStep` walks the flow and a shuffled list would name the wrong
       // next question.
       const ordered = ONBOARDING_STEPS.filter((candidate) => stepIds.includes(candidate));
-      this.#writeProgress({ completedStepIds: ordered, updatedAt: this.#now() });
+      const orderedSkipped = ONBOARDING_STEPS.filter((candidate) => skippedIds.includes(candidate));
+      this.#writeProgress({
+        completedStepIds: ordered,
+        ...(orderedSkipped.length === 0 ? {} : { skippedStepIds: orderedSkipped }),
+        updatedAt: this.#now(),
+      });
     };
 
     // 1. The data root: reported, not written. It already exists — the run is writing
@@ -205,7 +238,10 @@ export class OnboardingService {
 
     // 5. Inputs: offered, not written. "Offers to open the editor; writes only if the
     // user saves", and an agent cannot save for them.
-    record("inputs");
+    // A run that offered the editor and was not told the user saved has passed this
+    // step, not finished it: `docs/onboarding.md:141` says inputs "writes only if the
+    // user saves", and nothing here can save for them.
+    record("inputs", answers.inputsSaved === true ? "completed" : "skipped");
     if (answers.stopAfter === "inputs") return this.#interrupted("inputs");
 
     // 6. Verification, which is what makes onboarding finished. It uses the credential

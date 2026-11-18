@@ -201,9 +201,15 @@ describe("resuming a real interrupted run", () => {
     // The second run continued from step 4 rather than starting at step 1, so its
     // record is the whole flow's prefix, not the four steps it happened to touch.
     expect(result.outcome).toBe("failed");
+    // `inputs` is not in the completed list: this run was never told the user saved, and
+    // `docs/onboarding.md:141` says inputs "writes only if the user saves". Recording it
+    // as completed would report a step nobody finished.
     expect(second.progress().completedStepIds).toEqual([
-      "data-root", "provider", "credential", "model", "inputs",
+      "data-root", "provider", "credential", "model",
     ]);
+    expect(second.progress().skippedStepIds).toEqual(["inputs"]);
+    // Skipped steps are not re-asked: resume starts at the first step that is neither
+    // done nor skipped.
     expect(second.resumeStep()).toBe("verify");
     // And the flow's order is what the record is in, not the order steps were touched:
     // `resumeStep` walks the flow, so a shuffled list would name the wrong question.
@@ -261,5 +267,36 @@ describe("the mode decides what is asked", () => {
     // And the rest of the document survives: the mode changes one line, not the file.
     expect(configuration).toContain("[profiles.default]");
     expect(configuration).toContain("[limits]");
+  });
+});
+
+describe("what one onboarding run records as done", () => {
+  it("records the inputs step as skipped when the user never saved", async () => {
+    // `docs/onboarding.md:141`: inputs "Offers to open the editor; writes only if the
+    // user saves". A run nobody told about a save passed that step; it did not finish it,
+    // and the two facts are kept apart so a resume and a report can tell them apart.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    const run = service(dataRoot);
+    await run.complete({ ...answers, stopAfter: "inputs" });
+
+    expect(run.progress().completedStepIds).toEqual([
+      "data-root", "provider", "credential", "model",
+    ]);
+    expect(run.progress().skippedStepIds).toEqual(["inputs"]);
+  });
+
+  it("records it as completed once the user says they saved", async () => {
+    // The other half of the same rule: the step does count when the user did it, so the
+    // split is not "inputs is never completed" but "completion follows the save".
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    const run = service(dataRoot);
+    await run.complete({ ...answers, stopAfter: "inputs", inputsSaved: true });
+
+    expect(run.progress().completedStepIds).toEqual([
+      "data-root", "provider", "credential", "model", "inputs",
+    ]);
+    expect(run.progress().skippedStepIds).toBeUndefined();
   });
 });
