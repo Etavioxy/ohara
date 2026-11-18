@@ -105,6 +105,8 @@ function gramsOf(normalized: string, size: number): string[] {
 export class UnifiedSearch {
   readonly #options: UnifiedSearchOptions;
   readonly #documents = new Map<string, NormalizedDocument>();
+  /** The date range the current query filters by; the admits helper reads it. */
+  #dates: { from?: string; until?: string } | undefined;
 
   constructor(options: UnifiedSearchOptions) {
     this.#options = options;
@@ -193,7 +195,14 @@ export class UnifiedSearch {
    * query through a bounded authorized scan that reports partial with a
    * continuation when the ceiling is reached.
    */
-  search(input: { text: string; terms?: string[]; kinds?: string[]; cursor?: string }): UnifiedResult {
+  search(input: {
+    text: string;
+    terms?: string[];
+    kinds?: string[];
+    recordedFrom?: string;
+    recordedUntil?: string;
+    cursor?: string;
+  }): UnifiedResult {
     const queryId = randomUUID();
     const snapshotRevision = this.#snapshotRevision();
     const normalizedQuery = normalize(input.text);
@@ -204,6 +213,10 @@ export class UnifiedSearch {
     // time — not at index time — so a permission revoked after indexing leaves
     // the results with the revocation applied.
     const authorized = this.#authorizedReferences();
+    this.#dates = {
+      ...(input.recordedFrom === undefined ? {} : { from: input.recordedFrom }),
+      ...(input.recordedUntil === undefined ? {} : { until: input.recordedUntil }),
+    };
 
     const terms = (input.terms ?? input.text.split(/\s+/)).map((term) => normalize(term)).filter((term) => term.length > 0);
 
@@ -259,8 +272,18 @@ export class UnifiedSearch {
     return `index-${row?.count ?? 0}`;
   }
 
-  #admits(kind: string, kinds?: string[]): boolean {
-    return kinds === undefined || kinds.includes(kind);
+  #admits(
+    kind: string,
+    kinds: string[] | undefined,
+    recordedAt: string,
+    dates: { from?: string; until?: string } | undefined,
+  ): boolean {
+    // `docs/views/global-search.md`: date filters use the object's recorded
+    // timestamp and half-open `[from, until)` instants.
+    if (kinds !== undefined && !kinds.includes(kind)) return false;
+    if (dates?.from !== undefined && recordedAt < dates.from) return false;
+    if (dates?.until !== undefined && recordedAt >= dates.until) return false;
+    return true;
   }
 
   #projectedSearch(normalizedQuery: string, kinds: string[] | undefined, authorized: Set<string>, terms: string[]): UnifiedHit[] {
@@ -290,7 +313,7 @@ export class UnifiedSearch {
       if (seen.has(reference)) continue;
       seen.add(reference);
       const document = this.#documentOf(reference);
-      if (document === undefined || !this.#admits(document.kind, kinds)) continue;
+      if (document === undefined || !this.#admits(document.kind, kinds, document.recordedAt, this.#dates)) continue;
       const inTitle = document.normalizedTitle.includes(normalizedQuery);
       const inBody = document.normalizedBody.includes(normalizedQuery);
       if (!inTitle && !inBody) continue;
@@ -426,7 +449,7 @@ export class UnifiedSearch {
         complete = false;
         break;
       }
-      if (!this.#admits(document.kind, kinds) || !authorized.has(document.reference)) continue;
+      if (!this.#admits(document.kind, kinds, document.recordedAt, this.#dates) || !authorized.has(document.reference)) continue;
       scanned += 1;
       const inTitle = document.normalizedTitle.includes(character);
       const inBody = document.normalizedBody.includes(character);
