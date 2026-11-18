@@ -44,26 +44,45 @@ const INVOCATION_OUTCOMES: ReadonlySet<string> = new Set([
  *
  * The payload is read from storage at the persistence boundary: a corrupt or
  * stale file adopted as a result would hand the caller a shape the runtime
- * never produced, so the fields the runtime defines are checked rather than
- * asserted.
+ * never produced, so every field the runtime defines is checked and the result
+ * is constructed field by field — no assertion stands in for a check.
  */
 function parsedInvocationResult(value: unknown): InvocationResult | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const candidate = value as {
     invocationId?: unknown;
     outcome?: unknown;
+    reportRef?: unknown;
     probeRecordRefs?: unknown;
     unresolved?: unknown;
+    error?: unknown;
+    supportedFindingRefs?: unknown;
   };
   if (typeof candidate.invocationId !== "string") return undefined;
   if (typeof candidate.outcome !== "string" || !INVOCATION_OUTCOMES.has(candidate.outcome)) return undefined;
-  if (!Array.isArray(candidate.probeRecordRefs) || !candidate.probeRecordRefs.every((ref) => typeof ref === "string")) {
-    return undefined;
+  if (!isStringArray(candidate.probeRecordRefs) || !isStringArray(candidate.unresolved)) return undefined;
+  if (candidate.reportRef !== undefined && typeof candidate.reportRef !== "string") return undefined;
+  if (candidate.supportedFindingRefs !== undefined && !isStringArray(candidate.supportedFindingRefs)) return undefined;
+  let error: InvocationResult["error"];
+  if (candidate.error !== undefined) {
+    if (typeof candidate.error !== "object" || candidate.error === null) return undefined;
+    const fields = candidate.error as { code?: unknown; message?: unknown };
+    if (typeof fields.code !== "string" || typeof fields.message !== "string") return undefined;
+    error = { code: fields.code, message: fields.message };
   }
-  if (!Array.isArray(candidate.unresolved) || !candidate.unresolved.every((ref) => typeof ref === "string")) {
-    return undefined;
-  }
-  return candidate as unknown as InvocationResult;
+  return {
+    invocationId: candidate.invocationId,
+    outcome: candidate.outcome as InvocationResult["outcome"],
+    probeRecordRefs: [...candidate.probeRecordRefs],
+    unresolved: [...candidate.unresolved],
+    ...(candidate.reportRef === undefined ? {} : { reportRef: candidate.reportRef }),
+    ...(error === undefined ? {} : { error }),
+    ...(candidate.supportedFindingRefs === undefined ? {} : { supportedFindingRefs: [...candidate.supportedFindingRefs] }),
+  };
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string");
 }
 
 /**
