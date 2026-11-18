@@ -727,6 +727,20 @@ const dependencies: CliDependencies = {
           state: "running",
           revision: 1,
         });
+        // `docs/rlm-runtime.md` §Model Input: "Input assembly resolves ... selected
+        // Memory and Probe material ... Every included resource is checked against
+        // the child's resolved scope. The initial input carries a concise Memory
+        // selection and source references, not all persistent content." The
+        // selection enters the child's input as the references that survived the
+        // check against the child's own scope, not as copies of their content.
+        const childPrincipal = scopes.require(request.scopeRef).principalId;
+        const admitted = (request.selectedMaterialRefs ?? []).filter(
+          (reference) => authorizesReference(store, policies, childPrincipal, reference) === true,
+        );
+        const selection =
+          admitted.length === 0
+            ? ""
+            : `\n\nSelected material:\n${admitted.map((reference) => `- ${reference}`).join("\n")}`;
         await driver.start(
           {
             executionId: childExecutionId,
@@ -737,7 +751,7 @@ const dependencies: CliDependencies = {
             scopeRef: request.scopeRef,
             configurationRef: "ohara://configuration/runtime?revision=1",
           },
-          request.task,
+          `${request.task}${selection}`,
         );
         await driver.waitForSettlement(childExecutionId);
         return { childExecutionId, probeRecordRefs: [], unresolved: [] };

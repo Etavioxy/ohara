@@ -28,6 +28,7 @@ interface RlmToolArguments {
   operation?: string;
   task?: string;
   scopeRef?: string;
+  selectedMaterialRefs?: string[];
   invocationId?: string;
   outcome?: string;
   reportRef?: string;
@@ -51,7 +52,12 @@ export function rlmTool(options: RlmToolOptions): ApplicationTool {
       callerExecutionId: context.scope.executionId,
       task: request.task ?? "",
       modelProfileRef: options.childProfileRef,
-      selectedMaterialRefs: [],
+      // The material the caller selected for the child. `docs/rlm-runtime.md`
+      // §Model Input: "The initial input carries a concise Memory selection and
+      // source references" — the selection travels with the request, and the
+      // launch checks each reference against the child's scope before it
+      // enters the child's input.
+      selectedMaterialRefs: request.selectedMaterialRefs ?? [],
       requestedScopeRef: request.scopeRef ?? "",
       // The native tool call this invocation answers. A restart pairs the
       // persisted result with this call rather than inventing a second one.
@@ -139,6 +145,12 @@ export function rlmTool(options: RlmToolOptions): ApplicationTool {
       ),
       task: Type.Optional(Type.String({ description: "The question the child should answer." })),
       scopeRef: Type.Optional(Type.String({ description: "The scope the child runs under; it may narrow, never widen." })),
+      selectedMaterialRefs: Type.Optional(
+        Type.Array(Type.String(), {
+          description:
+            "The recorded material the child should start from; each is checked against the child's scope before it enters the child's input.",
+        }),
+      ),
       invocationId: Type.Optional(Type.String({ description: "The invocation status, cancel or finish addresses." })),
       outcome: Type.Optional(Type.String({ description: "The terminal outcome a finish reports." })),
       reportRef: Type.Optional(Type.String({ description: "The report a finish records." })),
