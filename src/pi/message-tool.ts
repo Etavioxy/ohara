@@ -56,7 +56,7 @@ export function messageTool(options: MessageToolOptions): ApplicationTool {
       };
 
       try {
-        const accepted = options.messaging.send({ ...message });
+        const accepted = await options.messaging.send({ ...message });
         return {
           content: `the message was accepted with delivery ${accepted.deliveryId}`,
           details: { deliveryId: accepted.deliveryId, state: accepted.state },

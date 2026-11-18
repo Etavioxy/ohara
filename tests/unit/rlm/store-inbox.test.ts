@@ -81,12 +81,46 @@ function storeInboxOver(store: ReturnType<typeof memoryInboxStore>, dataRoot: st
   };
 }
 
-describe("storeInbox", () => {
-  it("writes the row under the message identity, not the delivery receipt", () => {
+describe("storeInbox", async () => {
+  it("accepts a message only after its payload is durable", async () => {
+    // `docs/storage.md` §Content objects: "write and flush the content object
+    // before publishing its reference." A row written before its payload exists
+    // is an acceptance whose content cannot be delivered.
+    let published = false;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const store = memoryInboxStore();
+    const inbox = storeInbox({
+      store,
+      dataRoot: tmpdir(),
+      publishPayload: async () => {
+        await gate;
+        published = true;
+      },
+    });
+
+    const accepted = inbox.record(acceptedMessage());
+    let recordResolved = false;
+    void Promise.resolve(accepted).then(() => {
+      recordResolved = true;
+    });    await Promise.resolve();
+    await Promise.resolve();
+    expect(recordResolved).toBe(false);
+    expect(published).toBe(false);
+    expect(store.rows).toHaveLength(0);
+
+    release();
+    await accepted;
+    expect(published).toBe(true);
+    expect(store.rows).toHaveLength(1);
+  });
+
+  it("writes the row under the message identity, not the delivery receipt", async () => {    const store = memoryInboxStore();
     const { inbox, published } = storeInboxOver(store, tmpdir());
 
-    inbox.record(acceptedMessage({ deliveryId: "delivery-1" }));
+    await inbox.record(acceptedMessage({ deliveryId: "delivery-1" }));
 
     expect(store.rows).toEqual([
       {
@@ -108,9 +142,9 @@ describe("storeInbox", () => {
     ]);
   });
 
-  it("reads the sender's message identity back after a reopen", () => {
+  it("reads the sender's message identity back after a reopen", async () => {
     const store = memoryInboxStore();
-    storeInboxOver(store, tmpdir()).inbox.record(acceptedMessage());
+    await storeInboxOver(store, tmpdir()).inbox.record(acceptedMessage());
 
     // A second adapter over the same store is what a restart looks like: the
     // identity it reads back is the one the sender chose, not the row key of a
@@ -122,13 +156,13 @@ describe("storeInbox", () => {
     ]);
   });
 
-  it("carries the derivation the delivery recheck resolves through a reopen", () => {
+  it("carries the derivation the delivery recheck resolves through a reopen", async () => {
     // `docs/storage.md` §Policies: "evaluation resolves their current revisions,
     // so revocation propagates to derived content." A wider `derivedFrom` that
     // lived only in the acceptance call would vanish at the restart, and the
     // delivery would recheck an incomplete derivation.
     const store = memoryInboxStore();
-    storeInboxOver(store, tmpdir()).inbox.record(
+    await storeInboxOver(store, tmpdir()).inbox.record(
       acceptedMessage({
         sourceRefs: ["ohara://probe/visa?revision=1"],
         derivedFrom: ["ohara://probe/other?revision=1"],
@@ -145,24 +179,24 @@ describe("storeInbox", () => {
     ]);
   });
 
-  it("refuses a repeated message identity", () => {
+  it("refuses a repeated message identity", async () => {
     const store = memoryInboxStore();
     const { inbox } = storeInboxOver(store, tmpdir());
-    inbox.record(acceptedMessage());
+    await inbox.record(acceptedMessage());
 
     // The primary key refuses the repeat, so a duplicate cannot be accepted
     // twice by a caller that forgot to check — including one after a restart.
-    expect(() => inbox.record(acceptedMessage())).toThrow(/messageId/);
+    await expect(inbox.record(acceptedMessage())).rejects.toThrow(/messageId/);
   });
 
-  it("reads the content through the row's payload reference", () => {
+  it("reads the content through the row's payload reference", async () => {
     const store = memoryInboxStore();
     const dataRoot = mkdtempSync(join(tmpdir(), "ohara-inbox-"));
     try {
       writeFileSync(join(dataRoot, "payload-1"), "the family route needs a separate application", "utf8");
       store.locators.set("message-1@1", "payload-1");
       const { inbox } = storeInboxOver(store, dataRoot);
-      inbox.record(acceptedMessage());
+      await inbox.record(acceptedMessage());
 
       const [waiting] = inbox.waiting("agent-2");
 
@@ -172,10 +206,10 @@ describe("storeInbox", () => {
     }
   });
 
-  it("reports empty content for a reference that does not resolve", () => {
+  it("reports empty content for a reference that does not resolve", async () => {
     const store = memoryInboxStore();
     const { inbox } = storeInboxOver(store, tmpdir());
-    inbox.record(acceptedMessage());
+    await inbox.record(acceptedMessage());
 
     // A payload that could not be published leaves the reference unresolvable,
     // which the delivery path reports rather than delivering a blank message.
@@ -184,10 +218,10 @@ describe("storeInbox", () => {
     expect(waiting?.content).toBe("");
   });
 
-  it("marks the delivery consumed by the row identity", () => {
+  it("marks the delivery consumed by the row identity", async () => {
     const store = memoryInboxStore();
     const { inbox } = storeInboxOver(store, tmpdir());
-    inbox.record(acceptedMessage());
+    await inbox.record(acceptedMessage());
 
     inbox.markDelivered("message-1");
 

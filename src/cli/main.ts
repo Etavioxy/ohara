@@ -818,27 +818,24 @@ const dependencies: CliDependencies = {
       inbox: storeInbox({
         store,
         dataRoot: dataRoot(),
-        publishPayload: (message, payloadRef) => {
-          void records
-            .publish(
-              {
-                // The record row is keyed by the bare message identity; the
-                // reference is what the inbox row holds and the delivery path
-                // parses back.
-                id: message.messageId,
-                revision: "1",
-                kind: "message",
-                content: message.content,
-                policyRef: ensureExecutionPolicy(policies, message.recipientId),
-                recordedAt: new Date().toISOString(),
-              },
-              () => true,
-            )
-            .catch(() => {
-              // The row still records the acceptance; a payload that could not
-              // be published leaves the reference unresolvable, which the
-              // delivery path reports rather than delivering empty content.
-            });
+        publishPayload: async (message, payloadRef) => {
+          // Awaited, not fired and forgotten: an acceptance whose payload could
+          // not be published is a failed send, not a durable row whose content
+          // resolves as empty.
+          await records.publish(
+            {
+              // The record row is keyed by the bare message identity; the
+              // reference is what the inbox row holds and the delivery path
+              // parses back.
+              id: message.messageId,
+              revision: "1",
+              kind: "message",
+              content: message.content,
+              policyRef: ensureExecutionPolicy(policies, message.recipientId),
+              recordedAt: new Date().toISOString(),
+            },
+            () => true,
+          );
         },
       }),
     });

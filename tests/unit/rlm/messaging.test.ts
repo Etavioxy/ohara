@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { Messaging } from "../../../src/rlm/messaging.js";
 import { testInbox } from "../../support/test-inbox.js";
 
-describe("Messaging", () => {
-  it("accepts a message with identity, endpoints and source references", () => {
+describe("Messaging", async () => {
+  it("accepts a message with identity, endpoints and source references", async () => {
     const messaging = new Messaging({
       authorizeRecipient: () => true,
       authorizeSource: () => true,
@@ -11,7 +11,7 @@ describe("Messaging", () => {
       inbox: testInbox(),
     });
 
-    const accepted = messaging.send({
+    const accepted = await messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
@@ -22,7 +22,7 @@ describe("Messaging", () => {
     expect(accepted.state).toBe("accepted");
   });
 
-  it("rejects a message whose provenance the recipient cannot read", () => {
+  it("rejects a message whose provenance the recipient cannot read", async () => {
     const messaging = new Messaging({
       authorizeRecipient: () => true,
       authorizeSource: (_recipient, sourceRef) => !sourceRef.includes("restricted"),
@@ -30,7 +30,7 @@ describe("Messaging", () => {
       inbox: testInbox(),
     });
 
-    expect(() =>
+    await expect(
       messaging.send({
         messageId: "message-1",
         senderId: "agent-1",
@@ -38,10 +38,10 @@ describe("Messaging", () => {
         sourceRefs: ["ohara://probe/restricted?revision=1"],
         content: "leak",
       }),
-    ).toThrow(/provenance/);
+    ).rejects.toThrow(/provenance/);
   });
 
-  it("rejects an unknown provenance rather than treating it as public", () => {
+  it("rejects an unknown provenance rather than treating it as public", async () => {
     const messaging = new Messaging({
       authorizeRecipient: () => true,
       authorizeSource: () => undefined,
@@ -49,7 +49,7 @@ describe("Messaging", () => {
       inbox: testInbox(),
     });
 
-    expect(() =>
+    await expect(
       messaging.send({
         messageId: "message-1",
         senderId: "agent-1",
@@ -57,12 +57,12 @@ describe("Messaging", () => {
         sourceRefs: ["ohara://probe/unknown?revision=1"],
         content: "x",
       }),
-    ).toThrow(/unknown provenance/);
+    ).rejects.toThrow(/unknown provenance/);
   });
 
-  it("delivers at a settled input boundary without interrupting a tool call", () => {
+  it("delivers at a settled input boundary without interrupting a tool call", async () => {
     const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true, authenticateSender: () => true, inbox: testInbox() });
-    messaging.send({
+    await messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
@@ -75,9 +75,9 @@ describe("Messaging", () => {
     expect(messaging.deliver("agent-2", { atSettledBoundary: true })).toHaveLength(1);
   });
 
-  it("prevents duplicate injection through the delivery ID", () => {
+  it("prevents duplicate injection through the delivery ID", async () => {
     const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true, authenticateSender: () => true, inbox: testInbox() });
-    messaging.send({
+    await messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
@@ -93,7 +93,7 @@ describe("Messaging", () => {
     expect(second).toHaveLength(0);
   });
 
-  it("does not deliver a message whose source access was revoked", () => {
+  it("does not deliver a message whose source access was revoked", async () => {
     // `docs/storage.md` §Policies: "evaluation resolves their current revisions,
     // so revocation propagates to derived content." A source the recipient could
     // read at acceptance may be revoked by the time the settled boundary
@@ -105,7 +105,7 @@ describe("Messaging", () => {
       authenticateSender: () => true,
       inbox: testInbox(),
     });
-    messaging.send({
+    await messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
@@ -118,7 +118,7 @@ describe("Messaging", () => {
     expect(messaging.deliver("agent-2", { atSettledBoundary: true })).toHaveLength(0);
   });
 
-  it("does not deliver a message whose derivation was revoked", () => {
+  it("does not deliver a message whose derivation was revoked", async () => {
     let readable = true;
     const messaging = new Messaging({
       authorizeRecipient: () => true,
@@ -126,7 +126,7 @@ describe("Messaging", () => {
       authenticateSender: () => true,
       inbox: testInbox(),
     });
-    messaging.send({
+    await messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
@@ -140,7 +140,7 @@ describe("Messaging", () => {
     expect(messaging.deliver("agent-2", { atSettledBoundary: true })).toHaveLength(0);
   });
 
-  it("leaves a revoked message pending rather than consuming it", () => {
+  it("leaves a revoked message pending rather than consuming it", async () => {
     // The refusal is the current policy's answer, not the message's death: a
     // recipient whose access is re-granted receives the message at a later
     // settled boundary instead of losing it.
@@ -151,7 +151,7 @@ describe("Messaging", () => {
       authenticateSender: () => true,
       inbox: testInbox(),
     });
-    messaging.send({
+    await messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
@@ -166,7 +166,7 @@ describe("Messaging", () => {
     expect(messaging.deliver("agent-2", { atSettledBoundary: true })).toHaveLength(1);
   });
 
-  it("writes an accepted message to the inbox before reporting it accepted", () => {
+  it("writes an accepted message to the inbox before reporting it accepted", async () => {
     // `docs/rlm-runtime.md` §Agent Messaging: "Accepted messages enter a durable
     // recipient inbox." An acceptance that reached the caller but not the inbox
     // is a message the host reported as taken and then lost.
@@ -178,7 +178,7 @@ describe("Messaging", () => {
       inbox,
     });
 
-    const accepted = messaging.send({
+    const accepted = await messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
@@ -190,7 +190,7 @@ describe("Messaging", () => {
     expect(inbox.recorded).toEqual([accepted]);
   });
 
-  it("reads the waiting messages from the inbox rather than from memory", () => {
+  it("reads the waiting messages from the inbox rather than from memory", async () => {
     // A second service over the same inbox is what a restart looks like: the
     // messages it delivers are the ones the first process accepted.
     const inbox = testInbox();
@@ -200,7 +200,7 @@ describe("Messaging", () => {
       authenticateSender: () => true,
       inbox,
     };
-    new Messaging(options).send({
+    await new Messaging(options).send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
@@ -215,7 +215,7 @@ describe("Messaging", () => {
     expect(afterRestart.deliver("agent-2", { atSettledBoundary: true })).toHaveLength(1);
   });
 
-  it("records the delivery before handing the message back", () => {
+  it("records the delivery before handing the message back", async () => {
     // A crash between the two would deliver the same message twice on the next
     // turn, so the record is written first.
     const inbox = testInbox();
@@ -225,7 +225,7 @@ describe("Messaging", () => {
       authenticateSender: () => true,
       inbox,
     });
-    messaging.send({
+    await messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
@@ -239,10 +239,10 @@ describe("Messaging", () => {
     expect(inbox.delivered).toEqual([delivered[0]?.deliveryId]);
   });
 
-  it("cannot resolve an invocation result slot or merge a fork", () => {
+  it("cannot resolve an invocation result slot or merge a fork", async () => {
     const messaging = new Messaging({ authorizeRecipient: () => true, authorizeSource: () => true, authenticateSender: () => true, inbox: testInbox() });
 
-    expect(() =>
+    await expect(
       messaging.send({
         messageId: "message-1",
         senderId: "agent-1",
@@ -252,10 +252,10 @@ describe("Messaging", () => {
         content: "x",
         resolvesInvocation: "invocation-1",
       } as never),
-    ).toThrow(/result slot/);
+    ).rejects.toThrow(/result slot/);
   });
 
-  it("rechecks recipient authorization at delivery and withholds the message", () => {
+  it("rechecks recipient authorization at delivery and withholds the message", async () => {
     let allowed = true;
     const messaging = new Messaging({
       authorizeRecipient: () => allowed,
@@ -263,7 +263,7 @@ describe("Messaging", () => {
       authenticateSender: () => true,
       inbox: testInbox(),
     });
-    messaging.send({
+    await messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
@@ -281,7 +281,7 @@ describe("Messaging", () => {
     expect(messaging.pending("agent-2")).toHaveLength(1);
   });
 
-  it("delivers the messages whose sender is still authorized when another's is not", () => {
+  it("delivers the messages whose sender is still authorized when another's is not", async () => {
     const allowed = new Set(["agent-1", "agent-3"]);
     const messaging = new Messaging({
       authorizeRecipient: (senderId) => allowed.has(senderId),
@@ -304,7 +304,7 @@ describe("Messaging", () => {
     expect(delivered.map((message) => message.messageId)).toEqual(["message-1"]);
   });
 
-  it("reauthenticates the sender at delivery", () => {
+  it("reauthenticates the sender at delivery", async () => {
     // `docs/rlm-runtime.md` §Agent Messaging: "The host authenticates both
     // endpoints ... Recipient authorization is checked again at delivery." A
     // sender that was live when it wrote the message may be gone by the time it
@@ -317,7 +317,7 @@ describe("Messaging", () => {
       authorizeSource: () => true,
       inbox: testInbox(),
     });
-    messaging.send({
+    await messaging.send({
       messageId: "message-1", senderId: "agent-1", recipientId: "agent-2",
       sourceRefs: [], derivesFromNothing: true, content: "x",
     });
@@ -327,7 +327,7 @@ describe("Messaging", () => {
     expect(messaging.deliver("agent-2", { atSettledBoundary: true })).toEqual([]);
   });
 
-  it("exposes no restricted source content in a rejection error", () => {
+  it("exposes no restricted source content in a rejection error", async () => {
     const messaging = new Messaging({
       authorizeRecipient: () => true,
       authorizeSource: () => false,
@@ -353,7 +353,7 @@ describe("Messaging", () => {
   });
 });
 
-describe("Messaging sender authentication", () => {
+describe("Messaging sender authentication", async () => {
   function messagingWith(options: {
     authenticatedSenders: string[];
     authenticateSender?: (senderId: string) => boolean;
@@ -367,13 +367,13 @@ describe("Messaging sender authentication", () => {
     });
   }
 
-  it("authenticates the sender before it accepts the message", () => {
+  it("authenticates the sender before it accepts the message", async () => {
     // The recipient is authorized and the provenance is readable, so nothing
     // else in the check would refuse a message claiming to be from an execution
     // that does not exist.
     const messaging = messagingWith({ authenticatedSenders: [] });
 
-    expect(() =>
+    await expect(
       messaging.send({
         messageId: "message-1",
         senderId: "agent-impersonated",
@@ -381,15 +381,15 @@ describe("Messaging sender authentication", () => {
         sourceRefs: ["ohara://probe/visa?revision=1"],
         content: "x",
       }),
-    ).toThrow(/sender/);
+    ).rejects.toThrow(/sender/);
   });
 
-  it("rejects a message with no source references", () => {
+  it("rejects a message with no source references", async () => {
     // An empty source list passes every per-source check, so content derived
     // from restricted material travels with no provenance at all.
     const messaging = messagingWith({ authenticatedSenders: ["agent-1"] });
 
-    expect(() =>
+    await expect(
       messaging.send({
         messageId: "message-1",
         senderId: "agent-1",
@@ -397,10 +397,10 @@ describe("Messaging sender authentication", () => {
         sourceRefs: [],
         content: "the salary is 200k",
       }),
-    ).toThrow(/provenance/);
+    ).rejects.toThrow(/provenance/);
   });
 
-  it("refuses a message whose content names material outside its sources", () => {
+  it("refuses a message whose content names material outside its sources", async () => {
     // The readable source is public, so the per-source check on it passes; the
     // content was actually derived from a restricted reference. Without the
     // derivation check a sender satisfies the rule with one harmless reference
@@ -410,7 +410,7 @@ describe("Messaging sender authentication", () => {
       authorizeSource: (_recipient, sourceRef) => !sourceRef.includes("restricted"),
     });
 
-    expect(() =>
+    await expect(
       messaging.send({
         messageId: "message-1",
         senderId: "agent-1",
@@ -419,15 +419,15 @@ describe("Messaging sender authentication", () => {
         content: "x",
         derivedFrom: ["ohara://probe/restricted?revision=1"],
       } as never),
-    ).toThrow(/derived/);
+    ).rejects.toThrow(/derived/);
   });
 
-  it("accepts a message whose derivation the recipient can read", () => {
+  it("accepts a message whose derivation the recipient can read", async () => {
     // The same shape without the restriction is a legitimate disclosure: the
     // check is about access, not about naming a second reference.
     const messaging = messagingWith({ authenticatedSenders: ["agent-1"] });
 
-    const accepted = messaging.send({
+    const accepted = await messaging.send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
@@ -439,7 +439,7 @@ describe("Messaging sender authentication", () => {
     expect(accepted.state).toBe("accepted");
   });
 
-  it("refuses a duplicate message ID rather than injecting it twice", () => {
+  it("refuses a duplicate message ID rather than injecting it twice", async () => {
     const messaging = messagingWith({ authenticatedSenders: ["agent-1"] });
     const request = {
       messageId: "message-1",
@@ -449,12 +449,12 @@ describe("Messaging sender authentication", () => {
       content: "progress",
     };
 
-    messaging.send(request);
+    await messaging.send(request);
 
-    expect(() => messaging.send(request)).toThrow(/messageId/);
+    await expect(messaging.send(request)).rejects.toThrow(/messageId/);
   });
 
-  it("refuses a duplicate message ID after a restart", () => {
+  it("refuses a duplicate message ID after a restart", async () => {
     // The refusal is the inbox's, not this service's: a set of accepted IDs
     // held by the service would restart from nothing, while the inbox is
     // durable, so the identity a second process sends is checked against the
@@ -465,7 +465,7 @@ describe("Messaging sender authentication", () => {
       authenticateSender: () => true,
       inbox: testInbox(),
     };
-    new Messaging(options).send({
+    await new Messaging(options).send({
       messageId: "message-1",
       senderId: "agent-1",
       recipientId: "agent-2",
@@ -476,7 +476,7 @@ describe("Messaging sender authentication", () => {
 
     const afterRestart = new Messaging(options);
 
-    expect(() =>
+    await expect(
       afterRestart.send({
         messageId: "message-1",
         senderId: "agent-1",
@@ -485,6 +485,6 @@ describe("Messaging sender authentication", () => {
         derivesFromNothing: true,
         content: "progress",
       }),
-    ).toThrow(/messageId/);
+    ).rejects.toThrow(/messageId/);
   });
 });

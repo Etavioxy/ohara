@@ -67,9 +67,11 @@ export interface MessageInbox {
    *
    * The refusal is the deduplication: a set of accepted IDs held by this
    * service would restart from nothing, while the inbox is durable, so the
-   * identity check lives where the message lives.
+   * identity check lives where the message lives. The write is awaited, so an
+   * acceptance whose payload could not be made durable is a failed send rather
+   * than a row whose content cannot be delivered.
    */
-  record(message: AcceptedMessage): void;
+  record(message: AcceptedMessage): void | Promise<void>;
   /** The messages waiting for a recipient, in acceptance order. */
   waiting(recipientId: string): AcceptedMessage[];
   /** Marks one delivery as consumed, so a restart does not deliver it twice. */
@@ -128,9 +130,12 @@ export class Messaging {
    * Accepts a message into the recipient's durable inbox.
    *
    * Both endpoints are authenticated, the provenance is checked, and a rejection
-   * error names neither the restricted source nor its content.
+   * error names neither the restricted source nor its content. The acceptance
+   * completes only after the inbox holds the message durably: a payload that
+   * could not be written fails the send instead of leaving an accepted row
+   * whose content cannot be delivered.
    */
-  send(request: MessageRequest & Record<string, unknown>): AcceptedMessage {
+  async send(request: MessageRequest & Record<string, unknown>): Promise<AcceptedMessage> {
     if ("resolvesInvocation" in request) {
       throw new MessagingError("a message cannot resolve an invocation result slot");
     }
@@ -170,7 +175,7 @@ export class Messaging {
     // that reached the caller but not the inbox is a message the host reported
     // as taken and then lost. A repeated identity is refused by the inbox, so
     // the duplicate cannot be accepted twice.
-    this.#options.inbox.record(accepted);
+    await this.#options.inbox.record(accepted);
     return accepted;
   }
 

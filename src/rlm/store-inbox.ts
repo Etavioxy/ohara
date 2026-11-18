@@ -33,11 +33,11 @@ export interface StoreInboxOptions {
   /** The root the payload references resolve against. */
   dataRoot: string;
   /**
-   * Publishes the message body as a record before the row is written. A
-   * publish that fails leaves the row's reference unresolvable, which the
-   * delivery path reports rather than delivering empty content.
+   * Publishes the message body as a record before the row is written. The
+   * publication is awaited, so an acceptance never names a payload that does
+   * not exist yet; a publish that fails fails the acceptance.
    */
-  publishPayload(message: AcceptedMessage, payloadRef: string): void;
+  publishPayload(message: AcceptedMessage, payloadRef: string): void | Promise<void>;
 }
 
 /** Reports whether the store refused the row because its identity is present. */
@@ -64,9 +64,12 @@ function readContent(store: MessageInboxStore, dataRoot: string, payloadRef: str
 
 export function storeInbox(options: StoreInboxOptions): MessageInbox {
   return {
-    record: (message) => {
+    record: async (message) => {
       const payloadRef = `ohara://message/${message.messageId}?revision=1`;
-      options.publishPayload(message, payloadRef);
+      // The payload is durable before the row exists: an acceptance whose
+      // content cannot be delivered is the loss the durable inbox exists to
+      // prevent.
+      await options.publishPayload(message, payloadRef);
       try {
         options.store.recordInboxEntry({
           id: message.messageId,
