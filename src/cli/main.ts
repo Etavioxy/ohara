@@ -641,6 +641,8 @@ const dependencies: CliDependencies = {
       const invocations = store.readInvocationsOf(executionId);
       const goal = store.readGoal(executionId);
       const orchestration = store.readOrchestrationOf(executionId);
+      // Read once: the inbox and the manifest are both views of the same rows.
+      const inbox = store.readInbox(executionId);
       const state = {
         executionId,
         generation,
@@ -657,10 +659,26 @@ const dependencies: CliDependencies = {
         unresolved: invocations.filter((row) => row.state !== "settled").map((row) => row.invocationId),
         goal: goal === undefined ? undefined : { roundsConsumed: goal.roundsConsumed, roundCeiling: goal.roundCeiling },
         orchestration: orchestration.map((row) => ({ id: row.id, conditionJson: row.conditionJson, state: row.state })),
-        // The inbox is the requests this execution actually claimed. It used to be the
-        // invocation rows' request ids, which is a different set: an invocation is a child
-        // call, while the inbox is every request the execution accepted.
-        inbox: store.readRequestsOf(executionId),
+        // The inbox is the durable one: `docs/run-lifecycle.md:140` lists "inbox and
+        // orchestration positions" among the facts a continuation resolves, and the inbox
+        // table is where accepted messages live, each with the `sourceRefs` and
+        // `derivedFrom` the manifest is assembled from. Reading the requests instead
+        // answered a different question — a request is a control action, not a delivery.
+        inbox: inbox.map((row) => ({
+          id: row.id,
+          kind: row.kind,
+          state: row.state,
+          payloadRef: row.payloadRef,
+          sourceRefs: row.sourceRefs,
+          ...(row.derivedFrom.length === 0 ? {} : { derivedFrom: row.derivedFrom }),
+        })),
+        // `docs/run-lifecycle.md:140`: "a context manifest of task/finding/source
+        // references up to the observed position". The source side is the set the inbox's
+        // accepted messages carry; it is taken from those rows rather than re-derived, so a
+        // manifest entry is something the host recorded rather than something it guessed.
+        contextManifest: {
+          sources: [...new Set(inbox.flatMap((row) => row.sourceRefs))],
+        },
       };
       const id = executionId;
       await records.publish(
@@ -1802,16 +1820,16 @@ const dependencies: CliDependencies = {
           }),
         complete: (requestId, entry) => {
           store.completeRequest(requestId, entry.state, entry.resultRef);
-          // The outcome names the execution this request produced, and the inbox a
-          // continuation resolves is keyed by that execution. Writing the association here
-          // rather than at the claim is what makes it possible: the claim happens before the
-          // effect, when there is no execution to name.
+          // The request row names the execution it produced, and the outcome is what names
+          // it: the claim happens before the effect, when there is no execution yet. Without
+          // this the row's `execution_id` stays null and the request-status endpoint reports
+          // a request that never became anything.
           try {
             const outcome = JSON.parse(entry.resultRef) as { executionId?: unknown };
             if (typeof outcome.executionId === "string") store.recordRequestExecution(requestId, outcome.executionId);
           } catch {
             // A result that is not JSON still completed the request; it simply names no
-            // execution, and the inbox keeps ignoring it.
+            // execution, and the column stays null rather than being guessed at.
           }
         },
       },
