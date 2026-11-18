@@ -251,4 +251,82 @@ describe("ExecutionDriver", () => {
     expect(session.followUps).toEqual([]);
     expect(control.stateOf(executionId)).toBe("completed");
   });
+
+  it("reports the continuation delivered only after the follow-up is accepted", async () => {
+    // The deliveries claimed at the settled boundary are consumed when the
+    // injection is accepted: a follow-up that fails must leave them waiting,
+    // not lose rows that were marked consumed before anything was injected.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const session = new FakeSession();
+    session.followUp = async () => {
+      await gate;
+    };
+    const control = new ControlService({ readInput: () => "input" });
+    const started = control.submit({
+      requestId: "r1",
+      actor: { principalId: "user-1" },
+      action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
+    });
+    const executionId = started.executionId!;
+    const delivered: string[] = [];
+    const driver = new ExecutionDriver({
+      host: new SessionHost({ async open() { return session; } }),
+      control: () => control,
+      onTurnSettled: () => "read the second source",
+      onContinuationDelivered: (continuedExecutionId) => {
+        delivered.push(continuedExecutionId);
+      },
+    });
+
+    await driver.start({ ...launch, executionId }, "do the thing");
+    session.emit({ type: "agent_settled", aborted: false });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    // The follow-up has not been accepted yet, so the delivery is not consumed.
+    expect(delivered).toEqual([]);
+
+    release();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(delivered).toEqual([executionId]);
+  });
+
+  it("does not report the continuation delivered when the follow-up fails", async () => {
+    const session = new FakeSession();
+    session.followUp = async () => {
+      throw new Error("the session is gone");
+    };
+    const control = new ControlService({ readInput: () => "input" });
+    const started = control.submit({
+      requestId: "r1",
+      actor: { principalId: "user-1" },
+      action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
+    });
+    const executionId = started.executionId!;
+    const delivered: string[] = [];
+    const driver = new ExecutionDriver({
+      host: new SessionHost({ async open() { return session; } }),
+      control: () => control,
+      onTurnSettled: () => "read the second source",
+      onContinuationDelivered: (continuedExecutionId) => {
+        delivered.push(continuedExecutionId);
+      },
+    });
+
+    await driver.start({ ...launch, executionId }, "do the thing");
+    session.emit({ type: "agent_settled", aborted: false });
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(delivered).toEqual([]);
+    // The ordinary settlement records the state the session reported; the
+    // point here is that the failed follow-up consumed nothing.
+    expect(control.stateOf(executionId)).toBe("completed");
+  });
 });

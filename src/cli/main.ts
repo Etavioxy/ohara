@@ -515,6 +515,7 @@ const dependencies: CliDependencies = {
     // messaging service is built later in this composition, so the delivery is
     // late-bound rather than captured.
     let deliverMessages: ((executionId: string) => string | undefined) | undefined;
+    let confirmDelivered: ((executionId: string) => void) | undefined;
     const driver = new ExecutionDriver({
       host: sessions,
       control: () => control,
@@ -552,6 +553,13 @@ const dependencies: CliDependencies = {
         if (next.kind !== "continue") return delivered;
         goalHarnesses.persist(executionId);
         return delivered === undefined ? next.nextDirection : `${delivered}\n\n${next.nextDirection}`;
+      },
+      // The claimed message deliveries are consumed once the follow-up that
+      // carries them is accepted: `docs/rlm-runtime.md` §Agent Messaging has
+      // delivery IDs prevent duplicate injection, and a claim that was never
+      // injected stays pending instead of being lost.
+      onContinuationDelivered: (executionId) => {
+        confirmDelivered?.(executionId);
       },
       // A stop is the observable task transition the checkpoint hook listens for.
       // The capture runs before the abort, so the position it records is one the
@@ -845,11 +853,22 @@ const dependencies: CliDependencies = {
     // recipient inbox and are delivered at a settled input boundary without
     // interrupting a tool call." This is that boundary's delivery: the messages
     // waiting for the execution are handed back as the prompt the driver
-    // delivers, so they arrive as ordinary input rather than mid-turn.
+    // delivers, so they arrive as ordinary input rather than mid-turn. The rows
+    // are claimed here and consumed only when the driver reports the injection
+    // accepted — a follow-up that fails leaves the messages waiting instead of
+    // losing rows that were never delivered.
+    const claimedDeliveries = new Map<string, string[]>();
     deliverMessages = (executionId) => {
       const waiting = messaging.deliver(executionId, { atSettledBoundary: true });
       if (waiting.length === 0) return undefined;
+      claimedDeliveries.set(executionId, waiting.map((message) => message.deliveryId));
       return waiting.map((message) => message.content).join("\n\n");
+    };
+    confirmDelivered = (executionId) => {
+      const claimed = claimedDeliveries.get(executionId);
+      if (claimed === undefined) return;
+      claimedDeliveries.delete(executionId);
+      messaging.confirmDelivered(claimed);
     };
     const { messageTool } = await import("../pi/message-tool.js");
     tools.register(messageTool({ messaging }));

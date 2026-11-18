@@ -55,6 +55,15 @@ export interface ExecutionDriverOptions {
    * means no continuation is pending, and the ordinary settlement runs.
    */
   onTurnSettled?(executionId: string, generation: string): string | undefined;
+  /**
+   * Reports that the follow-up carrying a settled turn's continuation was
+   * accepted.
+   *
+   * Deliveries claimed at the settled boundary are consumed here, not at the
+   * claim: an injection the session never accepted leaves the messages waiting
+   * instead of losing rows that were marked consumed.
+   */
+  onContinuationDelivered?(executionId: string): void;
 }
 
 export interface StartedExecution {
@@ -97,7 +106,11 @@ export class ExecutionDriver {
           // last one. Delivering the continuation as a follow-up keeps the
           // session alive; settling here would end an execution whose goal is
           // still unfulfilled.
-          void session.followUp(continuation).catch(() => {
+          void session.followUp(continuation).then(() => {
+            // The injection is accepted, so the deliveries claimed at the
+            // boundary are consumed now rather than at the claim.
+            this.#options.onContinuationDelivered?.(launch.executionId);
+          }).catch(() => {
             // A follow-up that cannot be delivered leaves the goal unfulfilled
             // with no continuation pending, which the ordinary settlement below
             // then records rather than reporting a round that never ran.

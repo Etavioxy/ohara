@@ -87,6 +87,7 @@ describe("Messaging", async () => {
     });
 
     const first = messaging.deliver("agent-2", { atSettledBoundary: true });
+    messaging.confirmDelivered(first.map((message) => message.deliveryId));
     const second = messaging.deliver("agent-2", { atSettledBoundary: true });
 
     expect(first).toHaveLength(1);
@@ -215,9 +216,11 @@ describe("Messaging", async () => {
     expect(afterRestart.deliver("agent-2", { atSettledBoundary: true })).toHaveLength(1);
   });
 
-  it("records the delivery before handing the message back", async () => {
-    // A crash between the two would deliver the same message twice on the next
-    // turn, so the record is written first.
+  it("leaves a claimed delivery pending until the injection is confirmed", async () => {
+    // `docs/rlm-runtime.md` §Agent Messaging: messages are "delivered at a
+    // settled input boundary". The boundary's delivery is the claim; the row is
+    // consumed only once the injection is accepted, so a follow-up that fails
+    // leaves the message waiting instead of losing it.
     const inbox = testInbox();
     const messaging = new Messaging({
       authorizeRecipient: () => true,
@@ -234,9 +237,39 @@ describe("Messaging", async () => {
       content: "progress",
     });
 
-    const delivered = messaging.deliver("agent-2", { atSettledBoundary: true });
+    const claimed = messaging.deliver("agent-2", { atSettledBoundary: true });
 
-    expect(inbox.delivered).toEqual([delivered[0]?.deliveryId]);
+    expect(claimed).toHaveLength(1);
+    expect(messaging.pending("agent-2")).toHaveLength(1);
+
+    messaging.confirmDelivered(claimed.map((message) => message.deliveryId));
+
+    expect(messaging.pending("agent-2")).toHaveLength(0);
+    expect(inbox.delivered).toEqual([claimed[0]?.deliveryId]);
+  });
+
+  it("re-claims a delivery whose injection was never confirmed", async () => {
+    const inbox = testInbox();
+    const messaging = new Messaging({
+      authorizeRecipient: () => true,
+      authorizeSource: () => true,
+      authenticateSender: () => true,
+      inbox,
+    });
+    await messaging.send({
+      messageId: "message-1",
+      senderId: "agent-1",
+      recipientId: "agent-2",
+      sourceRefs: [],
+      derivesFromNothing: true,
+      content: "progress",
+    });
+
+    messaging.deliver("agent-2", { atSettledBoundary: true });
+
+    // The claim was never confirmed, so the next boundary hands the same
+    // message back: an injection that never happened is not a delivery.
+    expect(messaging.deliver("agent-2", { atSettledBoundary: true })).toHaveLength(1);
   });
 
   it("cannot resolve an invocation result slot or merge a fork", async () => {

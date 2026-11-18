@@ -180,16 +180,19 @@ export class Messaging {
   }
 
   /**
-   * Delivers accepted messages at a settled input boundary.
+   * Claims the accepted messages a settled boundary delivers.
    *
-   * Delivery IDs prevent duplicate injection, and recipient authorization is
-   * checked again here.
+   * Both endpoints are rechecked per message, and the provenance is resolved
+   * against current policy. The rows are not consumed here: the injection the
+   * caller performs with the claimed messages is what turns a claim into a
+   * delivery, and `confirmDelivered` records it once the injection is accepted.
+   * A follow-up that fails leaves the messages waiting instead of losing them.
    */
   deliver(recipientId: string, options: { atSettledBoundary: boolean }): AcceptedMessage[] {
     if (!options.atSettledBoundary) return [];
 
     const waiting = this.#options.inbox.waiting(recipientId);
-    const delivered: AcceptedMessage[] = [];
+    const claimed: AcceptedMessage[] = [];
     for (const message of waiting) {
       // Both endpoints are rechecked per message. `docs/rlm-runtime.md` §Agent
       // Messaging: "The host authenticates both endpoints ... Recipient
@@ -210,12 +213,23 @@ export class Messaging {
       if (derivationRefs.some((sourceRef) => this.#options.authorizeSource(recipientId, sourceRef) !== true)) {
         continue;
       }
-      // The delivery is recorded before it is handed back, so a crash between
-      // the two does not deliver the same message twice on the next turn.
-      this.#options.inbox.markDelivered(message.deliveryId);
-      delivered.push({ ...message, state: "delivered" });
+      claimed.push({ ...message, state: "delivered" });
     }
-    return delivered;
+    return claimed;
+  }
+
+  /**
+   * Records that the claimed messages were injected.
+   *
+   * `docs/rlm-runtime.md` §Agent Messaging: "Delivery IDs prevent duplicate
+   * injection." The row is consumed once the injection is accepted, so a later
+   * boundary does not hand the same message back; a claim that was never
+   * confirmed stays pending and is claimed again.
+   */
+  confirmDelivered(deliveryIds: readonly string[]): void {
+    for (const deliveryId of deliveryIds) {
+      this.#options.inbox.markDelivered(deliveryId);
+    }
   }
 
   /** Messages still waiting for a settled boundary. */
