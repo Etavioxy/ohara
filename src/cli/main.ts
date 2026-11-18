@@ -779,6 +779,7 @@ const dependencies: CliDependencies = {
     };
     const { Messaging } = await import("../rlm/messaging.js");
     const { storeInbox } = await import("../rlm/store-inbox.js");
+    const { replayAliasBindings } = await import("../tools/alias-replay.js");
     const messaging = new Messaging({
       authenticateSender: (senderId) => sessions.isLive(senderId),
       // `docs/rlm-runtime.md` §Agent Messaging: "The host authenticates both
@@ -944,6 +945,14 @@ const dependencies: CliDependencies = {
     const aliasToolInstance = (() => {
       try {
         const view = loadCatalogView(toolsetRoot);
+        // The bindings are replayed from the recorded mutations, not rebuilt
+        // empty: `docs/tool-execution.md` §Alias tool has `bind` and `unbind`
+        // "record the mutation", so the records are the durable half of the
+        // catalog. A host that restarted from an empty list would report
+        // bindings it does not hold, and a revision that restarted from "1"
+        // would accept a writer whose expected revision the durable catalog
+        // had already moved past.
+        const { bindings, revision } = replayAliasBindings(store, dataRoot());
         return new AliasTool(
           {
             nodes: [...view.executables].map((path) => ({
@@ -967,8 +976,8 @@ const dependencies: CliDependencies = {
               // has to report.
               available: view.traits.has(path),
             })),
-            bindings: [],
-            revision: "1",
+            bindings,
+            revision,
           },
           // `docs/tool-execution.md` §Alias tool: `bind` and `unbind` "compare
           // the expected revision and record the mutation." A binding that lived
