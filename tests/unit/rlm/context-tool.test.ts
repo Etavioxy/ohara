@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ContextTool, ContextError } from "../../../src/rlm/context-tool.js";
+import { ContextTool } from "../../../src/rlm/context-tool.js";
 
 const materials = new Map<string, { content: string; format: string }>([
   ["ohara://material/doc-1?revision=1", { content: "0123456789abcdef", format: "text/plain" }],
@@ -32,7 +32,9 @@ describe("ContextTool", () => {
   it("rejects a reference that is not a concrete content reference", () => {
     const context = tool();
 
-    expect(() => context.open("ohara://execution/execution-1?revision=1", "execution-1")).toThrow(ContextError);
+    expect(() => context.open("ohara://execution/execution-1?revision=1", "execution-1")).toThrow(
+      expect.objectContaining({ code: "invalid_request" }),
+    );
   });
 
   it("rechecks access on use", () => {
@@ -65,7 +67,11 @@ describe("ContextTool", () => {
     // The caller's access is withdrawn while the handle is still held.
     permitted.delete("execution-1");
 
-    expect(() => context.inspect({ handleId: handle.handleId, callerExecutionId: "execution-1", maxBytes: 8 })).toThrow(/no longer permitted/);
+    // `docs/testing/AGENTS.md` §Failure is a result: the check asserts the code
+    // and what did not happen, not just that something threw.
+    expect(() =>
+      context.inspect({ handleId: handle.handleId, callerExecutionId: "execution-1", maxBytes: 8 }),
+    ).toThrow(expect.objectContaining({ code: "access_denied" }));
     expect(checked).toEqual(["execution-1", "execution-1"]);
   });
 
@@ -85,7 +91,7 @@ describe("ContextTool", () => {
 
     expect(() =>
       context.inspect({ handleId: handle.handleId, callerExecutionId: "execution-2", maxBytes: 8 }),
-    ).toThrow(/no longer permitted/);
+    ).toThrow(expect.objectContaining({ code: "access_denied" }));
   });
 
   it("refuses a computation over a handle the computing execution may not read", async () => {
@@ -106,7 +112,7 @@ describe("ContextTool", () => {
       context.compute({
         handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-2",
       }),
-    ).rejects.toThrow(/no longer permitted/);
+    ).rejects.toMatchObject({ code: "access_denied" });
   });
 
   it("refuses a continuation passed to an execution that may not read it", async () => {
@@ -127,7 +133,7 @@ describe("ContextTool", () => {
 
     expect(() =>
       context.openContinuation(computed.continuationHandle!, "execution-2"),
-    ).toThrow(/no longer permitted/);
+    ).toThrow(expect.objectContaining({ code: "access_denied" }));
   });
 
   it("inspects a byte range without injecting the whole source", () => {
@@ -166,7 +172,7 @@ describe("ContextTool", () => {
     const handle = context.open("ohara://material/doc-1?revision=1", "execution-1");
 
     expect(() => context.inspect({ handleId: handle.handleId, callerExecutionId: "execution-1", range: { start: 0, end: 4 }, maxBytes: 0 })).toThrow(
-      ContextError,
+      expect.objectContaining({ code: "invalid_request" }),
     );
   });
 
@@ -333,7 +339,7 @@ describe("the computation bridge", () => {
 
     await expect(
       context.compute({ handleIds: [handle.handleId], program: "p", maxOutputBytes: 64, callerExecutionId: "execution-1" }),
-    ).rejects.toThrow(/no longer permitted/);
+    ).rejects.toMatchObject({ code: "access_denied" });
   });
 
   it("refuses a byte range that is not UTF-8 aligned", async () => {

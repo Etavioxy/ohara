@@ -201,10 +201,20 @@ export interface ContextToolOptions {
   invoke?: ComputeInvokeBridge;
 }
 
+/**
+ * A refused context operation.
+ *
+ * The code is what a caller and a check can tell apart: `docs/testing/AGENTS.md`
+ * §Failure is a result requires a check that expects failure to assert "its code,
+ * its state, and what did not happen", and a message alone is not a code.
+ */
 export class ContextError extends Error {
-  constructor(message: string) {
+  readonly code: "access_denied" | "invalid_request" | "unknown_handle";
+
+  constructor(code: ContextError["code"], message: string) {
     super(message);
     this.name = "ContextError";
+    this.code = code;
   }
 }
 
@@ -246,14 +256,14 @@ export class ContextTool {
   open(reference: string, callerExecutionId: string): ContextHandle {
     const kind = referenceKind(reference);
     if (kind === undefined || !OPENABLE_KINDS.has(kind)) {
-      throw new ContextError(`the context tool opens only concrete content references, not ${String(kind)}`);
+      throw new ContextError("invalid_request", `the context tool opens only concrete content references, not ${String(kind)}`);
     }
     if (!this.#options.authorize(reference, callerExecutionId)) {
-      throw new ContextError("access to the referenced material is not permitted");
+      throw new ContextError("access_denied", "access to the referenced material is not permitted");
     }
     const material = this.#options.readMaterial(reference, callerExecutionId);
     if (material === undefined) {
-      throw new ContextError(`the referenced material is unavailable: ${reference}`);
+      throw new ContextError("unknown_handle", `the referenced material is unavailable: ${reference}`);
     }
 
     const handle: HandleRecord = {
@@ -280,10 +290,10 @@ export class ContextTool {
   inspect(request: InspectRequest): InspectResult {
     const handle = this.#handle(request.handleId, request.callerExecutionId);
     if (!this.#options.authorize(handle.reference, request.callerExecutionId)) {
-      throw new ContextError("access to the referenced material is no longer permitted");
+      throw new ContextError("access_denied", "access to the referenced material is no longer permitted");
     }
     if (request.maxBytes !== undefined && request.maxBytes <= 0) {
-      throw new ContextError("the maximum result size must be positive");
+      throw new ContextError("invalid_request", "the maximum result size must be positive");
     }
 
     const bytes = Buffer.from(handle.content, "utf8");
@@ -292,10 +302,10 @@ export class ContextTool {
     if (request.range !== undefined) {
       const { start, end } = request.range;
       if (start < 0 || end < start || end > bytes.byteLength) {
-        throw new ContextError(`the byte range ${start}..${end} is outside the material`);
+        throw new ContextError("invalid_request", `the byte range ${start}..${end} is outside the material`);
       }
       if (!isUtf8Aligned(bytes, start) || !isUtf8Aligned(bytes, end)) {
-        throw new ContextError(`the byte range ${start}..${end} is not UTF-8 aligned`);
+        throw new ContextError("invalid_request", `the byte range ${start}..${end} is not UTF-8 aligned`);
       }
       const slice = bytes.subarray(start, end);
       const bounded = alignedPrefix(slice, limit);
@@ -352,12 +362,12 @@ export class ContextTool {
   openContinuation(continuationHandle: string, callerExecutionId: string): ContextHandle {
     const continuation = this.#continuations.get(continuationHandle);
     if (continuation === undefined) {
-      throw new ContextError(`unknown continuation handle: ${continuationHandle}`);
+      throw new ContextError("unknown_handle", `unknown continuation handle: ${continuationHandle}`);
     }
     // Authorized before anything is materialized: a continuation passed to
     // another execution must be refused before its content is read, not after.
     if (!this.#options.authorize(continuation.reference, callerExecutionId)) {
-      throw new ContextError("access to the referenced material is no longer permitted");
+      throw new ContextError("access_denied", "access to the referenced material is no longer permitted");
     }
     const rest =
       continuation.kind === "remainder"
@@ -379,7 +389,7 @@ export class ContextTool {
   #remainderOf(handleId: string, offset: number, continuationHandle: string, callerExecutionId: string): string {
     const source = this.#handle(handleId, callerExecutionId);
     if (!this.#options.authorize(source.reference, callerExecutionId)) {
-      throw new ContextError("access to the referenced material is no longer permitted");
+      throw new ContextError("access_denied", "access to the referenced material is no longer permitted");
     }
     this.#continuations.delete(continuationHandle);
     return Buffer.from(source.content, "utf8").subarray(offset).toString("utf8");
@@ -411,13 +421,13 @@ export class ContextTool {
    */
   async compute(request: ComputeRequest & Record<string, unknown>): Promise<ComputeResult> {
     if ("allowShell" in request) {
-      throw new ContextError("the computation interface accepts no general command execution");
+      throw new ContextError("invalid_request", "the computation interface accepts no general command execution");
     }
     if ("mutateMemory" in request) {
-      throw new ContextError("the computation interface accepts no Memory mutation");
+      throw new ContextError("invalid_request", "the computation interface accepts no Memory mutation");
     }
     if (request.maxOutputBytes <= 0) {
-      throw new ContextError("the output ceiling must be positive");
+      throw new ContextError("invalid_request", "the output ceiling must be positive");
     }
 
     const handles = request.handleIds.map((handleId) => this.#handle(handleId, request.callerExecutionId));
@@ -426,7 +436,7 @@ export class ContextTool {
       // handle: a handle shared to another execution would otherwise pass the
       // preflight under the opener's rights.
       if (!this.#options.authorize(handle.reference, request.callerExecutionId)) {
-        throw new ContextError("access to the referenced material is no longer permitted");
+        throw new ContextError("access_denied", "access to the referenced material is no longer permitted");
       }
     }
 
@@ -454,7 +464,7 @@ export class ContextTool {
       ...(request.signal === undefined ? {} : { signal: request.signal }),
       read: (handleId, range) => {
         if (!named.has(handleId)) {
-          throw new ContextError(`the computation did not name the handle ${handleId}`);
+          throw new ContextError("unknown_handle", `the computation did not name the handle ${handleId}`);
         }
         const handle = this.#handle(handleId, request.callerExecutionId);
         // Rechecked on every read against the execution running the computation,
@@ -462,21 +472,21 @@ export class ContextTool {
         // execution would otherwise be read under the opener's authority, which
         // is the delegation the scope exists to bound.
         if (!this.#options.authorize(handle.reference, request.callerExecutionId)) {
-          throw new ContextError("access to the referenced material is no longer permitted");
+          throw new ContextError("access_denied", "access to the referenced material is no longer permitted");
         }
         const bytes = Buffer.from(handle.content, "utf8");
         if (range === undefined) return handle.content;
         if (range.start < 0 || range.end < range.start || range.end > bytes.byteLength) {
-          throw new ContextError(`the byte range ${range.start}..${range.end} is outside the material`);
+          throw new ContextError("invalid_request", `the byte range ${range.start}..${range.end} is outside the material`);
         }
         if (!isUtf8Aligned(bytes, range.start) || !isUtf8Aligned(bytes, range.end)) {
-          throw new ContextError(`the byte range ${range.start}..${range.end} is not UTF-8 aligned`);
+          throw new ContextError("invalid_request", `the byte range ${range.start}..${range.end} is not UTF-8 aligned`);
         }
         return bytes.subarray(range.start, range.end).toString("utf8");
       },
       invoke: (childRequest) => {
         if (bridge === undefined) {
-          throw new ContextError("the host provides no recursive-call bridge to this computation");
+          throw new ContextError("invalid_request", "the host provides no recursive-call bridge to this computation");
         }
         return bridge({
           callerExecutionId: request.callerExecutionId,
@@ -532,7 +542,7 @@ export class ContextTool {
       const opened = this.openContinuation(handleId, callerExecutionId);
       return this.#handle(opened.handleId, callerExecutionId);
     }
-    throw new ContextError(`unknown context handle: ${handleId}`);
+    throw new ContextError("unknown_handle", `unknown context handle: ${handleId}`);
   }
 }
 
