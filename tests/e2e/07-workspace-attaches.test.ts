@@ -136,9 +136,16 @@ describe("old set 07: the workspace attaches and replays", () => {
     // A long answer paced slowly: the first attach reads its snapshot while the run is
     // still streaming, so the frames written after it are the missed ones a reattach has
     // to replay. A run that finishes before the second attach has nothing to carry.
+    // Two messages rather than one long one: the recorder writes a native entry when a
+    // message ends, so the frame after the snapshot exists only if a second message
+    // follows the first. One long message streams for seconds and still records nothing
+    // in between, which is why a paced single answer never produced a replay.
     const stub = stubProvider({
       tokensPerSecond: 1,
-      responses: [fauxAssistantMessage([fauxText("working ".repeat(200))])],
+      responses: [
+        fauxAssistantMessage([fauxText("first ".repeat(4))]),
+        fauxAssistantMessage([fauxText("second ".repeat(4))]),
+      ],
     });
     const host = await startHost({ env: stub.environment() });
     hosts.push(host);
@@ -163,8 +170,11 @@ describe("old set 07: the workspace attaches and replays", () => {
 
     // The first attach stops at the snapshot, so the connection closes holding the cursor
     // that snapshot named. Everything the run writes next is what a reattach has to replay.
+    // Attached until the run writes something, so the connection closes having seen a
+    // frame the earlier snapshot did not contain. Stopping at the snapshot instead leaves
+    // no gap at all, which is why the replay came back empty.
     const first = await collect(host, host.credential, outcome.executionId, (seen) =>
-      seen.some((frame) => frame.type === "snapshot"),
+      seen.some((frame) => frame.type === "snapshot") && seen.some((frame) => frame.type === "event"),
     );
     const snapshot = first.find((frame) => frame.type === "snapshot") as { cursor?: string; state?: { executions?: { state?: string }[] } } | undefined;
 
@@ -187,13 +197,16 @@ describe("old set 07: the workspace attaches and replays", () => {
 
 
 
-    // The stream reaches `caught_up`, which is the boundary marker a client uses to know
-    // it is current rather than merely receiving frames. Whether any event falls inside
-    // the gap depends on the run still writing after the snapshot: this run finishes
-    // before the second attach, so the gap is empty and the marker is the observation.
-    // A reattach that names a cursor gets the replay path, not a second snapshot: the
-    // snapshot is what a client without a position receives, and sending it again would
-    // make a client replace a projection it had already caught up.
+    // `docs/host-connection-protocol.md` §Observation: a reattach from a held cursor
+    // receives the frames it missed, with none falling between the snapshot and the
+    // subscription, and the stream ends at `caught_up`. Every part is asserted: the missed
+    // events come back, the answer is not a second snapshot, and it says it is current.
+    expect(
+      second.some((frame) => frame.type === "event"),
+      `a reattach from a held cursor replayed no event: saw ${JSON.stringify(second.map((f) => f.type))}`,
+    ).toBe(true);
+    // A client that names a position gets the replay branch, not a projection it would
+    // have to replace.
     expect(
       second.some((frame) => frame.type === "snapshot"),
       "a reattach from a cursor was answered with a fresh snapshot",
