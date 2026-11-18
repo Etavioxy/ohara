@@ -49,16 +49,16 @@ function isDuplicateIdentity(error: unknown): boolean {
   return error.message.includes("UNIQUE constraint failed");
 }
 
-/** The content a payload reference resolves to, or empty when it names nothing. */
-function readContent(store: MessageInboxStore, dataRoot: string, payloadRef: string): string {
+/** The content a payload reference resolves to, or `undefined` when it names nothing readable. */
+function readContent(store: MessageInboxStore, dataRoot: string, payloadRef: string): string | undefined {
   const parsed = parseRecordReference(payloadRef);
-  if (parsed === undefined) return "";
+  if (parsed === undefined) return undefined;
   const locator = store.readRecordLocator(parsed.id, parsed.revision);
-  if (locator === undefined) return "";
+  if (locator === undefined) return undefined;
   try {
     return readFileSync(join(dataRoot, locator), "utf8");
   } catch {
-    return "";
+    return undefined;
   }
 }
 
@@ -92,7 +92,13 @@ export function storeInbox(options: StoreInboxOptions): MessageInbox {
       options.store
         .readInbox(recipientId)
         .filter((row) => row.state === "accepted")
-        .map((row) => ({
+        // A payload that does not resolve is not an intentionally empty
+        // message: claiming it would hand the recipient a blank body
+        // indistinguishable from one the sender wrote. The row stays pending,
+        // inspectable, until its payload is readable.
+        .map((row) => ({ row, content: readContent(options.store, options.dataRoot, row.payloadRef) }))
+        .filter((entry): entry is { row: InboxRow; content: string } => entry.content !== undefined)
+        .map(({ row, content }) => ({
           messageId: row.id,
           senderId: row.senderId ?? "",
           recipientId: row.recipientId,
@@ -100,7 +106,7 @@ export function storeInbox(options: StoreInboxOptions): MessageInbox {
           // The derivation the delivery recheck resolves is the one the row
           // carried: a wider `derivedFrom` survives the restart with the row.
           ...(row.derivedFrom.length === 0 ? {} : { derivedFrom: row.derivedFrom }),
-          content: readContent(options.store, options.dataRoot, row.payloadRef),
+          content,
           deliveryId: row.id,
           state: "accepted" as const,
         })),

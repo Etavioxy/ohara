@@ -208,6 +208,18 @@ describe("webSearchCacheGuard", () => {
     expect((outcome as { reason: string }).reason).toContain("disclose");
   });
 
+  it("blocks a source check whose execution may not disclose material to the service", () => {
+    // The host does not control what the extension's source check transmits, so
+    // it is gated by the outbound policy like the search and fetch calls.
+    const auth = authorization({ authorizesOutbound: () => false });
+    const { api, call } = extensionApi();
+    webSearchCacheGuard({ executionId: "execution-1", authorization: auth })(api);
+
+    const outcome = call({ toolName: "source_check", input: { sources: ["https://example.test"] } });
+
+    expect(outcome).toMatchObject({ block: true });
+  });
+
   it("does not gate a cached-content read by the outbound policy", () => {
     // Reading cached content back sends nothing to the service; its gate is the
     // cached-read authorization, not the disclosure grant.

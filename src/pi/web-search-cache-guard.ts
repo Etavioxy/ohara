@@ -27,6 +27,17 @@ const CACHED_CONTENT_TOOL = "get_search_content";
 /** The tools whose results carry a response ID the host must record. */
 const RESPONSE_PRODUCING_TOOLS: ReadonlySet<string> = new Set(["web_search", "fetch_content"]);
 
+/**
+ * The tools whose invocation may send material to the receiving service.
+ *
+ * `docs/tool-execution.md` §Data-flow labels: "External disclosure also
+ * requires authorization for the receiving service." A search or fetch sends
+ * the query or URL; a source check may send material for verification — the
+ * host does not control what the extension transmits, so every tool beyond the
+ * cached-content read is gated by the outbound policy.
+ */
+const OUTBOUND_TOOLS: ReadonlySet<string> = new Set(["web_search", "fetch_content", "source_check"]);
+
 /** The extension's tools, each of which the host gates by tool authority. */
 const WEB_SEARCH_TOOLS: ReadonlySet<string> = new Set(["web_search", "fetch_content", "get_search_content", "source_check"]);
 
@@ -103,13 +114,10 @@ export function webSearchCacheGuard(options: WebSearchCacheGuardOptions): Extens
           reason: `the ${event.toolName} tool is not in this execution's scope`,
         };
       }
-      // The tools that send material to the receiving service are the ones the
-      // outbound policy gates: a query or fetch is the disclosure the data-flow
-      // labels require authorization for.
-      if (
-        RESPONSE_PRODUCING_TOOLS.has(event.toolName) &&
-        !options.authorization.authorizesOutbound(options.executionId)
-      ) {
+      // The tools that may send material to the receiving service are the ones
+      // the outbound policy gates; reading the host's own cache back sends
+      // nothing and is gated by the cached-read authorization instead.
+      if (OUTBOUND_TOOLS.has(event.toolName) && !options.authorization.authorizesOutbound(options.executionId)) {
         return {
           block: true,
           reason: `the ${event.toolName} call is not authorized to disclose material to the search service`,

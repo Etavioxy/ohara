@@ -144,16 +144,23 @@ describe("storeInbox", async () => {
 
   it("reads the sender's message identity back after a reopen", async () => {
     const store = memoryInboxStore();
-    await storeInboxOver(store, tmpdir()).inbox.record(acceptedMessage());
+    const dataRoot = mkdtempSync(join(tmpdir(), "ohara-inbox-"));
+    try {
+      writeFileSync(join(dataRoot, "payload-1"), "progress", "utf8");
+      store.locators.set("message-1@1", "payload-1");
+      await storeInboxOver(store, dataRoot).inbox.record(acceptedMessage());
 
-    // A second adapter over the same store is what a restart looks like: the
-    // identity it reads back is the one the sender chose, not the row key of a
-    // per-acceptance receipt.
-    const afterRestart = storeInboxOver(store, tmpdir()).inbox;
+      // A second adapter over the same store is what a restart looks like: the
+      // identity it reads back is the one the sender chose, not the row key of a
+      // per-acceptance receipt.
+      const afterRestart = storeInboxOver(store, dataRoot).inbox;
 
-    expect(afterRestart.waiting("agent-2")).toEqual([
-      expect.objectContaining({ messageId: "message-1", deliveryId: "message-1" }),
-    ]);
+      expect(afterRestart.waiting("agent-2")).toEqual([
+        expect.objectContaining({ messageId: "message-1", deliveryId: "message-1" }),
+      ]);
+    } finally {
+      rmSync(dataRoot, { recursive: true, force: true });
+    }
   });
 
   it("carries the derivation the delivery recheck resolves through a reopen", async () => {
@@ -162,21 +169,28 @@ describe("storeInbox", async () => {
     // lived only in the acceptance call would vanish at the restart, and the
     // delivery would recheck an incomplete derivation.
     const store = memoryInboxStore();
-    await storeInboxOver(store, tmpdir()).inbox.record(
-      acceptedMessage({
-        sourceRefs: ["ohara://probe/visa?revision=1"],
-        derivedFrom: ["ohara://probe/other?revision=1"],
-      }),
-    );
+    const dataRoot = mkdtempSync(join(tmpdir(), "ohara-inbox-"));
+    try {
+      writeFileSync(join(dataRoot, "payload-1"), "progress", "utf8");
+      store.locators.set("message-1@1", "payload-1");
+      await storeInboxOver(store, dataRoot).inbox.record(
+        acceptedMessage({
+          sourceRefs: ["ohara://probe/visa?revision=1"],
+          derivedFrom: ["ohara://probe/other?revision=1"],
+        }),
+      );
 
-    const afterRestart = storeInboxOver(store, tmpdir()).inbox;
+      const afterRestart = storeInboxOver(store, dataRoot).inbox;
 
-    expect(afterRestart.waiting("agent-2")).toEqual([
-      expect.objectContaining({
-        sourceRefs: ["ohara://probe/visa?revision=1"],
-        derivedFrom: ["ohara://probe/other?revision=1"],
-      }),
-    ]);
+      expect(afterRestart.waiting("agent-2")).toEqual([
+        expect.objectContaining({
+          sourceRefs: ["ohara://probe/visa?revision=1"],
+          derivedFrom: ["ohara://probe/other?revision=1"],
+        }),
+      ]);
+    } finally {
+      rmSync(dataRoot, { recursive: true, force: true });
+    }
   });
 
   it("refuses a repeated message identity", async () => {
@@ -206,16 +220,16 @@ describe("storeInbox", async () => {
     }
   });
 
-  it("reports empty content for a reference that does not resolve", async () => {
+  it("does not claim a message whose payload does not resolve", async () => {
     const store = memoryInboxStore();
     const { inbox } = storeInboxOver(store, tmpdir());
     await inbox.record(acceptedMessage());
 
-    // A payload that could not be published leaves the reference unresolvable,
-    // which the delivery path reports rather than delivering a blank message.
-    const [waiting] = inbox.waiting("agent-2");
-
-    expect(waiting?.content).toBe("");
+    // A payload that could not be published or has since become unreadable is
+    // not an intentionally empty message: claiming it would hand the recipient
+    // a blank body indistinguishable from one the sender wrote. The row stays
+    // pending, inspectable, until its payload is readable.
+    expect(inbox.waiting("agent-2")).toHaveLength(0);
   });
 
   it("marks the delivery consumed by the row identity", async () => {

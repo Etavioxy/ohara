@@ -706,17 +706,25 @@ export class RlmRuntime {
     };
 
     if (this.#supersededCallers.has(record.callerExecutionId)) {
-      record.state = "retained";
+      // The result is held before the state moves: a persistence failure leaves
+      // the record pending-with-result, which a retry reads instead of
+      // launching a second child, while the durable row stays pending for the
+      // restart's own reconciliation.
       record.result = settled;
-      await this.#options.settleInvocation?.(record);
+      await this.#options.settleInvocation?.({ ...record, state: "retained" });
+      record.state = "retained";
       return record;
     }
 
-    record.state = "settled";
     record.result = settled;
     // A settled slot is what a restart delivers to the reconstructed caller, so
-    // it is persisted here rather than only when the invocation failed.
-    await this.#options.settleInvocation?.(record);
+    // it is persisted here rather than only when the invocation failed. The
+    // state moves to `settled` only after the write succeeds: a persistence
+    // failure leaves the record pending-with-result — the retry returns the
+    // held result instead of launching a second child, and the durable row
+    // stays pending for the restart's reconciliation.
+    await this.#options.settleInvocation?.({ ...record, state: "settled" });
+    record.state = "settled";
     return record;
   }
 
@@ -759,9 +767,14 @@ export class RlmRuntime {
 
   async #decide(record: InvocationRecord, result: InvocationResult): Promise<InvocationResult> {
     if (!DECIDED.has(record.state)) {
-      record.state = result.outcome === "failed" ? "failed" : "settled";
+      // The result is held before the state moves: a persistence failure leaves
+      // the record pending-with-result, which a retry reads instead of
+      // launching a second child, while the durable row stays pending for the
+      // restart's own reconciliation.
       record.result = result;
-      await this.#options.settleInvocation?.(record);
+      const state = result.outcome === "failed" ? "failed" : "settled";
+      await this.#options.settleInvocation?.({ ...record, state });
+      record.state = state;
     }
     return record.result ?? result;
   }

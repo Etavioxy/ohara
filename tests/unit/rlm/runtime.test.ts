@@ -661,11 +661,43 @@ describe("RlmRuntime", () => {
     expect((await second).outcome).toBe("completed");
   });
 
+  it("retains the result in memory when its settlement could not be persisted", async () => {
+    // A persistence failure must not represent the slot as settled: the record
+    // stays pending-with-result, a retry returns the held result instead of
+    // launching a second child, and the durable row stays pending for the
+    // restart's own reconciliation.
+    let launches = 0;
+    const rlm = new RlmRuntime({
+      limits: { maxDepth: 3, maxInvocations: 5, maxRunnableChildren: 2 },
+      resolveProfile: (ref) => ({ profileId: ref, provider: "stub", model: "stub-model", capabilities: [] }),
+      callerScopeOf: () => "scope-main",
+      parentChainOf: () => [],
+      intersectScope: (_caller: string, requested: string) => requested,
+      launchChild: async () => {
+        launches += 1;
+        return { childExecutionId: "child", probeRecordRefs: [], unresolved: [] };
+      },
+      settleInvocation: async () => {
+        throw new Error("the record could not be published");
+      },
+    });
+
+    await expect(rlm.invoke(request)).rejects.toThrow(/could not be published/);
+    expect(launches).toBe(1);
+
+    const invocationId = rlm.invocations()[0]?.invocationId;
+    const retry = await rlm.invoke(request);
+
+    expect(launches).toBe(1);
+    expect(retry.outcome).toBe("completed");
+    expect(rlm.status(invocationId ?? "", "execution-1").state).toBe("pending");
+  });
+
   it("records a failed invocation with missing_result when the turn ends without one", async () => {
     const rlm = runtime();
     const invocation = rlm.begin(request);
 
-    rlm.finishWithoutResult(invocation.invocationId, "execution-1");
+    await rlm.finishWithoutResult(invocation.invocationId, "execution-1");
 
     expect(rlm.status(invocation.invocationId, "execution-1").state).toBe("failed");
     expect(rlm.status(invocation.invocationId, "execution-1").result?.error?.code).toBe("missing_result");
