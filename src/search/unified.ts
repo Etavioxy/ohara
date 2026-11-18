@@ -18,7 +18,7 @@
  * reindex replaces them wholesale from the sources the host supplies.
  */
 
-import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { ExecutionStore } from "../storage/execution-store.js";
 
 /**
@@ -255,12 +255,10 @@ export function parseUnifiedSearchRequest(payload: Record<string, unknown>): Uni
   };
 }
 
-/** Compares two hex tags without leaking where they differ. */
+/** Compares two hex tags in constant time. */
 function timingSafeEqualStrings(left: string, right: string): boolean {
   if (left.length !== right.length) return false;
-  let difference = 0;
-  for (let index = 0; index < left.length; index += 1) difference |= left.charCodeAt(index) ^ right.charCodeAt(index);
-  return difference === 0;
+  return timingSafeEqual(Buffer.from(left, "utf8"), Buffer.from(right, "utf8"));
 }
 
 /** Bookkeeping the projections cannot carry themselves: the snapshot identity. */

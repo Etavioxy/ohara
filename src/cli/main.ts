@@ -1265,7 +1265,11 @@ const dependencies: CliDependencies = {
     const { readFile: readKeyFile, writeFile: writeKeyFile, mkdir: makeKeyDirectory } = await import("node:fs/promises");
     const { randomBytes: freshKey } = await import("node:crypto");
     const searchCursorKeyPath = join(runtimeDirectory(), "search-cursor.key");
-    const searchCursorKey = await readKeyFile(searchCursorKeyPath).catch(async () => {
+    const searchCursorKey = await readKeyFile(searchCursorKeyPath).catch(async (error: NodeJS.ErrnoException) => {
+      // Only a missing key is created. Any other read failure — permissions,
+      // I/O, a truncated file — is reported rather than masked by writing a new
+      // key over continuations the host already issued.
+      if (error.code !== "ENOENT") throw error;
       await makeKeyDirectory(runtimeDirectory(), { recursive: true, mode: 0o700 });
       const created = freshKey(32);
       await writeKeyFile(searchCursorKeyPath, created, { mode: 0o600 });
