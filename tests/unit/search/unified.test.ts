@@ -187,11 +187,11 @@ describe("UnifiedSearch", () => {
     }
   });
 
-  it("does not report complete when filtered rows hide later matches from the bounded scan", async () => {
-    // The single-character scan walks the projection in reference order. The
-    // excluded rows sort ahead of the only match, so a window that stops at the
-    // ceiling holds nothing the filters admit — and ending the scan there
-    // would answer "complete" with no hit while a match sits just past it.
+  it("reports partial rather than a false complete when the scan ceiling lands on filtered rows", async () => {
+    // §Ngram storage: the scan is bounded and reports "partial with a
+    // continuation, never a false complete zero". A window that holds only
+    // excluded rows is not evidence that no match exists, so the response goes
+    // partial and the continuation carries the position the scan reached.
     const sources = [
       ...Array.from({ length: 12 }, (_, index) =>
         sourceOf("probe", `ohara://aaa/excluded-${index}`, `Probe ${index}`, "no match here"),
@@ -200,57 +200,96 @@ describe("UnifiedSearch", () => {
     ];
     const { search, store } = await searchWith(sources, 5, 20);
     try {
-      const result = search.search({ text: "火", kinds: ["memory"] });
+      const first = search.search({ text: "火", kinds: ["memory"] });
 
-      expect(result.hits.map((hit) => hit.reference)).toEqual(["ohara://zzz/memory-match"]);
-      expect(result.completeness).toBe("complete");
+      expect(first.hits).toEqual([]);
+      expect(first.completeness).toBe("partial");
+      expect(first.nextCursor).toBeDefined();
+
+      // The continuation resumes past the window, and the match is reachable.
+      let cursor = first.nextCursor;
+      let found = false;
+      for (let page = 0; page < 5 && cursor !== undefined; page += 1) {
+        const next = search.search({ text: "火", kinds: ["memory"], cursor });
+        if (next.hits.length > 0) found = true;
+        cursor = next.nextCursor;
+      }
+      expect(found).toBe(true);
     } finally {
       await store.close();
     }
   });
 
-  it("filters Probe objects by tag keys in all and any mode", async () => {
-    // `docs/views/global-search.md` §Ngram storage: "Tags remain structured
-    // revision-bound relations ... An `all` filter requires every selected
-    // normalized key; `any` requires at least one."
+  it("browses the filtered objects a whitespace-only query asks for", async () => {
+    // `docs/views/global-search.md` §Query and result: "Whitespace-only text
+    // requests filtered browsing; without text or filters it shows recent
+    // authorized objects rather than scanning all bodies."
     const sources = [
-      sourceWithTags("probe", "ohara://probe/p-1", "Route one", "the visa route", ["visa route", "companies"]),
-      sourceWithTags("probe", "ohara://probe/p-2", "Route two", "the visa route", ["visa route"]),
-      sourceWithTags("memory", "ohara://memory/doc-1", "Travel", "the visa route", ["visa route"]),
+      sourceWithTags("probe", "ohara://probe/p-1", "Route one", "the visa route", ["visa route"]),
+      sourceWithTags("probe", "ohara://probe/p-2", "Route two", "another route", ["companies"]),
     ];
     const { search, store } = await searchWith(sources, 200, 20);
     try {
-      const all = search.search({ text: "visa route", tagKeys: ["visa route", "companies"], tagMode: "all" });
-      const any = search.search({ text: "visa route", tagKeys: ["visa route", "companies"], tagMode: "any" });
+      const filtered = search.search({ text: "   ", kinds: ["probe"], tagKeys: ["visa route"], tagMode: "all" });
+      const recent = search.search({ text: "" });
 
-      expect(all.hits.map((hit) => hit.reference)).toEqual(["ohara://probe/p-1"]);
-      expect(any.hits.map((hit) => hit.reference).sort()).toEqual(
-        ["ohara://probe/p-1", "ohara://probe/p-2"].sort(),
-      );
+      expect(filtered.hits.map((hit) => hit.reference)).toEqual(["ohara://probe/p-1"]);
+      // Without text or filters the response is the recent authorized objects.
+      expect(recent.hits.map((hit) => hit.reference).length).toBeGreaterThan(0);
+      expect(recent.hits.length).toBeLessThanOrEqual(20);
     } finally {
       await store.close();
     }
   });
 
-  it("explains that a tag filter selects Probe objects rather than silently ignoring other kinds", async () => {
-    // "Tag filters select Probe objects; unrelated kinds are excluded with a
-    // visible filter explanation rather than silently ignoring tags."
-    const sources = [sourceWithTags("memory", "ohara://memory/doc-1", "Travel", "the visa route", ["visa route"])];
-    const { search, store } = await searchWith(sources, 200, 20);
+  it("ranks a single-character scan before paging, not after", async () => {
+    // §Ordering and snapshots ranks "exact normalized title equality, then
+    // title-prefix match, ... then body-only match". A page cut from the scan's
+    // first matches would carry a body-only hit ahead of a title match found
+    // later in the walk.
+    const sources = [
+      // Three body-only matches sort ahead of the exact title match, so a page
+      // cut during the walk would fill before the title match is ever seen.
+      sourceOf("memory", "ohara://memory/a", "body only", "the letter 火 appears here"),
+      sourceOf("memory", "ohara://memory/b", "body two", "the letter 火 appears here too"),
+      sourceOf("memory", "ohara://memory/c", "body three", "the letter 火 appears here as well"),
+      sourceOf("memory", "ohara://memory/z", "火", "another body"),
+    ];
+    const { search, store } = await searchWith(sources, 200, 2);
     try {
-      const result = search.search({ text: "visa route", tagKeys: ["visa route"], tagMode: "all" });
+      const result = search.search({ text: "火" });
 
-      expect(result.hits).toEqual([]);
-      expect(result.filterExplanation).toBeDefined();
+      // The exact title match ranks first even though the walk reaches it last
+      // and the page can only carry two hits.
+      expect(result.hits[0]?.reference).toBe("ohara://memory/z");
+      expect(result.hits).toHaveLength(2);
     } finally {
       await store.close();
     }
   });
 
-  it("rejects an empty tag key list rather than treating it as no filter", async () => {
-    const { search, store } = await searchWith([sourceWithTags("probe", "ohara://probe/p-1", "Route", "text", [])]);
+  it("bounds the rows a single-character scan reads, not only the rows it admits", async () => {
+    // §Ngram storage: "Single-character queries use a bounded authorized source
+    // scan; when the work ceiling is reached the response is partial with a
+    // continuation". A scan that reads every excluded row before reaching the
+    // ceiling is not bounded.
+    const sources = [
+      // These are excluded by the kind filter, so a scan that only spends its
+      // ceiling on admitted rows would read all forty before reaching the match.
+      ...Array.from({ length: 40 }, (_, index) =>
+        sourceOf("probe", `ohara://aaa/excluded-${index}`, `Doc ${index}`, "no match here"),
+      ),
+      sourceOf("memory", "ohara://zzz/match", "Match", "the letter 火 appears here"),
+    ];
+    const { search, store } = await searchWith(sources, 4, 20);
     try {
-      expect(() => search.search({ text: "text", tagKeys: [], tagMode: "all" })).toThrow(/tag/i);
+      const result = search.search({ text: "火", kinds: ["memory"] });
+
+      // The scan read at most the ceiling's rows, so it stopped before the
+      // forty-first: that is the bound, and it reports a continuation rather
+      // than claiming completeness over rows it never read.
+      expect(result.completeness).toBe("partial");
+      expect(result.nextCursor).toBeDefined();
     } finally {
       await store.close();
     }

@@ -295,8 +295,12 @@ export class UnifiedSearch {
     tagKeys?: string[];
     tagMode?: "all" | "any";
   }): UnifiedResult {
+    // "Whitespace-only text requests filtered browsing": the emptiness test is
+    // over the normalized text with surrounding whitespace removed, because three
+    // spaces are three characters and would otherwise read as a real query.
     const normalizedQuery = normalize(input.text);
-    const characters = [...normalizedQuery];
+    const trimmedQuery = normalizedQuery.trim();
+    const characters = [...trimmedQuery];
     const kinds = input.kinds;
     const terms = (input.terms ?? input.text.split(/\s+/)).map((term) => normalize(term)).filter((term) => term.length > 0);
     const dates = {
@@ -310,7 +314,7 @@ export class UnifiedSearch {
     }
     const tagFilter =
       input.tagKeys === undefined ? undefined : { keys: input.tagKeys.map(normalize), mode: input.tagMode ?? "all" };
-    const request = this.#requestDigest(normalizedQuery, kinds, terms, dates, tagFilter);
+    const request = this.#requestDigest(trimmedQuery, kinds, terms, dates, tagFilter);
     const snapshotRevision = this.#snapshotRevision();
     // A cursor names its own query, so a continuation returns the query it
     // continues rather than a new identity every page.
@@ -323,16 +327,24 @@ export class UnifiedSearch {
     const authorized = this.#authorizedReferences();
     this.#dates = dates;
 
-    // Whitespace-only text requests filtered browsing, not a body scan.
+    // §Query and result: "Whitespace-only text requests filtered browsing;
+    // without text or filters it shows recent authorized objects rather than
+    // scanning all bodies." Both are browsing: the same walk as the bounded scan,
+    // with no character to match and the recent-first ordering instead of term
+    // ranking.
     if (characters.length === 0) {
-      return { queryId, snapshotRevision, hits: [], completeness: "complete" };
+      return this.#browse(kinds, authorized, continuation?.cursor, tagFilter, {
+        queryId,
+        request,
+        snapshotRevision,
+      });
     }
 
     const hits =
       characters.length >= 3
-        ? this.#projectedSearch(normalizedQuery, kinds, authorized, terms, tagFilter)
+        ? this.#projectedSearch(trimmedQuery, kinds, authorized, terms, tagFilter)
         : characters.length === 2
-          ? this.#bigramSearch(normalizedQuery, kinds, authorized, terms, tagFilter)
+          ? this.#bigramSearch(trimmedQuery, kinds, authorized, terms, tagFilter)
           : [];
     const explanation =
       tagFilter === undefined ? undefined : "the tag filter selects Probe objects, so other kinds are excluded";
@@ -343,7 +355,7 @@ export class UnifiedSearch {
       );
     }
     return this.#withExplanation(
-      this.#boundedScan(normalizedQuery[0]!, kinds, authorized, continuation?.cursor, terms, tagFilter, {
+      this.#boundedScan(trimmedQuery[0]!, kinds, authorized, continuation?.cursor, terms, tagFilter, {
         queryId,
         request,
         snapshotRevision,
@@ -687,6 +699,78 @@ export class UnifiedSearch {
     return `${from > 0 ? "…" : ""}${original.slice(from, to)}${to < original.length ? "…" : ""}`;
   }
 
+  /**
+   * Browses the projection without a query term.
+   *
+   * Rows are read under the same ceiling the characterized scan uses, so
+   * "recent authorized objects" is a bounded page with a continuation rather
+   * than an unbounded enumeration. The order is recorded time descending, then
+   * stable identity — the ordering contract's last two keys, which is all a
+   * termless browse can offer.
+   */
+  #browse(
+    kinds: readonly SearchObjectKind[] | undefined,
+    authorized: Set<string>,
+    continuation: CursorPayload | undefined,
+    tagFilter: TagFilter | undefined,
+    identity: { queryId: string; request: string; snapshotRevision: string },
+  ): UnifiedResult {
+    const offset = continuation?.offset ?? 0;
+    const hits: UnifiedHit[] = [];
+    let consumedRows = offset;
+    let exhausted = false;
+    while (hits.length < this.#options.pageSize && consumedRows - offset < this.#options.workCeiling) {
+      const row = this.#options.store
+        .query<Record<string, unknown>>(
+          `select reference, revision, kind, title, normalized_title, normalized_body, body, recorded_at, tags_json
+           from search_documents order by recorded_at desc, kind, reference limit 1 offset ?`,
+          consumedRows,
+        )
+        .at(0);
+      if (row === undefined) {
+        exhausted = true;
+        break;
+      }
+      consumedRows += 1;
+      const document = this.#documentOfRow(row);
+      if (!this.#admitsTags(document, tagFilter)) continue;
+      if (!this.#admits(document.kind, kinds, document.recordedAt, this.#dates)) continue;
+      if (!authorized.has(document.reference)) continue;
+      hits.push({
+        kind: document.kind,
+        reference: document.reference,
+        revision: document.revision,
+        title: document.title,
+        // A browse has no matched position, so its excerpt is the body's start.
+        excerpt: document.body.slice(0, 80),
+        matchedTerms: 0,
+        occurrences: 0,
+        recordedAt: document.recordedAt,
+      });
+    }
+    const complete = exhausted;
+    const cursor = complete
+      ? undefined
+      : this.#encodeCursor({
+          version: 1,
+          queryId: identity.queryId,
+          request: identity.request,
+          snapshotRevision: identity.snapshotRevision,
+          offset: consumedRows,
+          ...this.#bindingDigest(),
+        });
+    return {
+      queryId: identity.queryId,
+      snapshotRevision: identity.snapshotRevision,
+      hits,
+      ...(cursor === undefined ? {} : { nextCursor: cursor }),
+      completeness: complete ? "complete" : "partial",
+      ...(tagFilter === undefined
+        ? {}
+        : { filterExplanation: "the tag filter selects Probe objects, so other kinds are excluded" }),
+    };
+  }
+
   #boundedScan(
     character: string,
     kinds: readonly SearchObjectKind[] | undefined,
@@ -704,10 +788,12 @@ export class UnifiedSearch {
     let consumedRows = offset;
     let scanned = 0;
     let exhausted = false;
-    // The scan pages through the authorized documents under the work ceiling.
-    // It reads one row at a time so the ceiling is spent on the rows it
-    // actually examined, and it keeps going past rows the filters exclude:
-    // those cost no authorization work and cannot end the scan.
+    // §Ngram storage: "Single-character queries use a bounded authorized source
+    // scan; when the work ceiling is reached the response is partial with a
+    // continuation." The ceiling bounds the ROWS READ, because reading is the
+    // work: a scan that walks every excluded row before its ceiling is reached
+    // is not bounded, and one that stops early would answer over rows it never
+    // examined.
     while (scanned < this.#options.workCeiling) {
       const row = this.#options.store
         .query<Record<string, unknown>>(
@@ -721,20 +807,22 @@ export class UnifiedSearch {
         break;
       }
       consumedRows += 1;
+      scanned += 1;
       const document = this.#documentOfRow(row);
       if (!this.#admitsTags(document, tagFilter)) continue;
       if (!this.#admits(document.kind, kinds, document.recordedAt, this.#dates) || !authorized.has(document.reference)) continue;
-      scanned += 1;
       const inTitle = document.normalizedTitle.includes(character);
       const inBody = document.normalizedBody.includes(character);
       if (!inTitle && !inBody) continue;
       hits.push(this.#hitOf(document, character, inTitle, terms));
-      // A full page ends this response; the continuation carries the position
-      // after the row it stopped on.
-      if (hits.length >= this.#options.pageSize) break;
     }
-    const ranked = this.#rank(hits, character);
-    const complete = exhausted;
+    // §Ordering and snapshots ranks hits before a page is cut: slicing the scan's
+    // first matches would put a body-only hit ahead of a title match found later
+    // in the walk.
+    const ranked = this.#rank(hits, character).slice(0, this.#options.pageSize);
+    // A full page, or a scan that stopped at the ceiling, is a continuation: only
+    // a walk that reached the end of the projection is complete.
+    const complete = exhausted && ranked.length < this.#options.pageSize;
     const cursor = complete
       ? undefined
       : this.#encodeCursor({
