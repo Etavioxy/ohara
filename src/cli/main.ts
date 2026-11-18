@@ -137,7 +137,13 @@ const dependencies: CliDependencies = {
   },
 
   async serve(options: { port?: number }) {
-    // An existing host owns the data root; a second one would be a second writer.
+    // `docs/host-connection-protocol.md` §Discovery and trust: "An unavailable endpoint
+    // requires lease/liveness reconciliation before another host is started." Two
+    // questions decide whether a host exists: whether the recorded process is still
+    // there, and whether the store's lease is still held. `discoverHost` answers the
+    // first; `ExecutionStore.open` takes the lease and refuses while another holder
+    // has it, which is the answer to the second — so a start that gets past discovery
+    // still cannot become a second writer.
     const existing = await discoverHost(runtimeDirectory()).catch(() => undefined);
     if (existing !== undefined) {
       return { origin: existing.endpoint.origin, port: existing.endpoint.port, alreadyRunning: true };
