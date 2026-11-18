@@ -308,3 +308,46 @@ class SubscriptionRecorder implements SubscriptionStore {
     return this.#store;
   }
 }
+
+  it("carries a permitted difference with both authorized sides", () => {
+    // `docs/memory.md` §Memory Subscription: "Both sides of each displayed diff
+    // require access; newly granted access can supply current content without
+    // exposing an unauthorized old version." A batch that only shipped the new
+    // body has no diff to display and no way to withhold the old side.
+    const memory = new MemoryStore({
+      repositoryDirectory: memoryDirectory(),
+      authorize: () => true,
+    });
+    const subscriptions = new MemorySubscriptions(memory);
+
+    return (async () => {
+      const first = await memory.change({
+        requestId: "request-1",
+        expectedRepositoryRevision: "0",
+        edits: [{ documentId: "doc-1", markdown: "# One\n\nfirst body" }],
+        rationale: "first",
+      });
+      const subscription = subscriptions.subscribe({ executionId: "execution-1", documentIds: ["doc-1"] });
+      subscriptions.pause(subscription.subscriptionId);
+      subscriptions.resume(subscription.subscriptionId);
+      await memory.change({
+        requestId: "request-2",
+        expectedRepositoryRevision: first.repositoryRevision,
+        edits: [
+          {
+            documentId: "doc-1",
+            expectedContentRef: (await memory.read({ documentId: "doc-1" })).contentRef,
+            markdown: "# One\n\nsecond body",
+          },
+        ],
+        rationale: "second",
+      });
+
+      const batch = subscriptions.deliver(subscription.subscriptionId)!;
+      const change = batch.changes[0]!;
+      // The difference itself, not only the current body.
+      expect(change.unified).toContain("-first body");
+      expect(change.unified).toContain("+second body");
+      expect(change.documentId).toBe("doc-1");
+    })();
+  });

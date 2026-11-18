@@ -26,6 +26,16 @@ export interface DeliveryChange {
   documentId: string;
   markdown?: string;
   deleted: boolean;
+  /**
+   * The permitted difference between the two sides, when both are readable.
+   *
+   * `docs/memory.md` §Memory Subscription: "Both sides of each displayed diff
+   * require access; newly granted access can supply current content without
+   * exposing an unauthorized old version." An absent diff is a diff that may not
+   * be displayed: the batch still carries the current content when that content
+   * is readable, and never the old side.
+   */
+  unified?: string;
 }
 
 export interface DeliveryBatch {
@@ -281,7 +291,22 @@ export class MemorySubscriptions {
         changes.push({ documentId, deleted: true });
         continue;
       }
-      changes.push({ documentId, markdown: document.markdown, deleted: false });
+      // Both sides require access. The earlier side is the one this subscription
+      // was positioned at; an unreadable side means no diff is displayed, which is
+      // the shape that cannot leak an unauthorized old version.
+      const diff = this.#memory.diff({
+        documentId,
+        fromRevision,
+        toRevision,
+        authorizeFrom: (id) => this.#memory.isReadable(id),
+        authorizeTo: (id) => this.#memory.isReadable(id),
+      });
+      changes.push({
+        documentId,
+        markdown: document.markdown,
+        deleted: false,
+        ...(diff.changed ? { unified: diff.unified } : {}),
+      });
     }
     return changes;
   }
