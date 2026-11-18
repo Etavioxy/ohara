@@ -428,20 +428,16 @@ export class MemoryStore {
         // the repository knows only the latter for it.
         expectedRepositoryRevision:
           change.expectedRepositoryRevision === INITIAL_REVISION ? "unpublished" : change.expectedRepositoryRevision,
-        // Every policy the new revision carries, so the commit's trailer is the
-        // revision's policy set rather than the subset this request edited.
-        edits: [
-          ...change.edits.map((edit) => ({
-            documentId: edit.documentId,
-            ...(edit.expectedContentRef === undefined ? {} : { expectedContentRef: edit.expectedContentRef }),
-            ...(edit.markdown === undefined ? {} : { markdown: edit.markdown }),
-            ...(edit.delete === undefined ? {} : { delete: edit.delete }),
-            ...(edit.policyRef === undefined ? {} : { policyRef: edit.policyRef }),
-          })),
-          ...(policies === undefined
-            ? []
-            : [...policies.entries()].map(([documentId, policyRef]) => ({ documentId, policyRef }) as never)),
-        ],
+        edits: change.edits.map((edit) => ({
+          documentId: edit.documentId,
+          ...(edit.expectedContentRef === undefined ? {} : { expectedContentRef: edit.expectedContentRef }),
+          ...(edit.markdown === undefined ? {} : { markdown: edit.markdown }),
+          ...(edit.delete === undefined ? {} : { delete: edit.delete }),
+        })),
+        // The revision's whole policy set, carried beside the edits rather than
+        // inside them: an edit that only annotates a policy must not be staged as
+        // a write, or it would empty the body it describes.
+        ...(policies === undefined ? {} : { policies }),
         rationale: change.rationale,
       },
       () => true,

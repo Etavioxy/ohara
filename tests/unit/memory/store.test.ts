@@ -473,9 +473,12 @@ describe("Memory policy durability", () => {
     });
 
     const second = new MemoryStore({ repositoryDirectory: directory, authorize: () => true });
-    await second.read({ documentId: "doc-1" });
+    const restored = await second.read({ documentId: "doc-1" });
 
     expect(second.policyOf("doc-1")).toBe("ohara://policy/restricted?revision=1");
+    // The policy travels beside the edit, so it must not have been staged as a
+    // document write: the body is the one the edit wrote.
+    expect(restored.markdown).toBe("# One");
   });
 });
 
@@ -504,9 +507,12 @@ describe("Memory policy survives an edit that names no policy", () => {
     });
 
     const second = new MemoryStore({ repositoryDirectory: directory, authorize: () => true });
-    await second.read({ documentId: "doc-1" });
+    const restored = await second.read({ documentId: "doc-1" });
 
     expect(second.policyOf("doc-1")).toBe("ohara://policy/restricted?revision=1");
+    // The policy travels beside the edit, so it must not have been staged as a
+    // document write: the body is the one the edit wrote.
+    expect(restored.markdown).toBe("# One\n\nmore");
   });
 });
 

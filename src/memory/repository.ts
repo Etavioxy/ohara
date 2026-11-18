@@ -41,11 +41,10 @@ const candidateRef = (requestId: string): string => `refs/ohara/memory/candidate
  * absent one means ordinary shared Memory. Only a document that names a policy
  * needs a line, so the trailer is empty rather than a list of "none".
  */
-function policyTrailer(edits: MemoryChangeRequest["edits"]): string {
-  const lines = edits
-    .filter((edit) => edit.policyRef !== undefined)
-    .map((edit) => `Ohara-Policy: ${edit.documentId}\t${edit.policyRef}`);
-  return lines.length === 0 ? "" : `\n\n${lines.join("\n")}`;
+function policyTrailer(policies: Map<string, string> | undefined): string {
+  if (policies === undefined || policies.size === 0) return "";
+  const lines = [...policies.entries()].map(([documentId, policyRef]) => `Ohara-Policy: ${documentId}\t${policyRef}`);
+  return `\n\n${lines.join("\n")}`;
 }
 
 /** The policies a commit message names, by document. */
@@ -77,6 +76,15 @@ export interface MemoryChangeRequest {
     policyRef?: string;
   }[];
   rationale: string;
+  /**
+   * The policy set this revision carries, by document.
+   *
+   * `docs/memory.md` §Access Interface: each revision carries an optional
+   * `policyRef`. It travels in the commit message rather than as an edit, because
+   * an edit means "write this document" — describing a policy through one would
+   * rewrite the body it is only meant to annotate.
+   */
+  policies?: Map<string, string>;
 }
 
 export interface MemoryRepositoryOptions {
@@ -330,7 +338,7 @@ export class MemoryRepository {
         // The rationale is the subject and the policies are a trailer, so a commit
         // still has one human-readable summary line and the metadata hydration
         // needs is beside it.
-        `${request.rationale}${policyTrailer(request.edits)}`,
+        `${request.rationale}${policyTrailer(request.policies)}`,
       ]);
       // The candidate is pinned before publication, so recovery reproduces the
       // same commit identity from Git alone.

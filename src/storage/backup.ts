@@ -16,7 +16,7 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type { ContentObjectStore } from "./content-objects.js";
@@ -95,6 +95,27 @@ function containedPath(root: string, name: string): string {
   // The root itself is not a member.
   if (candidate === resolvedRoot) throw new BackupError(`a bundle member names its root: ${name}`);
   return candidate;
+}
+
+/**
+ * Resolves a bundle member and refuses it when any part of the path is a link.
+ *
+ * §Storage Extension and backup rejects "absolute paths, traversal and links".
+ * A lexical containment check cannot see a link: the name stays inside the root
+ * while the read leaves through it, so each component is inspected.
+ */
+async function linkedMemberPath(root: string, name: string): Promise<string> {
+  const contained = containedPath(root, name);
+  const relative = contained.slice(resolve(root).length).split(sep).filter((part) => part.length > 0);
+  let walked = resolve(root);
+  for (const part of relative) {
+    walked = join(walked, part);
+    const stats = await lstat(walked).catch(() => undefined);
+    if (stats?.isSymbolicLink() === true) {
+      throw new BackupError(`a bundle member resolves through a link: ${name}`);
+    }
+  }
+  return contained;
 }
 
 export interface ExportedBackup {
@@ -201,6 +222,9 @@ export class BackupService {
 
       return { bundlePath, manifest, state: "exported" };
     } catch (error) {
+      // A source's staging is its own resource, so a failed export must release it
+      // too: the success path is not the only one that created it.
+      await request.sources.release?.();
       await rm(stagingPath, { recursive: true, force: true });
       throw error;
     }
@@ -236,7 +260,8 @@ export class BackupService {
 
     await mkdir(join(destination, "objects"), { recursive: true, mode: 0o700 });
     for (const object of manifest.objects) {
-      const content = await readFile(join(bundlePath, "objects", object.sha256));
+      // The hash is a manifest field, so it is untrusted like any member name.
+      const content = await readFile(containedPath(join(bundlePath, "objects"), object.sha256));
       const digest = createHash("sha256").update(content).digest("hex");
       if (digest !== object.sha256) {
         throw new BackupError(`restored object hash mismatch: ${object.sha256}`);
@@ -252,7 +277,7 @@ export class BackupService {
       // the destination.
       // The member name is relative to the bundle root, not to its own directory,
       // so it repeats the `sessions/` segment the destination already supplies.
-      const source = containedPath(bundlePath, name);
+      const source = await linkedMemberPath(bundlePath, name);
       const target = containedPath(destination, name);
       await copyFile(source, target);
     }
@@ -264,7 +289,7 @@ export class BackupService {
     // Memory unreadable after a restore.
     const memoryDirectory = join(destination, "memory");
     for (const name of manifest.memoryCommits) {
-      const from = containedPath(bundlePath, name);
+      const from = await linkedMemberPath(bundlePath, name);
       if (name.endsWith(".bundle")) {
         await mkdir(memoryDirectory, { recursive: true, mode: 0o700 });
         await promisify(execFile)("git", ["init", "--bare", memoryDirectory], { timeout: 30_000 });

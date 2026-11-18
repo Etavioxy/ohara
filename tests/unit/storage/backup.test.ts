@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -273,10 +273,15 @@ describe("backup of the Memory repository", () => {
     stores.push(store);
     const sources = new HostBackupSources({ store, sessionsDirectory: join(directory, "sessions"), memoryDirectory });
     const files = await sources.memoryCommitFiles();
-
-    // One bundle, not a list of documents that does not exist.
-    expect(files).toHaveLength(1);
-    expect(files[0]).toMatch(/memory\.bundle$/);
+    try {
+      // One bundle, not a list of documents that does not exist.
+      expect(files).toHaveLength(1);
+      expect(files[0]).toMatch(/memory\.bundle$/);
+    } finally {
+      // The staging directory is the source's own resource; a test that asks for
+      // the file owns its removal.
+      await sources.release();
+    }
   });
 });
 
@@ -417,5 +422,40 @@ describe("restore requires a new root", () => {
     await mkdir(join(occupied, "memory"), { recursive: true });
 
     await expect(service.restore(exported.bundlePath, occupied)).rejects.toThrow(/not a new root/);
+  });
+});
+
+describe("restore rejects links", () => {
+  it("refuses a bundle member that resolves through a symbolic link", async () => {
+    // `docs/storage.md` §Storage Extension and backup: "Absolute paths, traversal
+    // and links are rejected." A lexical check cannot see a link: the member path
+    // stays inside the bundle while the read escapes through it.
+    const directory = await root();
+    const store = await ExecutionStore.open(join(directory, "state"));
+    stores.push(store);
+    const objects = new ContentObjectStore(join(directory, "objects"));
+    const service = new BackupService(join(directory, "data"), objects, async () => true);
+
+    const sessions = join(directory, "sessions");
+    await mkdir(sessions, { recursive: true });
+    const sessionFile = join(sessions, "0.jsonl");
+    await writeFile(sessionFile, "{}\n");
+    const sources: BackupSources = {
+      snapshotDatabase: async (snapshotPath) => {
+        await writeFile(snapshotPath, "");
+      },
+      nativeSessionFiles: async () => [sessionFile],
+      memoryCommitFiles: async () => [],
+    };
+    const exported = await service.export({ destination: "local", objects: [], policyMetadata: {}, sources });
+
+    // A member inside the bundle that is a link to a file outside it.
+    const outside = join(directory, "outside.jsonl");
+    await writeFile(outside, "secret\n");
+    const memberPath = join(exported.bundlePath, "sessions", "0.jsonl");
+    await rm(memberPath);
+    await symlink(outside, memberPath);
+
+    await expect(service.restore(exported.bundlePath, join(directory, "restored"))).rejects.toThrow(/link/i);
   });
 });
