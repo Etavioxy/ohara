@@ -70,6 +70,14 @@ async function writeInputs(
   const chosen = inputs ?? INPUT_FIXTURE;
   await writeFile(join(dataRoot, INPUT_FILENAMES.aboutMe), chosen.aboutMe, { mode: 0o600 });
   await writeFile(join(dataRoot, INPUT_FILENAMES.whither), chosen.whither, { mode: 0o600 });
+  // A host reads its toolset catalog at start and reports a root it cannot read as an
+  // error, so a fixture that starts one owes it a catalog. `docs/testing/AGENTS.md`
+  // §Fixtures own their resources: the root lives under the data root this fixture
+  // created, so it is removed with it. One executable is what a catalog view needs to
+  // describe a toolset; the scenario does not invoke it.
+  const toolsetRoot = join(dataRoot, "toolset", "sample");
+  await mkdir(toolsetRoot, { recursive: true, mode: 0o700 });
+  await writeFile(join(toolsetRoot, "run"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 }
 
 /**
