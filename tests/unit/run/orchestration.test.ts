@@ -203,6 +203,52 @@ describe("persisted deliveries", () => {
     expect(store.rows.get(delivery.deliveryId)?.state).toBe("invalidated");
   });
 
+  it("invalidates a delivery it did not schedule after a restart", () => {
+    // A stop after a restart has to reach the deliveries the previous process
+    // scheduled: an invalidation that only swept the in-memory map would leave
+    // the persisted delivery pending, and it would still fire.
+    const store = recordingStore();
+    const before = new OrchestrationService({ store });
+    const delivery = before.schedule({
+      executionId: "execution-1",
+      generation: "1",
+      promptRef: "p",
+      condition: { kind: "hook", eventKind: "turn_settled" },
+      expectedRevision: 1,
+    });
+
+    const afterRestart = new OrchestrationService({ store });
+    afterRestart.invalidateAllFor("execution-1");
+
+    expect(store.rows.get(delivery.deliveryId)?.state).toBe("invalidated");
+    expect(afterRestart.pendingFor("execution-1")).toHaveLength(0);
+  });
+
+  it("invalidates only the superseded generation after a restart", () => {
+    const store = recordingStore();
+    const before = new OrchestrationService({ store });
+    const superseded = before.schedule({
+      executionId: "execution-1",
+      generation: "1",
+      promptRef: "p",
+      condition: { kind: "hook", eventKind: "turn_settled" },
+      expectedRevision: 1,
+    });
+    const current = before.schedule({
+      executionId: "execution-1",
+      generation: "2",
+      promptRef: "p",
+      condition: { kind: "hook", eventKind: "turn_settled" },
+      expectedRevision: 1,
+    });
+
+    const afterRestart = new OrchestrationService({ store });
+    afterRestart.invalidateGeneration("execution-1", "1");
+
+    expect(store.rows.get(superseded.deliveryId)?.state).toBe("invalidated");
+    expect(store.rows.get(current.deliveryId)?.state).toBe("pending");
+  });
+
   it("reads a pending delivery back after a restart", () => {
     // `docs/run-lifecycle.md` §Orchestration: a restart has to know a delivery
     // was pending in order to decide whether it still should be. A service that

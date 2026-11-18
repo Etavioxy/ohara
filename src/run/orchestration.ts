@@ -196,8 +196,11 @@ export class OrchestrationService {
 
   /** Stop and resume invalidate pending deliveries from the superseded generation. */
   invalidateGeneration(executionId: string, generation: string): void {
-    for (const record of this.#deliveries.values()) {
-      if (record.executionId === executionId && record.generation === generation && record.state === "pending") {
+    // Swept through #recordsOf, not the bare map: a stop after a restart has to
+    // reach the deliveries the previous process scheduled, which the map holds
+    // only once they are adopted from the store.
+    for (const record of this.#recordsOf(executionId)) {
+      if (record.generation === generation && record.state === "pending") {
         record.state = "invalidated";
         this.#options.store?.updateOrchestrationState(record.deliveryId, record.state);
       }
@@ -212,8 +215,8 @@ export class OrchestrationService {
    * generation and would otherwise still fire.
    */
   invalidateAllFor(executionId: string): void {
-    for (const record of this.#deliveries.values()) {
-      if (record.executionId === executionId && record.state === "pending") {
+    for (const record of this.#recordsOf(executionId)) {
+      if (record.state === "pending") {
         record.state = "invalidated";
         this.#options.store?.updateOrchestrationState(record.deliveryId, record.state);
       }
