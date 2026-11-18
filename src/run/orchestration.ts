@@ -53,6 +53,14 @@ export interface OrchestrationStore {
     requestId?: string;
   }): void;
   updateOrchestrationState(id: string, state: string): void;
+  readOrchestration(id: string): {
+    id: string;
+    executionId: string;
+    generation: string;
+    conditionJson: string;
+    promptRef: string;
+    state: string;
+  } | undefined;
   readOrchestrationOf(executionId: string): {
     id: string;
     executionId: string;
@@ -103,18 +111,48 @@ export class OrchestrationService {
   }
 
   pendingFor(executionId: string): DeliveryRecord[] {
-    return [...this.#deliveries.values()].filter(
-      (record) => record.executionId === executionId && record.state === "pending",
-    );
+    return this.#recordsOf(executionId).filter((record) => record.state === "pending");
   }
 
   allFor(executionId: string): DeliveryRecord[] {
-    return [...this.#deliveries.values()].filter((record) => record.executionId === executionId);
+    return this.#recordsOf(executionId);
+  }
+
+  /**
+   * The deliveries an execution owns, read from the store when this process did
+   * not schedule them.
+   *
+   * `docs/run-lifecycle.md` §Orchestration: a restart has to know a delivery was
+   * pending in order to decide whether it still should be. A map that only held
+   * what this process scheduled would report no pending work after a restart,
+   * and the delivery would be lost rather than decided.
+   */
+  #recordsOf(executionId: string): DeliveryRecord[] {
+    const inMemory = [...this.#deliveries.values()].filter((record) => record.executionId === executionId);
+    if (this.#options.store === undefined) return inMemory;
+    const known = new Set(inMemory.map((record) => record.deliveryId));
+    const restored = this.#options.store
+      .readOrchestrationOf(executionId)
+      .filter((row) => !known.has(row.id))
+      .map((row) => {
+        const record: DeliveryRecord = {
+          deliveryId: row.id,
+          executionId: row.executionId,
+          generation: row.generation,
+          promptRef: row.promptRef,
+          condition: JSON.parse(row.conditionJson) as DeliveryCondition,
+          state: row.state as DeliveryState,
+        };
+        // Adopted into the map so a later state change updates the same record
+        // rather than writing a second row for one delivery.
+        this.#deliveries.set(record.deliveryId, record);
+        return record;
+      });
+    return [...inMemory, ...restored];
   }
 
   markDelivered(deliveryId: string): DeliveryRecord {
-    const record = this.#deliveries.get(deliveryId);
-    if (record === undefined) throw new Error(`unknown delivery: ${deliveryId}`);
+    const record = this.#deliveryOf(deliveryId);
     if (record.state === "pending") {
       record.state = "delivered";
       this.#options.store?.updateOrchestrationState(deliveryId, record.state);
@@ -124,12 +162,35 @@ export class OrchestrationService {
 
   /** Cancellation succeeds only before submission; otherwise the recorded state is returned. */
   cancel(deliveryId: string): DeliveryRecord {
-    const record = this.#deliveries.get(deliveryId);
-    if (record === undefined) throw new Error(`unknown delivery: ${deliveryId}`);
+    const record = this.#deliveryOf(deliveryId);
     if (record.state === "pending") {
       record.state = "cancelled";
       this.#options.store?.updateOrchestrationState(deliveryId, record.state);
     }
+    return record;
+  }
+
+  /**
+   * One delivery, adopted from the store when this process did not schedule it.
+   *
+   * A state change on a delivery the previous process scheduled has to update
+   * that row rather than report the delivery as unknown: the restart's whole
+   * purpose is to decide what the pending work should become.
+   */
+  #deliveryOf(deliveryId: string): DeliveryRecord {
+    const inMemory = this.#deliveries.get(deliveryId);
+    if (inMemory !== undefined) return inMemory;
+    const row = this.#options.store?.readOrchestration(deliveryId);
+    if (row === undefined) throw new Error(`unknown delivery: ${deliveryId}`);
+    const record: DeliveryRecord = {
+      deliveryId: row.id,
+      executionId: row.executionId,
+      generation: row.generation,
+      promptRef: row.promptRef,
+      condition: JSON.parse(row.conditionJson) as DeliveryCondition,
+      state: row.state as DeliveryState,
+    };
+    this.#deliveries.set(record.deliveryId, record);
     return record;
   }
 

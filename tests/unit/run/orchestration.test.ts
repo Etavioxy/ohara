@@ -119,20 +119,36 @@ describe("OrchestrationService", () => {
  */
 describe("persisted deliveries", () => {
   function recordingStore() {
-    const rows = new Map<string, { id: string; state: string; conditionJson: string }>();
+    const rows = new Map<
+      string,
+      { id: string; executionId: string; generation: string; conditionJson: string; promptRef: string; state: string }
+    >();
     return {
       rows,
-      recordOrchestration: (row: { id: string; state: string; conditionJson: string }) => {
-        rows.set(row.id, { id: row.id, state: row.state, conditionJson: row.conditionJson });
+      recordOrchestration: (row: {
+        id: string;
+        executionId: string;
+        generation: string;
+        conditionJson: string;
+        promptRef: string;
+        state: string;
+      }) => {
+        rows.set(row.id, {
+          id: row.id,
+          executionId: row.executionId,
+          generation: row.generation,
+          conditionJson: row.conditionJson,
+          promptRef: row.promptRef,
+          state: row.state,
+        });
       },
       updateOrchestrationState: (id: string, state: string) => {
         const row = rows.get(id);
         if (row !== undefined) row.state = state;
       },
-      readOrchestrationOf: () => [...rows.values()].map((row) => ({
-        id: row.id, executionId: "execution-1", generation: "1",
-        conditionJson: row.conditionJson, promptRef: "p", state: row.state,
-      })),
+      readOrchestration: (id: string) => rows.get(id),
+      readOrchestrationOf: (executionId: string) =>
+        [...rows.values()].filter((row) => row.executionId === executionId),
     };
   }
 
@@ -185,5 +201,51 @@ describe("persisted deliveries", () => {
 
     // A delivery invalidated only in memory would fire after the restart.
     expect(store.rows.get(delivery.deliveryId)?.state).toBe("invalidated");
+  });
+
+  it("reads a pending delivery back after a restart", () => {
+    // `docs/run-lifecycle.md` §Orchestration: a restart has to know a delivery
+    // was pending in order to decide whether it still should be. A service that
+    // only held what this process scheduled would report no pending work.
+    const store = recordingStore();
+    const before = new OrchestrationService({ store });
+    const delivery = before.schedule({
+      executionId: "execution-1",
+      generation: "1",
+      promptRef: "ohara://material/prompt-1?revision=1",
+      condition: { kind: "time", at: "2026-01-02T00:00:00.000Z" },
+      expectedRevision: 1,
+    });
+
+    const afterRestart = new OrchestrationService({ store });
+
+    expect(afterRestart.pendingFor("execution-1")).toEqual([
+      {
+        deliveryId: delivery.deliveryId,
+        executionId: "execution-1",
+        generation: "1",
+        promptRef: "ohara://material/prompt-1?revision=1",
+        condition: { kind: "time", at: "2026-01-02T00:00:00.000Z" },
+        state: "pending",
+      },
+    ]);
+  });
+
+  it("updates the restored record rather than writing a second row", () => {
+    const store = recordingStore();
+    const before = new OrchestrationService({ store });
+    const delivery = before.schedule({
+      executionId: "execution-1",
+      generation: "1",
+      promptRef: "p",
+      condition: { kind: "initial" },
+      expectedRevision: 1,
+    });
+
+    const afterRestart = new OrchestrationService({ store });
+    afterRestart.markDelivered(delivery.deliveryId);
+
+    expect(store.rows.size).toBe(1);
+    expect(store.rows.get(delivery.deliveryId)?.state).toBe("delivered");
   });
 });
