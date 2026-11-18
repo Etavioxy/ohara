@@ -33,15 +33,31 @@ export interface HostScopeResolution {
 export function hostScopeResolution(options: HostScopeResolutionOptions): HostScopeResolution {
   const { store, scopes } = options;
 
+  /**
+   * The scope an execution holds, or its caller's when it holds none of its own.
+   *
+   * One function rather than a special case at one call site: a child the host creates
+   * has no generation row until its session exists, and the answer to "what may it do"
+   * is the same answer its caller gets.
+   */
+  const callerScopeOf = (executionId: string): string | undefined => {
+    const generation = store.readExecution(executionId)?.activeGeneration;
+    if (generation === undefined) return undefined;
+    const row = store
+      .readGenerations(executionId)
+      .find((candidate) => candidate.generation === generation);
+    if (row !== undefined) return row.scopeRef;
+    // A child the host creates holds no generation row until its session exists, and
+    // `execution_generations.session_id` is unique, so a placeholder row would collide
+    // with every other execution that has not opened one. An execution with no row of its
+    // own is one whose launch has not resolved its scope yet; what it may do is what its
+    // caller was granted, because a child narrows a scope and never widens it.
+    const parent = store.readExecution(executionId)?.parentId;
+    return parent === undefined ? undefined : callerScopeOf(parent);
+  };
+
   return {
-    callerScopeOf: (executionId) => {
-      const generation = store.readExecution(executionId)?.activeGeneration;
-      if (generation === undefined) return undefined;
-      const row = store
-        .readGenerations(executionId)
-        .find((candidate) => candidate.generation === generation);
-      return row?.scopeRef;
-    },
+    callerScopeOf,
 
     intersectScope: (callerScopeRef, requestedScopeRef) => {
       const caller = scopes.require(callerScopeRef);

@@ -827,6 +827,12 @@ const dependencies: CliDependencies = {
           state: "running",
           revision: 1,
         });
+        // The child's scope is recorded with the launch below rather than here: a
+        // generation row needs the session it names, and `execution_generations.session_id`
+        // is unique, so an empty placeholder collides with every other execution that has
+        // not opened a session yet. `callerScopeOf` falls back to the scope the caller was
+        // granted for an execution that holds no generation row, which is where the child
+        // stands until its session exists.
         // `docs/run-lifecycle.md` §Lifecycle: "Before driving a host-created child or a
         // reconciled retained execution, the host internally registers its authoritative
         // identity, opaque generation, state and revision with the control service.
