@@ -189,6 +189,7 @@ const MIN_RATIO = 0.15;
 const MAX_RATIO = 0.85;
 const DEFAULT_RATIO = 0.5;
 const HOME_PAGE_ID = "view-home";
+export const DEFAULT_DOCUMENTS_SPLIT_ID = "split-1";
 
 export function emptyWorkspace(profileId: string): WorkspaceSnapshot {
   // The default composition is three regions: the execution rail holds sessions
@@ -204,7 +205,7 @@ export function emptyWorkspace(profileId: string): WorkspaceSnapshot {
   const middle: TabsNode = { kind: "tabs", id: "group-1", viewIds: [home.viewId], activeViewId: home.viewId };
   const right: TabsNode = { kind: "tabs", id: "group-2", viewIds: [] };
   const columns: SplitNode = {
-    kind: "split", id: "split-1", axis: "horizontal", ratio: DEFAULT_RATIO, first: middle, second: right,
+    kind: "split", id: DEFAULT_DOCUMENTS_SPLIT_ID, axis: "horizontal", ratio: DEFAULT_RATIO, first: middle, second: right,
   };
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -699,7 +700,7 @@ function nextGroupId(node: LayoutNode): string {
 }
 
 function nextSplitId(node: LayoutNode): string {
-  const taken = new Set<string>();
+  const taken = new Set<string>([DEFAULT_DOCUMENTS_SPLIT_ID]);
   const walk = (candidate: LayoutNode): void => {
     if (candidate.kind === "split") {
       taken.add(candidate.id);

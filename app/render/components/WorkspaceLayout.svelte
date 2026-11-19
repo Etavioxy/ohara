@@ -31,6 +31,8 @@
   }: Props = $props();
 
   const regions = $derived(tabRegions(layout));
+  const foldedRegions = $derived(new Set(layout.kind === "split" && layout.foldSecondOnNarrow
+    ? tabRegions(layout.second).map((group) => group.id) : []));
   type TabRegion = Extract<LayoutViewModel, { kind: "tabs" }>;
   type TabDropPreview = { groupId: string; index: number; anchor?: string; side: "before" | "after" | "end"; label: string };
   let draggedTab = $state<string>();
@@ -101,18 +103,12 @@
   }
 </script>
 
-<!--
-  `folds` is the product rule rather than a tree position: this branch is the one
-  that disappears when the window is narrow, and it is the second branch of the
-  window's own split because that is where the default composition puts the
-  documents column.
--->
-{#snippet region(node: LayoutViewModel, folds: boolean)}
+{#snippet region(node: LayoutViewModel)}
   {#if node.kind === "split"}
     {#if node.axis === "horizontal"}
       <div class="flex min-h-0 min-w-0 flex-1 gap-2">
         <div class="flex min-h-0 min-w-0" style={`flex:${node.ratio} 1 0`}>
-          {@render region(node.first, false)}
+          {@render region(node.first)}
         </div>
         <!--
           The default composition's documents column is the one that folds away
@@ -126,19 +122,19 @@
         -->
         <div
           class="flex min-h-0 min-w-0"
-          class:max-lg:hidden={folds}
+          class:max-lg:hidden={node.foldSecondOnNarrow}
           style={`flex:${1 - node.ratio} 1 0`}
         >
-          {@render region(node.second, false)}
+          {@render region(node.second)}
         </div>
       </div>
     {:else}
       <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
         <div class="flex min-h-0 min-w-0" style={`flex:${node.ratio} 1 0`}>
-          {@render region(node.first, false)}
+          {@render region(node.first)}
         </div>
         <div class="flex min-h-0 min-w-0" style={`flex:${1 - node.ratio} 1 0`}>
-          {@render region(node.second, false)}
+          {@render region(node.second)}
         </div>
       </div>
     {/if}
@@ -257,7 +253,7 @@
             <button type="button" disabled={activeIndex >= node.views.length - 1} onclick={() => void moveTab(activeView.viewId, node.id, activeIndex + 1)}>Move later</button>
             {#each regions as destination, regionIndex (destination.id)}
               {#if destination.id !== node.id}
-                <button type="button" onclick={() => void moveTab(activeView.viewId, destination.id, destination.views.length)}>
+                <button type="button" class:max-lg:hidden={foldedRegions.has(destination.id)} onclick={() => void moveTab(activeView.viewId, destination.id, destination.views.length)}>
                   Move to region {regionIndex + 1}{destination.views.length === 0 ? " (empty)" : ""}
                 </button>
               {/if}
@@ -289,7 +285,7 @@
   {/if}
 {/snippet}
 
-{@render region(layout, true)}
+{@render region(layout)}
 
 <style>
   [data-drop-side="before"], [data-drop-side="after"], .tab-drop-end {

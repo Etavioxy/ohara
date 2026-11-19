@@ -61,6 +61,18 @@ describe("the default workspace composition", () => {
     expect(view.layout.kind).toBe("split");
     const columns = view.layout.kind === "split" ? [view.layout.first, view.layout.second] : [];
     expect(columns.every((column) => column.kind === "tabs")).toBe(true);
+    expect(view.layout).toMatchObject({ kind: "split", foldSecondOnNarrow: true });
+
+    const workspace = emptyWorkspace("profile-1");
+    const right = regionsOf(workspace)[1]!;
+    const context = { at: "2026-01-02T09:00:00.000Z", operationId: "op-layout" };
+    const moved = applyIntent(workspace, { kind: "move", viewId: "view-home", destinationId: right.id, index: 0 }, context).snapshot;
+    const split = openView(moved, {
+      kind: "open", viewId: "search", placement: "split-right",
+      view: { kind: "search", hostId: "host-1", target: {}, viewState: {} },
+    }, context).snapshot;
+    const custom = deriveViewModel(store().state(), viewInputs({ workspace: split }));
+    expect(custom.layout).not.toMatchObject({ foldSecondOnNarrow: true });
   });
 
   it("keeps the third column when a tab closes in another column", () => {

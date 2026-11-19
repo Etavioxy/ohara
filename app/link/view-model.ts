@@ -12,7 +12,7 @@
 import { TERMINAL_EXECUTION_STATES } from "./projection-store.js";
 import type { ExecutionRole, ExecutionRow, ExecutionState, ProjectionState } from "./projection-store.js";
 import type { DevelopmentState } from "./development.js";
-import { executionTargetOf, type LayoutNode, type ViewDescriptor, type WorkspaceSnapshot } from "./workspace.js";
+import { DEFAULT_DOCUMENTS_SPLIT_ID, executionTargetOf, type LayoutNode, type ViewDescriptor, type WorkspaceSnapshot } from "./workspace.js";
 import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
 export { moveTimelineMark } from "./timeline-layout.js";
@@ -224,7 +224,7 @@ export interface ShellCommand {
 
 export type LayoutViewModel =
   | { kind: "tabs"; id: string; views: ViewViewModel[]; activeViewId?: string; focused: boolean; canReopenTab?: true }
-  | { kind: "split"; id: string; axis: "horizontal" | "vertical"; ratio: number; first: LayoutViewModel; second: LayoutViewModel };
+  | { kind: "split"; id: string; axis: "horizontal" | "vertical"; ratio: number; first: LayoutViewModel; second: LayoutViewModel; foldSecondOnNarrow?: true };
 
 const VIEW_TITLES: Record<ViewDescriptor["kind"], string> = {
   home: "Home", run: "Run", fork: "Conversation", probe: "Probe", memory: "Memory",
@@ -838,7 +838,10 @@ function layoutOf(workspace: WorkspaceSnapshot | undefined, attachedRunId: strin
   const historyById = new Map(workspace.navigation?.map((history) => [history.viewId, history]));
   const resolve = (node: LayoutNode): LayoutViewModel => {
     if (node.kind === "split") {
-      return { kind: "split", id: node.id, axis: node.axis, ratio: node.ratio, first: resolve(node.first), second: resolve(node.second) };
+      return {
+        kind: "split", id: node.id, axis: node.axis, ratio: node.ratio, first: resolve(node.first), second: resolve(node.second),
+        ...(node.id === DEFAULT_DOCUMENTS_SPLIT_ID && node.axis === "horizontal" ? { foldSecondOnNarrow: true as const } : {}),
+      };
     }
     const views = node.viewIds.map((viewId): ViewViewModel => {
       const view = byId.get(viewId);
