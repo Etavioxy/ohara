@@ -737,6 +737,8 @@ const app = restoreWorkspace().then(() => mount(App, {
       view: { kind: "search", hostId: servingHost(), target: {}, viewState: {} } }),
     onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void runSearch(viewId, text, kind),
     onMoreSearch: (viewId: string) => void runSearch(viewId),
+    onOpenInputEditor: (input: "about-me" | "whither") => void dispatch({ kind: "open", placement: "tab", viewId: `editor-${input}`,
+      view: { kind: "editor", hostId: servingHost(), target: { recordRef: `ohara://input/${input}` }, viewState: {} } }),
     onOpenSearchHit: openSearchHit,
     onNewTab: () => dispatch({
       kind: "open",

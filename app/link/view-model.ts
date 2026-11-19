@@ -848,7 +848,8 @@ function layoutOf(workspace: WorkspaceSnapshot | undefined, attachedRunId: strin
       const runTarget = executionTargetOf(view);
       const awaitingRun = (view.kind === "run" || view.kind === "fork") && (runTarget === undefined || runTarget !== attachedRunId);
       return {
-        viewId, kind: view.kind, title: VIEW_TITLES[view.kind],
+        viewId, kind: view.kind, title: view.kind === "editor" && view.target.recordRef === "ohara://input/about-me" ? "About Me"
+          : view.kind === "editor" && view.target.recordRef === "ohara://input/whither" ? "Whither" : VIEW_TITLES[view.kind],
         ...(awaitingRun ? { awaitingRun: true as const } : {}),
         ...(history === undefined ? {} : { navigation: { back: history.back.length > 0, forward: history.forward.length > 0 } }),
       };

@@ -20,6 +20,7 @@
   import SimulatedSourceBar from "./components/SimulatedSourceBar.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
   import UnifiedSearch from "./components/UnifiedSearch.svelte";
+  import WorkspaceEditor from "./components/WorkspaceEditor.svelte";
 
   interface Props {
     /**
@@ -43,6 +44,7 @@
     searchHost: string;
     searchViewState: (viewId: string) => SearchState | undefined;
     onOpenSearch: () => void;
+    onOpenInputEditor: (input: "about-me" | "whither") => void;
     onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void;
     onMoreSearch: (viewId: string) => void;
     onOpenSearchHit: (hit: SearchHit) => void;
@@ -71,7 +73,7 @@
     onOpenPalette, onClosePalette, paletteOpen, onClearSelection,
     onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
     scenarioError, workspaceUnsaved, appearance, onAppearance,
-    searchHost, searchViewState, onOpenSearch, onSearch, onMoreSearch, onOpenSearchHit,
+    searchHost, searchViewState, onOpenSearch, onOpenInputEditor, onSearch, onMoreSearch, onOpenSearchHit,
   }: Props = $props();
   const current = $derived(view());
   /** The execution the workspace is showing, which the display describes. */
@@ -312,6 +314,12 @@
       <nav aria-label="Workspace navigation" class="mb-2">
         <button type="button" class="rounded-md border px-3 py-1" style="border-color: var(--color-border)"
           onclick={onOpenSearch}>Search</button>
+        <div class="mt-2 flex flex-wrap gap-1" role="group" aria-label="Run inputs">
+          <button type="button" class="rounded-md border border-[var(--color-border)] px-3 py-1"
+            onclick={() => onOpenInputEditor("about-me")}>About Me</button>
+          <button type="button" class="rounded-md border border-[var(--color-border)] px-3 py-1"
+            onclick={() => onOpenInputEditor("whither")}>Whither</button>
+        </div>
       </nav>
       <ExecutionList
         executions={current.executions}
@@ -346,6 +354,11 @@
               {onCloseTrajectory}
               {trajectoryOpen}
             />
+          {:else if view?.kind === "editor"}
+            {#key view.viewId}
+              <WorkspaceEditor title={view.title} model={{ kind: "unavailable",
+                reason: "Reading and saving this input are not available on this host yet." }} />
+            {/key}
           {:else if view?.kind === "search"}
             {#key view.viewId}
               <UnifiedSearch state={searchViewState(view.viewId)} host={searchHost}
