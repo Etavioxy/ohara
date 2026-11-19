@@ -24,6 +24,7 @@
   import WorkspaceHome from "./components/WorkspaceHome.svelte";
   import ProbeWorkspace from "./components/ProbeWorkspace.svelte";
   import MemoryWorkspace from "./components/MemoryWorkspace.svelte";
+  import ToolsetBrowser from "./components/ToolsetBrowser.svelte";
 
   interface Props {
     /**
@@ -56,6 +57,8 @@
     onSearchProbes: () => void;
     onOpenMemory: () => void;
     onSearchMemory: () => void;
+    onOpenToolset: () => void;
+    onSearchToolset: () => void;
     onOpenAttachedRun: () => void;
     onOpenInputEditor: (input: "about-me" | "whither") => void;
     onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void;
@@ -87,7 +90,7 @@
     onOpenPalette, onClosePalette, paletteOpen, onClearSelection,
     onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
     scenarioError, workspaceUnsaved, appearance, onAppearance,
-    searchHost, searchViewState, onOpenSearch, onOpenProbes, onSearchProbes, onOpenMemory, onSearchMemory,
+    searchHost, searchViewState, onOpenSearch, onOpenProbes, onSearchProbes, onOpenMemory, onSearchMemory, onOpenToolset, onSearchToolset,
     onOpenAttachedRun, onOpenInputEditor, onSearch, onMoreSearch, onOpenSearchHit,
   }: Props = $props();
   const current = $derived(view());
@@ -333,6 +336,8 @@
           onclick={onOpenProbes}>Probes</button>
         <button type="button" class="rounded-md border px-3 py-1" style="border-color: var(--color-border)"
           onclick={onOpenMemory}>Memory</button>
+        <button type="button" class="rounded-md border px-3 py-1" style="border-color: var(--color-border)"
+          onclick={onOpenToolset}>Toolset</button>
         <div class="mt-2 flex flex-wrap gap-1" role="group" aria-label="Run inputs">
           <button type="button" class="rounded-md border border-[var(--color-border)] px-3 py-1"
             onclick={() => onOpenInputEditor("about-me")}>About Me</button>
@@ -394,6 +399,10 @@
           {:else if view?.kind === "memory"}
             {#key view.viewId}
               <MemoryWorkspace viewId={view.viewId} reference={view.targetReference} revision={view.targetRevision} {onSearchMemory} />
+            {/key}
+          {:else if view?.kind === "toolset"}
+            {#key view.viewId}
+              <ToolsetBrowser reference={view.targetReference} revision={view.targetRevision} {onSearchToolset} />
             {/key}
           {:else if view?.kind === "search"}
             {#key view.viewId}

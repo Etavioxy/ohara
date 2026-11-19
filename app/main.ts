@@ -746,6 +746,9 @@ const app = restoreWorkspace().then(() => mount(App, {
     onOpenMemory: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-memory",
       view: { kind: "memory", hostId: servingHost(), target: {}, viewState: {} } }),
     onSearchMemory: () => openScopedSearch("memory"),
+    onOpenToolset: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-toolset",
+      view: { kind: "toolset", hostId: servingHost(), target: {}, viewState: {} } }),
+    onSearchToolset: () => openScopedSearch("toolset"),
     onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void runSearch(viewId, text, kind),
     onMoreSearch: (viewId: string) => void runSearch(viewId),
     onOpenAttachedRun: () => {

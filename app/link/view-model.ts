@@ -859,7 +859,7 @@ function layoutOf(workspace: WorkspaceSnapshot | undefined, attachedRunId: strin
           : view.kind === "editor" && view.target.recordRef === "ohara://input/whither" ? "Whither" : VIEW_TITLES[view.kind],
         ...(awaitingRun ? { awaitingRun: true as const } : {}),
         ...(view.target.revision === undefined ? {} : { targetRevision: view.target.revision }),
-        ...(view.kind !== "memory" || view.target.recordRef === undefined ? {} : { targetReference: view.target.recordRef }),
+        ...((view.kind === "memory" || view.kind === "toolset") && view.target.recordRef !== undefined ? { targetReference: view.target.recordRef } : {}),
         ...(workspace.pinnedTabIds?.includes(viewId) ? { pinned: true as const } : {}),
         ...(history === undefined ? {} : { navigation: { back: history.back.length > 0, forward: history.forward.length > 0 } }),
       };
