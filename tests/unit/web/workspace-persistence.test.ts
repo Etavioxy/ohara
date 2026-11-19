@@ -3,6 +3,25 @@ import { expect, it } from "vitest";
 import { openWorkspaceSession, openWorkspacePersistence } from "../../../app/link/workspace-persistence.js";
 import { applyIntent, emptyWorkspace } from "../../../app/link/workspace.js";
 
+it("restores submitted search criteria without retaining results or changing other views", async () => {
+  const persistence = await openWorkspacePersistence(new IDBFactory());
+  const initial = emptyWorkspace("profile");
+  const context = { at: "2026-01-02T09:00:00Z", operationId: "search" };
+  try {
+    const opened = applyIntent(initial, { kind: "open", viewId: "search", placement: "tab",
+      view: { kind: "search", hostId: "host", target: {}, viewState: {} } }, context).snapshot;
+    const criteria = { text: "notes", kind: "memory" as const, hits: [{ excerpt: "not durable" }] };
+    const { snapshot, operation } = applyIntent(opened, { kind: "search_filters", viewId: "search", criteria }, context);
+    expect(operation).toMatchObject({ kind: "filter_change", viewId: "search" });
+    const session = await openWorkspaceSession(initial, persistence);
+    expect(await session.save(snapshot, operation)).toBe(true);
+    const { snapshot: restored } = await openWorkspaceSession(initial, persistence);
+    expect(restored.views.map((view) => view.viewState)).toEqual([{}, { text: "notes", kind: "memory" }]);
+  } finally {
+    persistence.close();
+  }
+});
+
 it("keeps revisioned draft bodies separate from snapshots and other profiles", async () => {
   const factory = new IDBFactory();
   const first = await openWorkspacePersistence(factory);

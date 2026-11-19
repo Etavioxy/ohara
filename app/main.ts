@@ -22,7 +22,7 @@ import { PendingRequests, type PendingRequestKey } from "./link/pending-requests
 import { isSettled, reconcileOutstanding } from "./link/pending-reconcile.ts";
 
 import { markWorkspaceUnsaved, publishSearchViews, searchViewState, publishViewState, viewState, workspaceUnsaved } from "./app-state.svelte.ts";
-import { createSearchSession, SearchRestart, type SearchHit, type SearchPage } from "./link/search-session.ts";
+import { createSearchSession, readSearchCriteria, SearchRestart, type SearchHit, type SearchPage, type SearchState } from "./link/search-session.ts";
 import { openWorkspacePersistence, openWorkspaceSession } from "./link/workspace-persistence.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentCommand } from "./link/development.ts";
@@ -121,6 +121,16 @@ function publishSearch(): void {
   publishSearchViews(new Map([...searchSessions].map(([id, session]) => [id, session.state()])));
 }
 
+function searchStateForView(viewId: string): SearchState | undefined {
+  const live = searchViewState(viewId);
+  if (live !== undefined) return live;
+  // Read the published cell so restoring or replacing the descriptor invalidates this lookup.
+  viewState();
+  const view = workspace.views.find((candidate) => candidate.viewId === viewId && candidate.kind === "search");
+  const criteria = view?.hostId === servingHost() ? readSearchCriteria(view.viewState) : undefined;
+  return criteria === undefined ? undefined : { ...criteria, status: "idle" };
+}
+
 async function runSearch(viewId: string, text?: string, kind?: SearchHit["kind"]): Promise<void> {
   if (!workspace.views.some((view) => view.viewId === viewId && view.kind === "search" && view.hostId === servingHost())) return;
   let session = searchSessions.get(viewId);
@@ -137,6 +147,9 @@ async function runSearch(viewId: string, text?: string, kind?: SearchHit["kind"]
       return page;
     }, () => crypto.randomUUID());
     searchSessions.set(viewId, session);
+  }
+  if (text !== undefined) {
+    void dispatch({ kind: "search_filters", viewId, criteria: { text, ...(kind === undefined ? {} : { kind }) } });
   }
   const pending = text === undefined ? session.more() : session.submit(text, kind);
   publishSearch();
@@ -716,7 +729,7 @@ const app = restoreWorkspace().then(() => mount(App, {
     },
     onSelectView: (viewId: string) => dispatch({ kind: "activate", viewId }),
     searchHost: servingHost(),
-    searchViewState,
+    searchViewState: searchStateForView,
     onOpenSearch: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-search",
       view: { kind: "search", hostId: servingHost(), target: {}, viewState: {} } }),
     onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void runSearch(viewId, text, kind),

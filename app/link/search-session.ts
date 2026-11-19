@@ -1,3 +1,19 @@
+export interface SearchCriteria {
+  text: string;
+  kind?: SearchHit["kind"];
+}
+
+export function readSearchCriteria(value: Record<string, unknown>): SearchCriteria | undefined {
+  if (typeof value.text !== "string") return undefined;
+  const kind = value.kind;
+  switch (kind) {
+    case undefined: return { text: value.text };
+    case "run": case "fork": case "memory": case "probe": case "presentation": case "toolset":
+      return { text: value.text, kind };
+    default: return undefined;
+  }
+}
+
 export interface SearchHit {
   kind: "run" | "fork" | "memory" | "probe" | "presentation" | "toolset";
   title: string;

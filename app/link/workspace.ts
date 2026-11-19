@@ -11,6 +11,7 @@
  */
 
 import { sameRequest } from "./pending-requests.js";
+import { readSearchCriteria, type SearchCriteria } from "./search-session.js";
 
 export type ViewKind =
   | "home" | "run" | "fork" | "probe" | "memory" | "search"
@@ -125,7 +126,8 @@ export type ViewIntent =
    * about the other's request.
    */
   | { kind: "request_settled"; hostId: string; requestId: string }
-  | { kind: "navigate"; viewId: string; direction: "back" | "forward" };
+  | { kind: "navigate"; viewId: string; direction: "back" | "forward" }
+  | { kind: "search_filters"; viewId: string; criteria: SearchCriteria };
 
 /** A layout intent changes arrangement, not which view is showing. */
 export type LayoutIntent = { kind: "resize"; groupId: string; ratio: number };
@@ -263,6 +265,15 @@ export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent
       return resize(snapshot, intent, context);
     case "navigate":
       return navigateView(snapshot, intent, context);
+    case "search_filters": {
+      const view = snapshot.views.find((candidate) => candidate.viewId === intent.viewId);
+      const criteria = readSearchCriteria({ ...intent.criteria });
+      if (view?.kind !== "search" || criteria === undefined) return { snapshot, unsupported: "search_filters" };
+      const previous = readSearchCriteria(view.viewState);
+      if (previous?.text === criteria.text && previous.kind === criteria.kind) return { snapshot };
+      const views = snapshot.views.map((candidate) => candidate === view ? { ...view, viewState: { ...criteria } } : candidate);
+      return { snapshot: { ...snapshot, revision: snapshot.revision + 1, views }, operation: operation(context, "filter_change", view.viewId) };
+    }
   }
 }
 
