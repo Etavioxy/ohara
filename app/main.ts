@@ -21,7 +21,8 @@ import { controlledExecutionId, deriveViewModel, executionCheckpoints, type View
 import { PendingRequests, type PendingRequestKey } from "./link/pending-requests.ts";
 import { isSettled, reconcileOutstanding } from "./link/pending-reconcile.ts";
 
-import { markWorkspaceUnsaved, publishViewState, viewState, workspaceUnsaved } from "./app-state.svelte.ts";
+import { markWorkspaceUnsaved, publishSearchViews, searchViewState, publishViewState, viewState, workspaceUnsaved } from "./app-state.svelte.ts";
+import { createSearchSession, SearchRestart, type SearchHit, type SearchPage } from "./link/search-session.ts";
 import { openWorkspacePersistence, openWorkspaceSession } from "./link/workspace-persistence.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentCommand } from "./link/development.ts";
@@ -114,12 +115,44 @@ const socket = new ObservationSocket({
 /** The run this workspace is attached to, from the view's own query string. */
 const runId = new URLSearchParams(window.location.search).get("run") ?? undefined;
 
-/**
- * Reads a confirmed record body at a concrete revision.
- *
- * The cache is keyed by reference and revision, so a superseded revision is
- * never served from memory.
- */
+const searchSessions = new Map<string, ReturnType<typeof createSearchSession>>();
+
+function publishSearch(): void {
+  publishSearchViews(new Map([...searchSessions].map(([id, session]) => [id, session.state()])));
+}
+
+async function runSearch(viewId: string, text?: string): Promise<void> {
+  if (!workspace.views.some((view) => view.viewId === viewId && view.kind === "search" && view.hostId === servingHost())) return;
+  let session = searchSessions.get(viewId);
+  if (session === undefined) {
+    session = createSearchSession(async (request) => {
+      if (sessionToken === undefined) throw new Error("search_unauthenticated");
+      const response = await fetch("/api/search", { method: "POST", headers: {
+        authorization: `Bearer ${sessionToken}`, "content-type": "application/json",
+      }, body: JSON.stringify(request) });
+      if (response.status === 409) throw new SearchRestart();
+      if (!response.ok) throw new Error("search_unavailable");
+      const page = await response.json() as SearchPage;
+      if (!Array.isArray(page.hits) || typeof page.snapshotRevision !== "string") throw new Error("search_response_invalid");
+      return page;
+    }, () => crypto.randomUUID());
+    searchSessions.set(viewId, session);
+  }
+  const pending = text === undefined ? session.more() : session.submit(text);
+  publishSearch();
+  await pending;
+  publishSearch();
+}
+
+function openSearchHit(hit: SearchHit): void {
+  void dispatch({ kind: "open", placement: "tab", viewId: `view-${hit.kind}`, view: {
+    hostId: servingHost(), kind: hit.kind, viewState: {}, target: {
+      recordRef: hit.recordRef, revision: hit.revision, ...(hit.anchor === undefined ? {} : { anchor: hit.anchor }),
+    },
+  } });
+}
+
+/** Reads a confirmed record body at a concrete revision. */
 const records = new QueryCache({
   async fetch(key) {
     const reference = new URL(key.recordRef);
@@ -326,6 +359,9 @@ function forgetReadBodies(): void {
   records.clearHost(servingHost());
   bodies.clear();
   unreadable.clear();
+  for (const search of searchSessions.values()) search.clear();
+  searchSessions.clear();
+  publishSearch();
 }
 
 // The socket emits its own state as a frame, so the projection has one entry
@@ -679,6 +715,13 @@ const app = restoreWorkspace().then(() => mount(App, {
       refresh();
     },
     onSelectView: (viewId: string) => dispatch({ kind: "activate", viewId }),
+    searchHost: servingHost(),
+    searchViewState,
+    onOpenSearch: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-search",
+      view: { kind: "search", hostId: servingHost(), target: {}, viewState: {} } }),
+    onSearch: (viewId: string, text: string) => void runSearch(viewId, text),
+    onMoreSearch: (viewId: string) => void runSearch(viewId),
+    onOpenSearchHit: openSearchHit,
     onNewTab: () => dispatch({
       kind: "open",
       viewId: `view-home-`,

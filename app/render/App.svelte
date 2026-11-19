@@ -6,7 +6,7 @@
    * no projection, no socket and no cursor: everything it shows arrives as a
    * view model, and everything it does is an intent the caller handles.
    */
-  import type { Appearance, WorkspaceViewModel } from "../link/view-model.ts";
+  import type { Appearance, SearchHit, SearchState, WorkspaceViewModel } from "../link/view-model.ts";
   import { matchShellCommand } from "../link/view-model.ts";
   // The two arrangement questions the shell asks are answered where the command
   // list asks them too: one walker, so the keys and the enabled state cannot
@@ -19,6 +19,7 @@
   import WorkspaceLayout from "./components/WorkspaceLayout.svelte";
   import SimulatedSourceBar from "./components/SimulatedSourceBar.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
+  import UnifiedSearch from "./components/UnifiedSearch.svelte";
 
   interface Props {
     /**
@@ -39,6 +40,12 @@
     onSplit?: (viewId: string, placement: "split-right" | "split-down") => void;
     onFocusGroup?: (groupId: string) => void;
     onSelectExecution?: (executionId: string) => void;
+    searchHost: string;
+    searchViewState: (viewId: string) => SearchState | undefined;
+    onOpenSearch: () => void;
+    onSearch: (viewId: string, text: string) => void;
+    onMoreSearch: (viewId: string) => void;
+    onOpenSearchHit: (hit: SearchHit) => void;
     onOpenTrajectory?: () => void;
     onCloseTrajectory?: () => void;
     trajectoryOpen?: boolean;
@@ -64,6 +71,7 @@
     onOpenPalette, onClosePalette, paletteOpen, onClearSelection,
     onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
     scenarioError, workspaceUnsaved, appearance, onAppearance,
+    searchHost, searchViewState, onOpenSearch, onSearch, onMoreSearch, onOpenSearchHit,
   }: Props = $props();
   const current = $derived(view());
   /** The execution the workspace is showing, which the display describes. */
@@ -301,6 +309,10 @@
       class="shrink-0 overflow-auto rounded-md border p-3"
       style="inline-size: var(--measure-rail); border-color: var(--color-border); background: var(--color-surface)"
     >
+      <nav aria-label="Workspace navigation" class="mb-2">
+        <button type="button" class="rounded-md border px-3 py-1" style="border-color: var(--color-border)"
+          onclick={onOpenSearch}>Search</button>
+      </nav>
       <ExecutionList
         executions={current.executions}
         checkpoints={current.checkpoints}
@@ -330,6 +342,12 @@
               {onCloseTrajectory}
               {trajectoryOpen}
             />
+          {:else if view?.kind === "search"}
+            {#key view.viewId}
+              <UnifiedSearch state={searchViewState(view.viewId)} host={searchHost}
+                onSearch={(text) => onSearch(view.viewId, text)} onMore={() => onMoreSearch(view.viewId)}
+                onOpen={onOpenSearchHit} />
+            {/key}
           {:else if view?.kind === "presentation"}
             <!--
               An unavailable view never reaches here: the layout renders its own

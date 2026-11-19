@@ -16,6 +16,7 @@ import type { LayoutNode, ViewDescriptor, WorkspaceSnapshot } from "./workspace.
 import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
 export { moveTimelineMark } from "./timeline-layout.js";
+export type { SearchHit, SearchState } from "./search-session.js";
 import { layoutTimeline, type TimelineLane, type TimelineLayoutResult, type TimelineMark, type TimelineMarkState } from "./timeline-layout.js";
 
 export interface TrajectoryRow {

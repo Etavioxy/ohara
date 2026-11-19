@@ -7,10 +7,14 @@
  * that reads it still cannot reach the data link.
  */
 
-import type { WorkspaceViewModel } from "./link/view-model.ts";
+import type { SearchState, WorkspaceViewModel } from "./link/view-model.ts";
 
 let current: WorkspaceViewModel | undefined = $state(undefined);
 let unsaved = $state(false);
+let searchViews = $state.raw<ReadonlyMap<string, SearchState>>(new Map());
+
+export function searchViewState(viewId: string): SearchState | undefined { return searchViews.get(viewId); }
+export function publishSearchViews(views: ReadonlyMap<string, SearchState>): void { searchViews = views; }
 
 export function workspaceUnsaved(): boolean { return unsaved; }
 export function markWorkspaceUnsaved(): void { unsaved = true; }
