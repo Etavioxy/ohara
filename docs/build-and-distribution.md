@@ -174,6 +174,8 @@ A file whose first line is a comment is read as a shell script when executed dir
 
 ## Ignore files and packing
 
-A `files` whitelist does not override an ignore file placed below the package root. With `files` naming `app/dist` and `app/.gitignore` containing `dist/`, the packed tarball holds `dist/` and omits `app/dist/`, so the installed host serves no workspace.
+Version control and packing read different rules, and a nested ignore file is where the two meet. The package root's `.gitignore` filters which paths a `files` whitelist can name; an ignore file below the root is read by the packer as that subtree's packing rule, and it overrides `files`.
 
-Published build output is therefore not ignored anywhere below `app/`. A path that must stay out of the package belongs outside `files`; a nested ignore file cannot serve as a second whitelist.
+With `files` naming `app/dist` and `app/.gitignore` containing `dist/`, the packed tarball holds `dist/` and omits `app/dist/`, so the installed host serves no workspace. The same file with no rule in it, or a `.npmignore` beside it, leaves the built workspace in the package while `app/dist/` stays out of version control.
+
+Both directories are therefore version-ignored and both ship. `app/.gitignore` carries the git rule, and `app/.npmignore` is what packing reads for that subtree; it states no exclusion, because the root `files` list is what decides the package contents.
