@@ -17,6 +17,7 @@ import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
 export { hitTestTimeline, layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom } from "./timeline-layout.js";
 export type { SearchHit, SearchState } from "./search-session.js";
+export { currentProbeMonth, probeMonthCells, shiftProbeMonth, type ProbeCalendarMetric } from "./probe-calendar.js";
 import type { TimelineLane, TimelineWindow, TimelineMark, TimelineMarkState } from "./timeline-layout.js";
 
 export interface TrajectoryRow {
