@@ -275,10 +275,10 @@ describe("deriveViewModel", () => {
     const at = "2026-01-02T09:00:00.000Z";
     const bodies = new Map([["with-time", JSON.stringify({ type: "message", timestamp: at, message: { role: "user", content: [] } })]]);
     const { timeline } = deriveViewModel(store.state(), viewInputs({ bodies }));
-    expect(timeline?.rows[0]?.marks.map(({ mark, position }) => [mark.markId, mark.at, position.kind])).toEqual([
-      ["with-time", at, "point"],
-      ["checkpoint:checkpoint-1", undefined, "unknown"],
-      ["without-time", undefined, "unknown"],
+    expect(timeline?.lanes[0]?.marks.map((mark) => [mark.markId, mark.at]).sort()).toEqual([
+      ["checkpoint:checkpoint-1", undefined],
+      ["with-time", at],
+      ["without-time", undefined],
     ]);
   });
 

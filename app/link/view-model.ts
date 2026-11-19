@@ -15,9 +15,9 @@ import type { DevelopmentState } from "./development.js";
 import { DEFAULT_DOCUMENTS_SPLIT_ID, executionTargetOf, type LayoutNode, type ViewDescriptor, type WorkspaceSnapshot } from "./workspace.js";
 import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
-export { moveTimelineMark } from "./timeline-layout.js";
+export { layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom } from "./timeline-layout.js";
 export type { SearchHit, SearchState } from "./search-session.js";
-import { layoutTimeline, type TimelineLane, type TimelineLayoutResult, type TimelineMark, type TimelineMarkState } from "./timeline-layout.js";
+import type { TimelineLane, TimelineWindow, TimelineMark, TimelineMarkState } from "./timeline-layout.js";
 
 export interface TrajectoryRow {
   entryRef: string;
@@ -113,7 +113,7 @@ export interface WorkspaceViewModel {
    * rather than as a second copy of the conversation.
    */
   trajectory: TrajectoryRow[];
-  timeline?: TimelineLayoutResult;
+  timeline?: TimelineWindow;
   checkpoints: { id: string; executionId: string; resumable: boolean }[];
   /**
    * The checkpoints a resume may start from, in the order they were recorded.
@@ -528,7 +528,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
     mainDisplay,
     trajectoryAvailable,
     trajectory,
-    ...(trajectoryAvailable ? { timeline: timelineOf(lanes) } : {}),
+    ...(trajectoryAvailable ? { timeline: { lanes, truncated: false } } : {}),
     checkpoints,
     resumeChoices,
     controls: {
@@ -797,26 +797,6 @@ function turnOf(body: string | undefined, failed: boolean): {
     ...(record.role === "toolResult" ? { markKind: "tool_result" as const } : {}),
     ...timing,
   };
-}
-
-/**
- * Resolves the saved arrangement into what a region renders.
- *
- * A view whose descriptor is missing stays visible as unavailable: dropping it
- * would silently change the layout the user saved.
- */
-function timelineOf(lanes: TimelineLane[]): TimelineLayoutResult {
-  let from: string | undefined;
-  let to: string | undefined;
-  for (const lane of lanes) for (const { at } of lane.marks) {
-    if (at === undefined) continue;
-    if (from === undefined || at < from) from = at;
-    if (to === undefined || at > to) to = at;
-  }
-  return layoutTimeline({ window: { lanes, truncated: false }, laneOrder: "start", viewport: {
-    ...(from === undefined ? {} : { from }), ...(to === undefined ? {} : { to }),
-    widthPx: 100, topPx: 0, heightPx: lanes.length, rowHeightPx: 1,
-  } });
 }
 
 const TIMELINE_STATE: Record<ExecutionState, TimelineMarkState> = {

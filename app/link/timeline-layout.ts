@@ -86,6 +86,43 @@ function instant(value: string | undefined): number | undefined {
   return Number.isFinite(milliseconds) ? milliseconds : undefined;
 }
 
+export interface TimelineRange { from: string; to: string }
+export type TimelineZoom = "day" | "hour" | "minute";
+const ZOOM_SPANS: Record<TimelineZoom, number> = { day: 86_400_000, hour: 3_600_000, minute: 60_000 };
+
+export function recordedTimelineRange(window: TimelineWindow): TimelineRange | undefined {
+  let first = Infinity;
+  let last = -Infinity;
+  const include = (timestamp: string | undefined) => {
+    const value = instant(timestamp);
+    if (value === undefined) return;
+    first = Math.min(first, value);
+    last = Math.max(last, value);
+  };
+  for (const lane of window.lanes) {
+    include(lane.startAt);
+    include(lane.endAt);
+    for (const mark of lane.marks) {
+      include(mark.at);
+      include(mark.interval?.start);
+      include(mark.interval?.end);
+    }
+  }
+  return first === Infinity ? undefined : { from: new Date(first).toISOString(), to: new Date(last).toISOString() };
+}
+
+export function zoomTimelineRange(range: TimelineRange, unit: TimelineZoom, selectedAt?: string): TimelineRange {
+  const from = Date.parse(range.from);
+  const to = Date.parse(range.to);
+  const selected = instant(selectedAt);
+  const anchor = selected !== undefined && selected >= from && selected <= to ? selected : from + (to - from) / 2;
+  const fraction = from === to ? 0.5 : (anchor - from) / (to - from);
+  const span = ZOOM_SPANS[unit];
+  const limit = 8.64e15;
+  const left = Math.max(-limit, Math.min(limit - span, Math.round(anchor - span * fraction)));
+  return { from: new Date(left).toISOString(), to: new Date(left + span).toISOString() };
+}
+
 function compareTime(left: string | undefined, right: string | undefined): number {
   const a = instant(left) ?? Infinity;
   const b = instant(right) ?? Infinity;

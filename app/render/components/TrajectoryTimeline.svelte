@@ -1,13 +1,27 @@
 <script lang="ts">
-  import { moveTimelineMark, type WorkspaceViewModel } from "../../link/view-model.ts";
+  import { layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom, type WorkspaceViewModel } from "../../link/view-model.ts";
 
   interface Props {
-    frame: NonNullable<WorkspaceViewModel["timeline"]>;
+    recorded: NonNullable<WorkspaceViewModel["timeline"]>;
     entries: WorkspaceViewModel["trajectory"];
   }
 
-  let { frame, entries }: Props = $props();
+  let { recorded, entries }: Props = $props();
   let selectedMarkId: string | undefined = $state();
+  let zoom = $state<{ unit: TimelineZoom; range: TimelineRange }>();
+  const recordedRange = $derived(recordedTimelineRange(recorded));
+  const range = $derived(zoom?.range ?? recordedRange);
+  const frame = $derived(layoutTimeline({ window: recorded, laneOrder: "start", viewport: {
+    ...range, widthPx: 100, topPx: 0, heightPx: recorded.lanes.length, rowHeightPx: 1,
+  } }));
+  const zoomOptions = ["day", "hour", "minute"] as const;
+  const timeLabel = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+
+  function setZoom(unit: TimelineZoom): void {
+    if (!range) return;
+    const mark = selected?.mark;
+    zoom = { unit, range: zoomTimelineRange(range, unit, mark?.at ?? mark?.interval?.start ?? mark?.interval?.end) };
+  }
   const marks = $derived(frame.rows.flatMap(({ marks }) => marks));
   const selected = $derived(marks.find(({ mark }) => mark.markId === selectedMarkId));
   const selectedEntry = $derived(entries.find((entry) => entry.entryRef === selected?.mark.recordRef));
@@ -38,8 +52,23 @@
 {#if frame.rows.length === 0}
   <p>No executions in this range.</p>
 {:else}
-  <button type="button" class="mb-2 rounded-md border px-2 py-1 text-[length:var(--text-sm)]"
-    style="border-color: var(--color-border)" aria-pressed={textOnly} onclick={() => textOnly = !textOnly}>Text only</button>
+  <div class="timeline-toolbar mb-2 flex flex-wrap items-center gap-2" role="group" aria-label="Timeline display">
+    {#if recordedRange}
+      <button type="button" aria-pressed={zoom === undefined} onclick={() => zoom = undefined}>Recorded range</button>
+      {#each zoomOptions as unit (unit)}
+        <button type="button" aria-pressed={zoom?.unit === unit} onclick={() => setZoom(unit)}>1 {unit}</button>
+      {/each}
+    {/if}
+    <button type="button" aria-pressed={textOnly} onclick={() => textOnly = !textOnly}>Text only</button>
+  </div>
+  {#if range}
+    <p class="mb-2 text-[length:var(--text-sm)]">
+      <time datetime={range.from}>{timeLabel.format(new Date(range.from))}</time>
+      {#if range.from !== range.to} – <time datetime={range.to}>{timeLabel.format(new Date(range.to))}</time>{/if}
+    </p>
+  {:else}
+    <p class="mb-2 text-[length:var(--text-sm)]">No recorded event times.</p>
+  {/if}
   <ol class="space-y-2" bind:this={timeline}>
     {#each frame.rows as row (row.lane.executionId)}
       <li class="min-w-0 rounded-md border p-2" style="border-color: var(--color-border); padding-inline-start: calc(var(--space-2) + {row.lane.depth} * var(--space-2))">
@@ -91,3 +120,17 @@
       onclick={() => selectedMarkId = undefined}>Clear selection</button>
   </section>
 {/if}
+
+<style>
+  .timeline-toolbar button {
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-sm);
+    padding-inline: var(--space-2);
+    font-size: var(--text-sm);
+  }
+
+  .timeline-toolbar button[aria-pressed="true"] {
+    background: var(--color-accent);
+    color: var(--color-accent-contrast);
+  }
+</style>

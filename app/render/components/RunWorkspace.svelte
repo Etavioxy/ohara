@@ -160,7 +160,7 @@
   </div>
   <div class="overflow-auto p-3" style="max-block-size: var(--overlay-body-block-max)">
     {#if trajectoryOpen && timeline}
-      <TrajectoryTimeline frame={timeline} entries={trajectory()} />
+      <TrajectoryTimeline recorded={timeline} entries={trajectory()} />
     {/if}
   </div>
 </dialog>

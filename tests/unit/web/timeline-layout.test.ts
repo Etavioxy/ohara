@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { hitTestTimeline, layoutTimeline, moveTimelineMark, type TimelineLayoutInput } from "../../../app/link/timeline-layout.js";
+import { hitTestTimeline, layoutTimeline, moveTimelineMark, zoomTimelineRange, type TimelineLayoutInput } from "../../../app/link/timeline-layout.js";
 
 it("lays out recorded child marks against the same clock without inventing missing times", () => {
   const start = "2026-01-02T09:00:00Z";
@@ -37,4 +37,10 @@ it("lays out recorded child marks against the same clock without inventing missi
   const scrolled = layoutTimeline({ ...input, viewport: { ...input.viewport, topPx: 32, heightPx: 32 } });
   expect(scrolled.rows.map(({ lane }) => lane.executionId)).toEqual(["child"]);
   expect(scrolled.totalHeightPx).toBe(64);
+  const zoomed = zoomTimelineRange({ from: start, to: end }, "minute", middle);
+  const zoomedFrame = layoutTimeline({ ...input, viewport: { ...input.viewport, ...zoomed } });
+  expect(zoomedFrame.rows[1]?.marks.map(({ position }) => position)).toEqual([
+    { kind: "point", x: 120 }, { kind: "unknown" },
+  ]);
+  expect(Date.parse(zoomed.to) - Date.parse(zoomed.from)).toBe(60_000);
 });
