@@ -12,7 +12,7 @@
 import { TERMINAL_EXECUTION_STATES } from "./projection-store.js";
 import type { ExecutionRole, ExecutionRow, ExecutionState, ProjectionState } from "./projection-store.js";
 import type { DevelopmentState } from "./development.js";
-import type { LayoutNode, ViewDescriptor, WorkspaceSnapshot } from "./workspace.js";
+import { executionTargetOf, type LayoutNode, type ViewDescriptor, type WorkspaceSnapshot } from "./workspace.js";
 import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
 export { moveTimelineMark } from "./timeline-layout.js";
@@ -194,6 +194,7 @@ export interface ViewViewModel {
   kind: ViewDescriptor["kind"];
   title: string;
   navigation?: { back: boolean; forward: boolean };
+  awaitingRun?: true;
   /** A view whose target could not be resolved stays visible as unavailable. */
   unavailable?: string;
 }
@@ -481,11 +482,11 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
 
   // Derived once: the arrangement is both part of the view model and what the
   // command list reads to decide which commands can act.
-  const layout = layoutOf(inputs.workspace);
+  const layout = layoutOf(inputs.workspace, state.runId);
 
   // Offline means the last confirmed position is all we have: mutating controls
   // are disabled, and the execution state is not implied to have changed.
-  const online = state.connection === "live";
+  const online = state.connection === "live" && layout.activeView?.awaitingRun !== true;
   // Controls act on what the connection holds, which outlives the reader's
   // interest in watching it: reading the display's selection here would offer a
   // stop for the execution being shown while submitting against another. The
@@ -822,7 +823,7 @@ const TIMELINE_STATE: Record<ExecutionState, TimelineMarkState> = {
   stopped: "cancelled", completed: "settled", failed: "failed", interrupted: "cancelled",
 };
 
-function layoutOf(workspace: WorkspaceSnapshot | undefined): { layout: LayoutViewModel; activeView?: ViewViewModel } {
+function layoutOf(workspace: WorkspaceSnapshot | undefined, attachedRunId: string | undefined): { layout: LayoutViewModel; activeView?: ViewViewModel } {
   if (workspace === undefined) {
     const home: ViewViewModel = { viewId: "view-home", kind: "home", title: VIEW_TITLES.home };
     return { layout: { kind: "tabs", id: "group-1", views: [home], activeViewId: home.viewId, focused: true }, activeView: home };
@@ -844,8 +845,11 @@ function layoutOf(workspace: WorkspaceSnapshot | undefined): { layout: LayoutVie
         return { viewId, kind: "home", title: "Unavailable", unavailable: "unknown_view" };
       }
       const history = historyById.get(viewId);
+      const runTarget = executionTargetOf(view);
+      const awaitingRun = (view.kind === "run" || view.kind === "fork") && (runTarget === undefined || runTarget !== attachedRunId);
       return {
         viewId, kind: view.kind, title: VIEW_TITLES[view.kind],
+        ...(awaitingRun ? { awaitingRun: true as const } : {}),
         ...(history === undefined ? {} : { navigation: { back: history.back.length > 0, forward: history.forward.length > 0 } }),
       };
     });

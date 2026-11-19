@@ -32,6 +32,18 @@ export interface ViewDescriptor {
   draftRef?: string;
 }
 
+/** The execution identity a run-shaped view names, independent of its placement. */
+export function executionTargetOf(view: ViewDescriptor | undefined): string | undefined {
+  if (view === undefined || (view.kind !== "run" && view.kind !== "fork") || view.target.recordRef === undefined) return undefined;
+  try {
+    const ref = new URL(view.target.recordRef);
+    if (ref.protocol !== "ohara:" || ref.hostname !== "execution") return undefined;
+    return decodeURIComponent(ref.pathname.slice(1)) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export interface TabsNode {
   kind: "tabs";
   id: string;

@@ -29,7 +29,7 @@ import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentComma
 import { ControlClient, ControlRefusal, type ControlOutcome } from "./link/control.ts";
 import { applyAppearance, applyLogicalTime, readAppearance, writeAppearance, type Appearance } from "./link/appearance.ts";
 import {
-  applyIntent, emptyWorkspace, openView,
+  applyIntent, emptyWorkspace, executionTargetOf, openView,
   type OpenPlacement, type ViewDescriptor, type WorkspaceIntent, type WorkspaceSnapshot,
 } from "./link/workspace.ts";
 import "./render/app.css";
@@ -236,18 +236,7 @@ function refresh(): void {
 }
 
 function observedRunIdOfView(view: ViewDescriptor | undefined): string | undefined {
-  if (view === undefined || (view.kind !== "run" && view.kind !== "fork") || view.hostId !== servingHost()) {
-    return undefined;
-  }
-  const reference = view.target.recordRef;
-  if (reference === undefined) return undefined;
-  try {
-    const parsed = new URL(reference);
-    if (parsed.protocol !== "ohara:" || parsed.hostname !== "execution") return undefined;
-    return decodeURIComponent(parsed.pathname.slice(1));
-  } catch {
-    return undefined;
-  }
+  return view?.hostId === servingHost() ? executionTargetOf(view) : undefined;
 }
 
 function applyObservationEffects(effects: RunObservationAttachmentEffect[]): void {
@@ -534,6 +523,12 @@ type ControlRequest =
  */
 async function submitControl(request: ControlRequest): Promise<void> {
   const state = store.state();
+  const active = viewState()?.activeView;
+  if (active?.kind === "run" || active?.kind === "fork") {
+    const descriptor = workspace.views.find((view) => view.viewId === active.viewId);
+    const target = observedRunIdOfView(descriptor);
+    if (target === undefined || target !== state.runId) return;
+  }
   const id = controlledExecutionId(state, readerSelection);
   if (id === undefined) return;
   const revision = selectedRevision(id);

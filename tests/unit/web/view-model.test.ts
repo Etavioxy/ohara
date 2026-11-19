@@ -407,6 +407,17 @@ describe("deriveViewModel", () => {
       .executions.find((execution) => execution.selected)?.role).toBe("main");
   });
 
+  it("does not present the attached run as the contents of another run tab", () => {
+    const store = seeded();
+    const workspace = openView(emptyWorkspace("profile-1"), {
+      kind: "open", viewId: "view-other-run", placement: "tab",
+      view: { hostId: "host-1", kind: "run", target: { recordRef: "ohara://execution/other-run" }, viewState: {} },
+    }, { at: "2026-01-02T09:00:00Z", operationId: "open-other" }).snapshot;
+    const view = deriveViewModel(store.state(), viewInputs({ workspace }));
+    expect(view.activeView).toMatchObject({ viewId: "view-other-run", awaitingRun: true });
+    expect(view.controls).toEqual({ stop: false, resume: false, fork: false });
+  });
+
   it("renders the saved split arrangement with its focused view", () => {
     const store = seeded();
     const workspace = openView(emptyWorkspace("profile-1"), {

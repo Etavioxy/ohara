@@ -329,7 +329,11 @@
         {onFocusGroup}
       >
         {#snippet content(view)}
-          {#if view?.kind === "run" || view?.kind === "fork"}
+          {#if view?.awaitingRun}
+            <p role="status" class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+              No observation is attached for this view's execution.
+            </p>
+          {:else if view?.kind === "run" || view?.kind === "fork"}
             <RunWorkspace
               session={current.session}
               mainDisplay={current.mainDisplay}
