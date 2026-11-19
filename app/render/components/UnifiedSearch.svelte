@@ -4,21 +4,33 @@
   interface Props {
     state?: SearchState;
     host: string;
-    onSearch: (text: string) => void;
+    onSearch: (text: string, kind?: SearchHit["kind"]) => void;
     onMore: () => void;
     onOpen: (hit: SearchHit) => void;
   }
   let { state: results, host, onSearch, onMore, onOpen }: Props = $props();
   let query = $state("");
-  $effect(() => { query = results?.text ?? ""; });
+  let kind = $state<SearchHit["kind"] | undefined>();
+  $effect(() => { query = results?.text ?? ""; kind = results?.kind; });
 </script>
 
 <section aria-label="Unified search" class="space-y-2">
   <h2 class="text-[length:var(--text-xl)] font-medium">Search</h2>
   <p style="color: var(--color-text-muted)">Host: {host}</p>
-  <form class="flex flex-wrap items-end gap-2" onsubmit={(event) => { event.preventDefault(); onSearch(query); }}>
+  <form class="flex flex-wrap items-end gap-2" onsubmit={(event) => { event.preventDefault(); onSearch(query, kind); }}>
     <label class="flex min-w-0 flex-1 flex-col gap-1">Search records
       <input type="search" bind:value={query} class="rounded-md border px-2 py-1" style="border-color: var(--color-border)" />
+    </label>
+    <label class="flex flex-col gap-1">Object type
+      <select bind:value={kind} class="rounded-md border px-2 py-1" style="border-color: var(--color-border)">
+        <option value={undefined}>All objects</option>
+        <option value="run">Runs</option>
+        <option value="fork">Forks</option>
+        <option value="probe">Probes</option>
+        <option value="memory">Memory</option>
+        <option value="presentation">Reports</option>
+        <option value="toolset">Toolsets</option>
+      </select>
     </label>
     <button type="submit" class="rounded-md border px-3 py-1" style="border-color: var(--color-border)">Search</button>
   </form>

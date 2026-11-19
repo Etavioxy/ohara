@@ -1,6 +1,32 @@
 import { expect, it } from "vitest";
 import { createSearchSession, type SearchPage } from "../../../app/link/search-session.js";
 
+it("keeps the submitted kind filter on subsequent pages and drops results after reset", async () => {
+  const requests: unknown[] = [];
+  const search = createSearchSession(async (request) => {
+    requests.push(request);
+    return { queryId: request.queryId, snapshotRevision: "1", hits: [], completeness: "partial", state: "partial", nextCursor: "p2" };
+  }, () => "id");
+  await search.submit("notes", "memory");
+  await search.more();
+  expect(requests).toEqual([
+    { text: "notes", queryId: "id", kinds: ["memory"] },
+    { text: "notes", queryId: "id", kinds: ["memory"], cursor: "p2" },
+  ]);
+  search.clear();
+  expect(search.state()).toEqual({ text: "", status: "idle" });
+});
+
+it("does not publish a pending response after the session is cleared", async () => {
+  let respond: (page: SearchPage) => void = () => { throw new Error("no search request"); };
+  const search = createSearchSession(() => new Promise((resolve) => { respond = resolve; }), () => "id");
+  const pending = search.submit("previous query");
+  search.clear();
+  respond({ queryId: "id", snapshotRevision: "1", hits: [], completeness: "complete", state: "ok" });
+  await pending;
+  expect(search.state()).toEqual({ text: "", status: "idle" });
+});
+
 it("discards superseded queries and never appends a page from another snapshot", async () => {
   const pending = new Map<string, (page: SearchPage) => void>();
   const search = createSearchSession((request) => new Promise((resolve) => pending.set(request.cursor ?? request.text, resolve)), () => "query");

@@ -43,7 +43,7 @@
     searchHost: string;
     searchViewState: (viewId: string) => SearchState | undefined;
     onOpenSearch: () => void;
-    onSearch: (viewId: string, text: string) => void;
+    onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void;
     onMoreSearch: (viewId: string) => void;
     onOpenSearchHit: (hit: SearchHit) => void;
     onOpenTrajectory?: () => void;
@@ -345,7 +345,7 @@
           {:else if view?.kind === "search"}
             {#key view.viewId}
               <UnifiedSearch state={searchViewState(view.viewId)} host={searchHost}
-                onSearch={(text) => onSearch(view.viewId, text)} onMore={() => onMoreSearch(view.viewId)}
+                onSearch={(text, kind) => onSearch(view.viewId, text, kind)} onMore={() => onMoreSearch(view.viewId)}
                 onOpen={onOpenSearchHit} />
             {/key}
           {:else if view?.kind === "presentation"}

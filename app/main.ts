@@ -121,7 +121,7 @@ function publishSearch(): void {
   publishSearchViews(new Map([...searchSessions].map(([id, session]) => [id, session.state()])));
 }
 
-async function runSearch(viewId: string, text?: string): Promise<void> {
+async function runSearch(viewId: string, text?: string, kind?: SearchHit["kind"]): Promise<void> {
   if (!workspace.views.some((view) => view.viewId === viewId && view.kind === "search" && view.hostId === servingHost())) return;
   let session = searchSessions.get(viewId);
   if (session === undefined) {
@@ -138,7 +138,7 @@ async function runSearch(viewId: string, text?: string): Promise<void> {
     }, () => crypto.randomUUID());
     searchSessions.set(viewId, session);
   }
-  const pending = text === undefined ? session.more() : session.submit(text);
+  const pending = text === undefined ? session.more() : session.submit(text, kind);
   publishSearch();
   await pending;
   publishSearch();
@@ -719,7 +719,7 @@ const app = restoreWorkspace().then(() => mount(App, {
     searchViewState,
     onOpenSearch: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-search",
       view: { kind: "search", hostId: servingHost(), target: {}, viewState: {} } }),
-    onSearch: (viewId: string, text: string) => void runSearch(viewId, text),
+    onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void runSearch(viewId, text, kind),
     onMoreSearch: (viewId: string) => void runSearch(viewId),
     onOpenSearchHit: openSearchHit,
     onNewTab: () => dispatch({

@@ -17,10 +17,11 @@ export interface SearchPage {
   nextCursor?: string;
 }
 
-interface SearchRequest { text: string; queryId: string; cursor?: string }
+interface SearchRequest { text: string; queryId: string; kinds?: SearchHit["kind"][]; cursor?: string }
 
 export interface SearchState {
   text: string;
+  kind?: SearchHit["kind"];
   status: "idle" | "loading" | "ready" | "error" | "restart";
   page?: SearchPage;
 }
@@ -33,7 +34,9 @@ export function createSearchSession(read: (request: SearchRequest) => Promise<Se
 
   async function request(query: SearchRequest, previous?: SearchPage): Promise<void> {
     const id = ++generation;
-    current = { text: query.text, status: "loading", ...(previous === undefined ? {} : { page: previous }) };
+    const kind = query.kinds?.[0];
+    const criteria = { text: query.text, ...(kind === undefined ? {} : { kind }) };
+    current = { ...criteria, status: "loading", ...(previous === undefined ? {} : { page: previous }) };
     try {
       const page = await read(query);
       if (id !== generation) return;
@@ -42,7 +45,7 @@ export function createSearchSession(read: (request: SearchRequest) => Promise<Se
       } else if (page.state === "unavailable") {
         current = { ...current, status: "error" };
       } else {
-        current = { text: query.text, status: "ready", page: previous === undefined ? page : { ...page, hits: [...previous.hits, ...page.hits] } };
+        current = { ...criteria, status: "ready", page: previous === undefined ? page : { ...page, hits: [...previous.hits, ...page.hits] } };
       }
     } catch (error) {
       if (id === generation) current = { ...current, status: error instanceof SearchRestart ? "restart" : "error" };
@@ -51,11 +54,11 @@ export function createSearchSession(read: (request: SearchRequest) => Promise<Se
 
   return {
     state: () => current,
-    submit: (text: string) => request({ text, queryId: nextId() }),
+    submit: (text: string, kind?: SearchHit["kind"]) => request({ text, queryId: nextId(), ...(kind === undefined ? {} : { kinds: [kind] }) }),
     async more() {
-      const { page, status, text } = current;
+      const { page, status, text, kind } = current;
       if (status !== "ready" || page?.nextCursor === undefined) return;
-      await request({ text, queryId: page.queryId, cursor: page.nextCursor }, page);
+      await request({ text, queryId: page.queryId, cursor: page.nextCursor, ...(kind === undefined ? {} : { kinds: [kind] }) }, page);
     },
     clear() { ++generation; current = { text: "", status: "idle" }; },
   };
