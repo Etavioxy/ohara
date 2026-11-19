@@ -730,6 +730,16 @@ const app = restoreWorkspace().then(() => mount(App, {
     searchViewState: searchStateForView,
     onOpenSearch: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-search",
       view: { kind: "search", hostId: servingHost(), target: {}, viewState: {} } }),
+    onOpenProbes: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-probes",
+      view: { kind: "probe", hostId: servingHost(), target: {}, viewState: {} } }),
+    onSearchProbes: () => {
+      const id = "view-search-probes";
+      const existing = workspace.views.find((candidate) => /^view-search-probes(?:-\d+)?$/.test(candidate.viewId)
+        && candidate.kind === "search" && candidate.hostId === servingHost());
+      if (existing) void dispatch({ kind: "activate", viewId: existing.viewId });
+      else void dispatch({ kind: "open", placement: "tab", viewId: id, duplicateView: true,
+        view: { kind: "search", hostId: servingHost(), target: {}, viewState: { text: "", kind: "probe" } } });
+    },
     onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void runSearch(viewId, text, kind),
     onMoreSearch: (viewId: string) => void runSearch(viewId),
     onOpenAttachedRun: () => {

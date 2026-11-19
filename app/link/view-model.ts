@@ -195,6 +195,7 @@ export interface ViewViewModel {
   kind: ViewDescriptor["kind"];
   title: string;
   pinned?: true;
+  targetRevision?: string;
   navigation?: { back: boolean; forward: boolean };
   awaitingRun?: true;
   /** A view whose target could not be resolved stays visible as unavailable. */
@@ -836,6 +837,7 @@ function layoutOf(workspace: WorkspaceSnapshot | undefined, attachedRunId: strin
         viewId, kind: view.kind, title: view.kind === "editor" && view.target.recordRef === "ohara://input/about-me" ? "About Me"
           : view.kind === "editor" && view.target.recordRef === "ohara://input/whither" ? "Whither" : VIEW_TITLES[view.kind],
         ...(awaitingRun ? { awaitingRun: true as const } : {}),
+        ...(view.target.revision === undefined ? {} : { targetRevision: view.target.revision }),
         ...(workspace.pinnedTabIds?.includes(viewId) ? { pinned: true as const } : {}),
         ...(history === undefined ? {} : { navigation: { back: history.back.length > 0, forward: history.forward.length > 0 } }),
       };
