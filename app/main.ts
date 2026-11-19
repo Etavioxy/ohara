@@ -281,15 +281,15 @@ async function dispatch(intent: WorkspaceIntent): Promise<boolean> {
   return saved;
 }
 
-function openRunView(placement: OpenPlacement = "tab"): void {
-  if (runId === undefined) return;
+function openRunView(placement: OpenPlacement = "tab", targetRunId = runId): void {
+  if (targetRunId === undefined) return;
   dispatch({
     kind: "open",
-    viewId: `view-run-${runId}`,
+    viewId: `view-run-${targetRunId}`,
     // The target names the execution, not a record revision: a run view follows
     // the execution's current state, so pinning a revision here would freeze it
     // at a position the client never confirmed.
-    view: { hostId: servingHost(), kind: "run", target: { recordRef: `ohara://execution/${runId}` }, viewState: {} },
+    view: { hostId: servingHost(), kind: "run", target: { recordRef: `ohara://execution/${encodeURIComponent(targetRunId)}` }, viewState: {} },
     placement,
   });
 }
@@ -737,6 +737,10 @@ const app = restoreWorkspace().then(() => mount(App, {
       view: { kind: "search", hostId: servingHost(), target: {}, viewState: {} } }),
     onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void runSearch(viewId, text, kind),
     onMoreSearch: (viewId: string) => void runSearch(viewId),
+    onOpenAttachedRun: () => {
+      const attached = store.state().runId;
+      if (attached !== undefined) openRunView("tab", attached);
+    },
     onOpenInputEditor: (input: "about-me" | "whither") => void dispatch({ kind: "open", placement: "tab", viewId: `editor-${input}`,
       view: { kind: "editor", hostId: servingHost(), target: { recordRef: `ohara://input/${input}` }, viewState: {} } }),
     onOpenSearchHit: openSearchHit,

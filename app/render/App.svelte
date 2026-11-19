@@ -21,6 +21,7 @@
   import CommandPalette from "./components/CommandPalette.svelte";
   import UnifiedSearch from "./components/UnifiedSearch.svelte";
   import WorkspaceEditor from "./components/WorkspaceEditor.svelte";
+  import WorkspaceHome from "./components/WorkspaceHome.svelte";
 
   interface Props {
     /**
@@ -44,6 +45,7 @@
     searchHost: string;
     searchViewState: (viewId: string) => SearchState | undefined;
     onOpenSearch: () => void;
+    onOpenAttachedRun: () => void;
     onOpenInputEditor: (input: "about-me" | "whither") => void;
     onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void;
     onMoreSearch: (viewId: string) => void;
@@ -73,7 +75,7 @@
     onOpenPalette, onClosePalette, paletteOpen, onClearSelection,
     onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
     scenarioError, workspaceUnsaved, appearance, onAppearance,
-    searchHost, searchViewState, onOpenSearch, onOpenInputEditor, onSearch, onMoreSearch, onOpenSearchHit,
+    searchHost, searchViewState, onOpenSearch, onOpenAttachedRun, onOpenInputEditor, onSearch, onMoreSearch, onOpenSearchHit,
   }: Props = $props();
   const current = $derived(view());
   /** The execution the workspace is showing, which the display describes. */
@@ -337,7 +339,11 @@
         {onFocusGroup}
       >
         {#snippet content(view)}
-          {#if view?.awaitingRun}
+          {#if view?.kind === "home"}
+            <WorkspaceHome run={current.executions.find((execution) => execution.role === "main")}
+              connection={current.connection.state} refused={current.unavailable !== undefined}
+              onOpenRun={onOpenAttachedRun} {onOpenSearch} {onOpenInputEditor} />
+          {:else if view?.awaitingRun}
             <p role="status" class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
               No observation is attached for this view's execution.
             </p>
