@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 /**
  * The `ohara` executable entry point.
  *
