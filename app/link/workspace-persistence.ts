@@ -17,6 +17,35 @@ export interface WorkspacePersistence {
   close(): void;
 }
 
+interface WorkspaceSession {
+  snapshot: WorkspaceSnapshot;
+  save(snapshot: WorkspaceSnapshot, operation?: WorkspaceOperation): Promise<boolean>;
+}
+
+/** Serializes one window's writes without overwriting another window's revision. */
+export async function openWorkspaceSession(initial: WorkspaceSnapshot, persistence: WorkspacePersistence): Promise<WorkspaceSession> {
+  const saved = await persistence.load(initial.profileId);
+  if (saved !== undefined && saved.snapshot.schemaVersion !== initial.schemaVersion) throw new Error("Unsupported workspace format");
+  let revision = saved?.snapshot.revision ?? null;
+  let previousWrite = Promise.resolve(true);
+  return {
+    snapshot: saved?.snapshot ?? initial,
+    save(snapshot, operation) {
+      previousWrite = previousWrite.then(async (canWrite) => {
+        if (!canWrite || snapshot.profileId !== initial.profileId) return false;
+        try {
+          if (await persistence.save(snapshot, revision, operation) !== "saved") return false;
+          revision = snapshot.revision;
+          return true;
+        } catch {
+          return false;
+        }
+      });
+      return previousWrite;
+    },
+  };
+}
+
 interface JournalEntry {
   profileId: string;
   revision: number;

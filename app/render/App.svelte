@@ -52,6 +52,7 @@
     onScenarioReset?: () => void;
     onScenarioLoad?: (packId: string) => void;
     scenarioError?: string;
+    workspaceUnsaved?: boolean;
     appearance?: Appearance;
     onAppearance?: (next: Appearance) => void;
   }
@@ -62,7 +63,7 @@
     onOpenTrajectory, onCloseTrajectory, trajectoryOpen,
     onOpenPalette, onClosePalette, paletteOpen, onClearSelection,
     onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
-    scenarioError, appearance, onAppearance,
+    scenarioError, workspaceUnsaved, appearance, onAppearance,
   }: Props = $props();
   const current = $derived(view());
   /** The execution the workspace is showing, which the display describes. */
@@ -282,6 +283,11 @@
     only exists on a development host, so an error rendered there would be
     invisible on a real one.
   -->
+  {#if workspaceUnsaved}
+    <p role="status" class="border-b px-4 py-1 text-[length:var(--text-sm)]"
+      style="border-color: var(--color-border); color: var(--color-warning)">Workspace changes are not being saved on this device.</p>
+  {/if}
+
   {#if scenarioError}
     <p
       role="alert"

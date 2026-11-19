@@ -21,7 +21,8 @@ import { controlledExecutionId, deriveViewModel, executionCheckpoints, type View
 import { PendingRequests, type PendingRequestKey } from "./link/pending-requests.ts";
 import { isSettled, reconcileOutstanding } from "./link/pending-reconcile.ts";
 
-import { publishViewState, viewState } from "./app-state.svelte.ts";
+import { markWorkspaceUnsaved, publishViewState, viewState, workspaceUnsaved } from "./app-state.svelte.ts";
+import { openWorkspacePersistence, openWorkspaceSession } from "./link/workspace-persistence.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentCommand } from "./link/development.ts";
 import { ControlClient, ControlRefusal, type ControlOutcome } from "./link/control.ts";
@@ -56,7 +57,7 @@ let workspace: WorkspaceSnapshot = emptyWorkspace("local-profile");
 let trajectoryOpen = false;
 let paletteOpen = false;
 let sessionToken: string | undefined;
-let operationCount = 0;
+let workspaceSession: Awaited<ReturnType<typeof openWorkspaceSession>> | undefined;
 let simulated: DevelopmentState | undefined;
 /** Submissions whose outcome the host has not yet reported, keyed by host and request. */
 const pendingRequests = new PendingRequests();
@@ -211,11 +212,10 @@ function applyObservationEffects(effects: RunObservationAttachmentEffect[]): voi
 }
 
 /** Applies one workspace intent and re-renders through the projection change. */
-function dispatch(intent: WorkspaceIntent): void {
-  operationCount += 1;
+async function dispatch(intent: WorkspaceIntent): Promise<boolean> {
   const result = applyIntent(workspace, intent, {
     at: new Date().toISOString(),
-    operationId: `op-${operationCount}`,
+    operationId: crypto.randomUUID(),
   });
   // Attachment follows the view an operation names, not the intent that named
   // it: opening, moving a view to another run, restoring a closed one and
@@ -224,7 +224,9 @@ function dispatch(intent: WorkspaceIntent): void {
   // newly added intent change a view's run without touching the attachment.
   const namedViewId = result.operation?.viewId;
   const previousRunId = observedRunIdOfView(workspace.views.find((view) => view.viewId === namedViewId));
+  const changed = workspace !== result.snapshot;
   workspace = result.snapshot;
+  const saving = changed ? workspaceSession?.save(workspace, result.operation) : undefined;
   if (namedViewId !== undefined) {
     const nextRunId = observedRunIdOfView(workspace.views.find((view) => view.viewId === namedViewId));
     if (previousRunId !== nextRunId) {
@@ -238,6 +240,10 @@ function dispatch(intent: WorkspaceIntent): void {
     console.warn(`unsupported workspace capability: ${result.unsupported}`);
   }
   refresh();
+  if (!changed) return false;
+  const saved = await saving === true;
+  if (!saved) markWorkspaceUnsaved();
+  return saved;
 }
 
 function openRunView(placement: OpenPlacement = "tab"): void {
@@ -499,7 +505,12 @@ async function submitControl(request: ControlRequest): Promise<void> {
   // then settles them like any other answer.
   const requestId = controls.newRequestId();
   const hostId = servingHost();
-  dispatch({ kind: "request_submitted", hostId, requestId });
+  if (!await dispatch({ kind: "request_submitted", hostId, requestId })) {
+    void dispatch({ kind: "request_settled", hostId, requestId });
+    scenarioError = "The request was not sent because it could not be saved locally.";
+    refresh();
+    return;
+  }
   pendingRequests.submit({ hostId, requestId, executionId: id, answer: "submitted", answered: false });
 
   try {
@@ -549,7 +560,7 @@ async function submitControl(request: ControlRequest): Promise<void> {
  */
 async function readOutstandingAnswers(): Promise<void> {
   const settled = await reconcileOutstanding(
-    pendingRequests,
+    { entries: () => workspace.pendingRequestRefs },
     servingHost(),
     (requestId) => controls.reconcile(requestId),
   );
@@ -609,7 +620,22 @@ async function runScenario(command: ScenarioDevelopmentCommand): Promise<void> {
   refresh();
 }
 
-const app = mount(App, {
+async function restoreWorkspace(): Promise<void> {
+  try {
+    const persistence = await openWorkspacePersistence(window.indexedDB);
+    try {
+      workspaceSession = await openWorkspaceSession(workspace, persistence);
+      workspace = workspaceSession.snapshot;
+    } catch (error) {
+      persistence.close();
+      throw error;
+    }
+  } catch {
+    markWorkspaceUnsaved();
+  }
+}
+
+const app = restoreWorkspace().then(() => mount(App, {
   target: document.getElementById("app")!,
   props: {
     // The shell reads the reactive cell, so publishing a newly derived view model
@@ -694,20 +720,26 @@ const app = mount(App, {
     onScenarioReset: () => void runScenario({ kind: "reset" }),
     onScenarioLoad: (packId: string) => void runScenario({ kind: "load", packId, seed: simulated?.seed ?? "fixed" }),
     get scenarioError() { return scenarioError; },
+    get workspaceUnsaved() { return workspaceUnsaved(); },
   },
-});
+}));
 
-void (async () => {
+void app.then(async () => {
   const token = await exchangePairingToken();
   if (token === undefined) return;
   sessionToken = token;
   socket.connect(servingHost(), token);
+  for (const view of workspace.views) {
+    const observedRun = observedRunIdOfView(view);
+    if (observedRun !== undefined) applyObservationEffects(observationInterests.retain(view.viewId, observedRun));
+  }
   if (runId !== undefined) openRunView("tab");
+  void readOutstandingAnswers();
   // The development surface is read after authentication: it uses the same
   // bearer token as every other host call, so an unauthenticated read would
   // report an absent surface for a host that has one.
   simulated = await development.describe();
   refresh();
-})();
+});
 
 export default app;

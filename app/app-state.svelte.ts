@@ -10,6 +10,10 @@
 import type { WorkspaceViewModel } from "./link/view-model.ts";
 
 let current: WorkspaceViewModel | undefined = $state(undefined);
+let unsaved = $state(false);
+
+export function workspaceUnsaved(): boolean { return unsaved; }
+export function markWorkspaceUnsaved(): void { unsaved = true; }
 
 /** The latest derived view model, or undefined before the first derivation. */
 export function viewState(): WorkspaceViewModel | undefined {

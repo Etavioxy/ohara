@@ -7,13 +7,10 @@
  * follow-up: the answer that was lost is exactly the one no local callback will
  * ever see.
  *
- * The client only asks about submissions it recorded. A reference the workspace
- * journal kept but this session never saw — a reload — has no execution to
- * report against, so it stays outstanding in the journal, which is what makes it
- * durable rather than remembered.
+ * Only a host/request pair is needed for a lookup, including after a reload.
  */
 
-import type { PendingRequestKey, PendingRequests } from "./pending-requests.js";
+import type { PendingRequestKey } from "./pending-requests.js";
 import { TERMINAL_EXECUTION_STATES, type ExecutionState } from "./projection-store.js";
 
 /** What the host answered about one request. */
@@ -56,7 +53,7 @@ export function isSettled(state: string): boolean {
  * things it would have to keep in step are the caller's to keep.
  */
 export async function reconcileOutstanding(
-  pending: PendingRequests,
+  pending: { entries(): Iterable<PendingRequestKey> },
   hostId: string,
   ask: (requestId: string) => Promise<ReconciledOutcome>,
 ): Promise<SettledSubmission[]> {

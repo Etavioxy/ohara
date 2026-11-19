@@ -1,7 +1,38 @@
 import { IDBFactory } from "fake-indexeddb";
 import { expect, it } from "vitest";
-import { openWorkspacePersistence } from "../../../app/link/workspace-persistence.js";
+import { openWorkspaceSession, openWorkspacePersistence } from "../../../app/link/workspace-persistence.js";
 import { applyIntent, emptyWorkspace } from "../../../app/link/workspace.js";
+
+it("serializes pending changes and restores the last committed workspace", async () => {
+  const persistence = await openWorkspacePersistence(new IDBFactory());
+  try {
+    const initial = emptyWorkspace("profile");
+    const session = await openWorkspaceSession(initial, persistence);
+    const first = session.save({ ...initial, revision: 1 });
+    const second = session.save({ ...initial, revision: 2 });
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    const restored = await openWorkspaceSession(initial, persistence);
+    expect(restored.snapshot.revision).toBe(2);
+    expect(await session.save({ ...initial, revision: 3 })).toBe(true);
+    expect(await restored.save({ ...initial, revision: 3 })).toBe(false);
+    expect(await restored.save({ ...initial, revision: 4 })).toBe(false);
+  } finally {
+    persistence.close();
+  }
+});
+
+it("leaves a workspace from a newer schema intact", async () => {
+  const persistence = await openWorkspacePersistence(new IDBFactory());
+  const initial = emptyWorkspace("profile");
+  const newer = { ...initial, schemaVersion: initial.schemaVersion + 1 };
+  try {
+    expect(await persistence.save(newer, null)).toBe("saved");
+    await expect(openWorkspaceSession(initial, persistence)).rejects.toThrow("Unsupported workspace format");
+    expect((await persistence.load(initial.profileId))?.snapshot).toEqual(newer);
+  } finally {
+    persistence.close();
+  }
+});
 
 it("commits the workspace and journal together and refuses a competing revision", async () => {
   const factory = new IDBFactory();
