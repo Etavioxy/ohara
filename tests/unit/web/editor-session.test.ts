@@ -1,6 +1,6 @@
 import { IDBFactory } from "fake-indexeddb";
 import { expect, it } from "vitest";
-import { openEditorSession } from "../../../app/link/editor-session.js";
+import { EditorRevisionConflict, openEditorSession } from "../../../app/link/editor-session.js";
 import { openWorkspacePersistence } from "../../../app/link/workspace-persistence.js";
 
 it("restores the private draft without saving to the host and requires a decision on base conflict", async () => {
@@ -12,6 +12,7 @@ it("restores the private draft without saving to the host and requires a decisio
     read: async () => published,
     save: async (request: (typeof writes)[number]) => {
       writes.push(request);
+      if (request.expectedRevision !== published.revision) throw new EditorRevisionConflict(published);
       return { revision: "3", text: request.text };
     },
   };
@@ -26,8 +27,12 @@ it("restores the private draft without saving to the host and requires a decisio
     expect(await reopened.publish()).toBe(false);
     expect(writes).toEqual([]);
     await reopened.keepDraftOnCurrentRevision();
+    published = { revision: "external", text: "a newer edit" };
+    expect(await reopened.publish()).toBe(false);
+    expect(reopened.state()).toMatchObject({ text: "private draft", status: "conflicted", published });
+    await reopened.keepDraftOnCurrentRevision();
     expect(await reopened.publish()).toBe(true);
-    expect(writes).toEqual([{ document, text: "private draft", expectedRevision: "2" }]);
+    expect(writes.map(({ expectedRevision }) => expectedRevision)).toEqual(["2", "external"]);
     expect(reopened.state()).toMatchObject({ status: "clean", published: { revision: "3", text: "private draft" } });
     expect(await persistence.readDraft("profile", reopened.state().draftRef)).toBeUndefined();
   } finally {

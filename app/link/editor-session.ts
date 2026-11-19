@@ -10,6 +10,12 @@ interface PublishedRevision {
   text: string;
 }
 
+export class EditorRevisionConflict extends Error {
+  constructor(readonly current: PublishedRevision) {
+    super("The published revision has changed");
+  }
+}
+
 interface EditorOwner {
   read(document: EditorDocument): Promise<PublishedRevision>;
   save(request: { document: EditorDocument; text: string; expectedRevision: string }): Promise<PublishedRevision>;
@@ -94,7 +100,13 @@ export async function openEditorSession({ document, profileId, owner, persistenc
     publish() {
       return serial(async () => {
         if (unsaved || draft === undefined || baseRevision !== published.revision) return false;
-        published = await owner.save({ document, text, expectedRevision: baseRevision });
+        try {
+          published = await owner.save({ document, text, expectedRevision: baseRevision });
+        } catch (error) {
+          if (!(error instanceof EditorRevisionConflict)) throw error;
+          published = error.current;
+          return false;
+        }
         text = published.text;
         baseRevision = published.revision;
         unsaved = !await removeDraft();
