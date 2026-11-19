@@ -252,23 +252,18 @@ async function dispatch(intent: WorkspaceIntent): Promise<boolean> {
     at: new Date().toISOString(),
     operationId: crypto.randomUUID(),
   });
-  // Attachment follows the view an operation names, not the intent that named
-  // it: opening, moving a view to another run, restoring a closed one and
-  // closing a view all change which run a view reads, and one rule reads the
-  // answer off the operation the reducer wrote. Deciding per intent would let a
-  // newly added intent change a view's run without touching the attachment.
-  const namedViewId = result.operation?.viewId;
-  const previousRunId = observedRunIdOfView(workspace.views.find((view) => view.viewId === namedViewId));
+  const previousViews = workspace.views;
   const changed = workspace !== result.snapshot;
   workspace = result.snapshot;
   const saving = changed ? workspaceSession?.save(workspace, result.operation) : undefined;
-  if (namedViewId !== undefined) {
-    const nextRunId = observedRunIdOfView(workspace.views.find((view) => view.viewId === namedViewId));
-    if (previousRunId !== nextRunId) {
-      applyObservationEffects(observationInterests.release(namedViewId));
-      if (nextRunId !== undefined) {
-        applyObservationEffects(observationInterests.retain(namedViewId, nextRunId));
-      }
+  if (previousViews !== workspace.views) {
+    const previousRuns = new Map(previousViews.map((view) => [view.viewId, observedRunIdOfView(view)]));
+    const nextRuns = new Map(workspace.views.map((view) => [view.viewId, observedRunIdOfView(view)]));
+    for (const [id, run] of previousRuns) {
+      if (run !== undefined && run !== nextRuns.get(id)) applyObservationEffects(observationInterests.release(id));
+    }
+    for (const [id, run] of nextRuns) {
+      if (run !== undefined && run !== previousRuns.get(id)) applyObservationEffects(observationInterests.retain(id, run));
     }
   }
   if (result.unsupported !== undefined) {

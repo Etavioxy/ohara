@@ -17,6 +17,18 @@ function opened(): WorkspaceSnapshot {
 }
 
 describe("workspace layout", () => {
+  it("keeps a pinned tab intact during unrelated navigation and bulk close", () => {
+    const context = { at: "2026-01-02T09:00:00.000Z", operationId: "op-tabs" };
+    const pinned = applyIntent(opened(), { kind: "pin_tab", viewId: "view-run", pinned: true }, context).snapshot;
+    const navigated = openView(pinned, {
+      kind: "open", viewId: "view-search", placement: "current",
+      view: { hostId: "host-1", kind: "search", target: {}, viewState: {} },
+    }, context).snapshot;
+    expect(pageIdsOf(navigated)).toEqual(["view-home", "view-run", "view-search"]);
+    const closed = applyIntent(navigated, { kind: "close_tabs", groupId: "group-1", mode: "unpinned" }, context).snapshot;
+    expect(pageIdsOf(closed)).toEqual(["view-run"]);
+    expect(applyIntent(closed, { kind: "restore_closed" }, context).snapshot.views.map((view) => view.kind)).toEqual(["run", "search"]);
+  });
   it("starts on a home view in the focused column of a two-column arrangement", () => {
     // [app-experience](../docs/app-experience.md) §Default composition puts the
     // current execution's column beside a documents column. The execution rail

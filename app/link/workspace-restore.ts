@@ -27,6 +27,9 @@ export function hasRestorableWorkspace(snapshot: unknown, profileId: WorkspaceSn
     if (!isDescriptor(view) || descriptors.has(view.viewId)) return false;
     descriptors.add(view.viewId);
   }
+  if (snapshot.pinnedTabIds !== undefined && (!Array.isArray(snapshot.pinnedTabIds)
+    || new Set(snapshot.pinnedTabIds).size !== snapshot.pinnedTabIds.length
+    || !snapshot.pinnedTabIds.every((id: unknown) => isIdentifier(id) && descriptors.has(id)))) return false;
   if (!snapshot.pendingRequestRefs.every((ref: unknown) => isObject(ref) && isIdentifier(ref.hostId) && isIdentifier(ref.requestId))) return false;
   if (snapshot.navigation !== undefined) {
     if (!Array.isArray(snapshot.navigation)) return false;

@@ -88,6 +88,8 @@ export interface WorkspaceSnapshot {
    * restore what the view was showing.
    */
   closedViews: ViewDescriptor[];
+  /** Placement preference by view identity, including tabs retained for reopening. */
+  pinnedTabIds?: string[];
   navigation?: ViewNavigation[];
   pendingRequestRefs: { hostId: string; requestId: string }[];
 }
@@ -115,6 +117,8 @@ export type ViewIntent =
    */
   | { kind: "retarget"; viewId: string; recordRef: string }
   | { kind: "close"; viewId: string }
+  | { kind: "pin_tab"; viewId: string; pinned: boolean }
+  | { kind: "close_tabs"; groupId: string; mode: "others" | "unpinned"; keepViewId?: string }
   | { kind: "restore_closed" }
   /**
    * A submission that has been sent and not yet settled.
@@ -236,7 +240,7 @@ export function openView(snapshot: WorkspaceSnapshot, intent: Extract<ViewIntent
     const window = activeWindow(snapshot);
     const group = findGroup(window.root, window.focusedGroupId) ?? firstGroup(window.root);
     const current = group.activeViewId === undefined ? undefined : snapshot.views.find((view) => view.viewId === group.activeViewId);
-    if (current !== undefined) {
+    if (current !== undefined && !snapshot.pinnedTabIds?.includes(current.viewId)) {
       const history = viewHistory(snapshot, current.viewId);
       return replaceView(snapshot, { ...descriptor, viewId: current.viewId }, {
         ...history, back: [...history.back, current], forward: [],
@@ -267,6 +271,26 @@ export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent
       return activatePage(snapshot, intent.viewId, context);
     case "retarget":
       return retargetView(snapshot, intent, context);
+    case "pin_tab": {
+      if (!snapshot.views.some((view) => view.viewId === intent.viewId)) return { snapshot };
+      const pins = new Set(snapshot.pinnedTabIds);
+      if (pins.has(intent.viewId) === intent.pinned) return { snapshot };
+      if (intent.pinned) pins.add(intent.viewId);
+      else pins.delete(intent.viewId);
+      return { snapshot: { ...snapshot, revision: snapshot.revision + 1, pinnedTabIds: [...pins] },
+        operation: operation(context, "layout_change", intent.viewId) };
+    }
+    case "close_tabs": {
+      const group = findGroup(activeWindow(snapshot).root, intent.groupId);
+      if (!group || (intent.mode === "others" && !group.viewIds.includes(intent.keepViewId ?? ""))) return { snapshot };
+      const candidates = group.viewIds.filter((id) => id !== intent.keepViewId && !snapshot.pinnedTabIds?.includes(id));
+      if (candidates.length === 0) return { snapshot };
+      // Keep the previously active tab at the top of reopen history if it was closed.
+      const closing = candidates.filter((id) => id !== group.activeViewId);
+      if (group.activeViewId && candidates.includes(group.activeViewId)) closing.push(group.activeViewId);
+      const next = closing.reduce((state, id) => closePage(state, id, context).snapshot, snapshot);
+      return { snapshot: { ...next, revision: snapshot.revision + 1 }, operation: operation(context, "page_close") };
+    }
     case "restore_closed":
       return restoreClosed(snapshot, context);
     case "request_submitted":
