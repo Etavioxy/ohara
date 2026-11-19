@@ -18,6 +18,7 @@ import type { ReaderSelection } from "./observation-interests.js";
 export { hitTestTimeline, layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom } from "./timeline-layout.js";
 export type { SearchHit, SearchState } from "./search-session.js";
 export { catalogMatches, type ToolsetCatalogNode, type ToolsetCatalogViewModel } from "./toolset-view.js";
+export { STORAGE_USAGE_CATEGORIES, type StorageUsageViewModel } from "./storage-view.js";
 export { currentProbeMonth, probeMonthCells, shiftProbeMonth, type ProbeCalendarMetric } from "./probe-calendar.js";
 import type { TimelineLane, TimelineWindow, TimelineMark, TimelineMarkState } from "./timeline-layout.js";
 
