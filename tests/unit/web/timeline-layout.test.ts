@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { layoutTimeline, type TimelineLayoutInput } from "../../../app/link/timeline-layout.js";
+import { hitTestTimeline, layoutTimeline, type TimelineLayoutInput } from "../../../app/link/timeline-layout.js";
 
 it("lays out recorded child marks against the same clock without inventing missing times", () => {
   const start = "2026-01-02T09:00:00Z";
@@ -28,6 +28,9 @@ it("lays out recorded child marks against the same clock without inventing missi
     ["child", [["child-message", { kind: "point", x: 120 }], ["untimed", { kind: "unknown" }]]],
   ]);
   expect(layoutTimeline(input)).toEqual(frame);
+  expect(hitTestTimeline(frame, { x: 120, y: 48 })).toEqual({ kind: "mark", executionId: "child", markId: "child-message" });
+  expect(hitTestTimeline(frame, { x: 0, y: 48 })).toEqual({ kind: "lane", executionId: "child" });
+  expect(hitTestTimeline(frame, { x: 120, y: 64 })).toBeNull();
   const scrolled = layoutTimeline({ ...input, viewport: { ...input.viewport, topPx: 32, heightPx: 32 } });
   expect(scrolled.rows.map(({ lane }) => lane.executionId)).toEqual(["child"]);
   expect(scrolled.totalHeightPx).toBe(64);

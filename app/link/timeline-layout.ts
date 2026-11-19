@@ -42,8 +42,24 @@ type MarkPosition = { kind: "point"; x: number } | { kind: "unknown" }
 export interface TimelineLayoutResult {
   rows: { lane: Omit<TimelineLane, "marks">; topPx: number; marks: { mark: TimelineMark; position: MarkPosition }[] }[];
   totalHeightPx: number;
+  viewport: Pick<TimelineLayoutInput["viewport"], "widthPx" | "topPx" | "heightPx" | "rowHeightPx">;
   truncated: boolean;
   continuation?: string;
+}
+
+export type TimelineHit = { kind: "lane"; executionId: string }
+  | { kind: "mark"; executionId: string; markId: string };
+
+/** Resolves a point in timeline coordinates against the materialized rows. */
+export function hitTestTimeline(frame: TimelineLayoutResult, { x, y }: { x: number; y: number }): TimelineHit | null {
+  const { widthPx, topPx, heightPx, rowHeightPx } = frame.viewport;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > widthPx || y < topPx || y >= topPx + heightPx) return null;
+  const row = frame.rows.find((candidate) => y >= candidate.topPx && y < candidate.topPx + rowHeightPx);
+  if (row === undefined) return null;
+  const executionId = row.lane.executionId;
+  const hit = row.marks.find(({ position }) => position.kind === "point" && position.x === x)
+    ?? row.marks.find(({ position }) => position.kind === "interval" && x >= position.left && x <= position.right);
+  return hit === undefined ? { kind: "lane", executionId } : { kind: "mark", executionId, markId: hit.mark.markId };
 }
 
 function instant(value: string | undefined): number | undefined {
@@ -129,6 +145,7 @@ export function layoutTimeline({ window, viewport, laneOrder }: TimelineLayoutIn
       }),
     })),
     totalHeightPx: lanes.length * rowHeightPx,
+    viewport: { widthPx, topPx, heightPx, rowHeightPx },
     truncated: window.truncated,
     ...(window.continuation === undefined ? {} : { continuation: window.continuation }),
   };
