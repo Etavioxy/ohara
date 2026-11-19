@@ -21,6 +21,7 @@
   } }));
   const zoomOptions = ["day", "hour", "minute"] as const;
   const timeLabel = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
+  const validTime = (value: string | undefined): value is string => value !== undefined && Number.isFinite(Date.parse(value));
 
   function setZoom(unit: TimelineZoom): void {
     if (!range) return;
@@ -136,14 +137,18 @@
             </svg>
           {/if}
           <ul class="timeline-marks flex gap-1" aria-label="Recorded events">
-            {#each row.marks as { mark, position } (mark.markId)}
+            {#each row.marks as { mark, position }, index (mark.markId)}
+              {#if !textOnly && position.kind === "unknown" && row.marks[index - 1]?.position.kind !== "unknown"}
+                <li class="timeline-unknown-label" aria-hidden="true">Unrecorded time</li>
+              {/if}
               <li>
-                <button type="button" class="rounded-md border px-2 py-1 text-[length:var(--text-sm)]"
-                  style="border-color: var(--color-border)" aria-pressed={selectedMarkId === mark.markId}
+                <button type="button" class="timeline-mark rounded-md border px-2 py-1 text-[length:var(--text-sm)]"
+                  class:unknown-mark={position.kind === "unknown"}
+                  aria-pressed={selectedMarkId === mark.markId}
                   data-timeline-mark={mark.markId}
                   onkeydown={(event) => onMarkKeydown(event, mark.markId)}
                   onclick={() => selectedMarkId = mark.markId}>
-                  {mark.label} · {mark.state}{#if position.kind === "unknown"} · Unrecorded time{/if}
+                  {mark.label} · {mark.state}{#if textOnly} · {mark.kind.replaceAll("_", " ")}{/if}{#if position.kind === "unknown"} · Unrecorded time{/if}
                 </button>
               </li>
             {/each}
@@ -157,10 +162,19 @@
 {#if selected}
   <section aria-label="Selected timeline mark" class="mt-2 rounded-md border p-2" style="border-color: var(--color-border)">
     <h3 class="font-medium">{selected.label}</h3>
-    <p class="text-[length:var(--text-sm)]">{selected.kind} · {selected.state}</p>
-    {#if selected.at}<time datetime={selected.at}>{selected.at}</time>{/if}
+    <p class="text-[length:var(--text-sm)]">{selected.kind.replaceAll("_", " ")} · {selected.state}</p>
+    {#if selected.interval}
+      <dl class="text-[length:var(--text-sm)]">
+        <div><dt class="inline font-medium">Start:</dt> <dd class="inline">{#if validTime(selected.interval.start)}<time datetime={selected.interval.start}>{timeLabel.format(new Date(selected.interval.start))}</time>{:else}Unrecorded{/if}</dd></div>
+        <div><dt class="inline font-medium">End:</dt> <dd class="inline">{#if validTime(selected.interval.end)}<time datetime={selected.interval.end}>{timeLabel.format(new Date(selected.interval.end))}</time>{:else}Unrecorded{/if}</dd></div>
+      </dl>
+    {:else if validTime(selected.at)}
+      <time datetime={selected.at}>{timeLabel.format(new Date(selected.at))}</time>
+    {:else}
+      <p class="text-[length:var(--text-sm)]">No time was recorded for this event.</p>
+    {/if}
     {#if selectedEntry?.body}
-      <p class="whitespace-pre-wrap" style="max-inline-size: var(--measure-reading); font-family: var(--font-reading)">{selectedEntry.body}</p>
+      <p class="whitespace-pre-wrap break-words" style="max-inline-size: var(--measure-reading); font-family: var(--font-reading)">{selectedEntry.body}</p>
     {/if}
     <button type="button" class="rounded-md border px-2 py-1 text-[length:var(--text-sm)]" style="border-color: var(--color-border)"
       onclick={() => selectedMarkId = undefined}>Clear selection</button>
@@ -194,6 +208,22 @@
   }
 
   .timeline-marks li { flex: none; }
+
+  .timeline-unknown-label {
+    align-self: center;
+    border-inline-start: 1px dashed var(--color-border-strong);
+    padding-inline: var(--space-2);
+    color: var(--color-text-muted);
+    font-size: var(--text-sm);
+  }
+
+  .timeline-mark { border-color: var(--color-border-strong); }
+  .timeline-mark.unknown-mark { border-style: dashed; }
+  .timeline-mark[aria-pressed="true"] {
+    background: var(--color-accent);
+    color: var(--color-accent-contrast);
+    border-color: var(--color-accent);
+  }
 
   .timeline-track {
     block-size: var(--space-4);
