@@ -2,6 +2,7 @@
   import { currentProbeMonth, shiftProbeMonth, type ProbeCalendarMetric } from "../../link/view-model.ts";
   import ProbeCalendar from "./ProbeCalendar.svelte";
   import ProbeReport from "./ProbeReport.svelte";
+  import ProbeReuseMatrix from "./ProbeReuseMatrix.svelte";
 
   interface Props {
     revision?: string;
@@ -36,7 +37,7 @@
   </section>
   <details class="probe-section">
     <summary>Reuse matrix</summary>
-    <p>Adoption relationships are unavailable. Search appearances do not count as reuse.</p>
+    <ProbeReuseMatrix />
   </details>
 </article>
 

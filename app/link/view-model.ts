@@ -192,6 +192,15 @@ export type SimulatedSource = Omit<DevelopmentState, "source" | "runId">;
 
 export type ProbeReportViewModel = { kind: "loading" } | { kind: "ready"; body: string } | { kind: "unavailable" };
 
+export interface ProbeReuseViewModel {
+  probes: { key: string; label: string; revision: string }[];
+  executions: { id: string; label: string }[];
+  /** Absent pairs are not readable; a present empty pair has zero adoptions. */
+  pairs: { probeKey: string; executionId: string; adoptions: {
+    id: string; reason?: string; findings: string[]; outputRef?: string;
+  }[] }[];
+}
+
 export interface ViewViewModel {
   viewId: string;
   kind: ViewDescriptor["kind"];
