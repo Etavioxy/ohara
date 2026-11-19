@@ -366,15 +366,26 @@ function retargetView(
 
 function movePage(snapshot: WorkspaceSnapshot, intent: Extract<ViewIntent, { kind: "move" }>, context: IntentContext): IntentResult {
   if (!snapshot.views.some((view) => view.viewId === intent.viewId)) throw new Error("unknown_page");
-  const destination = snapshot.windows.flatMap((window) => groupsOf(window.root)).find((group) => group.id === intent.destinationId);
-  if (destination === undefined) throw new Error("unknown_group");
+  const source = snapshot.windows.find((window) => groupsOf(window.root).some((group) => group.viewIds.includes(intent.viewId)));
+  if (source === undefined) throw new Error("unplaced_page");
+  const destination = findGroup(source.root, intent.destinationId);
+  if (destination === undefined) {
+    if (snapshot.windows.some((window) => findGroup(window.root, intent.destinationId) !== undefined)) {
+      return { snapshot, unsupported: "window_transfer" };
+    }
+    throw new Error("unknown_group");
+  }
 
-  const windows = snapshot.windows.map((window) => {
-    const withoutPage = removeFromLayout(window.root, intent.viewId);
-    if (withoutPage === undefined) return window;
-    const root = insertIntoGroup(withoutPage, intent.destinationId, intent.viewId, intent.index);
-    return { ...window, root, focusedGroupId: intent.destinationId };
-  });
+  const withoutPage = destination.viewIds.includes(intent.viewId)
+    ? replaceNode(source.root, destination.id, {
+      ...destination, viewIds: destination.viewIds.filter((id) => id !== intent.viewId),
+    })
+    : removeFromLayout(source.root, intent.viewId);
+  if (withoutPage === undefined) throw new Error("unknown_group");
+  const root = insertIntoGroup(withoutPage, destination.id, intent.viewId, intent.index);
+  const windows = snapshot.windows.map((window) => window === source
+    ? { ...window, root, focusedGroupId: destination.id }
+    : window);
 
   return {
     snapshot: { ...snapshot, revision: snapshot.revision + 1, windows },

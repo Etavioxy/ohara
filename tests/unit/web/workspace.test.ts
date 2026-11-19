@@ -104,6 +104,17 @@ describe("workspace layout", () => {
     expect(snapshot.closedViews.map((view) => view.viewId)).toContain("view-report");
   });
 
+  it("keeps the only tab in its split region when moving it within that region", () => {
+    const context = { at: "2026-01-02T09:00:00Z", operationId: "move" };
+    const split = openView(emptyWorkspace("profile-1"), {
+      kind: "open", viewId: "view-run", view: runPage, placement: "split-right",
+    }, context).snapshot;
+    const destinationId = split.windows[0]!.focusedGroupId;
+    const { snapshot } = applyIntent(split, { kind: "move", viewId: "view-run", destinationId, index: 0 }, context);
+    expect(pageIdsOf(snapshot)).toEqual(pageIdsOf(split));
+    expect(snapshot.windows[0]?.root).toEqual(split.windows[0]?.root);
+  });
+
   it("leaves an empty window when the last view closes", () => {
     // app/spec.md: "an empty window remains a valid arrangement". Substituting
     // a view the user did not open would silently change what they saved.
