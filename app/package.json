@@ -15,5 +15,13 @@
     "svelte-check": "^4.3.3",
     "tailwindcss": "^4.1.17",
     "vite": "^7.2.2"
+  },
+  "dependencies": {
+    "@codemirror/commands": "^6.11.1",
+    "@codemirror/lang-markdown": "^6.5.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/merge": "^6.12.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.43.15"
   }
 }
