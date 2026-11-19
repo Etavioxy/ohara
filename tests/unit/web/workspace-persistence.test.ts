@@ -65,6 +65,21 @@ it("serializes pending changes and restores the last committed workspace", async
   }
 });
 
+it("refuses duplicate placements without overwriting saved data", async () => {
+  const persistence = await openWorkspacePersistence(new IDBFactory());
+  const initial = emptyWorkspace("profile");
+  const invalid = { ...initial, windows: initial.windows.map((window) => ({ ...window,
+    root: { kind: "tabs" as const, id: window.focusedGroupId, viewIds: ["view-home", "view-home"] },
+  })) };
+  try {
+    expect(await persistence.save(invalid, null)).toBe("saved");
+    await expect(openWorkspaceSession(initial, persistence)).rejects.toThrow("Invalid workspace layout");
+    expect((await persistence.load(initial.profileId))?.snapshot).toEqual(invalid);
+  } finally {
+    persistence.close();
+  }
+});
+
 it("leaves a workspace from a newer schema intact", async () => {
   const persistence = await openWorkspacePersistence(new IDBFactory());
   const initial = emptyWorkspace("profile");

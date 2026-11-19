@@ -840,7 +840,9 @@ function layoutOf(workspace: WorkspaceSnapshot | undefined): { layout: LayoutVie
     }
     const views = node.viewIds.map((viewId): ViewViewModel => {
       const view = byId.get(viewId);
-      if (view === undefined) return { viewId, kind: "home", title: "Unavailable", unavailable: "unknown_view" };
+      if (view === undefined || !Object.hasOwn(VIEW_TITLES, view.kind)) {
+        return { viewId, kind: "home", title: "Unavailable", unavailable: "unknown_view" };
+      }
       const history = historyById.get(viewId);
       return {
         viewId, kind: view.kind, title: VIEW_TITLES[view.kind],

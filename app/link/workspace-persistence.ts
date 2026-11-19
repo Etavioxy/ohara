@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 
 import type { WorkspaceOperation, WorkspaceSnapshot } from "./workspace.js";
+import { hasRestorableWorkspace } from "./workspace-restore.js";
 
 const DATABASE_NAME = "ohara-workspace";
 const SNAPSHOTS = "snapshots";
@@ -44,7 +45,10 @@ interface WorkspaceSession {
 /** Serializes one window's writes without overwriting another window's revision. */
 export async function openWorkspaceSession(initial: WorkspaceSnapshot, persistence: WorkspacePersistence): Promise<WorkspaceSession> {
   const saved = await persistence.load(initial.profileId);
-  if (saved !== undefined && saved.snapshot.schemaVersion !== initial.schemaVersion) throw new Error("Unsupported workspace format");
+  if (saved !== undefined) {
+    if (saved.snapshot?.schemaVersion !== initial.schemaVersion) throw new Error("Unsupported workspace format");
+    if (!hasRestorableWorkspace(saved.snapshot, initial.profileId)) throw new Error("Invalid workspace layout");
+  }
   let revision = saved?.snapshot.revision ?? null;
   let previousWrite = Promise.resolve(true);
   return {
