@@ -52,6 +52,19 @@ function bind(parameters: unknown[]): unknown[] {
   return parameters.length === 1 && Array.isArray(parameters[0]) ? (parameters[0] as unknown[]) : parameters;
 }
 
+/**
+ * Reports a statement that matched no row as `undefined`.
+ *
+ * `bun:sqlite` returns `null` and `node:sqlite` returns `undefined`, and every
+ * caller compares against `undefined`. Reading `null` as a row is not a
+ * difference in taste: a guard written as `row === undefined` passed under Bun,
+ * and the property it then read threw. The drivers are therefore normalized to
+ * the shape the callers were written for, once, here.
+ */
+function noMatch(value: unknown): unknown {
+  return value === null ? undefined : value;
+}
+
 /** The connection as the store uses it. */
 export interface DriverDatabase {
   exec(sql: string): void;
@@ -107,7 +120,7 @@ export function openDriver(path: string, options: OpenOptions = {}): DriverDatab
   return wrap(database);
 }
 
-/** Applies the binding rule to every statement this connection produces. */
+/** Applies the binding and no-match rules to every statement this connection produces. */
 function wrap(database: DriverDatabase): DriverDatabase {
   return {
     exec: (sql) => database.exec(sql),
@@ -116,7 +129,7 @@ function wrap(database: DriverDatabase): DriverDatabase {
       const statement = database.prepare(sql);
       return {
         all: (...parameters) => statement.all(...bind(parameters)),
-        get: (...parameters) => statement.get(...bind(parameters)),
+        get: (...parameters) => noMatch(statement.get(...bind(parameters))),
         run: (...parameters) => statement.run(...bind(parameters)),
       };
     },
