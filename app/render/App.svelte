@@ -23,6 +23,7 @@
   import WorkspaceEditor from "./components/WorkspaceEditor.svelte";
   import WorkspaceHome from "./components/WorkspaceHome.svelte";
   import ProbeWorkspace from "./components/ProbeWorkspace.svelte";
+  import MemoryWorkspace from "./components/MemoryWorkspace.svelte";
 
   interface Props {
     /**
@@ -53,6 +54,8 @@
     onOpenSearch: () => void;
     onOpenProbes: () => void;
     onSearchProbes: () => void;
+    onOpenMemory: () => void;
+    onSearchMemory: () => void;
     onOpenAttachedRun: () => void;
     onOpenInputEditor: (input: "about-me" | "whither") => void;
     onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void;
@@ -84,7 +87,8 @@
     onOpenPalette, onClosePalette, paletteOpen, onClearSelection,
     onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
     scenarioError, workspaceUnsaved, appearance, onAppearance,
-    searchHost, searchViewState, onOpenSearch, onOpenProbes, onSearchProbes, onOpenAttachedRun, onOpenInputEditor, onSearch, onMoreSearch, onOpenSearchHit,
+    searchHost, searchViewState, onOpenSearch, onOpenProbes, onSearchProbes, onOpenMemory, onSearchMemory,
+    onOpenAttachedRun, onOpenInputEditor, onSearch, onMoreSearch, onOpenSearchHit,
   }: Props = $props();
   const current = $derived(view());
   /** The execution the workspace is showing, which the display describes. */
@@ -327,6 +331,8 @@
           onclick={onOpenSearch}>Search</button>
         <button type="button" class="rounded-md border px-3 py-1" style="border-color: var(--color-border)"
           onclick={onOpenProbes}>Probes</button>
+        <button type="button" class="rounded-md border px-3 py-1" style="border-color: var(--color-border)"
+          onclick={onOpenMemory}>Memory</button>
         <div class="mt-2 flex flex-wrap gap-1" role="group" aria-label="Run inputs">
           <button type="button" class="rounded-md border border-[var(--color-border)] px-3 py-1"
             onclick={() => onOpenInputEditor("about-me")}>About Me</button>
@@ -384,6 +390,10 @@
           {:else if view?.kind === "probe"}
             {#key view.viewId}
               <ProbeWorkspace revision={view.targetRevision} {onSearchProbes} />
+            {/key}
+          {:else if view?.kind === "memory"}
+            {#key view.viewId}
+              <MemoryWorkspace viewId={view.viewId} reference={view.targetReference} revision={view.targetRevision} {onSearchMemory} />
             {/key}
           {:else if view?.kind === "search"}
             {#key view.viewId}

@@ -12,7 +12,7 @@
 import { TERMINAL_EXECUTION_STATES } from "./projection-store.js";
 import type { ExecutionRole, ExecutionRow, ExecutionState, ProjectionState } from "./projection-store.js";
 import type { DevelopmentState } from "./development.js";
-import { DEFAULT_DOCUMENTS_SPLIT_ID, executionTargetOf, type LayoutNode, type ViewDescriptor, type WorkspaceSnapshot } from "./workspace.js";
+import { DEFAULT_DOCUMENTS_SPLIT_ID, executionTargetOf, type LayoutNode, type ViewDescriptor, type ViewTarget, type WorkspaceSnapshot } from "./workspace.js";
 import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
 export { hitTestTimeline, layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom } from "./timeline-layout.js";
@@ -201,12 +201,21 @@ export interface ProbeReuseViewModel {
   }[] }[];
 }
 
+export interface MemoryDocumentViewModel {
+  title: string;
+  revision: string;
+  markdown: string;
+  revisions?: { revision: string; recordedAt: string }[];
+  links?: { label: string; direction: "outgoing" | "incoming"; target?: ViewTarget }[];
+}
+
 export interface ViewViewModel {
   viewId: string;
   kind: ViewDescriptor["kind"];
   title: string;
   pinned?: true;
   targetRevision?: string;
+  targetReference?: string;
   navigation?: { back: boolean; forward: boolean };
   awaitingRun?: true;
   /** A view whose target could not be resolved stays visible as unavailable. */
@@ -849,6 +858,7 @@ function layoutOf(workspace: WorkspaceSnapshot | undefined, attachedRunId: strin
           : view.kind === "editor" && view.target.recordRef === "ohara://input/whither" ? "Whither" : VIEW_TITLES[view.kind],
         ...(awaitingRun ? { awaitingRun: true as const } : {}),
         ...(view.target.revision === undefined ? {} : { targetRevision: view.target.revision }),
+        ...(view.kind !== "memory" || view.target.recordRef === undefined ? {} : { targetReference: view.target.recordRef }),
         ...(workspace.pinnedTabIds?.includes(viewId) ? { pinned: true as const } : {}),
         ...(history === undefined ? {} : { navigation: { back: history.back.length > 0, forward: history.forward.length > 0 } }),
       };

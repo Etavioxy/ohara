@@ -157,6 +157,16 @@ async function runSearch(viewId: string, text?: string, kind?: SearchHit["kind"]
   publishSearch();
 }
 
+function openScopedSearch(kind: SearchHit["kind"]): void {
+  const id = `view-search-${kind}`;
+  const hostId = servingHost();
+  const existing = workspace.views.find((candidate) => (candidate.viewId === id || new RegExp(`^${id}-\\d+$`).test(candidate.viewId))
+    && candidate.kind === "search" && candidate.hostId === hostId);
+  if (existing) void dispatch({ kind: "activate", viewId: existing.viewId });
+  else void dispatch({ kind: "open", placement: "tab", viewId: id, duplicateView: true,
+    view: { kind: "search", hostId, target: {}, viewState: { text: "", kind } } });
+}
+
 function openSearchHit(hit: SearchHit): void {
   void dispatch({ kind: "open", placement: "tab", viewId: `view-${hit.kind}`, view: {
     hostId: servingHost(), kind: hit.kind, viewState: {}, target: {
@@ -732,14 +742,10 @@ const app = restoreWorkspace().then(() => mount(App, {
       view: { kind: "search", hostId: servingHost(), target: {}, viewState: {} } }),
     onOpenProbes: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-probes",
       view: { kind: "probe", hostId: servingHost(), target: {}, viewState: {} } }),
-    onSearchProbes: () => {
-      const id = "view-search-probes";
-      const existing = workspace.views.find((candidate) => /^view-search-probes(?:-\d+)?$/.test(candidate.viewId)
-        && candidate.kind === "search" && candidate.hostId === servingHost());
-      if (existing) void dispatch({ kind: "activate", viewId: existing.viewId });
-      else void dispatch({ kind: "open", placement: "tab", viewId: id, duplicateView: true,
-        view: { kind: "search", hostId: servingHost(), target: {}, viewState: { text: "", kind: "probe" } } });
-    },
+    onSearchProbes: () => openScopedSearch("probe"),
+    onOpenMemory: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-memory",
+      view: { kind: "memory", hostId: servingHost(), target: {}, viewState: {} } }),
+    onSearchMemory: () => openScopedSearch("memory"),
     onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void runSearch(viewId, text, kind),
     onMoreSearch: (viewId: string) => void runSearch(viewId),
     onOpenAttachedRun: () => {
