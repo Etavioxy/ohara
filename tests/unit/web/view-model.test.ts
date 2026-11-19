@@ -266,6 +266,22 @@ describe("deriveViewModel", () => {
     expect(deriveViewModel(store.state(), viewInputs()).trajectoryAvailable).toBe(true);
   });
 
+  it("uses recorded instants and preserves untimed entries in the timeline model", () => {
+    const store = seeded();
+    for (const [index, entry] of ["with-time", "without-time"].entries()) {
+      store.apply({ type: "event", runId: "execution-1", cursor: `timeline-${index}`,
+        event: { kind: "native_entry", executionId: "execution-1", revision: 4 + index, recordRef: entry } });
+    }
+    const at = "2026-01-02T09:00:00.000Z";
+    const bodies = new Map([["with-time", JSON.stringify({ type: "message", timestamp: at, message: { role: "user", content: [] } })]]);
+    const { timeline } = deriveViewModel(store.state(), viewInputs({ bodies }));
+    expect(timeline?.rows[0]?.marks.map(({ mark, position }) => [mark.markId, mark.at, position.kind])).toEqual([
+      ["with-time", at, "point"],
+      ["checkpoint:checkpoint-1", undefined, "unknown"],
+      ["without-time", undefined, "unknown"],
+    ]);
+  });
+
   it("orders rows by native entry position then stable identity", () => {
     const store = new InMemoryProjectionStore();
     store.apply({

@@ -35,6 +35,7 @@
     onSelectView?: (viewId: string) => void;
     onNewTab?: () => void;
     onCloseView?: (viewId: string) => void;
+    onNavigateView?: (viewId: string, direction: "back" | "forward") => void;
     onSplit?: (viewId: string, placement: "split-right" | "split-down") => void;
     onFocusGroup?: (groupId: string) => void;
     onSelectExecution?: (executionId: string) => void;
@@ -57,7 +58,7 @@
 
   let {
     view, onStop, onResume, onFork,
-    onSelectView, onCloseView, onSplit, onFocusGroup, onSelectExecution, onNewTab,
+    onSelectView, onCloseView, onNavigateView, onSplit, onFocusGroup, onSelectExecution, onNewTab,
     onOpenTrajectory, onCloseTrajectory, trajectoryOpen,
     onOpenPalette, onClosePalette, paletteOpen, onClearSelection,
     onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
@@ -305,6 +306,7 @@
         layout={current.layout}
         {onSelectView}
         {onCloseView}
+        {onNavigateView}
         {onSplit}
         {onFocusGroup}
       >
@@ -317,6 +319,7 @@
               stopReason={selectedExecution?.stopReason}
               trajectoryAvailable={current.trajectoryAvailable}
               trajectory={() => current.trajectory}
+              timeline={current.timeline}
               {onOpenTrajectory}
               {onCloseTrajectory}
               {trajectoryOpen}

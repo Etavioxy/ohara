@@ -17,9 +17,10 @@
     onCloseView?: (viewId: string) => void;
     onSplit?: (viewId: string, placement: "split-right" | "split-down") => void;
     onFocusGroup?: (groupId: string) => void;
+    onNavigateView?: (viewId: string, direction: "back" | "forward") => void;
   }
 
-  let { layout, content, onSelectView, onCloseView, onSplit, onFocusGroup }: Props = $props();
+  let { layout, content, onSelectView, onCloseView, onSplit, onFocusGroup, onNavigateView }: Props = $props();
 
   function activeOf(views: ViewViewModel[], activeViewId: string | undefined): ViewViewModel | undefined {
     return views.find((view) => view.viewId === activeViewId) ?? views[0];
@@ -82,6 +83,7 @@
       </div>
     {/if}
   {:else}
+    {@const activeView = activeOf(node.views, node.activeViewId)}
     <section
       class="flex min-h-0 min-w-0 flex-1 flex-col rounded-md border"
       class:border-[var(--color-focus)]={node.focused}
@@ -168,7 +170,15 @@
         </span>
       </div>
       <div class="min-h-0 flex-1 overflow-auto p-3">
-        {#if activeOf(node.views, node.activeViewId)?.unavailable}
+        {#if activeView?.navigation && onNavigateView}
+          <nav aria-label="Tab history" class="mb-2 flex gap-2">
+            <button type="button" class="rounded-md border px-2 py-1 text-[length:var(--text-sm)] disabled:opacity-50"
+              disabled={!activeView.navigation.back} onclick={() => onNavigateView?.(activeView.viewId, "back")}>Back</button>
+            <button type="button" class="rounded-md border px-2 py-1 text-[length:var(--text-sm)] disabled:opacity-50"
+              disabled={!activeView.navigation.forward} onclick={() => onNavigateView?.(activeView.viewId, "forward")}>Forward</button>
+          </nav>
+        {/if}
+        {#if activeView?.unavailable}
           <p class="text-[length:var(--text-sm)]" style="color: var(--color-warning)">
             This view could not be restored. Its saved target is kept.
           </p>

@@ -3,6 +3,25 @@ import { matchShellCommand, type ShellCommand } from "../../../app/link/view-mod
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
 import { deriveViewModel } from "../../../app/link/view-model.js";
 import { viewInputs } from "../../support/view-inputs.js";
+import { applyIntent, emptyWorkspace, openView } from "../../../app/link/workspace.js";
+import { focusedRegion } from "../../../app/link/view-model.js";
+
+it("offers only the history directions available to the active tab", () => {
+  const initial = emptyWorkspace("profile");
+  const context = { at: "2026-01-02T09:00:00.000Z", operationId: "open-run" };
+  const { snapshot } = openView(initial, {
+    kind: "open", viewId: "run", placement: "current",
+    view: { kind: "run", hostId: "host", target: { recordRef: "ohara://execution/run" }, viewState: {} },
+  }, context);
+  const store = new InMemoryProjectionStore();
+  const active = (workspace: typeof initial) => focusedRegion(
+    deriveViewModel(store.state(), viewInputs({ workspace })).layout,
+  )?.views[0];
+
+  expect(active(snapshot)?.navigation).toEqual({ back: true, forward: false });
+  const restored = applyIntent(snapshot, { kind: "navigate", viewId: "view-home", direction: "back" }, context);
+  expect(active(restored.snapshot)?.navigation).toEqual({ back: false, forward: true });
+});
 
 function command(shortcut: string): ShellCommand {
   return { id: "x", label: "X", shortcut, enabled: true };

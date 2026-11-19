@@ -10,6 +10,7 @@
   import { dialogFocusReturn, syncModal } from "../dialog-focus.ts";
   import { focusReturnTarget } from "../focus-target.ts";
   import TrajectoryList from "./TrajectoryList.svelte";
+  import TrajectoryTimeline from "./TrajectoryTimeline.svelte";
 
   interface Props {
     session: WorkspaceViewModel["session"];
@@ -21,13 +22,14 @@
     trajectoryAvailable: boolean;
     /** The trajectory rows, read only when the modal is open. */
     trajectory: () => WorkspaceViewModel["trajectory"];
+    timeline?: WorkspaceViewModel["timeline"];
     onOpenTrajectory?: () => void;
     onCloseTrajectory?: () => void;
     trajectoryOpen?: boolean;
   }
 
   let {
-    session, mainDisplay, executionState, stopReason, trajectoryAvailable, trajectory,
+    session, mainDisplay, executionState, stopReason, trajectoryAvailable, trajectory, timeline,
     onOpenTrajectory, onCloseTrajectory, trajectoryOpen = false,
   }: Props = $props();
 
@@ -157,6 +159,8 @@
     </button>
   </div>
   <div class="overflow-auto p-3" style="max-block-size: var(--overlay-body-block-max)">
-    <TrajectoryList rows={trajectory()} />
+    {#if trajectoryOpen && timeline}
+      <TrajectoryTimeline frame={timeline} entries={trajectory()} />
+    {/if}
   </div>
 </dialog>

@@ -207,20 +207,23 @@ describe("workspace layout", () => {
 });
 
 describe("workspace navigation", () => {
-  it("reports page history as unsupported instead of pretending to navigate", () => {
-    // `docs/app-workspace.md` §Navigation asks for per-view forward and back; the model
-    // does not have it yet. Reporting the gap is what keeps it honest — a navigation that
-    // returned the same snapshot with no word about it would look like a page that had
-    // nowhere to go, and nothing would ever say the feature was missing.
-    const snapshot = opened();
-    const result = applyIntent(snapshot, { kind: "navigate", viewId: "view-run", direction: "back" }, {
-      at: "2026-01-02T09:00:01.000Z",
-      operationId: "op-2",
-    });
-
-    expect(result.unsupported).toBe("page_history");
-    // The snapshot is unchanged: a gap is not a navigation that happened to land where it
-    // started.
-    expect(result.snapshot).toEqual(snapshot);
+  it("restores a tab's own target, host and reading position in both directions", () => {
+    const initial = opened();
+    const context = { at: "2026-01-02T09:00:01.000Z", operationId: "op-2" };
+    const next = {
+      ...runPage,
+      hostId: "host-2",
+      target: { recordRef: "ohara://execution/run-2", anchor: "message-2" },
+      viewState: { anchor: "message-2" },
+    };
+    const current = openView(initial, {
+      kind: "open", viewId: "unused", view: next, placement: "current",
+    }, context).snapshot;
+    const back = applyIntent(current, { kind: "navigate", viewId: "view-run", direction: "back" }, context);
+    expect(back.snapshot.views).toEqual(initial.views);
+    expect(back.snapshot.windows).toEqual(initial.windows);
+    expect(back.operation).toMatchObject({ kind: "navigate", viewId: "view-run" });
+    const forward = applyIntent(back.snapshot, { kind: "navigate", viewId: "view-run", direction: "forward" }, context);
+    expect(forward.snapshot.views).toEqual([{ ...next, viewId: "view-run" }, initial.views[0]].reverse());
   });
 });

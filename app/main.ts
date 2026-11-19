@@ -660,6 +660,7 @@ const app = mount(App, {
       placement: "tab",
     }),
     onCloseView: (viewId: string) => dispatch({ kind: "close", viewId }),
+    onNavigateView: (viewId: string, direction: "back" | "forward") => dispatch({ kind: "navigate", viewId, direction }),
     onSplit: (viewId: string, placement: "split-right" | "split-down") => {
       const view = workspace.views.find((candidate) => candidate.viewId === viewId);
       if (view === undefined) return;

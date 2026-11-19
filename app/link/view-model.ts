@@ -15,6 +15,8 @@ import type { DevelopmentState } from "./development.js";
 import type { LayoutNode, ViewDescriptor, WorkspaceSnapshot } from "./workspace.js";
 import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
+export { moveTimelineMark } from "./timeline-layout.js";
+import { layoutTimeline, type TimelineLane, type TimelineLayoutResult, type TimelineMark, type TimelineMarkState } from "./timeline-layout.js";
 
 export interface TrajectoryRow {
   entryRef: string;
@@ -110,6 +112,7 @@ export interface WorkspaceViewModel {
    * rather than as a second copy of the conversation.
    */
   trajectory: TrajectoryRow[];
+  timeline?: TimelineLayoutResult;
   checkpoints: { id: string; executionId: string; resumable: boolean }[];
   /**
    * The checkpoints a resume may start from, in the order they were recorded.
@@ -189,6 +192,7 @@ export interface ViewViewModel {
   viewId: string;
   kind: ViewDescriptor["kind"];
   title: string;
+  navigation?: { back: boolean; forward: boolean };
   /** A view whose target could not be resolved stays visible as unavailable. */
   unavailable?: string;
 }
@@ -415,20 +419,34 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
 
   // The trajectory nests every execution's rows by depth, so the modal shows
   // recursive structure rather than repeating the session surface.
+  const lanes: TimelineLane[] = [];
   const trajectory: TrajectoryRow[] = ordered.flatMap((execution) => {
     const depth = depthOf(execution.id);
     const own = entries.filter((entry) => entry.sessionId === execution.id);
-    return own
-      .map((entry) => {
-        const turn = turnOf(inputs.bodies.get(entry.entryRef), inputs.unreadable.has(entry.entryRef));
-        return {
-          entryRef: entry.entryRef,
-          depth,
-          label: `${labelOf(execution, ordered)} · ${turn.label}`,
-          body: turn.body,
-          streaming: streamingOf(entry.sessionId, own.length),
-        };
+    const marks: TimelineMark[] = [];
+    const rows = own.map((entry) => {
+      const turn = turnOf(inputs.bodies.get(entry.entryRef), inputs.unreadable.has(entry.entryRef));
+      const streaming = streamingOf(entry.sessionId, own.length);
+      marks.push({
+        markId: entry.entryRef, executionId: execution.id, kind: turn.markKind ?? "message",
+        state: streaming ? "running" : "settled", label: turn.label, recordRef: entry.entryRef,
+        ...(turn.at === undefined ? {} : { at: turn.at }),
       });
+      return {
+        entryRef: entry.entryRef, depth, label: `${labelOf(execution, ordered)} · ${turn.label}`,
+        body: turn.body, streaming,
+      };
+    });
+    for (const checkpoint of state.checkpoints.values()) {
+      if (checkpoint.executionId !== execution.id) continue;
+      marks.push({ markId: `checkpoint:${checkpoint.id}`, executionId: execution.id, kind: "checkpoint",
+        state: "settled", label: "Checkpoint", recordRef: checkpoint.positionRef });
+    }
+    lanes.push({
+      executionId: execution.id, role: execution.role, depth, state: TIMELINE_STATE[execution.state], marks,
+      ...(execution.parentId === undefined ? {} : { parentExecutionId: execution.parentId }),
+    });
+    return rows;
   });
 
   // The main display names what the workspace shows. The snapshot names the
@@ -507,6 +525,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
     mainDisplay,
     trajectoryAvailable,
     trajectory,
+    ...(trajectoryAvailable ? { timeline: timelineOf(lanes) } : {}),
     checkpoints,
     resumeChoices,
     controls: {
@@ -734,6 +753,8 @@ function turnOf(body: string | undefined, failed: boolean): {
   label: string;
   body: string;
   unavailable?: SessionTurn["unavailable"];
+  at?: string;
+  markKind?: TimelineMark["kind"];
 } {
   // An unread body is not an empty one: the first has not been fetched, the
   // second was fetched and carries no text. Neither is given a speaker, because
@@ -749,8 +770,10 @@ function turnOf(body: string | undefined, failed: boolean): {
     return empty;
   }
   if (typeof parsed !== "object" || parsed === null) return empty;
-  const message = (parsed as { message?: unknown }).message;
-  if (typeof message !== "object" || message === null) return empty;
+  const { message, timestamp } = parsed as { message?: unknown; timestamp?: unknown };
+  const milliseconds = typeof timestamp === "string" ? Date.parse(timestamp) : NaN;
+  const timing = Number.isFinite(milliseconds) ? { at: new Date(milliseconds).toISOString() } : {};
+  if (typeof message !== "object" || message === null) return { ...empty, ...timing };
   const record = message as { role?: unknown; content?: unknown };
   const parts = Array.isArray(record.content) ? record.content : [];
   const text = parts.flatMap((part) => {
@@ -763,11 +786,13 @@ function turnOf(body: string | undefined, failed: boolean): {
     const candidate = part as { type?: unknown; name?: unknown };
     return candidate.type === "toolCall" && typeof candidate.name === "string";
   });
-  if (tool !== undefined) return { role: "tool", label: tool.name, body: text };
+  if (tool !== undefined) return { role: "tool", label: tool.name, body: text, markKind: "tool_call", ...timing };
   return {
     role: record.role === "user" ? "user" : "assistant",
     label: typeof record.role === "string" ? record.role : "message",
     body: text,
+    ...(record.role === "toolResult" ? { markKind: "tool_result" as const } : {}),
+    ...timing,
   };
 }
 
@@ -777,6 +802,25 @@ function turnOf(body: string | undefined, failed: boolean): {
  * A view whose descriptor is missing stays visible as unavailable: dropping it
  * would silently change the layout the user saved.
  */
+function timelineOf(lanes: TimelineLane[]): TimelineLayoutResult {
+  let from: string | undefined;
+  let to: string | undefined;
+  for (const lane of lanes) for (const { at } of lane.marks) {
+    if (at === undefined) continue;
+    if (from === undefined || at < from) from = at;
+    if (to === undefined || at > to) to = at;
+  }
+  return layoutTimeline({ window: { lanes, truncated: false }, laneOrder: "start", viewport: {
+    ...(from === undefined ? {} : { from }), ...(to === undefined ? {} : { to }),
+    widthPx: 100, topPx: 0, heightPx: lanes.length, rowHeightPx: 1,
+  } });
+}
+
+const TIMELINE_STATE: Record<ExecutionState, TimelineMarkState> = {
+  ready: "pending", running: "running", waiting: "waiting", stopping: "running",
+  stopped: "cancelled", completed: "settled", failed: "failed", interrupted: "cancelled",
+};
+
 function layoutOf(workspace: WorkspaceSnapshot | undefined): { layout: LayoutViewModel; activeView?: ViewViewModel } {
   if (workspace === undefined) {
     const home: ViewViewModel = { viewId: "view-home", kind: "home", title: VIEW_TITLES.home };
@@ -788,6 +832,7 @@ function layoutOf(workspace: WorkspaceSnapshot | undefined): { layout: LayoutVie
     return { layout: { kind: "tabs", id: "group-1", views: [home], activeViewId: home.viewId, focused: true }, activeView: home };
   }
   const byId = new Map(workspace.views.map((view) => [view.viewId, view]));
+  const historyById = new Map(workspace.navigation?.map((history) => [history.viewId, history]));
   const resolve = (node: LayoutNode): LayoutViewModel => {
     if (node.kind === "split") {
       return { kind: "split", id: node.id, axis: node.axis, ratio: node.ratio, first: resolve(node.first), second: resolve(node.second) };
@@ -795,7 +840,11 @@ function layoutOf(workspace: WorkspaceSnapshot | undefined): { layout: LayoutVie
     const views = node.viewIds.map((viewId): ViewViewModel => {
       const view = byId.get(viewId);
       if (view === undefined) return { viewId, kind: "home", title: "Unavailable", unavailable: "unknown_view" };
-      return { viewId, kind: view.kind, title: VIEW_TITLES[view.kind] };
+      const history = historyById.get(viewId);
+      return {
+        viewId, kind: view.kind, title: VIEW_TITLES[view.kind],
+        ...(history === undefined ? {} : { navigation: { back: history.back.length > 0, forward: history.forward.length > 0 } }),
+      };
     });
     return {
       kind: "tabs", id: node.id, views,

@@ -62,6 +62,24 @@ export function hitTestTimeline(frame: TimelineLayoutResult, { x, y }: { x: numb
   return hit === undefined ? { kind: "lane", executionId } : { kind: "mark", executionId, markId: hit.mark.markId };
 }
 
+export function moveTimelineMark(
+  frame: TimelineLayoutResult, markId: string, direction: "left" | "right" | "up" | "down",
+): string | undefined {
+  const laneIndex = frame.rows.findIndex((row) => row.marks.some(({ mark }) => mark.markId === markId));
+  const lane = frame.rows[laneIndex];
+  if (lane === undefined) return undefined;
+  const markIndex = lane.marks.findIndex(({ mark }) => mark.markId === markId);
+  if (direction === "left" || direction === "right") {
+    return lane.marks[markIndex + (direction === "left" ? -1 : 1)]?.mark.markId;
+  }
+  const step = direction === "up" ? -1 : 1;
+  for (let index = laneIndex + step; index >= 0 && index < frame.rows.length; index += step) {
+    const destination = frame.rows[index]?.marks;
+    if (destination?.length) return destination[Math.min(markIndex, destination.length - 1)]?.mark.markId;
+  }
+  return undefined;
+}
+
 function instant(value: string | undefined): number | undefined {
   if (value === undefined) return undefined;
   const milliseconds = Date.parse(value);

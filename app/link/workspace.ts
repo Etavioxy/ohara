@@ -56,6 +56,12 @@ export interface WindowLayout {
   bounds?: { x: number; y: number; width: number; height: number };
 }
 
+interface ViewNavigation {
+  viewId: string;
+  back: ViewDescriptor[];
+  forward: ViewDescriptor[];
+}
+
 export interface WorkspaceSnapshot {
   schemaVersion: number;
   revision: number;
@@ -69,6 +75,7 @@ export interface WorkspaceSnapshot {
    * restore what the view was showing.
    */
   closedViews: ViewDescriptor[];
+  navigation?: ViewNavigation[];
   pendingRequestRefs: { hostId: string; requestId: string }[];
 }
 
@@ -216,14 +223,10 @@ export function openView(snapshot: WorkspaceSnapshot, intent: Extract<ViewIntent
     const group = findGroup(window.root, window.focusedGroupId) ?? firstGroup(window.root);
     const current = group.activeViewId === undefined ? undefined : snapshot.views.find((view) => view.viewId === group.activeViewId);
     if (current !== undefined) {
-      // Navigating the current tab keeps its identity and replaces what it shows.
-      const views = snapshot.views.map((view) => view.viewId === current.viewId
-        ? { ...view, kind: descriptor.kind, target: descriptor.target, viewState: descriptor.viewState }
-        : view);
-      return {
-        snapshot: { ...snapshot, revision: snapshot.revision + 1, views },
-        operation: operation(context, "page_open", current.viewId),
-      };
+      const history = viewHistory(snapshot, current.viewId);
+      return replaceView(snapshot, { ...descriptor, viewId: current.viewId }, {
+        ...history, back: [...history.back, current], forward: [],
+      }, context);
     }
   }
 
@@ -259,10 +262,39 @@ export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent
     case "resize":
       return resize(snapshot, intent, context);
     case "navigate":
-      // Per-view history is not modelled yet; reporting it keeps the gap visible
-      // instead of pretending the navigation happened.
-      return { snapshot, unsupported: "page_history" };
+      return navigateView(snapshot, intent, context);
   }
+}
+
+function viewHistory(snapshot: WorkspaceSnapshot, viewId: string): ViewNavigation {
+  return snapshot.navigation?.find((entry) => entry.viewId === viewId) ?? { viewId, back: [], forward: [] };
+}
+
+function replaceView(
+  snapshot: WorkspaceSnapshot, descriptor: ViewDescriptor, history: ViewNavigation, context: IntentContext,
+): IntentResult {
+  const views = snapshot.views.map((view) => view.viewId === descriptor.viewId ? descriptor : view);
+  const navigation = [...(snapshot.navigation ?? []).filter((entry) => entry.viewId !== descriptor.viewId), history];
+  return {
+    snapshot: { ...snapshot, revision: snapshot.revision + 1, views, navigation },
+    operation: operation(context, "navigate", descriptor.viewId),
+  };
+}
+
+function navigateView(
+  snapshot: WorkspaceSnapshot, intent: Extract<ViewIntent, { kind: "navigate" }>, context: IntentContext,
+): IntentResult {
+  const current = snapshot.views.find((view) => view.viewId === intent.viewId);
+  if (current === undefined) throw new Error("unknown_page");
+  const history = viewHistory(snapshot, current.viewId);
+  const destination = history[intent.direction].at(-1);
+  if (destination === undefined) return { snapshot };
+  const opposite = intent.direction === "back" ? "forward" : "back";
+  return replaceView(snapshot, destination, {
+    ...history,
+    [intent.direction]: history[intent.direction].slice(0, -1),
+    [opposite]: [...history[opposite], current],
+  }, context);
 }
 
 function closePage(snapshot: WorkspaceSnapshot, viewId: string, context: IntentContext): IntentResult {
@@ -458,7 +490,7 @@ function sameTarget(view: ViewDescriptor, candidate: Omit<ViewDescriptor, "viewI
 }
 
 function uniquePageId(snapshot: WorkspaceSnapshot, requested: string): string {
-  const taken = new Set(snapshot.views.map((view) => view.viewId));
+  const taken = new Set([...snapshot.views, ...snapshot.closedViews].map((view) => view.viewId));
   if (!taken.has(requested)) return requested;
   for (let suffix = 2; ; suffix += 1) {
     const candidate = `${requested}-${suffix}`;
