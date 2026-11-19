@@ -77,12 +77,6 @@ interface ExecutionFact {
   id: string; role: "main" | "child" | "fork"; parentId?: string;
   generation: string; state: ExecutionState; revision: number;
 }
-interface RunSnapshot {
-  executions: (ExecutionFact & { activeEntryRefs: string[] })[];
-  checkpoints: { id: string; executionId: string;
-    resumable: boolean; positionRef: string }[];
-  presentationRefs: string[];
-}
 type WorkspaceEvent =
   | { kind: "execution"; executionId: string; revision: number;
       execution: ExecutionFact }
@@ -108,7 +102,7 @@ type ServerFrame =
   | { type: "error"; requestId?: string; code: string; message: string };
 ```
 
-`connection` 由客户端传输层贡献，不由宿主发送，录制它才能同时重放持久投影和连接呈现。`RunSnapshot` 是执行数据，不等于 [app-workspace](app-workspace.zh.md) 的本地布局快照。
+`connection` 由客户端传输层贡献，不由宿主发送，录制它才能同时重放持久投影和连接呈现。`RunSnapshot` 是执行数据，不等于 [app-workspace](app-workspace.zh.md) 的本地布局快照，其字段归属 [run-observation-attachment](run-observation-attachment.zh.md)。
 
 附着命名什么、其快照枚举什么、其游标绑定什么、事件携带什么、关注与分离如何工作、拒绝与恢复如何表现，归 [run-observation-attachment](run-observation-attachment.zh.md)。游标保留遵循 [storage](storage.zh.md)。授权变化使相关读模型和受保护缓存失效。
 

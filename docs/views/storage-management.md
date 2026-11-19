@@ -24,7 +24,7 @@ type StorageActionKind = "archive" | "restore_archive" | "backup"
   | "restore_backup" | "rebuild_index";
 ```
 
-A pending action is shown with its request identity and reconciled by that identity after a reconnect. Restoring a page never re-sends a pending action.
+A pending action is shown with its request identity and reconciled by it after a reconnect; [app-workspace](../app-workspace.md) owns what that identity is. Restoring a page never re-sends a pending action.
 
 ## Usage
 

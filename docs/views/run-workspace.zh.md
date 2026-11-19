@@ -104,27 +104,47 @@ interface MainDisplay {
 }
 interface WorkspaceViewModel {
   connection: { state: ProjectionState["connection"]; lastConfirmedRevision: number };
+  unavailable?: { code: string; message: string };
   executions: { id: string; role: "main" | "child" | "fork"; state: ExecutionState;
-    selected: boolean }[];
+    selected: boolean; stateToken: string; stateLabel: string; stateShape: string }[];
   session: SessionTurn[];
   mainDisplay: MainDisplay;
-  checkpoints: { id: string; executionId: string; resumable: boolean }[];
-  controls: { stop: boolean; resume: boolean; fork: boolean };
-  pending: { requestId: string; executionId: string; acceptedState: string }[];
   trajectoryAvailable: boolean;
+  trajectory: TrajectoryRow[];
+  checkpoints: { id: string; executionId: string; resumable: boolean }[];
+  resumeChoices: { id: string; executionId: string; resumable: boolean }[];
+  controls: { stop: boolean; resume: boolean; fork: boolean };
+  pending: { hostId: string; requestId: string; executionId: string; answer: string; answered: boolean }[];
+  refusedRequest?: { requestId: string; code: string; message: string };
+  layout: LayoutViewModel;
+  commands: ShellCommand[];
+  activeView?: ViewViewModel;
+  simulated?: SimulatedSource;
+}
+interface ShellCommand {
+  id: string;
+  label: string;
+  shortcut: string;
+  enabled: boolean;
 }
 interface ViewInputs {
   bodies: ReadonlyMap<string, string>;
   unreadable: ReadonlySet<string>;
   selectedExecutionId: string | undefined;
+  heldExecutionId: string | undefined;
   workspace: WorkspaceSnapshot | undefined;
   simulated: SimulatedSource | undefined;
-  pending: { requestId: string; executionId: string; acceptedState: string }[];
+  pending: { hostId: string; requestId: string; executionId: string; answer: string; answered: boolean }[];
+  overlay: "trajectory" | "palette" | undefined;
 }
 function deriveViewModel(state: ProjectionState, inputs: ViewInputs): WorkspaceViewModel;
 ```
 
-每个输入都是必填。漏传一个会得到一个静默丢掉它的视图模型——正文读作未读、待定动作读作已完成——而没有任何东西报告这处遗漏；把字段设为必填，就在唯一的派生处变成编译错误。取值可以合法缺席的字段类型为 `| undefined`，但仍必须传入，所以「必填」指调用方必须点名该输入，不指取值必须存在。`checkpoints` 携带所属执行，使 resume 与 fork 能按「属于所选执行」而非「任意可续」来判定。
+每个输入都是必填。漏传一个会得到一个静默丢掉它的视图模型——正文读作未读、待定动作读作已完成——而没有任何东西报告这处遗漏；把字段设为必填，就在唯一的派生处变成编译错误。取值可以合法缺席的字段类型为 `| undefined`，但仍必须传入，所以「必填」指调用方必须点名该输入，不指取值必须存在。`checkpoints` 携带所属执行，使 resume 与 fork 能按「属于所持执行」而非「任意可续」来判定。
+
+`selectedExecutionId` 与 `heldExecutionId` 分开，因为显示与控制读的不是同一件事。显示呈现读者正在观察的执行，因此停止观察后重新显示该运行的默认执行；控制作用在连接所持有的选择上，而 [run-observation-attachment](../run-observation-attachment.zh.md#关注与分离) 在撤回之后仍保留它。用「正在读的选择」派生 `controls`，会出现为 A 显示可停、实际停的是 B。
+
+`commands` 是 [app-design-system](../app-design-system.zh.md#键盘) 声明的全部快捷键的唯一清单，由派生产生而不是写进外壳：外壳按它分发，命令面板按它渲染，因此快捷键不可能被处理却无从发现，也不可能被列出却无人处理。`enabled` 报告该命令能否在当前排布上生效——作用于聚焦区域的命令需要一个视图，区域命令需要两个区域，关闭需要有待关闭之物，即打开的浮层或读者可以清除的已陈述选择——所以面板不会提供按下去什么也不发生的条目，也不会隐瞒按键能够执行的条目。面板自身不执行任何动作：选中一条就运行与该按键相同的命令。
 
 派生同步且纯：同状态产生同输出，无 I/O、不读时钟。会话轮次按记录位置和稳定条目身份排序。子执行不作为轮次出现；它们经轨迹模态到达，该模态消费相同获准事实，而不是第二份执行投影。
 
@@ -146,9 +166,9 @@ function deriveViewModel(state: ProjectionState, inputs: ViewInputs): WorkspaceV
 
 ## 控制与视图形态
 
-视图将执行状态与 connecting／live／reconnecting／offline 分别显示。离线视图标明最近确认位置并禁用修改，不暗示执行停止。控制在持久接受前保持待确认，断网后按请求 ID 核对。`controls` 只报告可用性，不构造动作载荷。
+视图将执行状态与 connecting／live／reconnecting／offline 分别显示。离线视图标明最近确认位置并禁用修改，不暗示执行停止。控制在持久接受前保持待确认，断网后按 `(hostId, requestId)` 成对核对，因为单看 ID 只能在同一宿主内命名一个请求。`controls` 只报告可用性，不构造动作载荷。
 
-停止、接续与分叉使用 [run-lifecycle](../run-lifecycle.zh.md) 的动作和选中执行修订。接续要求选择检查点并解释外部效果／当前 Memory 的影响。子调用视图显示消息、工具进度、用量和错误，控制反映调用方拥有的权限。分离、关标签页、移动视图、关应用均不发送停止。
+停止、接续与分叉使用 [run-lifecycle](../run-lifecycle.zh.md) 的动作和控制所作用那个执行的修订——是所持的那个，不是界面恰好显示的那个。接续要求选择检查点并解释外部效果／当前 Memory 的影响。子调用视图显示消息、工具进度、用量和错误，控制反映调用方拥有的权限。分离、关标签页、移动视图、关应用均不发送停止。
 
 起点询问分叉打开为对话呈现的 `fork` 视图，保留来源和正常工具／递归观察，不把源任务显示为其当前任务。后续消息只有显式提交才成为输入，不自动沿源目标续跑。带任务分叉保留任务呈现。切换阅读形态不改变正在执行的任务；卸载任务属于显式分叉动作。
 
@@ -172,4 +192,4 @@ function deriveViewModel(state: ProjectionState, inputs: ViewInputs): WorkspaceV
 
 ## 可观测行为
 
-录制帧应重放出相同视图模型，包括客户端贡献的连接帧。浏览器与 Electron 检查独立复制视图、连接／执行状态区分、待控制核对、来源独立的分叉、检查点警示与关闭不停止。真实 SDK／扩展构造遵循 [pi-integration](../pi-integration.zh.md)，模型响应替身不替换真实会话、记录或观察传输。
+录制帧应重放出相同视图模型，包括客户端贡献的连接帧。浏览器与 Electron 检查独立复制视图、连接／执行状态区分、待控制核对与来源独立的分叉；检查点警示与关闭不停止属契约，目前没有任何检查执行它们。真实 SDK／扩展构造遵循 [pi-integration](../pi-integration.zh.md)，模型响应替身不替换真实会话、记录或观察传输。

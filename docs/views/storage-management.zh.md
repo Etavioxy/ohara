@@ -24,7 +24,7 @@ type StorageActionKind = "archive" | "restore_archive" | "backup"
   | "restore_backup" | "rebuild_index";
 ```
 
-待处理操作显示其请求身份，并在重连后按该身份对账。恢复视图绝不重发待处理操作。
+待处理操作显示其请求身份，并在重连后按它核对；该身份由什么构成归 [app-workspace](../app-workspace.zh.md)。恢复视图绝不重发待处理操作。
 
 ## 占用
 

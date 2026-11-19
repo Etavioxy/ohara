@@ -38,6 +38,8 @@ A `select` frame is answered only when it is refused: a malformed frame, a run o
 
 `presentationInterest` records whether this reader is currently observing its selection. A connection holds one selection and the interest qualifies it, so naming a different execution is what ends interest in the previous one; a selection does not outlive a move to another run. The host clears both on `detach` and when the socket closes, and a client that reattaches restates its selection with the subscription.
 
+Ending interest is not the same as clearing the selection. A reader that stops observing keeps the selection it holds and states it again with `presentationInterest: false`; naming no execution at all is not a frame this protocol has, and silence would leave the host addressing presentations to a reader that stopped reading. That withdrawn statement is itself a statement: it survives further snapshots and reattachments — a reattach is not the reader choosing to observe again — and only a new selection, or a replaced dataset, supersedes it.
+
 The pair is held per connection and is not merged across connections: what one reader states never answers for another. Restating it on every subscription is therefore the normal case rather than a repair, and [presentation-harness](presentation-harness.md) takes that granularity as given when it resolves a recipient.
 
 Both facts are recorded for the recipient question and take no part in delivery. A published presentation is a record the run produced, so it reaches that run's readers the way every other record does — including through cursor replay — and the snapshot's `presentationRefs` agrees with what the stream delivers. Which connection is an observing recipient for an execution is [presentation-harness](presentation-harness.md)'s question, asked before generation and again at publication; a reader that withdrew its interest is offered no further presentation without losing its subscription.
@@ -55,7 +57,7 @@ interface RunSnapshot {
 
 The snapshot enumerates every execution in the run at attach time: the main execution, its recursive children, and their children. It is the only enumeration. After it, the set grows through `execution` events, each carrying the whole fact for one execution — role, parent, generation, state, revision — so a client that has never seen that identity can add it and one that has seen it can replace it. Re-sending the snapshot to announce a child would reset the client's confirmed position and re-deliver every entry it already holds.
 
-`checkpoints` carries the owning execution so a resume or fork control is gated on a checkpoint belonging to the selected execution. `resumable` reports whether the checkpoint can be resumed now, which is not the same as whether its record is readable: a reference can stop resolving after capture, and the checkpoint service owns that answer.
+`checkpoints` carries the owning execution so a resume or fork control is gated on a checkpoint belonging to the execution the connection holds, which is the same one a control submits against — the selection qualifies the interest, it does not replace the selection. `resumable` reports whether the checkpoint can be resumed now, which is not the same as whether its record is readable: a reference can stop resolving after capture, and the checkpoint service owns that answer.
 
 `presentationRefs` names the published presentations the run produced, so a client can open one without a second query.
 

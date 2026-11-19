@@ -10,7 +10,9 @@ Each section names the area, the lane, and the facts the checks establish. The o
 
 Lane: browser, over the normal host, data link and renderer.
 
-First-run completion, daily activation states, intervention acceptance, view restore after reload, and reference navigation between views. A recorded frame sequence replays to the same view model as the live session. Credential-free interaction uses the scripted decision source; native compatibility is established separately by its real-Pi lane and is not inferred from a simulated session.
+First-run completion, daily activation states, intervention acceptance, and reference navigation between views. View restore after reload is *not* observed here: the workspace is held in memory, so a reload starts from the default composition and nothing restores it. Restoring a saved arrangement belongs to the persistence work `app/spec.md` §Technical Selections names, and until that lands this lane does not claim it. A recorded frame sequence replays to the same view model as the live session. Credential-free interaction uses the scripted decision source; native compatibility is established separately by its real-Pi lane and is not inferred from a simulated session.
+
+The default composition is observed by resizing one page rather than by reading the saved arrangement: the documents region is visible wide, hidden narrow, and visible again when the window is widened, and a region the reader splits off itself survives the narrowing. Each step is appended to the action trace and each state is screenshotted; the trace records the viewport each screenshot was taken at, which is what makes two widths comparable.
 
 ## Application workspace
 
@@ -22,13 +24,13 @@ A restore check compares view identities, layout, filters, semantic anchors and 
 
 Lane: computed values and browser.
 
-Contrast is computed from the token pairs rather than sampled from screenshots. The browser checks keyboard-only traversal, focus return from overlays, density switching, theme switching without reload, and reduced-motion behaviour.
+Contrast is computed from the token pairs rather than sampled from screenshots. Focus return from an overlay, density and theme switching are checked below the browser today — the focus and appearance sections in `tests/unit/web/` — and reduced-motion is asserted against the stylesheet. Keyboard traversal has no check anywhere: the region is not one tab stop and nothing presses Tab, so that clause is unmet rather than observed in a weaker lane. The browser complement for all of them is a gap.
 
 ## Desktop shell
 
-Lane: packaged shell.
+Lane: packaged shell. **Not built and not written as a check.** No desktop package, main process or preload bridge exists in the workspace, so the lane this section names has nothing running in it; the behaviours it lists — window restore clamping, atomic view handoff, gesture-gated window opening, quit-versus-stop, and a bridge surface that exposes only its declared interface — are contract, and are recorded as a gap rather than as evidence.
 
-Window restore clamping, atomic view handoff, gesture-gated window opening, and quit-versus-stop behaviour. A renderer test asserts that the bridge surface matches its declared interface and that no other channel is exposed. When no real provider is available, one substitute replaces only the model response; Pi, the host and storage remain real.
+When no real provider is available, one substitute replaces only the model response; Pi, the host and storage remain real.
 
 ## Guidance
 
@@ -48,7 +50,7 @@ Unit checks exercise session ownership, cancellation, event normalization and re
 
 Lane: recorded frames.
 
-Recorded frames reproduce the same view model, including client-originated connection frames. Checks cover independent duplicate views, separate connection and execution states, pending-control reconciliation, source-independent Forks, checkpoint warnings and close-without-stop. Model-response replacement does not replace real sessions, records or observation transport.
+Recorded frames reproduce the same view model, including client-originated connection frames. Checks cover independent duplicate views, separate connection and execution states, pending-control reconciliation and source-independent Forks. Two clauses this section used to assert are not written: nothing exercises checkpoint warnings or close-without-stop, so they are contract rather than evidence. Model-response replacement does not replace real sessions, records or observation transport.
 
 ## Trajectory timeline
 

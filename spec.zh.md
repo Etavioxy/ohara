@@ -13,8 +13,9 @@
 | TypeScript | 为契约提供类型。 |
 | Node.js | 持有宿主进程。 |
 | pnpm | 管理包依赖。 |
+| Bun | 编译独立二进制。 |
 | SQLite / FTS5 | 保存状态与词法搜索。 |
-| better-sqlite3 | 执行本地事务。 |
+| node:sqlite / bun:sqlite | 在各运行时执行本地事务。 |
 | proper-lockfile | 串行化宿主租约。 |
 | ws | 提供 WebSocket 观察。 |
 | TypeBox | 注册 Pi 工具。 |

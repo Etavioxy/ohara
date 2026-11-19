@@ -104,27 +104,47 @@ interface MainDisplay {
 }
 interface WorkspaceViewModel {
   connection: { state: ProjectionState["connection"]; lastConfirmedRevision: number };
+  unavailable?: { code: string; message: string };
   executions: { id: string; role: "main" | "child" | "fork"; state: ExecutionState;
-    selected: boolean }[];
+    selected: boolean; stateToken: string; stateLabel: string; stateShape: string }[];
   session: SessionTurn[];
   mainDisplay: MainDisplay;
-  checkpoints: { id: string; executionId: string; resumable: boolean }[];
-  controls: { stop: boolean; resume: boolean; fork: boolean };
-  pending: { requestId: string; executionId: string; acceptedState: string }[];
   trajectoryAvailable: boolean;
+  trajectory: TrajectoryRow[];
+  checkpoints: { id: string; executionId: string; resumable: boolean }[];
+  resumeChoices: { id: string; executionId: string; resumable: boolean }[];
+  controls: { stop: boolean; resume: boolean; fork: boolean };
+  pending: { hostId: string; requestId: string; executionId: string; answer: string; answered: boolean }[];
+  refusedRequest?: { requestId: string; code: string; message: string };
+  layout: LayoutViewModel;
+  commands: ShellCommand[];
+  activeView?: ViewViewModel;
+  simulated?: SimulatedSource;
+}
+interface ShellCommand {
+  id: string;
+  label: string;
+  shortcut: string;
+  enabled: boolean;
 }
 interface ViewInputs {
   bodies: ReadonlyMap<string, string>;
   unreadable: ReadonlySet<string>;
   selectedExecutionId: string | undefined;
+  heldExecutionId: string | undefined;
   workspace: WorkspaceSnapshot | undefined;
   simulated: SimulatedSource | undefined;
-  pending: { requestId: string; executionId: string; acceptedState: string }[];
+  pending: { hostId: string; requestId: string; executionId: string; answer: string; answered: boolean }[];
+  overlay: "trajectory" | "palette" | undefined;
 }
 function deriveViewModel(state: ProjectionState, inputs: ViewInputs): WorkspaceViewModel;
 ```
 
-Every input is required. A caller that omitted one would get a view model that silently dropped it — a body that reads as unread, a pending action that reads as finished — and nothing would report the omission; requiring the field makes the omission a compile error at the one place that derives. A field whose value may legitimately be absent is typed `| undefined` and must still be passed, so "required" is about the caller naming the input, not about the value being present. `checkpoints` carries the owning execution so resume and fork can be gated on a checkpoint belonging to the selected execution rather than on any resumable one.
+Every input is required. A caller that omitted one would get a view model that silently dropped it — a body that reads as unread, a pending action that reads as finished — and nothing would report the omission; requiring the field makes the omission a compile error at the one place that derives. A field whose value may legitimately be absent is typed `| undefined` and must still be passed, so "required" is about the caller naming the input, not about the value being present. `checkpoints` carries the owning execution so resume and fork can be gated on a checkpoint belonging to the held execution rather than on any resumable one.
+
+`selectedExecutionId` and `heldExecutionId` are separate because the display and a control read different things. The display shows what the reader is observing, so a reader that stops observing shows the run's default execution again; a control acts on what the connection holds, which [run-observation-attachment](../run-observation-attachment.md#interest-and-detachment) keeps across that withdrawal. Deriving `controls` from the reading selection would offer a stop for one execution and submit it against another.
+
+`commands` is the one list of shortcuts [app-design-system](../app-design-system.md#keyboard) declares, derived rather than written into the shell: the shell dispatches through it and the command palette renders it, so a shortcut cannot be handled without being discoverable or listed without being handled. `enabled` reports whether the command can act on the current arrangement — the commands that act on the focused region need a view there, the region commands need two regions, and dismissing needs something to dismiss, which is an open overlay or a stated selection the reader can clear — so the palette never offers an action that would silently do nothing, and never withholds one the key would perform. The palette performs nothing of its own: selecting an entry runs the same command the key runs.
 
 Derivation is pure and synchronous: equal state yields equal output, without I/O or reading a clock. Session turns order by recorded position and stable entry identity. Child executions do not appear as turns; they are reachable through the trajectory modal, which consumes the same authorized facts rather than a second execution projection.
 
@@ -146,9 +166,9 @@ The modal is a reading surface. It offers no control action; stop, resume and fo
 
 ## Controls and view forms
 
-The view shows execution state separately from connecting/live/reconnecting/offline. Offline views display last-confirmed position and disable mutations without claiming the execution stopped. A control is visibly pending until durable acceptance; after network loss it reconciles by request ID. `controls` only reports availability and never constructs action payloads.
+The view shows execution state separately from connecting/live/reconnecting/offline. Offline views display last-confirmed position and disable mutations without claiming the execution stopped. A control is visibly pending until durable acceptance; after network loss it reconciles by the `(hostId, requestId)` pair, because an id alone names a request only within the host that issued it. `controls` only reports availability and never constructs action payloads.
 
-Stop, resume and Fork use [run-lifecycle](../run-lifecycle.md) with the selected execution revision. Resume requires checkpoint selection and an explanation of external-effect/current-Memory implications. Child views show messages, tool progress, usage and errors; control availability reflects caller-owned authority. Detach, close tab, move view and close application send no stop action.
+Stop, resume and Fork use [run-lifecycle](../run-lifecycle.md) with the revision of the execution the control acts on — the held one, not the one the display happens to show. Resume requires checkpoint selection and an explanation of external-effect/current-Memory implications. Child views show messages, tool progress, usage and errors; control availability reflects caller-owned authority. Detach, close tab, move view and close application send no stop action.
 
 A starting-point inquiry Fork opens as a `fork` page with conversational presentation. It keeps source provenance and normal tools/recursive observation, but does not display the source task as its active assignment. Subsequent user messages follow explicit input submission; automatic source-goal continuation is absent. A task-bearing Fork retains task presentation. Switching the reading form does not alter a running task; task release is part of the explicit fork action.
 
@@ -172,4 +192,4 @@ Global tabs and tiling follow App Workspace rather than a mandatory fixed run la
 
 ## Observable behavior
 
-Recorded frames reproduce the same view model, including client-originated connection frames. Browser and Electron checks cover independent duplicate views, separate connection/execution states, pending-control reconciliation, source-independent Forks, checkpoint warnings and close-without-stop. Real SDK/extension construction follows [pi-integration](../pi-integration.md); model-response replacement does not replace real sessions, records or observation transport.
+Recorded frames reproduce the same view model, including client-originated connection frames. Browser and Electron checks cover independent duplicate views, separate connection/execution states, pending-control reconciliation and source-independent Forks; checkpoint warnings and close-without-stop are contract, and no check exercises either yet. Real SDK/extension construction follows [pi-integration](../pi-integration.md); model-response replacement does not replace real sessions, records or observation transport.

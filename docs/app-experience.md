@@ -55,7 +55,7 @@ Every view is reachable from at least two entry points: the navigation surface a
 
 ## Default composition
 
-The default workspace has three regions: sessions and navigation on the left, the current execution's goal, state and timeline in the middle, and documents and results on the right, expanded on demand. The right region collapses as the window narrows and the workspace becomes a single column, with the current view taking the available width.
+The default workspace has three regions: sessions and navigation on the left, the current execution's goal, state and timeline in the middle, and documents and results on the right, expanded on demand. The middle region starts focused, so a view opened without a named destination lands there; before anything is opened its tab shows the home view. The right region collapses as the window narrows and the workspace becomes a single column, with the current view taking the available width. The collapse is the right region's, not whichever region is focused: it is the documents column that is "expanded on demand", and narrowing the window must not hide the execution the reader is working on. A column the reader splits off is not the documents region, so narrowing leaves it in place. The saved arrangement is unchanged either way, so widening the window brings the column back without restoring anything.
 
 Progress and results are shown by default; debug information, raw record references and internal identifiers are collapsed until expanded.
 
@@ -73,7 +73,7 @@ The user opens `home`, sees today's activation and its state, opens the Run view
 
 ### Intervention
 
-Stop, resume and fork are submitted from the Run view with the selected execution revision. The interface shows acceptance separately from completion and reconciles by request ID after a network loss. [run-lifecycle](run-lifecycle.md) owns the actions and states.
+Stop, resume and fork are submitted from the Run view with the revision of the execution the control acts on. The interface shows acceptance separately from completion; [app-workspace](app-workspace.md) owns how an unanswered submission is found again. [run-lifecycle](run-lifecycle.md) owns the actions and states.
 
 ### Investigation
 
@@ -123,4 +123,4 @@ Connection state and execution state are displayed separately. An offline view n
 
 ## Verification
 
-Playwright verifies first-run completion, daily activation states, intervention acceptance, view restore after reload, and reference navigation between views. A recorded frame sequence replays to the same view model as the live session, per [run-workspace §Client data link and rendering](views/run-workspace.md#view-derivation-and-rendering). Credential-free interaction checks use the scripted source in [agent-scenario-generator](testing/agent-scenario-generator.md) and the normal host, data link and renderer. Native compatibility is established separately by its real-Pi lane, not inferred from a simulated session.
+First-run completion, daily activation states, intervention acceptance and reference navigation between views are what the browser lane is for; only the narrow composition is written as a browser check today, so the rest are contract rather than passing evidence. View restore after reload is not observable at all while the workspace is held in memory — [verification](testing/verification.md) records that. A recorded frame sequence replays to the same view model as the live session, per [run-workspace §Client data link and rendering](views/run-workspace.md#view-derivation-and-rendering). Credential-free interaction checks use the scripted source in [agent-scenario-generator](testing/agent-scenario-generator.md) and the normal host, data link and renderer. Native compatibility is established separately by its real-Pi lane, not inferred from a simulated session.

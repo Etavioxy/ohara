@@ -145,7 +145,7 @@ The editor presents effective values and provenance, including environment-backe
 
 Read responses include an immutable configuration revision. Save submits the expected revision and request ID. Conflict 409 preserves the local draft and shows current/proposed differences; reload or reapply is explicit. Navigation away preserves a nonsecret draft or prompts for its disposition. A successful save shows the new revision and which settings apply immediately, at the next call/input boundary, at settled session reconstruction or after host restart.
 
-Running calls retain their resolved configuration revision. Profile deletion cannot invalidate active pinned revisions. Recursive-limit changes follow [rlm-runtime](../rlm-runtime.md). Settings requiring a new session wait for settlement rather than silently restarting work. A port change affects host restart; the current published origin remains valid until then. An unacknowledged save remains pending and is reconciled by request ID, not repeated with a new identity after reconnect.
+Running calls retain their resolved configuration revision. Profile deletion cannot invalidate active pinned revisions. Recursive-limit changes follow [rlm-runtime](../rlm-runtime.md). Settings requiring a new session wait for settlement rather than silently restarting work. A port change affects host restart; the current published origin remains valid until then. An unacknowledged save remains pending and is reconciled by the request identity it was recorded under, not repeated with a new identity after reconnect; [app-workspace](../app-workspace.md) owns how a pending request is found again.
 
 ## Credentials and permissions
 

@@ -63,7 +63,7 @@ The `rlm` tool exposes `invoke`, `status`, `cancel` and `finish`. `status`/`canc
 
 ## Model Input
 
-Input assembly resolves the child's instructions, allowed tool declarations, task, selected Memory and Probe material, and necessary caller messages/tool outcomes. Every included resource is checked against the child's resolved scope. The initial input carries a concise Memory selection and source references, not all persistent content or a copy of the parent's transcript.
+Input assembly resolves the child's instructions, allowed tool declarations, task, selected Memory and Probe material, and necessary caller messages/tool outcomes. Every included resource is checked against the child's resolved scope. The initial input carries the selected material's content together with its source references — the selection is the caller's, which is what keeps it concise; it never carries all persistent content or a copy of the parent's transcript.
 
 Resolved provider/model/settings and input references are recorded with the invocation. Configuration edits affect subsequent calls; a running model request does not silently change identity or authority. If a selected profile cannot satisfy required model capabilities, launch fails explicitly rather than substituting an arbitrary provider.
 

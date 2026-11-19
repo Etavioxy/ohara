@@ -31,15 +31,21 @@ type OpenPlacement = "current" | "tab" | "split-left" | "split-right"
 type ViewIntent =
   | { kind: "open"; view: Omit<ViewDescriptor, "viewId">;
       placement: OpenPlacement; duplicateView?: boolean }
+  | { kind: "activate"; viewId: string }
+  | { kind: "retarget"; viewId: string; recordRef: string }
   | { kind: "move"; viewId: string; destinationId: string; index: number }
   | { kind: "close"; viewId: string }
   | { kind: "restore_closed" }
+  | { kind: "request_submitted"; hostId: string; requestId: string }
+  | { kind: "request_settled"; hostId: string; requestId: string }
   | { kind: "navigate"; viewId: string; direction: "back" | "forward" };
 ```
 
-The registry owns identity, labels, capabilities and validation for each view kind. `hostId` pins an enrolled host identity, not an arbitrary URL; only host-independent setup/home views use null. Targets use logical authorized references, never host-private filesystem paths. A domain view declares its own serializable `viewState` and supported intents. Unknown view kinds remain recoverable as unavailable views; they do not execute restored data.
+The registry owns identity, labels, capabilities and validation for each view kind. `hostId` pins an enrolled host identity, not an arbitrary URL; only host-independent setup/home views use null. This build has no enrollment record to read, so the client states the origin it was served from and marks the difference: `hostId` is the serving origin until an enrolled identity exists, and this build therefore records the gap rather than presenting the origin as an enrollment. Targets use logical authorized references, never host-private filesystem paths. A domain view declares its own serializable `viewState` and supported intents. Unknown view kinds remain recoverable as unavailable views; they do not execute restored data.
 
-Opening an already matching target/view in the current window activates it by default. `duplicateView` creates a new view identity with independent reading state; `current` navigates the current unpinned tab and adds to its history. A pinned tab opens unrelated navigation in a new tab. Reference links, search results and inspectable dialogs share the same open-placement menu and keyboard actions. Back/forward restores a tab's own target and reading position, not every tab in the application.
+`activate` changes which view of a region is showing without moving it, and `retarget` re-points a view at the record it now reads — a dataset replacement gives the run a new identity, and the views reading it follow while keeping their own identity and reading state. The replaced target's revision and anchor are dropped rather than carried: they name content in the dataset that is gone, while the view's own filters, query text and expanded nodes describe what the reader was looking for and survive it.
+
+Opening an already matching target/view in the current window activates it by default. `duplicateView` creates a new view identity with independent reading state; `current` navigates the current unpinned tab and adds to its history. A pinned tab opens unrelated navigation in a new tab. Reference links, search results and inspectable dialogs share the same open-placement menu and keyboard actions. Back/forward restores a tab's own target and reading position, not every tab in the application — it is a contract this build does not meet: the `navigate` intent exists and the reducer reports it as unsupported rather than pretending it happened, and no control dispatches it.
 
 ## Layout model
 
@@ -61,7 +67,7 @@ A **Workspace Window** is the top-level surface; each window owns one tiling tre
 
 Ratios are finite and strictly between zero and one; rendering clamps them against accessible minimum content sizes. A view identity occurs once across the saved window set. A duplicate view has a different view identity even when its target matches. Split operations retain the existing group and add the selected view on the requested side. Closing the last tab collapses its empty split branch; closing the last view of a window leaves that window empty rather than destroying it, and closing the last window leaves the home view. Maximize-group is reversible presentation state, not destruction of neighboring views.
 
-Tabs support reorder, pin/unpin, duplicate view, close, close others, close unpinned and reopen closed. Drag previews identify the destination and side before committing. Keyboard actions provide equivalent placement without dragging. Changing the active tab preserves all other view states. A narrow viewport can focus one region while preserving the saved tiled layout rather than rewriting it to a single column.
+Tabs support reorder, pin/unpin, duplicate view, close, close others, close unpinned and reopen closed. Drag previews identify the destination and side before committing. Keyboard actions provide equivalent placement without dragging. Changing the active tab preserves all other view states. A narrow viewport folds the default composition's documents column away and keeps the saved tiled layout rather than rewriting it to a single column; which region that is belongs to [app-experience](app-experience.md#default-composition).
 
 A view can be dragged out of a window into a new one, moved between existing windows, or moved between displays. A cross-window move uses one transfer identity. The source retains its view until the destination acknowledges ownership; a failed creation leaves it at the source. Retried acknowledgments cannot create duplicate tabs. Native and browser window capabilities follow [desktop-app](desktop-app.md); a blocked browser popup is a visible failed placement, not a silently lost view, and the view stays where it was.
 
@@ -80,20 +86,21 @@ interface WorkspaceSnapshot {
 interface WorkspaceOperation {
   operationId: string;
   at: string;
-  kind: "view_open" | "view_close" | "view_move" | "navigate"
-    | "layout_change" | "filter_change" | "selection_change"
-    | "draft_saved" | "request_submitted"
+  kind: "page_open" | "page_close" | "page_move" | "navigate"
+    | "layout_change" | "filter_change" | "selection_change" | "retarget"
+    | "draft_saved" | "request_submitted" | "request_settled"
     | "window_open" | "window_close" | "window_move";
   viewId?: string;
   windowId?: string;
   subjectRef?: string;
+  hostId?: string;
   requestId?: string;
 }
 ```
 
 Closed views are retained as descriptors rather than bare identities, because an identity alone cannot restore what the view was showing. A closed window retains its own tree so reopening it restores the arrangement it had, not a flattened list of its views.
 
-Each device profile stores snapshots and an ordered interface-operation journal. Navigation, opening/closing, placement, meaningful filters, committed selections and draft saves are recorded; pointer movement and token-by-token display are not separate journal entries. Continuous scrolling, resizing and typing coalesce into their latest recoverable view state. A durable request reference is stored before presenting its submission as safely retained. The journal is not Trajectory and cannot replay external effects.
+Each device profile stores snapshots and an ordered interface-operation journal. Navigation, opening/closing, placement, meaningful filters, committed selections and draft saves are recorded; pointer movement and token-by-token display are not separate journal entries. Continuous scrolling, resizing and typing coalesce into their latest recoverable view state. A request reference is recorded before its submission is presented as retained. Durability is the transaction below, and this build has neither: the reference lives in the in-memory snapshot, so a reload loses it, and the contract’s durable store is the persistence work `app/spec.md` names. The journal is not Trajectory and cannot replay external effects.
 
 Web persistence uses transactional IndexedDB; desktop provides equivalent private local persistence through its narrow bridge. A committed transaction, not a shutdown callback, establishes a successful save. Lifecycle background/close events request an additional flush but are not the only saving mechanism. Draft bodies live in a private revisioned draft store addressed by `draftRef`; shared snapshots and ordinary activity entries do not contain those bodies. Credentials and secret-field input are never placed in either store. Storage failure leaves the current view usable with an explicit unsaved indicator and a safe draft-export action.
 
@@ -103,7 +110,7 @@ View modules retain, as applicable, query text, object/tag/date filters, sorting
 
 Restore loads the last committed snapshot, migrates recognized schema versions transactionally, validates view/layout references, and then reauthenticates hosts. An unsupported version is retained for recovery rather than overwritten. Unresolved references render unavailable views with retry, remove and open-source actions. Cached sensitive content is not displayed before current authorization is established; a permission reset clears affected cached content and snippets while preserving a content-free navigation target when safe.
 
-Hosts are reconciled by enrolled identity. A changed host identity at the same address is not automatically trusted. A disconnected host leaves last-confirmed positions visibly stale. Pending requests are looked up by request ID; missing outcomes remain unknown until reconciliation or explicit user action. Restoration never sends a saved draft, resubmits an edit, restarts a Run or replays a report control.
+Hosts are reconciled by enrolled identity. A changed host identity at the same address is not automatically trusted. A disconnected host leaves last-confirmed positions visibly stale. Pending requests are looked up by the `(hostId, requestId)` pair, because request identity is the host's and two hosts may issue the same id; missing outcomes remain unknown until reconciliation or explicit user action. A submission is recorded before its acceptance is presented, and its reference is dropped by the answer that settles it. Restoration never sends a saved draft, resubmits an edit, restarts a Run or replays a report control.
 
 One local coordinator serializes workspace revisions across windows. Web windows use a shared-origin coordination channel and transactional storage; desktop windows use the main-process coordinator. Unrelated view-state updates merge by view identity; competing layout updates require a new revision and retain the losing proposal for undo instead of silently overwriting it. A closed window's saved views are retained until explicit removal.
 

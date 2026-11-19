@@ -38,7 +38,14 @@ ohara fork    <executionId> --checkpoint <checkpointId> --question <text>
 ohara status  <executionId>
 ohara serve   [--port <n>]
 ohara tool    <catalog-path> [args...]
+ohara backup  --to <directory>
+ohara archive <reference>
+ohara probe   <catalog-path> [args...]
+ohara memory  <catalog-path> [args...]
+ohara scenario --pack <id> --seed <value> [--port <n>]
 ```
+
+`backup`, `archive`, `probe` and `memory` are the archive and knowledge reads documented in [storage](storage.md); `scenario` starts an isolated development host, serves the scripted decision source the pack names and prints its published endpoint — it is the credential-free exploratory lane [agent-scenario-generator](testing/agent-scenario-generator.md) owns, not a control action.
 
 `start`, `wake`, `stop`, `resume` and `fork` submit the corresponding action and print `{ "requestId": string, "accepted": boolean, "state": ExecutionState }`. `status` prints the current execution row without submitting an action. `serve` starts the host in the foreground and prints its actual origin once ready. `tool` resolves a catalog path and executes the managed CLI; [tool-execution §Invocation entry](tool-execution.md#invocation-entry) owns its resolution and authority rules, and `_` is the same subcommand without the prefix.
 

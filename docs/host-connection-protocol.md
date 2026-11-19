@@ -77,12 +77,6 @@ interface ExecutionFact {
   id: string; role: "main" | "child" | "fork"; parentId?: string;
   generation: string; state: ExecutionState; revision: number;
 }
-interface RunSnapshot {
-  executions: (ExecutionFact & { activeEntryRefs: string[] })[];
-  checkpoints: { id: string; executionId: string;
-    resumable: boolean; positionRef: string }[];
-  presentationRefs: string[];
-}
 type WorkspaceEvent =
   | { kind: "execution"; executionId: string; revision: number;
       execution: ExecutionFact }
@@ -108,7 +102,7 @@ type ServerFrame =
   | { type: "error"; requestId?: string; code: string; message: string };
 ```
 
-`connection` is contributed by the client transport, not sent by the host. Recording it lets a frame recording replay both durable projection and connection presentation. `RunSnapshot` is execution data, distinct from the local layout snapshot in [app-workspace](app-workspace.md).
+`connection` is contributed by the client transport, not sent by the host. Recording it lets a frame recording replay both durable projection and connection presentation. `RunSnapshot` is execution data, distinct from the local layout snapshot in [app-workspace](app-workspace.md), and its fields belong to [run-observation-attachment](run-observation-attachment.md).
 
 What an attachment names, what its snapshot enumerates, what its cursor binds, what an event carries, how interest and detachment work, and how refusal and recovery behave belong to [run-observation-attachment](run-observation-attachment.md). Cursor retention follows [storage](storage.md). Authorization changes invalidate affected read models and cached protected content.
 

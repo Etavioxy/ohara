@@ -13,8 +13,9 @@ This specification governs the O'Hara project. Terminology and concept relations
 | TypeScript | Typed contracts. |
 | Node.js | Run the host process. |
 | pnpm | Manage packages. |
+| Bun | Compile the standalone binary. |
 | SQLite / FTS5 | State and lexical search. |
-| better-sqlite3 | Local transactions. |
+| node:sqlite / bun:sqlite | Local transactions in each runtime. |
 | proper-lockfile | Serialize host leases. |
 | ws | Serve WebSocket observation. |
 | TypeBox | Register Pi tools. |

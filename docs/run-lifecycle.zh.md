@@ -38,7 +38,14 @@ ohara fork    <executionId> --checkpoint <checkpointId> --question <text>
 ohara status  <executionId>
 ohara serve   [--port <n>]
 ohara tool    <catalog-path> [args...]
+ohara backup  --to <directory>
+ohara archive <reference>
+ohara probe   <catalog-path> [args...]
+ohara memory  <catalog-path> [args...]
+ohara scenario --pack <id> --seed <value> [--port <n>]
 ```
+
+`backup`、`archive`、`probe` 与 `memory` 是 [storage](storage.zh.md) 记录的归档与知识读取；`scenario` 启动一个隔离的开发宿主，提供该包指定的脚本决策源并打印其发布端点——它属于 [agent-scenario-generator](testing/agent-scenario-generator.zh.md) 拥有的无凭据探索通道，不是控制动作。
 
 `start`、`wake`、`stop`、`resume` 与 `fork` 提交对应动作并打印 `{ "requestId": string, "accepted": boolean, "state": ExecutionState }`。`status` 打印当前执行行，不提交动作。`serve` 在前台启动宿主，就绪后打印实际来源。`tool` 解析分类路径并执行受管 CLI；解析与权限规则归 [tool-execution §调用入口](tool-execution.zh.md#调用入口)，`_` 是同一子命令去掉前缀的形式。
 

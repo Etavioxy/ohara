@@ -9,7 +9,20 @@
 
 ## 主题
 
-三种选择：`system`、`warm-paper`、`deep-charcoal`。`system` 跟随 `prefers-color-scheme`，无需刷新即可切换。
+主题是一组命名的令牌值，不是一条代码路径。应用自带预设，并通过同一套 schema 接受用户定义的主题，因此自定义主题不是第二套机制。
+
+```typescript
+interface ThemeDefinition {
+  themeId: string;
+  name: string;
+  version: number;
+  appearance: "light" | "dark";
+  tokens: Record<string, string>;
+  extends?: string;
+}
+```
+
+选择是三者之一：`system`、某个预设 id，或某个用户主题 id。`system` 跟随 `prefers-color-scheme`，无需刷新即可切换；它解析到同一族的浅色或深色预设，而不是第三套调色板。
 
 | 令牌 | `warm-paper` | `deep-charcoal` |
 | --- | --- | --- |
@@ -17,7 +30,7 @@
 | `--color-surface` | `#ffffff` | `#1e2124` |
 | `--color-surface-raised` | `#f3efe8` | `#262a2e` |
 | `--color-border` | `#e2dbd0` | `#33383d` |
-| `--color-border-strong` | `#c9bfae` | `#4a5158` |
+| `--color-border-strong` | `#807c74` | `#72767a` |
 | `--color-text` | `#1f1d1a` | `#eceae6` |
 | `--color-text-muted` | `#6b6459` | `#a3a09a` |
 | `--color-accent` | `#2f6b4f` | `#6fbf95` |
@@ -44,14 +57,14 @@
 | `--color-exec-failed` | 失败 |
 | `--color-exec-completed` | 到达终态成功 |
 
-每种状态同时由文字标签与形状或图标承载；颜色从不单独区分两种状态。
+每种状态同时由文字标签与形状或图标承载；颜色从不单独区分两种状态。`deriveViewModel` 为每个状态发布三个载体——`stateToken`、`stateLabel`、`stateShape`——组件渲染它拿到的结果，而不是自己挑颜色和措辞。表里未列名的状态（`ready`、`stopping`、`interrupted`）同样有载体：它们是存储会记录的状态，缺了载体的行会读作措辞为空的未知状态。`limited` 不在其列，因为它是调用结果而非执行状态——子调用撞到上限时，该执行仍是 `waiting`，上限显示在那个子调用身上。
 
 ## 字体
 
 | 令牌 | 取值 | 用途 |
 | --- | --- | --- |
 | `--font-ui` | 系统 UI 字体栈 | 导航、控件、标签 |
-| `--font-reading` | 衬线字体栈 | 长文文档与报告 |
+| `--font-reading` | 衬线字体栈 | 长文正文：当前是记录的条目正文；文档与报告面按长文阅读时也用它 |
 | `--font-mono` | 等宽字体栈 | 代码、标识符、diff |
 | `--text-sm` | `0.8125rem` / 1.45 | 密集元数据 |
 | `--text-base` | `0.9375rem` / 1.6 | 正文 |
@@ -91,7 +104,9 @@ interface TextScalePreference {
 | --- | --- | --- |
 | `--measure-rail` | `16rem` | 导航与执行栏 |
 | `--measure-session` | `20rem` | 主显示旁的会话面 |
-| `--measure-control` | `18rem` | 带标签控件的最小宽度 |
+| `--measure-control` | `18rem` | 带标签控件按其测量的宽度：控件本身取下限，控件内的说明文字取上限 |
+
+窄屏构成只在一个宽度上切换，决定它的是窗口宽度：窗口窄于 `64rem` 时，默认构成里的文档列收起；变宽后重新显示。外壳把这个宽度当作作用于窗口的媒体查询，所以「宽窗口里某个区域很窄」不属于这条规则描述的情形。数值只在这里命名一次，组件陈述的是条件。
 
 浮层边界不是度量：它约束对话框可覆盖多少窗口，而不是区域有多宽。`--overlay-inline`（`72rem`）是首选宽度，`--overlay-inline-max`（`90vw`）是不得超出的比例，`--overlay-block-max`（`80vh`）是高度上限，`--overlay-body-block-max`（`70vh`）是滚动正文的上限。外壳自身高度是 `--viewport-block`（`100vh`）。硬编码宽度、高度或视口比例的组件是缺陷，但有两处例外，它们不是区域的尺寸：把内容从视觉上裁掉却仍让辅助技术读到的单像素裁剪，以及文档自身的 `min-height: 100%`。
 
@@ -113,6 +128,7 @@ interface TextScalePreference {
 | `Mod+T` | 在聚焦区域新建 Tab |
 | `Mod+W` | 关闭聚焦 Tab |
 | `Mod+\` | 向右拆分聚焦区域 |
+| `Mod+Shift+\` | 向下拆分聚焦区域 |
 | `Mod+]` / `Mod+[` | 聚焦下一个／上一个区域 |
 | `Mod+1` … `Mod+9` | 按位置选择 Tab |
 | `Escape` | 关闭最上层浮层，然后清除选中 |
@@ -135,4 +151,4 @@ interface TextScalePreference {
 
 ## 验证
 
-对比度由上述令牌对计算得出，不从截图取样。Playwright 验证纯键盘遍历、浮层焦点返回、密度切换、主题免刷新切换与减弱动效行为。
+对比度由上述令牌对计算得出，不从截图取样：`tests/unit/web/contrast.test.ts` 从样式表读出调色板，把每个令牌换算成 WCAG 相对亮度，并按下列阈值逐对校验，浅深两套调色板各一遍。浮层焦点返回、密度与主题切换在浏览器之下的层检查；纯键盘遍历至今没有任何检查（区域不是一个 tab stop）；减弱动效是一条按样式表本身断言的规则，而浏览器通道为求截图稳定把该偏好固定为 `reduce`，因此观测不到相反的一侧。能证明前三项的那条浏览器通道尚未写出，因此本节陈述的是契约而非通过的浏览器检查——各自今天在哪里被观测，见 [verification](testing/verification.zh.md)。

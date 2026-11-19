@@ -32,7 +32,7 @@ Presets are `warm-paper` and `deep-charcoal`. Their token values are the referen
 | `--color-surface` | `#ffffff` | `#1e2124` |
 | `--color-surface-raised` | `#f3efe8` | `#262a2e` |
 | `--color-border` | `#e2dbd0` | `#33383d` |
-| `--color-border-strong` | `#c9bfae` | `#4a5158` |
+| `--color-border-strong` | `#807c74` | `#72767a` |
 | `--color-text` | `#1f1d1a` | `#eceae6` |
 | `--color-text-muted` | `#6b6459` | `#a3a09a` |
 | `--color-accent` | `#2f6b4f` | `#6fbf95` |
@@ -63,14 +63,14 @@ Connection and execution are separate scales.
 | `--color-exec-failed` | Failed |
 | `--color-exec-completed` | Reached a terminal success |
 
-Every status is also carried by a text label and a shape or icon; colour alone never distinguishes two states.
+Every status is also carried by a text label and a shape or icon; colour alone never distinguishes two states. `deriveViewModel` publishes the three carriers per state — `stateToken`, `stateLabel`, `stateShape` — so a component renders what it is given rather than choosing a colour and a word of its own. States the table does not name (`ready`, `stopping`, `interrupted`) get a carrier too: they are states the store records, and a row that carried none would read as an unknown state with empty text. `limited` is not among them because it is an invocation outcome, not an execution state — an execution whose child stopped at a limit is still `waiting`, and the limit is reported where that child is shown.
 
 ## Typography
 
 | Token | Value | Use |
 | --- | --- | --- |
 | `--font-ui` | system UI stack | Navigation, controls, labels |
-| `--font-reading` | serif stack | Long-form documents and reports |
+| `--font-reading` | serif stack | Long-form prose: a recorded entry's body today, and the document and report surfaces when they read at length |
 | `--font-mono` | monospace stack | Code, identifiers, diffs |
 | `--text-sm` | `0.8125rem` / 1.45 | Dense metadata |
 | `--text-base` | `0.9375rem` / 1.6 | Body |
@@ -110,7 +110,9 @@ Measures are the widths a region may take, named for the region rather than for 
 | --- | --- | --- |
 | `--measure-rail` | `16rem` | Navigation and execution rail |
 | `--measure-session` | `20rem` | Session surface beside the main display |
-| `--measure-control` | `18rem` | Minimum width of a labelled control |
+| `--measure-control` | `18rem` | The width a labelled control is measured at: a floor for the control itself, a ceiling for prose inside one |
+
+The narrow composition is decided at one width, and the window's width is what decides it: below `64rem` the default composition's documents column folds away, and a wider window shows it again. The shell applies that width as a media query on the window, so a region narrow inside a wide window is not the case this rule describes. The number is named here once; a component states the condition.
 
 Overlay bounds are not measures: they bound how much of the window a dialog may cover rather than how wide a region is. `--overlay-inline` (`72rem`) is the preferred width, `--overlay-inline-max` (`90vw`) the fraction it may not exceed, `--overlay-block-max` (`80vh`) the height cap and `--overlay-body-block-max` (`70vh`) the scrolling body's. The shell's own height is `--viewport-block` (`100vh`). A component that hardcodes a width, a height or a viewport fraction is a defect, with two exceptions that are not dimensions of a region: the one-pixel clip that hides content from sight while keeping it announced, and the document's own `min-height: 100%`.
 
@@ -132,6 +134,7 @@ Under `prefers-reduced-motion: reduce`, transform and size transitions become `0
 | `Mod+T` | New tab in the focused region |
 | `Mod+W` | Close the focused tab |
 | `Mod+\` | Split the focused region to the right |
+| `Mod+Shift+\` | Split the focused region downward |
 | `Mod+]` / `Mod+[` | Focus next / previous region |
 | `Mod+1` … `Mod+9` | Select tab by position |
 | `Escape` | Close the topmost overlay, then clear selection |
@@ -154,4 +157,4 @@ Every interactive component consumes the same state tokens and exposes the same 
 
 ## Verification
 
-Contrast is computed from the token pairs above rather than sampled from screenshots. Playwright verifies keyboard-only traversal, focus return from overlays, density switching, theme switching without reload, and reduced-motion behaviour.
+Contrast is computed from the token pairs above rather than sampled from screenshots: `tests/unit/web/contrast.test.ts` reads the palette out of the stylesheet, converts each token to WCAG relative luminance and holds every named pair to the threshold below, in both palettes. Focus return from overlays, density and theme switching are checked below the browser; keyboard traversal has no check yet — a region is not one tab stop; reduced motion is a stylesheet rule asserted against the stylesheet, and because the browser lane pins the preference to `reduce` for stable screenshots it cannot observe the opposite. The browser lane that would demonstrate the first three is not written yet, so this section states the contract rather than a passing browser check — [verification](testing/verification.md) records where each is observed today.
