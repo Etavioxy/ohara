@@ -190,6 +190,8 @@ export interface Appearance {
  */
 export type SimulatedSource = Omit<DevelopmentState, "source" | "runId">;
 
+export type ProbeReportViewModel = { kind: "loading" } | { kind: "ready"; body: string } | { kind: "unavailable" };
+
 export interface ViewViewModel {
   viewId: string;
   kind: ViewDescriptor["kind"];

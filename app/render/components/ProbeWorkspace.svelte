@@ -1,6 +1,7 @@
 <script lang="ts">
   import { currentProbeMonth, shiftProbeMonth, type ProbeCalendarMetric } from "../../link/view-model.ts";
   import ProbeCalendar from "./ProbeCalendar.svelte";
+  import ProbeReport from "./ProbeReport.svelte";
 
   interface Props {
     revision?: string;
@@ -20,11 +21,7 @@
     <p>Browse retained analysis by publication, reading, or adoption.</p>
   </header>
   {#if revision !== undefined}
-    <section class="probe-section" aria-label="Selected Probe revision">
-      <h3>Selected Probe</h3>
-      <p>Revision <bdi>{revision}</bdi></p>
-      <p>The report, applicability, and revision history are not available in this view yet.</p>
-    </section>
+    <div class="probe-section"><ProbeReport {revision} /></div>
   {/if}
   <div class="probe-section">
     <ProbeCalendar {month} {timeZone} {metric} selectedDay={day}
