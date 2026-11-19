@@ -29,6 +29,7 @@ it("lays out recorded child marks against the same clock without inventing missi
   ]);
   expect(layoutTimeline(input)).toEqual(frame);
   expect(hitTestTimeline(frame, { x: 120, y: 48 })).toEqual({ kind: "mark", executionId: "child", markId: "child-message" });
+  expect(hitTestTimeline(frame, { x: 124, y: 48, radius: 5 })).toEqual({ kind: "mark", executionId: "child", markId: "child-message" });
   expect(hitTestTimeline(frame, { x: 0, y: 48 })).toEqual({ kind: "lane", executionId: "child" });
   expect(hitTestTimeline(frame, { x: 120, y: 64 })).toBeNull();
   expect(moveTimelineMark(frame, "main-message", "down")).toBe("child-message");

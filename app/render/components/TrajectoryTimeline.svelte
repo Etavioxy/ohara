@@ -1,6 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
-  import { layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom, type WorkspaceViewModel } from "../../link/view-model.ts";
+  import { hitTestTimeline, layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom, type WorkspaceViewModel } from "../../link/view-model.ts";
 
   interface Props {
     recorded: NonNullable<WorkspaceViewModel["timeline"]>;
@@ -43,6 +43,18 @@
   const arrowDirections = new Map<string, "left" | "right" | "up" | "down">([
     ["ArrowLeft", "left"], ["ArrowRight", "right"], ["ArrowUp", "up"], ["ArrowDown", "down"],
   ]);
+
+  function selectTrackMark(event: MouseEvent & { currentTarget: SVGSVGElement }, rowTop: number): void {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    if (bounds.width <= 0) return;
+    const scale = frame.viewport.widthPx / bounds.width;
+    const hit = hitTestTimeline(frame, {
+      x: (event.clientX - bounds.left) * scale,
+      y: Math.max(frame.viewport.topPx, rowTop),
+      radius: bounds.height * scale / 2,
+    });
+    if (hit?.kind === "mark") selectedMarkId = hit.markId;
+  }
 
   async function onMarkKeydown(event: KeyboardEvent, markId: string): Promise<void> {
     const direction = arrowDirections.get(event.key);
@@ -108,13 +120,17 @@
           <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">No recorded activity in this range.</p>
         {:else}
           {#if !textOnly && row.marks.some(({ position }) => position.kind !== "unknown")}
-            <svg aria-hidden="true" class="block w-full" viewBox="0 0 100 12" preserveAspectRatio="none" style="block-size: var(--space-4); color: var(--color-text-muted)">
+            <svg aria-hidden="true" role="presentation" class="timeline-track block w-full" viewBox="0 0 100 12" preserveAspectRatio="none"
+              onclick={(event) => selectTrackMark(event, row.topPx)}>
               <path d="M0 6H100" stroke="currentColor" vector-effect="non-scaling-stroke" />
               {#each row.marks as { mark, position } (mark.markId)}
                 {#if position.kind === "point"}
-                  <line x1={position.x} x2={position.x} y1="2" y2="10" stroke="currentColor" vector-effect="non-scaling-stroke" />
+                  <line class:track-selected={selectedMarkId === mark.markId} x1={position.x} x2={position.x} y1="2" y2="10"
+                    stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" />
                 {:else if position.kind === "interval"}
-                  <line x1={position.left} x2={position.right} y1="6" y2="6" stroke="currentColor" stroke-width="4" vector-effect="non-scaling-stroke" />
+                  <line class:track-selected={selectedMarkId === mark.markId} x1={position.left} x2={position.right} y1="6" y2="6"
+                    stroke="currentColor" stroke-width="4" stroke-dasharray={position.openStart || position.openEnd ? "4 2" : undefined}
+                    vector-effect="non-scaling-stroke" />
                 {/if}
               {/each}
             </svg>
@@ -178,6 +194,17 @@
   }
 
   .timeline-marks li { flex: none; }
+
+  .timeline-track {
+    block-size: var(--space-4);
+    color: var(--color-text-muted);
+    background: var(--color-surface-raised);
+  }
+
+  .timeline-track .track-selected {
+    color: var(--color-accent);
+    stroke-width: 5;
+  }
 
   .timeline-toolbar button {
     border: 1px solid var(--color-border-strong);

@@ -51,14 +51,23 @@ export type TimelineHit = { kind: "lane"; executionId: string }
   | { kind: "mark"; executionId: string; markId: string };
 
 /** Resolves a point in timeline coordinates against the materialized rows. */
-export function hitTestTimeline(frame: TimelineLayoutResult, { x, y }: { x: number; y: number }): TimelineHit | null {
+export function hitTestTimeline(frame: TimelineLayoutResult, { x, y, radius = 0 }: { x: number; y: number; radius?: number }): TimelineHit | null {
   const { widthPx, topPx, heightPx, rowHeightPx } = frame.viewport;
   if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || x > widthPx || y < topPx || y >= topPx + heightPx) return null;
   const row = frame.rows.find((candidate) => y >= candidate.topPx && y < candidate.topPx + rowHeightPx);
   if (row === undefined) return null;
   const executionId = row.lane.executionId;
-  const hit = row.marks.find(({ position }) => position.kind === "point" && position.x === x)
-    ?? row.marks.find(({ position }) => position.kind === "interval" && x >= position.left && x <= position.right);
+  let nearestPoint: (typeof row.marks)[number] | undefined;
+  let nearestDistance = Infinity;
+  for (const candidate of row.marks) {
+    if (candidate.position.kind !== "point") continue;
+    const distance = Math.abs(candidate.position.x - x);
+    if (distance <= radius && distance < nearestDistance) {
+      nearestPoint = candidate;
+      nearestDistance = distance;
+    }
+  }
+  const hit = nearestPoint ?? row.marks.find(({ position }) => position.kind === "interval" && x >= position.left && x <= position.right);
   return hit === undefined ? { kind: "lane", executionId } : { kind: "mark", executionId, markId: hit.mark.markId };
 }
 
