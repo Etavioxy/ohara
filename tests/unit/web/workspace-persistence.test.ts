@@ -3,6 +3,50 @@ import { expect, it } from "vitest";
 import { openWorkspaceSession, openWorkspacePersistence } from "../../../app/link/workspace-persistence.js";
 import { applyIntent, emptyWorkspace } from "../../../app/link/workspace.js";
 
+it("keeps revisioned draft bodies separate from snapshots and other profiles", async () => {
+  const factory = new IDBFactory();
+  const first = await openWorkspacePersistence(factory);
+  const second = await openWorkspacePersistence(factory);
+  const draft = { draftRef: "draft-1", text: "local only", updatedAt: "2026-01-02T09:00:00Z" };
+  try {
+    expect(await first.saveDraft("profile", draft, null)).toEqual({ ...draft, revision: 1 });
+    expect(await second.saveDraft("profile", { ...draft, text: "competing" }, null)).toBeUndefined();
+    expect(await second.saveDraft("profile", { ...draft, text: "next" }, 1)).toMatchObject({ revision: 2 });
+    expect(await first.readDraft("profile", draft.draftRef)).toMatchObject({ text: "next", revision: 2 });
+    expect(await first.readDraft("another-profile", draft.draftRef)).toBeUndefined();
+    const snapshot = emptyWorkspace("profile");
+    expect(await first.save(snapshot, null)).toBe("saved");
+    expect(await first.load("profile")).toEqual({ snapshot, operations: [] });
+    expect(await first.discardDraft("profile", draft.draftRef, 1)).toBe(false);
+    expect(await first.discardDraft("profile", draft.draftRef, 2)).toBe(true);
+    expect(await second.readDraft("profile", draft.draftRef)).toBeUndefined();
+  } finally {
+    first.close();
+    second.close();
+  }
+});
+
+it("keeps saved workspaces readable after adding the draft store", async () => {
+  const factory = new IDBFactory();
+  const initial = emptyWorkspace("legacy-profile");
+  await new Promise<void>((resolve, reject) => {
+    const legacy = factory.open("ohara-workspace", 1);
+    legacy.onupgradeneeded = () => {
+      legacy.result.createObjectStore("snapshots", { keyPath: "profileId" }).put(initial);
+      legacy.result.createObjectStore("operations", { keyPath: ["profileId", "revision"] }).createIndex("profile", "profileId");
+    };
+    legacy.onerror = () => reject(legacy.error);
+    legacy.onsuccess = () => { legacy.result.close(); resolve(); };
+  });
+  const upgraded = await openWorkspacePersistence(factory);
+  try {
+    expect(await upgraded.load(initial.profileId)).toEqual({ snapshot: initial, operations: [] });
+    expect(await upgraded.readDraft(initial.profileId, "uncreated")).toBeUndefined();
+  } finally {
+    upgraded.close();
+  }
+});
+
 it("serializes pending changes and restores the last committed workspace", async () => {
   const persistence = await openWorkspacePersistence(new IDBFactory());
   try {
