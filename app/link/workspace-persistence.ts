@@ -11,6 +11,7 @@ export interface DraftContent {
   draftRef: string;
   text: string;
   updatedAt: string;
+  baseRevision?: string;
 }
 
 export interface StoredDraft extends DraftContent {
@@ -98,7 +99,8 @@ export function openWorkspacePersistence(factory: IDBFactory): Promise<Workspace
 }
 
 function storedDraft(row: DraftRow): StoredDraft {
-  return { draftRef: row.draftRef, text: row.text, updatedAt: row.updatedAt, revision: row.revision };
+  return { draftRef: row.draftRef, text: row.text, updatedAt: row.updatedAt, revision: row.revision,
+    ...(row.baseRevision === undefined ? {} : { baseRevision: row.baseRevision }) };
 }
 
 async function mutateDraft<Result>(
@@ -169,8 +171,9 @@ function workspacePersistence(database: IDBDatabase): WorkspacePersistence {
     },
     saveDraft(profileId, draft, expectedRevision) {
       return mutateDraft(database, profileId, draft.draftRef, expectedRevision, (drafts) => {
-        const { draftRef, text, updatedAt } = draft;
-        const row: DraftRow = { profileId, draftRef, text, updatedAt, revision: (expectedRevision ?? 0) + 1 };
+        const { draftRef, text, updatedAt, baseRevision } = draft;
+        const row: DraftRow = { profileId, draftRef, text, updatedAt, revision: (expectedRevision ?? 0) + 1,
+          ...(baseRevision === undefined ? {} : { baseRevision }) };
         drafts.put(row);
         return storedDraft(row);
       });
