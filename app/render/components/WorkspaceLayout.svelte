@@ -35,6 +35,19 @@
     ? tabRegions(layout.second).map((group) => group.id) : []));
   type TabRegion = Extract<LayoutViewModel, { kind: "tabs" }>;
   type TabDropPreview = { groupId: string; index: number; anchor?: string; side: "before" | "after" | "end"; label: string };
+  let maximizedGroupId = $state<string>();
+  const maximizedGroup = $derived(regions.find((group) => group.id === maximizedGroupId && group.focused));
+
+  // A command can target a different region. Show that region again rather than
+  // leaving the keyboard or a newly opened view in a hidden branch.
+  $effect(() => {
+    if (maximizedGroupId !== undefined && maximizedGroup === undefined) maximizedGroupId = undefined;
+  });
+
+  function hiddenByMaximize(branch: LayoutViewModel): boolean {
+    return maximizedGroup !== undefined && !tabRegions(branch).some((group) => group.id === maximizedGroup.id);
+  }
+
   let draggedTab = $state<string>();
   let dropPreview = $state<TabDropPreview>();
 
@@ -105,39 +118,22 @@
 
 {#snippet region(node: LayoutViewModel)}
   {#if node.kind === "split"}
-    {#if node.axis === "horizontal"}
-      <div class="flex min-h-0 min-w-0 flex-1 gap-2">
-        <div class="flex min-h-0 min-w-0" style={`flex:${node.ratio} 1 0`}>
-          {@render region(node.first)}
-        </div>
-        <!--
-          The default composition's documents column is the one that folds away
-          when the window narrows. That column is the second branch of the window's
-          own split, and only that one: a column the reader creates with Split to
-          the right is nested inside the focused region, so it never folds,
-          and narrowing the window does not take away a column the reader asked
-          for. `docs/app-experience.md` §Default composition names the side rather
-          than the reader's focus for the same reason: focusing the documents
-          column must not hide the execution column the contract keeps.
-        -->
-        <div
-          class="flex min-h-0 min-w-0"
-          class:max-lg:hidden={node.foldSecondOnNarrow}
-          style={`flex:${1 - node.ratio} 1 0`}
-        >
-          {@render region(node.second)}
-        </div>
+    <div class="flex min-h-0 min-w-0 flex-1 gap-2" class:flex-col={node.axis === "vertical"}>
+      <div class="flex min-h-0 min-w-0"
+        class:layout-hidden={hiddenByMaximize(node.first) && !node.foldSecondOnNarrow}
+        class:lg:hidden={hiddenByMaximize(node.first) && node.foldSecondOnNarrow}
+        style={`flex:${node.ratio} 1 0`}>
+        {@render region(node.first)}
       </div>
-    {:else}
-      <div class="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-        <div class="flex min-h-0 min-w-0" style={`flex:${node.ratio} 1 0`}>
-          {@render region(node.first)}
-        </div>
-        <div class="flex min-h-0 min-w-0" style={`flex:${1 - node.ratio} 1 0`}>
-          {@render region(node.second)}
-        </div>
+      <div
+        class="flex min-h-0 min-w-0"
+        class:layout-hidden={hiddenByMaximize(node.second)}
+        class:max-lg:hidden={node.foldSecondOnNarrow}
+        style={`flex:${1 - node.ratio} 1 0`}
+      >
+        {@render region(node.second)}
       </div>
-    {/if}
+    </div>
   {:else}
     {@const activeView = activeOf(node.views, node.activeViewId)}
     {@const activeIndex = node.views.findIndex((view) => view === activeView)}
@@ -246,6 +242,12 @@
       <details class="tab-actions">
         <summary aria-label={`${regionLabel} tab actions for ${activeView?.title ?? "empty region"}`}>Tab actions <span class="tab-pin">· {regionLabel}</span></summary>
         <div class="tab-action-list">
+          {#if regions.length > 1}
+            <button type="button" onclick={() => {
+              onFocusGroup?.(node.id);
+              maximizedGroupId = maximizedGroup?.id === node.id ? undefined : node.id;
+            }}>{maximizedGroup?.id === node.id ? "Restore split layout" : "Maximize region"}</button>
+          {/if}
           {#if activeView}
             <button type="button" onclick={() => onPinTab(activeView.viewId, !activeView.pinned)}>{activeView.pinned ? "Unpin tab" : "Pin tab"}</button>
             <button type="button" onclick={() => onDuplicateTab(activeView.viewId)}>Duplicate tab</button>
@@ -288,6 +290,8 @@
 {@render region(layout)}
 
 <style>
+  .layout-hidden { display: none; }
+
   [data-drop-side="before"], [data-drop-side="after"], .tab-drop-end {
     position: relative;
   }
