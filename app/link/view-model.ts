@@ -193,6 +193,7 @@ export interface ViewViewModel {
   viewId: string;
   kind: ViewDescriptor["kind"];
   title: string;
+  pinned?: true;
   navigation?: { back: boolean; forward: boolean };
   awaitingRun?: true;
   /** A view whose target could not be resolved stays visible as unavailable. */
@@ -222,7 +223,7 @@ export interface ShellCommand {
 }
 
 export type LayoutViewModel =
-  | { kind: "tabs"; id: string; views: ViewViewModel[]; activeViewId?: string; focused: boolean }
+  | { kind: "tabs"; id: string; views: ViewViewModel[]; activeViewId?: string; focused: boolean; canReopenTab?: true }
   | { kind: "split"; id: string; axis: "horizontal" | "vertical"; ratio: number; first: LayoutViewModel; second: LayoutViewModel };
 
 const VIEW_TITLES: Record<ViewDescriptor["kind"], string> = {
@@ -851,6 +852,7 @@ function layoutOf(workspace: WorkspaceSnapshot | undefined, attachedRunId: strin
         viewId, kind: view.kind, title: view.kind === "editor" && view.target.recordRef === "ohara://input/about-me" ? "About Me"
           : view.kind === "editor" && view.target.recordRef === "ohara://input/whither" ? "Whither" : VIEW_TITLES[view.kind],
         ...(awaitingRun ? { awaitingRun: true as const } : {}),
+        ...(workspace.pinnedTabIds?.includes(viewId) ? { pinned: true as const } : {}),
         ...(history === undefined ? {} : { navigation: { back: history.back.length > 0, forward: history.forward.length > 0 } }),
       };
     });
@@ -858,6 +860,7 @@ function layoutOf(workspace: WorkspaceSnapshot | undefined, attachedRunId: strin
       kind: "tabs", id: node.id, views,
       ...(node.activeViewId === undefined ? {} : { activeViewId: node.activeViewId }),
       focused: node.id === window.focusedGroupId,
+      ...(workspace.closedViews.length > 0 ? { canReopenTab: true as const } : {}),
     };
   };
   const layout = resolve(window.root);

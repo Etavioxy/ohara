@@ -746,6 +746,18 @@ const app = restoreWorkspace().then(() => mount(App, {
       placement: "tab",
     }),
     onCloseView: (viewId: string) => dispatch({ kind: "close", viewId }),
+    onPinTab: (viewId: string, pinned: boolean) => dispatch({ kind: "pin_tab", viewId, pinned }),
+    onDuplicateTab: (viewId: string) => {
+      const view = workspace.views.find((candidate) => candidate.viewId === viewId);
+      if (!view) return;
+      dispatch({ kind: "open", viewId: `${viewId}-copy`, duplicateView: true, placement: "tab",
+        view: { kind: view.kind, hostId: view.hostId, target: view.target, viewState: structuredClone(view.viewState) } });
+    },
+    onMoveTab: (viewId: string, destinationId: string, index: number) => dispatch({ kind: "move", viewId, destinationId, index }),
+    onCloseTabs: (groupId: string, mode: "others" | "unpinned", keepViewId?: string) => dispatch({
+      kind: "close_tabs", groupId, mode, ...(keepViewId === undefined ? {} : { keepViewId }),
+    }),
+    onReopenTab: () => dispatch({ kind: "restore_closed" }),
     onNavigateView: (viewId: string, direction: "back" | "forward") => dispatch({ kind: "navigate", viewId, direction }),
     onSplit: (viewId: string, placement: "split-right" | "split-down") => {
       const view = workspace.views.find((candidate) => candidate.viewId === viewId);

@@ -41,6 +41,11 @@
     onNavigateView?: (viewId: string, direction: "back" | "forward") => void;
     onSplit?: (viewId: string, placement: "split-right" | "split-down") => void;
     onFocusGroup?: (groupId: string) => void;
+    onPinTab: (viewId: string, pinned: boolean) => void;
+    onDuplicateTab: (viewId: string) => void;
+    onMoveTab: (viewId: string, groupId: string, index: number) => void;
+    onCloseTabs: (groupId: string, mode: "others" | "unpinned", keepViewId?: string) => void;
+    onReopenTab: () => void;
     onSelectExecution?: (executionId: string) => void;
     searchHost: string;
     searchViewState: (viewId: string) => SearchState | undefined;
@@ -71,6 +76,7 @@
   let {
     view, onStop, onResume, onFork,
     onSelectView, onCloseView, onNavigateView, onSplit, onFocusGroup, onSelectExecution, onNewTab,
+    onPinTab, onDuplicateTab, onMoveTab, onCloseTabs, onReopenTab,
     onOpenTrajectory, onCloseTrajectory, trajectoryOpen,
     onOpenPalette, onClosePalette, paletteOpen, onClearSelection,
     onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
@@ -337,6 +343,11 @@
         {onNavigateView}
         {onSplit}
         {onFocusGroup}
+        {onPinTab}
+        {onDuplicateTab}
+        {onMoveTab}
+        {onCloseTabs}
+        {onReopenTab}
       >
         {#snippet content(view)}
           {#if view?.kind === "home"}

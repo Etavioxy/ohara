@@ -18,9 +18,17 @@
     onSplit?: (viewId: string, placement: "split-right" | "split-down") => void;
     onFocusGroup?: (groupId: string) => void;
     onNavigateView?: (viewId: string, direction: "back" | "forward") => void;
+    onPinTab: (viewId: string, pinned: boolean) => void;
+    onDuplicateTab: (viewId: string) => void;
+    onMoveTab: (viewId: string, groupId: string, index: number) => void;
+    onCloseTabs: (groupId: string, mode: "others" | "unpinned", keepViewId?: string) => void;
+    onReopenTab: () => void;
   }
 
-  let { layout, content, onSelectView, onCloseView, onSplit, onFocusGroup, onNavigateView }: Props = $props();
+  let {
+    layout, content, onSelectView, onCloseView, onSplit, onFocusGroup, onNavigateView,
+    onPinTab, onDuplicateTab, onMoveTab, onCloseTabs, onReopenTab,
+  }: Props = $props();
 
   function activeOf(views: ViewViewModel[], activeViewId: string | undefined): ViewViewModel | undefined {
     return views.find((view) => view.viewId === activeViewId) ?? views[0];
@@ -84,6 +92,7 @@
     {/if}
   {:else}
     {@const activeView = activeOf(node.views, node.activeViewId)}
+    {@const activeIndex = node.views.findIndex((view) => view === activeView)}
     <section
       class="flex min-h-0 min-w-0 flex-1 flex-col rounded-md border"
       class:border-[var(--color-focus)]={node.focused}
@@ -94,7 +103,7 @@
       onfocusin={() => onFocusGroup?.(node.id)}
     >
       <div
-        class="flex items-center gap-1 border-b px-2 py-1"
+        class="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-2 py-1"
         style="border-color: var(--color-border)"
         role="tablist"
         aria-label={`Tabs in ${node.id}`}
@@ -117,7 +126,7 @@
               tabindex={view.viewId === (node.activeViewId ?? node.views[0]?.viewId) ? 0 : -1}
               onclick={() => onSelectView?.(view.viewId)}
             >
-              {view.title}{#if view.unavailable}<span aria-hidden="true"> ·</span>{/if}
+              {view.title}{#if view.pinned} <span class="tab-pin">Pinned</span>{/if}{#if view.unavailable}<span aria-hidden="true"> ·</span>{/if}
             </button>
             <button
               type="button"
@@ -169,6 +178,20 @@
           </button>
         </span>
       </div>
+      <details class="tab-actions">
+        <summary aria-label={`Tab actions for ${activeView?.title ?? "empty region"}`}>Tab actions</summary>
+        <div class="tab-action-list">
+          {#if activeView}
+            <button type="button" onclick={() => onPinTab(activeView.viewId, !activeView.pinned)}>{activeView.pinned ? "Unpin tab" : "Pin tab"}</button>
+            <button type="button" onclick={() => onDuplicateTab(activeView.viewId)}>Duplicate tab</button>
+            <button type="button" disabled={activeIndex <= 0} onclick={() => onMoveTab(activeView.viewId, node.id, activeIndex - 1)}>Move earlier</button>
+            <button type="button" disabled={activeIndex >= node.views.length - 1} onclick={() => onMoveTab(activeView.viewId, node.id, activeIndex + 1)}>Move later</button>
+            <button type="button" disabled={!node.views.some((tab) => tab !== activeView && !tab.pinned)} onclick={() => onCloseTabs(node.id, "others", activeView.viewId)}>Close other unpinned tabs</button>
+            <button type="button" disabled={!node.views.some((tab) => !tab.pinned)} onclick={() => onCloseTabs(node.id, "unpinned")}>Close unpinned tabs</button>
+          {/if}
+          <button type="button" disabled={!node.canReopenTab} onclick={onReopenTab}>Reopen closed tab</button>
+        </div>
+      </details>
       <div class="min-h-0 flex-1 overflow-auto p-3">
         {#if activeView?.navigation && onNavigateView}
           <nav aria-label="Tab history" class="mb-2 flex gap-2">
@@ -191,3 +214,42 @@
 {/snippet}
 
 {@render region(layout, true)}
+
+<style>
+  .tab-pin {
+    color: var(--color-text-muted);
+  }
+
+  .tab-actions {
+    border-bottom: 1px solid var(--color-border);
+    padding-inline: var(--space-2);
+    font-size: var(--text-sm);
+  }
+
+  .tab-actions summary {
+    width: fit-content;
+    padding: var(--space-2);
+  }
+
+  .tab-action-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+    padding-block-end: var(--space-2);
+  }
+
+  .tab-action-list button {
+    padding-inline: var(--space-2);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-sm);
+  }
+
+  .tab-action-list button:hover:not(:disabled) {
+    background: var(--color-surface-raised);
+  }
+
+  .tab-action-list button:disabled {
+    color: var(--color-text-muted);
+    border-color: var(--color-border);
+  }
+</style>
