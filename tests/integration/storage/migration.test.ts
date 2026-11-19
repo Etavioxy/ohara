@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import { openDriver } from "../../../src/storage/sqlite-driver.js";
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,7 +33,7 @@ describe("schema migration", () => {
   it("adds the columns a database from an older build lacks", async () => {
     const dir = root();
     // The inbox table as an older build made it: no `derived_from_json`.
-    const old = new Database(join(dir, "state.sqlite"));
+    const old = openDriver(join(dir, "state.sqlite"));
     old.exec(`
       create table inbox (
         id text primary key,

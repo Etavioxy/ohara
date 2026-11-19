@@ -1,7 +1,6 @@
 {
   "name": "ohara",
   "version": "0.0.0",
-  "private": true,
   "type": "module",
   "bin": {
     "ohara": "./dist/cli/main.js",
@@ -13,13 +12,15 @@
     "test": "vitest run",
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
-    "test:e2e": "vitest run tests/e2e"
+    "test:e2e": "vitest run tests/e2e",
+    "build:app": "pnpm --filter @ohara/app build",
+    "build:binary": "pnpm run build && pnpm run build:app && bun build --compile ./dist/cli/main.js --outfile dist/ohara",
+    "prepack": "pnpm run build && pnpm run build:app"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.5.2",
     "@earendil-works/pi-ai": "1.5.2",
     "@earendil-works/pi-coding-agent": "1.5.2",
-    "better-sqlite3": "^12.4.1",
     "pi-web-access": "^0.48.0",
     "proper-lockfile": "^4.1.2",
     "remark-parse": "^11.0.0",
@@ -28,7 +29,6 @@
     "ws": "^8.18.3"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^7.6.13",
     "@types/mdast": "^4.0.4",
     "@types/node": "^24.10.1",
     "@types/proper-lockfile": "^4.1.4",
@@ -36,5 +36,17 @@
     "playwright": "^1.65.1",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"
+  },
+  "files": [
+    "dist",
+    "app/dist",
+    "docs",
+    "concepts.md",
+    "spec.md",
+    "README.md",
+    "DEVELOPING.md"
+  ],
+  "engines": {
+    "node": ">=26.0.0"
   }
 }

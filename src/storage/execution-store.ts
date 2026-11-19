@@ -8,7 +8,7 @@
 
 import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import Database from "better-sqlite3";
+import { openDriver, type DriverDatabase, type DriverRunResult } from "./sqlite-driver.js";
 import lockfile from "proper-lockfile";
 import { layoutOf } from "./layout.js";
 
@@ -223,7 +223,7 @@ const ADDED_COLUMNS: ReadonlyArray<{ table: string; column: string; definition: 
   { table: "inbox", column: "derived_from_json", definition: "text not null default '[]'" },
 ];
 
-function migrateSchema(database: Database.Database): void {
+function migrateSchema(database: DriverDatabase): void {
   for (const { table, column, definition } of ADDED_COLUMNS) {
     const columns = database.prepare(`pragma table_info(${table})`).all() as { name: string }[];
     if (columns.some((entry) => entry.name === column)) continue;
@@ -446,13 +446,14 @@ create index if not exists native_entries_session on native_entries(session_id);
 `;
 
 export class ExecutionStore {
-  readonly #database: Database.Database;
+  readonly #database: DriverDatabase;
   readonly #root: string;
   readonly #releaseLease: () => Promise<void>;
   #closed = false;
+  #transactionDepth = 0;
   readonly #eventListeners = new Set<(event: EventInput, seq: number) => void>();
 
-  private constructor(database: Database.Database, root: string, releaseLease: () => Promise<void>) {
+  private constructor(database: DriverDatabase, root: string, releaseLease: () => Promise<void>) {
     this.#database = database;
     this.#root = root;
     this.#releaseLease = releaseLease;
@@ -484,10 +485,10 @@ export class ExecutionStore {
       throw new Error(`host lease is held by another process: ${leaseTarget}`);
     }
 
-    const database = new Database(layout.database);
-    database.pragma("journal_mode = WAL");
-    database.pragma("foreign_keys = ON");
-    database.pragma("synchronous = FULL");
+    const database = openDriver(layout.database);
+    database.exec("pragma journal_mode = WAL");
+    database.exec("pragma foreign_keys = ON");
+    database.exec("pragma synchronous = FULL");
     database.exec(SCHEMA);
     migrateSchema(database);
 
@@ -507,9 +508,9 @@ export class ExecutionStore {
     if (!existsSync(layout.database)) {
       throw new Error(`the data root holds no database yet: ${layout.database}`);
     }
-    const database = new Database(layout.database);
-    database.pragma("journal_mode = WAL");
-    database.pragma("foreign_keys = ON");
+    const database = openDriver(layout.database);
+    database.exec("pragma journal_mode = WAL");
+    database.exec("pragma foreign_keys = ON");
     return new ExecutionStore(database, root, async () => undefined);
   }
 
@@ -529,8 +530,8 @@ export class ExecutionStore {
       // no state yet.
       throw new Error(`the data root holds no database yet: ${layout.database}`);
     }
-    const database = new Database(layout.database, { readonly: true });
-    database.pragma("foreign_keys = ON");
+    const database = openDriver(layout.database, { readOnly: true });
+    database.exec("pragma foreign_keys = ON");
     return new ExecutionStore(database, root, async () => undefined);
   }
 
@@ -538,21 +539,50 @@ export class ExecutionStore {
     return this.#root;
   }
 
+  /**
+   * Reads a pragma's current value.
+   *
+   * Neither built-in driver has a `pragma` method, so this is a query like any
+   * other and the caller receives the single value the pragma reports rather than
+   * the row it arrived in.
+   */
   pragma(name: string): unknown {
-    const row = this.#database.pragma(name, { simple: true });
-    return row;
+    const row = this.#database.prepare(`pragma ${name}`).get();
+    if (row === null || typeof row !== "object") return row;
+    const values = Object.values(row as Record<string, unknown>);
+    return values.length === 1 ? values[0] : row;
   }
 
   query<T>(sql: string, ...parameters: unknown[]): T[] {
     return this.#database.prepare(sql).all(...parameters) as T[];
   }
 
-  run(sql: string, ...parameters: unknown[]): Database.RunResult {
+  run(sql: string, ...parameters: unknown[]): DriverRunResult {
     return this.#database.prepare(sql).run(...parameters);
   }
 
+  /**
+   * Runs `work` inside a savepoint.
+   *
+   * Savepoints are the form both drivers accept, and they nest: an inner failure
+   * rolls back only the inner work, leaving the enclosing commit intact, which is
+   * what the durability contract requires of callers that wrap a change in a
+   * transaction of their own.
+   */
   transaction<T>(work: () => T): T {
-    return this.#database.transaction(work)();
+    const name = `ohara_${(this.#transactionDepth += 1)}`;
+    this.#database.exec(`savepoint ${name}`);
+    try {
+      const result = work();
+      this.#database.exec(`release ${name}`);
+      this.#transactionDepth -= 1;
+      return result;
+    } catch (error) {
+      this.#database.exec(`rollback to ${name}`);
+      this.#database.exec(`release ${name}`);
+      this.#transactionDepth -= 1;
+      throw error;
+    }
   }
 
   /**
