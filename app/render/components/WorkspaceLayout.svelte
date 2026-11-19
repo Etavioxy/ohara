@@ -31,6 +31,48 @@
   }: Props = $props();
 
   const regions = $derived(tabRegions(layout));
+  type TabRegion = Extract<LayoutViewModel, { kind: "tabs" }>;
+  type TabDropPreview = { groupId: string; index: number; anchor?: string; side: "before" | "after" | "end"; label: string };
+  let draggedTab = $state<string>();
+  let dropPreview = $state<TabDropPreview>();
+
+  function startTabDrag(event: DragEvent, viewId: string): void {
+    if (!event.dataTransfer) return;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("application/x-ohara-workspace-tab", viewId);
+    draggedTab = viewId;
+  }
+
+  function clearTabDrag(): void {
+    draggedTab = undefined;
+    dropPreview = undefined;
+  }
+
+  function previewTabDrop(event: DragEvent, region: TabRegion): TabDropPreview | undefined {
+    if (!draggedTab || !event.dataTransfer) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const item = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-tab-item]") : null;
+    const anchorIndex = region.views.findIndex((view) => view.viewId === item?.dataset.tabItem);
+    const bounds = item?.getBoundingClientRect();
+    const side = anchorIndex < 0 || !bounds ? "end" : event.clientX < (bounds.left + bounds.right) / 2 ? "before" : "after";
+    const anchor = region.views[anchorIndex];
+    const insertion = side === "end" ? region.views.length : anchorIndex + (side === "after" ? 1 : 0);
+    const sourceIndex = region.views.findIndex((view) => view.viewId === draggedTab);
+    const index = insertion - (sourceIndex >= 0 && sourceIndex < insertion ? 1 : 0);
+    const regionName = `Region ${regions.findIndex((candidate) => candidate.id === region.id) + 1}`;
+    const label = side === "end" ? `${regionName} · End of tabs` : `${regionName} · ${side === "before" ? "Before" : "After"} ${anchor?.title}`;
+    return { groupId: region.id, index, ...(anchor ? { anchor: anchor.viewId } : {}), side, label };
+  }
+
+  function dropTab(event: DragEvent, region: TabRegion): void {
+    const destination = previewTabDrop(event, region);
+    const viewId = draggedTab;
+    clearTabDrag();
+    if (destination && viewId && region.views.findIndex((view) => view.viewId === viewId) !== destination.index) {
+      void moveTab(viewId, destination.groupId, destination.index);
+    }
+  }
 
   async function moveTab(viewId: string, groupId: string, index: number): Promise<void> {
     onMoveTab(viewId, groupId, index);
@@ -121,17 +163,29 @@
         // The strip is the region's single tab stop: focus lands on the active tab,
         // and the arrows move inside. `-1` keeps the container itself out of the order.
         tabindex={-1}
+        class:tab-drop-end={dropPreview?.groupId === node.id && dropPreview.side === "end"}
+        ondragover={(event) => { dropPreview = previewTabDrop(event, node); }}
+        ondragleave={(event) => {
+          if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+            if (dropPreview?.groupId === node.id) dropPreview = undefined;
+          }
+        }}
+        ondrop={(event) => dropTab(event, node)}
         onkeydown={(event) => {
           if (event.key === "ArrowRight") { event.preventDefault(); moveFocus(event.currentTarget, 1); }
           if (event.key === "ArrowLeft") { event.preventDefault(); moveFocus(event.currentTarget, -1); }
         }}
       >
         {#each node.views as view (view.viewId)}
-          <div class="flex items-center">
+          <div class="flex shrink-0 items-center" data-tab-item={view.viewId}
+            data-drop-side={dropPreview?.groupId === node.id && dropPreview.anchor === view.viewId ? dropPreview.side : undefined}>
             <button
               type="button"
               class="rounded-t px-2 py-1 text-[length:var(--text-sm)]"
               role="tab"
+              draggable="true"
+              ondragstart={(event) => startTabDrag(event, view.viewId)}
+              ondragend={clearTabDrag}
               data-workspace-tab={view.viewId}
               aria-selected={view.viewId === node.activeViewId}
               aria-current={view.viewId === node.activeViewId ? "page" : undefined}
@@ -190,6 +244,9 @@
           </button>
         </span>
       </div>
+      {#if dropPreview?.groupId === node.id}
+        <p class="tab-drop-label">{dropPreview.label}</p>
+      {/if}
       <details class="tab-actions">
         <summary aria-label={`${regionLabel} tab actions for ${activeView?.title ?? "empty region"}`}>Tab actions <span class="tab-pin">· {regionLabel}</span></summary>
         <div class="tab-action-list">
@@ -235,6 +292,29 @@
 {@render region(layout, true)}
 
 <style>
+  [data-drop-side="before"], [data-drop-side="after"], .tab-drop-end {
+    position: relative;
+  }
+
+  [data-drop-side="before"]::after, [data-drop-side="after"]::after {
+    content: "";
+    position: absolute;
+    inset-block: var(--space-1);
+    border-inline-start: 2px solid var(--color-focus);
+    pointer-events: none;
+  }
+
+  [data-drop-side="before"]::after { inset-inline-start: 0; }
+  [data-drop-side="after"]::after { inset-inline-end: 0; }
+  .tab-drop-end { box-shadow: inset 0 -2px var(--color-focus); }
+
+  .tab-drop-label {
+    padding: var(--space-1) var(--space-3);
+    color: var(--color-text);
+    background: var(--color-surface-raised);
+    font-size: var(--text-sm);
+  }
+
   .tab-pin {
     color: var(--color-text-muted);
   }
