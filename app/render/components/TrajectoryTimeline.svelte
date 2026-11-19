@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom, type WorkspaceViewModel } from "../../link/view-model.ts";
 
   interface Props {
@@ -11,34 +12,55 @@
   let zoom = $state<{ unit: TimelineZoom; range: TimelineRange }>();
   const recordedRange = $derived(recordedTimelineRange(recorded));
   const range = $derived(zoom?.range ?? recordedRange);
+  let rowHeight = $state(0);
+  let viewportHeight = $state(0);
+  let scrollTop = $state(0);
+  let scroller: HTMLDivElement | undefined = $state();
   const frame = $derived(layoutTimeline({ window: recorded, laneOrder: "start", viewport: {
-    ...range, widthPx: 100, topPx: 0, heightPx: recorded.lanes.length, rowHeightPx: 1,
+    ...range, widthPx: 100, topPx: scrollTop, heightPx: rowHeight > 0 ? viewportHeight : 0, rowHeightPx: rowHeight || 1,
   } }));
   const zoomOptions = ["day", "hour", "minute"] as const;
   const timeLabel = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
   function setZoom(unit: TimelineZoom): void {
     if (!range) return;
-    const mark = selected?.mark;
+    const mark = selected;
     zoom = { unit, range: zoomTimelineRange(range, unit, mark?.at ?? mark?.interval?.start ?? mark?.interval?.end) };
   }
-  const marks = $derived(frame.rows.flatMap(({ marks }) => marks));
-  const selected = $derived(marks.find(({ mark }) => mark.markId === selectedMarkId));
-  const selectedEntry = $derived(entries.find((entry) => entry.entryRef === selected?.mark.recordRef));
+  const selected = $derived.by(() => {
+    if (selectedMarkId === undefined) return undefined;
+    for (const lane of recorded.lanes) {
+      const mark = lane.marks.find((entry) => entry.markId === selectedMarkId);
+      if (!mark) continue;
+      const selectionFrame = layoutTimeline({ window: { lanes: [{ ...lane, marks: [mark] }], truncated: false },
+        laneOrder: "start", viewport: { ...range, widthPx: 100, topPx: 0, heightPx: 1, rowHeightPx: 1 } });
+      return selectionFrame.rows[0]?.marks[0]?.mark;
+    }
+  });
+  $effect(() => { if (selectedMarkId !== undefined && !selected) selectedMarkId = undefined; });
+  const selectedEntry = $derived(entries.find((entry) => entry.entryRef === selected?.recordRef));
   let textOnly = $state(false);
-  let timeline: HTMLOListElement | undefined = $state();
   const arrowDirections = new Map<string, "left" | "right" | "up" | "down">([
     ["ArrowLeft", "left"], ["ArrowRight", "right"], ["ArrowUp", "up"], ["ArrowDown", "down"],
   ]);
 
-  function onMarkKeydown(event: KeyboardEvent, markId: string): void {
+  async function onMarkKeydown(event: KeyboardEvent, markId: string): Promise<void> {
     const direction = arrowDirections.get(event.key);
-    if (direction === undefined) return;
-    const next = moveTimelineMark(frame, markId, direction);
-    if (next === undefined) return;
+    if (direction === undefined || !scroller || rowHeight === 0) return;
+    const navigationFrame = layoutTimeline({ window: recorded, laneOrder: "start", viewport: {
+      ...range, widthPx: 100, topPx: 0, heightPx: recorded.lanes.length * rowHeight, rowHeightPx: rowHeight,
+    } });
+    const next = moveTimelineMark(navigationFrame, markId, direction);
+    const row = navigationFrame.rows.find((candidate) => candidate.marks.some(({ mark }) => mark.markId === next));
+    if (next === undefined || row === undefined) return;
     event.preventDefault();
     selectedMarkId = next;
-    for (const button of timeline?.querySelectorAll<HTMLButtonElement>("button[data-timeline-mark]") ?? []) {
+    const edge = row.topPx + rowHeight;
+    if (row.topPx < scroller.scrollTop) scroller.scrollTop = row.topPx;
+    else if (edge > scroller.scrollTop + viewportHeight) scroller.scrollTop = edge - viewportHeight;
+    scrollTop = Math.max(0, scroller.scrollTop);
+    await tick();
+    for (const button of scroller?.querySelectorAll<HTMLButtonElement>("button[data-timeline-mark]") ?? []) {
       if (button.dataset.timelineMark !== next) continue;
       button.focus();
       break;
@@ -49,7 +71,7 @@
 {#if frame.truncated}
   <p role="status">Only part of the recorded timeline is shown.</p>
 {/if}
-{#if frame.rows.length === 0}
+{#if recorded.lanes.length === 0}
   <p>No executions in this range.</p>
 {:else}
   <div class="timeline-toolbar mb-2 flex flex-wrap items-center gap-2" role="group" aria-label="Timeline display">
@@ -69,9 +91,16 @@
   {:else}
     <p class="mb-2 text-[length:var(--text-sm)]">No recorded event times.</p>
   {/if}
-  <ol class="space-y-2" bind:this={timeline}>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (The overflow region must be keyboard-scrollable even when visible lanes have no controls.) -->
+  <div class="timeline-scroller" role="region" aria-label="Execution lanes" tabindex="0"
+    bind:this={scroller} bind:clientHeight={viewportHeight}
+    onscroll={(event) => scrollTop = Math.max(0, event.currentTarget.scrollTop)}>
+  <div class="timeline-lane-ruler" aria-hidden="true" bind:clientHeight={rowHeight}></div>
+  <ol class="timeline-lanes" style:block-size={`${frame.totalHeightPx}px`}>
     {#each frame.rows as row (row.lane.executionId)}
-      <li class="min-w-0 rounded-md border p-2" style="border-color: var(--color-border); padding-inline-start: calc(var(--space-2) + {row.lane.depth} * var(--space-2))">
+      <li class="timeline-lane min-w-0 rounded-md border p-2" aria-posinset={row.topPx / rowHeight + 1} aria-setsize={recorded.lanes.length}
+        style:inset-block-start={`${row.topPx}px`} style:block-size={`${rowHeight}px`}
+        style="border-color: var(--color-border); padding-inline-start: calc(var(--space-2) + min({row.lane.depth}, 6) * var(--space-2))">
         <h3 class="text-[length:var(--text-base)] font-medium">
           {row.lane.role} <span style="color: var(--color-text-muted)">· {row.lane.state}</span>
         </h3>
@@ -90,11 +119,11 @@
               {/each}
             </svg>
           {/if}
-          <ul class="flex flex-wrap gap-1">
+          <ul class="timeline-marks flex gap-1" aria-label="Recorded events">
             {#each row.marks as { mark, position } (mark.markId)}
               <li>
                 <button type="button" class="rounded-md border px-2 py-1 text-[length:var(--text-sm)]"
-                  style="border-color: var(--color-border)" aria-pressed={selected?.mark.markId === mark.markId}
+                  style="border-color: var(--color-border)" aria-pressed={selectedMarkId === mark.markId}
                   data-timeline-mark={mark.markId}
                   onkeydown={(event) => onMarkKeydown(event, mark.markId)}
                   onclick={() => selectedMarkId = mark.markId}>
@@ -107,12 +136,13 @@
       </li>
     {/each}
   </ol>
+  </div>
 {/if}
 {#if selected}
   <section aria-label="Selected timeline mark" class="mt-2 rounded-md border p-2" style="border-color: var(--color-border)">
-    <h3 class="font-medium">{selected.mark.label}</h3>
-    <p class="text-[length:var(--text-sm)]">{selected.mark.kind} · {selected.mark.state}</p>
-    {#if selected.mark.at}<time datetime={selected.mark.at}>{selected.mark.at}</time>{/if}
+    <h3 class="font-medium">{selected.label}</h3>
+    <p class="text-[length:var(--text-sm)]">{selected.kind} · {selected.state}</p>
+    {#if selected.at}<time datetime={selected.at}>{selected.at}</time>{/if}
     {#if selectedEntry?.body}
       <p class="whitespace-pre-wrap" style="max-inline-size: var(--measure-reading); font-family: var(--font-reading)">{selectedEntry.body}</p>
     {/if}
@@ -122,6 +152,33 @@
 {/if}
 
 <style>
+  .timeline-scroller {
+    --timeline-lane-height: calc(3lh + var(--control-target) + var(--space-5));
+    position: relative;
+    max-block-size: calc(4 * var(--timeline-lane-height));
+    overflow-y: auto;
+  }
+
+  .timeline-lane-ruler {
+    position: absolute;
+    visibility: hidden;
+    block-size: var(--timeline-lane-height);
+  }
+
+  .timeline-lanes { position: relative; }
+
+  .timeline-lane {
+    position: absolute;
+    inset-inline: 0;
+  }
+
+  .timeline-marks {
+    overflow-x: auto;
+    padding: var(--space-1);
+  }
+
+  .timeline-marks li { flex: none; }
+
   .timeline-toolbar button {
     border: 1px solid var(--color-border-strong);
     border-radius: var(--radius-sm);
