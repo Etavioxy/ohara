@@ -313,13 +313,16 @@ function openRunView(placement: OpenPlacement = "tab"): void {
  * comes from the reference the host published: inventing one would ask for a
  * revision the client never confirmed.
  */
+let recordReadGeneration = 0;
+
 async function loadBodies(): Promise<void> {
+  const generation = recordReadGeneration;
   for (const entry of store.state().entries.values()) {
     if (bodies.has(entry.entryRef)) continue;
     const revision = revisionOf(entry.entryRef);
     if (revision === undefined) continue;
     try {
-      bodies.set(entry.entryRef, await records.read({
+      const body = await records.read({
         hostId: servingHost(),
         recordRef: entry.entryRef,
         revision,
@@ -328,8 +331,12 @@ async function loadBodies(): Promise<void> {
         // client's only evidence of that revision; a revocation invalidates the
         // cursor, and the cache entry with it.
         authorizationRevision: authorizationRevision(),
-      }));
+      });
+      if (generation !== recordReadGeneration) return;
+      bodies.set(entry.entryRef, body);
+      unreadable.delete(entry.entryRef);
     } catch {
+      if (generation !== recordReadGeneration) return;
       // A read that failed is not a read that has not happened. Recording the
       // failure keeps the row from reading as an empty turn the agent produced.
       unreadable.add(entry.entryRef);
@@ -369,6 +376,7 @@ function revisionOf(recordRef: string): string | undefined {
  * would serve text the client can no longer justify.
  */
 function forgetReadBodies(): void {
+  recordReadGeneration += 1;
   records.clearHost(servingHost());
   bodies.clear();
   unreadable.clear();

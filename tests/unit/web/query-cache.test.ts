@@ -66,6 +66,20 @@ describe("QueryCache identity", () => {
     expect(reads).toHaveLength(3);
   });
 
+  it("rejects an outstanding read after reset without replacing the fresh body", async () => {
+    const respond: Array<(body: string) => void> = [];
+    const cache = new QueryCache({ fetch: () => new Promise((resolve) => respond.push(resolve)) });
+    const original = cache.read(key());
+    cache.clearHost(key().hostId);
+    const fresh = cache.read(key());
+    respond[1]!("fresh body");
+    expect(await fresh).toBe("fresh body");
+    const rejected = expect(original).rejects.toThrow("Record read invalidated");
+    respond[0]!("old body");
+    await rejected;
+    expect(await cache.read(key())).toBe("fresh body");
+  });
+
   it("keeps another host's entries when one host is revoked", async () => {
     const { cache } = counting();
     await cache.read(key());

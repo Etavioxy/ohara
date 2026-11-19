@@ -31,6 +31,7 @@ export interface QueryCacheOptions {
 export class QueryCache {
   readonly #options: QueryCacheOptions;
   readonly #entries = new Map<string, { key: QueryCacheKey; body: string }>();
+  readonly #pending = new Set<{ key: QueryCacheKey }>();
 
   constructor(options: QueryCacheOptions) {
     this.#options = options;
@@ -41,16 +42,21 @@ export class QueryCache {
     const id = identityOf(key);
     const cached = this.#entries.get(id);
     if (cached !== undefined) return cached.body;
-    const body = await this.#options.fetch(key);
-    this.#entries.set(id, { key, body });
-    return body;
+    const pending = { key: { ...key } };
+    this.#pending.add(pending);
+    try {
+      const body = await this.#options.fetch(pending.key);
+      if (!this.#pending.has(pending)) throw new Error("Record read invalidated");
+      this.#entries.set(id, { key: pending.key, body });
+      return body;
+    } finally {
+      this.#pending.delete(pending);
+    }
   }
 
   /** Discards an entry whose revision an event superseded. */
   invalidate(recordRef: string): void {
-    for (const [id, entry] of this.#entries) {
-      if (entry.key.recordRef === recordRef) this.#entries.delete(id);
-    }
+    this.#discard((key) => key.recordRef === recordRef);
   }
 
   /**
@@ -61,8 +67,15 @@ export class QueryCache {
    * is dropped rather than revalidated.
    */
   clearHost(hostId: string): void {
+    this.#discard((key) => key.hostId === hostId);
+  }
+
+  #discard(matches: (key: QueryCacheKey) => boolean): void {
     for (const [id, entry] of this.#entries) {
-      if (entry.key.hostId === hostId) this.#entries.delete(id);
+      if (matches(entry.key)) this.#entries.delete(id);
+    }
+    for (const pending of this.#pending) {
+      if (matches(pending.key)) this.#pending.delete(pending);
     }
   }
 
