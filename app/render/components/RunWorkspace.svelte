@@ -11,6 +11,8 @@
   import { focusReturnTarget } from "../focus-target.ts";
   import TrajectoryList from "./TrajectoryList.svelte";
   import TrajectoryTimeline from "./TrajectoryTimeline.svelte";
+  import ControlBar from "./ControlBar.svelte";
+  import ExecutionList from "./ExecutionList.svelte";
 
   interface Props {
     session: WorkspaceViewModel["session"];
@@ -23,6 +25,23 @@
     /** The trajectory rows, read only when the modal is open. */
     trajectory: () => WorkspaceViewModel["trajectory"];
     timeline?: WorkspaceViewModel["timeline"];
+    /**
+     * The controls for this tab's target.
+     *
+     * They belong to the Run view rather than to the shell: `docs/app-experience`
+     * §Tiled workspace says opening a Run displays the complete run workspace in
+     * its tab, not a fixed execution panel in the shell. A footer shared by every
+     * tab would submit against whichever execution the shell last held.
+     */
+    controls: WorkspaceViewModel["controls"];
+    resumeChoices: WorkspaceViewModel["resumeChoices"];
+    executions: WorkspaceViewModel["executions"];
+    checkpoints: WorkspaceViewModel["checkpoints"];
+    pending: WorkspaceViewModel["pending"];
+    onSelectExecution?: (executionId: string) => void;
+    onStop?: () => void;
+    onResume?: (checkpointId: string) => void;
+    onFork?: (question: string) => void;
     onOpenTrajectory?: () => void;
     onCloseTrajectory?: () => void;
     trajectoryOpen?: boolean;
@@ -30,6 +49,7 @@
 
   let {
     session, mainDisplay, executionState, stopReason, trajectoryAvailable, trajectory, timeline,
+    controls, resumeChoices, executions, checkpoints, pending, onSelectExecution, onStop, onResume, onFork,
     onOpenTrajectory, onCloseTrajectory, trajectoryOpen = false,
   }: Props = $props();
 
@@ -132,8 +152,19 @@
     >
       Session
     </h2>
+    <!--
+      The execution tree belongs to the Run view, not to the shell's rail: a
+      child execution is part of the run being read, and a rail shared by every
+      tab would list one run's children beside another run's content.
+    -->
+    <div class="border-b p-2" style="border-color: var(--color-border)">
+      <ExecutionList {executions} {checkpoints} {onSelectExecution} />
+    </div>
     <div class="min-h-0 flex-1 overflow-auto p-2">
       <TrajectoryList rows={session} />
+    </div>
+    <div class="border-t p-2" style="border-color: var(--color-border)">
+      <ControlBar {controls} {resumeChoices} {executions} {pending} {onStop} {onResume} {onFork} />
     </div>
   </section>
 </div>

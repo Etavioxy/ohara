@@ -12,11 +12,9 @@
   // list asks them too: one walker, so the keys and the enabled state cannot
   // disagree about which region is current.
   import { focusedRegion as focusedRegionOf, foldedDocumentsGroup, tabRegions as tabRegionsOf } from "../link/view-model.ts";
-  import ExecutionList from "./components/ExecutionList.svelte";
   import RunWorkspace from "./components/RunWorkspace.svelte";
   import WorkspaceSidebar from "./components/WorkspaceSidebar.svelte";
   import WorkspaceToolbar from "./components/WorkspaceToolbar.svelte";
-  import ControlBar from "./components/ControlBar.svelte";
   import WorkspaceLayout from "./components/WorkspaceLayout.svelte";
   import SimulatedSourceBar from "./components/SimulatedSourceBar.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
@@ -384,6 +382,15 @@
               trajectoryAvailable={current.trajectoryAvailable}
               trajectory={() => current.trajectory}
               timeline={current.timeline}
+              controls={current.controls}
+              resumeChoices={current.resumeChoices}
+              executions={current.executions}
+              checkpoints={current.checkpoints}
+              pending={current.pending}
+              {onSelectExecution}
+              {onStop}
+              {onResume}
+              {onFork}
               {onOpenTrajectory}
               {onCloseTrajectory}
               {trajectoryOpen}
@@ -430,18 +437,6 @@
       </WorkspaceLayout>
     </div>
   </div>
-
-  <footer class="border-t px-4 py-2" style="border-color: var(--color-border)">
-    <ControlBar
-      controls={current.controls}
-      resumeChoices={current.resumeChoices}
-      executions={current.executions}
-      pending={current.pending}
-      {onStop}
-      {onResume}
-      {onFork}
-    />
-  </footer>
 </div>
 
 <!--
