@@ -26,8 +26,12 @@ describe("record read generations", () => {
     expect(reads.length).toBeGreaterThan(0);
 
     for (const at of reads) {
-      // The guard may be captured before the call or checked after it; both forms appear, so the
-      // window is the read and the block that handles its result.
+      /**
+       * The guard may be captured before the call or checked after it; both forms appear, so the
+       * window is the read plus the block that handles its result. 900 characters each way is
+       * comfortably past the widest measured gap (about 640) while staying far below the shortest
+       * distance between two reads (over 13,000), so one read's guard cannot satisfy another.
+       */
       const window = source.slice(Math.max(0, at - 900), at + 900);
       expect(window, `records.read near offset ${at} has no generation guard`).toContain("recordReadGeneration");
     }
