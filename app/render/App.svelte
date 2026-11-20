@@ -120,6 +120,10 @@
     /** The saved query text and open state of a Probe page's tag control. */
     probeTagQueryState?: (viewId: string) => { query: string; open: boolean } | undefined;
     onProbeTagQueryState?: (viewId: string, state: { query: string; open: boolean }) => void;
+    /** The Probe page's saved calendar, read once when the page mounts. */
+    probeCalendarState?: (viewId: string) => {
+      calendar?: { month: string; timeZone: string; metric: "published" | "read" | "adopted" };
+    } | undefined;
     /**
      * The first-use path, when this session has one to show.
      *
@@ -185,7 +189,7 @@
     configurationViewState: configurationViewStateOf, onConfigurationSection, onConfigurationEdit, onConfigurationRevert, onConfigurationReload, onConfigurationSave,
     storageViewState, storageSection, onStorageSection,
     presentationViewState, presentationReason, onReadPresentation, onOpenSource,
-    probeTagFilter, onProbeTagFilter, probeTagQueryState, onProbeTagQueryState,
+    probeTagFilter, onProbeTagFilter, probeTagQueryState, onProbeTagQueryState, probeCalendarState,
     firstUseGuide, onGuideSkip, onGuideAcknowledge,
     historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout, draftsCleared,
     customTheme, onApplyTheme, onClearTheme,
@@ -537,7 +541,8 @@
                 tagFilter={probeTagFilter?.(view.viewId)}
                 onTagFilter={probeTagFilter ? (next) => onProbeTagFilter?.(view.viewId, next) : undefined}
                 tagQueryState={probeTagQueryState?.(view.viewId)}
-                onTagQueryState={probeTagQueryState ? (state) => onProbeTagQueryState?.(view.viewId, state) : undefined} />
+                onTagQueryState={probeTagQueryState ? (state) => onProbeTagQueryState?.(view.viewId, state) : undefined}
+                viewState={probeCalendarState?.(view.viewId)} />
             {/key}
           {:else if view?.kind === "memory"}
             {#key view.viewId}

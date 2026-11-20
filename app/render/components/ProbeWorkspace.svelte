@@ -28,11 +28,30 @@
      */
     tagQueryState?: { query: string; open: boolean };
     onTagQueryState?: (state: { query: string; open: boolean }) => void;
+    /**
+     * The rest of the page's saved state: the calendar and the selection.
+     *
+     * Read once when the page mounts, which is what "a restored page shows the same days it showed
+     * before" means — following it afterwards would fight the reader's own navigation.
+     */
+    viewState?: { calendar?: { month: string; timeZone: string; metric: ProbeCalendarMetric } };
   }
-  let { revision, onSearchProbes, tagFilter, onTagFilter, tagQueryState, onTagQueryState }: Props = $props();
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  let month = $state(currentProbeMonth(new Date(), timeZone));
-  let metric = $state<ProbeCalendarMetric>("published");
+  let { revision, onSearchProbes, tagFilter, onTagFilter, tagQueryState, onTagQueryState, viewState }: Props = $props();
+  /**
+   * The calendar's state, seeded from the page's saved one.
+   *
+   * `docs/views/probe-workspace.md` §Page contract puts `calendar.{month,timeZone,metric}` and
+   * `selectedProbe` in `viewState`, and says the time zone "is recorded explicitly rather than
+   * inferred at render time, so a restored page shows the same days it showed before." A resolved
+   * zone would re-bucket every event on the next load for a reader who travelled.
+   */
+  // svelte-ignore state_referenced_locally
+  const savedCalendar = viewState?.calendar;
+  const timeZone = savedCalendar?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  // svelte-ignore state_referenced_locally
+  let month = $state(savedCalendar?.month ?? currentProbeMonth(new Date(), timeZone));
+  // svelte-ignore state_referenced_locally
+  let metric = $state<ProbeCalendarMetric>(savedCalendar?.metric ?? "published");
   let day = $state<string>();
   const dayLabel = new Intl.DateTimeFormat(undefined, { dateStyle: "long", timeZone: "UTC" });
 </script>

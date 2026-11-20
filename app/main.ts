@@ -1467,6 +1467,12 @@ const app = restoreWorkspace().then(() => mount(App, {
       };
       refresh();
     },
+    probeCalendarState: (viewId: string) => {
+      const recorded = workspace.views.find((view) => view.viewId === viewId && view.kind === "probe")?.viewState;
+      const calendar = (recorded as { calendar?: unknown } | undefined)?.calendar;
+      if (typeof calendar !== "object" || calendar === null) return undefined;
+      return { calendar: calendar as { month: string; timeZone: string; metric: "published" | "read" | "adopted" } };
+    },
     configurationViewState: (viewId: string) => configurationViewState(viewId),
     firstUseGuide,
     onGuideSkip: (stepId: string) => {
