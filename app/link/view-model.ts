@@ -16,6 +16,7 @@ import { DEFAULT_DOCUMENTS_SPLIT_ID, executionTargetOf, type LayoutNode, type Vi
 import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
 import { deriveUsageMeter, type UsageMeterViewModel, type UsageReading } from "./usage-meter.js";
+import type { TextScalePreference } from "./text-scale.js";
 export { deriveUsageMeter, readUsageReading, type MeterValue, type UsageMeterViewModel, type UsageReading } from "./usage-meter.js";
 export { hitTestTimeline, layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom } from "./timeline-layout.js";
 export type { SearchHit, SearchState } from "./search-session.js";
@@ -55,6 +56,16 @@ export {
   THEME_TOKENS, acceptTheme, contrastRatio, readThemeDefinition, resolveTheme, themeContrastFailures,
   themeDeclarations, type ThemeDefinition, type ThemeFailure, type ThemeToken,
 } from "./theme-definition.js";
+/**
+ * The device-local text size preference.
+ *
+ * Re-exported because the appearance control offers it and the renderer applies the tokens it
+ * resolves to.
+ */
+export {
+  DEFAULT_TEXT_SCALE, DEFAULT_TEXT_SCALE_BOUNDS, effectiveScaleFactor, readTextScale, typeScaleTokens,
+  type TextScaleBounds, type TextScalePreference,
+} from "./text-scale.js";
 /**
  * The tag filter's shared vocabulary.
  *
@@ -312,6 +323,13 @@ export interface Appearance {
   density: DensitySelection;
   /** The user theme in effect, when the selection names one. */
   customTheme?: { themeId: string; name: string; tokens: Record<string, string> };
+  /**
+   * The device-local text size.
+   *
+   * Independent of density: `docs/app-design-system.md` §Type scale says density changes spacing
+   * and control size while text size changes the type scale, and neither overrides the other.
+   */
+  textScale?: TextScalePreference;
 }
 
 /**

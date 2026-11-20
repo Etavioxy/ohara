@@ -8,11 +8,15 @@
  */
 
 import type { Appearance, DensitySelection, ThemeSelection } from "./view-model.js";
+import {
+  DEFAULT_TEXT_SCALE, readTextScale, typeScaleTokens,
+  type TextScalePreference,
+} from "./text-scale.js";
 
 export type { Appearance, DensitySelection, ThemeSelection };
 
 const STORAGE_KEY = "ohara.appearance";
-const DEFAULT: Appearance = { theme: "system", density: "comfortable" };
+const DEFAULT: Appearance = { theme: "system", density: "comfortable", textScale: DEFAULT_TEXT_SCALE };
 
 /** Reads the saved preference, falling back to the default. */
 export function readAppearance(storage: Pick<Storage, "getItem"> = localStorage): Appearance {
@@ -24,6 +28,9 @@ export function readAppearance(storage: Pick<Storage, "getItem"> = localStorage)
       theme: isTheme(parsed.theme) ? parsed.theme : DEFAULT.theme,
       density: isDensity(parsed.density) ? parsed.density : DEFAULT.density,
       ...(isCustomTheme(parsed.customTheme) ? { customTheme: parsed.customTheme } : {}),
+      // Clamped on the way in rather than on the way out: a stored value outside the deployment's
+      // bounds should read as the value that will actually be applied.
+      textScale: readTextScale(parsed.textScale),
     };
   } catch {
     return DEFAULT;
@@ -75,6 +82,25 @@ export function applyAppearance(
   else root.setAttribute("data-theme", appearance.theme);
   root.setAttribute("data-density", appearance.density);
   applyThemeTokens(appearance.customTheme?.tokens, root);
+  applyTextScale(appearance.textScale, root);
+}
+
+/**
+ * Applies the text size preference as the type-scale tokens.
+ *
+ * `docs/app-design-system.md` §Type scale: "Body, code and interface labels scale by the same
+ * ratio, so relative hierarchy is preserved." The tokens are set together for that reason; setting
+ * only `--text-base` would change body text and leave every label at its old size, which is a
+ * different layout rather than a larger one.
+ */
+export function applyTextScale(
+  preference: TextScalePreference | undefined,
+  root: StyleTarget = (globalThis as { document?: { documentElement: StyleTarget } }).document!.documentElement,
+): void {
+  const style = root.style;
+  if (style === undefined) return;
+  const tokens = typeScaleTokens(preference ?? DEFAULT_TEXT_SCALE);
+  for (const [name, value] of Object.entries(tokens)) style.setProperty(name, value);
 }
 
 /**

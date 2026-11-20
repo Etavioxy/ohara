@@ -30,8 +30,11 @@ function root(): AttributeTarget {
 }
 
 describe("appearance preference", () => {
+  /** The defaults, including the text size the appearance now carries. */
+  const defaults = { theme: "system", density: "comfortable", textScale: { baseRem: 0.9375, ratio: 1 } };
+
   it("defaults to following the platform at comfortable density", () => {
-    expect(readAppearance(storage())).toEqual({ theme: "system", density: "comfortable" });
+    expect(readAppearance(storage())).toEqual(defaults);
   });
 
   it("reads back what it saved", () => {
@@ -40,19 +43,27 @@ describe("appearance preference", () => {
 
     writeAppearance(appearance, store);
 
-    expect(readAppearance(store)).toEqual(appearance);
+    // Text size is a separate preference, so saving a theme does not invent one.
+    expect(readAppearance(store)).toEqual({ ...appearance, textScale: defaults.textScale });
+  });
+
+  it("reads back a text size it saved, clamped to the bounds", () => {
+    const store = storage();
+    writeAppearance({ theme: "system", density: "comfortable", textScale: { baseRem: 99, ratio: 1.25 } }, store);
+
+    // The stored size is clamped, so what reads back is what will be applied.
+    expect(readAppearance(store).textScale).toEqual({ baseRem: 1.5, ratio: 1.25 });
   });
 
   it("ignores a saved value it does not recognise", () => {
     // A stale or hand-edited value must not leave the application unstyled.
     const store = storage({ "ohara.appearance": JSON.stringify({ theme: "neon", density: "tiny" }) });
 
-    expect(readAppearance(store)).toEqual({ theme: "system", density: "comfortable" });
+    expect(readAppearance(store)).toEqual(defaults);
   });
 
   it("survives a value that is not JSON", () => {
-    expect(readAppearance(storage({ "ohara.appearance": "not json" })))
-      .toEqual({ theme: "system", density: "comfortable" });
+    expect(readAppearance(storage({ "ohara.appearance": "not json" }))).toEqual(defaults);
   });
 
   it("removes the theme attribute when following the platform", () => {

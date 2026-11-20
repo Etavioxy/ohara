@@ -93,6 +93,7 @@
         onchange={(event) => onAppearance?.({
           theme: (event.currentTarget as HTMLSelectElement).value as Appearance["theme"],
           density: appearance?.density ?? "comfortable",
+          ...(appearance?.textScale === undefined ? {} : { textScale: appearance.textScale }),
           /*
             Choosing a preset drops the custom palette. Keeping it would apply a user theme's
             colours on top of a preset the reader just selected, which is neither of the two
@@ -116,9 +117,37 @@
         onchange={(event) => onAppearance?.({
           theme: appearance?.theme ?? "system",
           density: (event.currentTarget as HTMLSelectElement).value as Appearance["density"],
+          ...(appearance?.customTheme === undefined ? {} : { customTheme: appearance.customTheme }),
+          ...(appearance?.textScale === undefined ? {} : { textScale: appearance.textScale }),
         })}>
         <option value="comfortable">Comfortable</option>
         <option value="compact">Compact</option>
+      </select>
+    </label>
+    <!--
+      Text size is a dimension of its own: it changes the type scale, while density changes
+      spacing and control size. Offering it beside density rather than folding it in keeps the two
+      from claiming to be one setting.
+    -->
+    <label class="flex items-center gap-1 text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+      Text
+      <select class={select} style="border-color: var(--color-border); background: var(--color-surface); color: var(--color-text)"
+        value={String(appearance?.textScale?.baseRem ?? 0.9375)}
+        onchange={(event) => onAppearance?.({
+          theme: appearance?.theme ?? "system",
+          density: appearance?.density ?? "comfortable",
+          ...(appearance?.customTheme === undefined ? {} : { customTheme: appearance.customTheme }),
+          textScale: {
+            baseRem: Number((event.currentTarget as HTMLSelectElement).value),
+            // The ratio is preserved: a reader enlarging the body text has not asked for a
+            // flatter hierarchy.
+            ratio: appearance?.textScale?.ratio ?? 1,
+          },
+        })}>
+        <option value="0.8125">Small</option>
+        <option value="0.9375">Default</option>
+        <option value="1.125">Large</option>
+        <option value="1.25">Larger</option>
       </select>
     </label>
     <ConnectionBadge {connection} />
