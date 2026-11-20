@@ -1,0 +1,145 @@
+<script lang="ts">
+  /**
+   * The configuration panel.
+   *
+   * `docs/views/app-configuration.md` §Configuration file: configuration is one TOML
+   * document, and the panel is a view over it rather than a second store. The panel
+   * therefore edits text and shows what the host said about it; it does not parse,
+   * reinterpret or merge values, because a second reading of the file is the thing
+   * the contract forbids.
+   *
+   * Sections are regions of this one document, so switching one changes what is
+   * shown and never which view is open.
+   */
+  import type { ConfigurationParseError, ConfigurationSectionId } from "../../link/view-model.ts";
+  import { CONFIGURATION_SECTIONS } from "../../link/view-model.ts";
+
+  interface Props {
+    /** The host this document belongs to, named throughout the panel. */
+    hostId: string;
+    section: ConfigurationSectionId;
+    onSectionChange: (section: ConfigurationSectionId) => void;
+    state:
+      | { kind: "loading" }
+      | { kind: "unavailable"; reason: string }
+      | {
+          kind: "ready";
+          document: { path: string; revision: string; text: string; parseErrors: ConfigurationParseError[] };
+        };
+    text: string;
+    edited: boolean;
+    baseRevision?: string;
+    /** The verdict the last save produced, when it was not a success. */
+    lastError?: { kind: "conflict" | "invalid" | "failed"; message: string };
+    saving?: boolean;
+    onEdit: (text: string) => void;
+    onRevert: () => void;
+    onReload: () => void;
+    onSave: () => void;
+  }
+
+  let {
+    hostId, section, onSectionChange, state, text, edited, baseRevision, lastError, saving = false,
+    onEdit, onRevert, onReload, onSave,
+  }: Props = $props();
+
+  const button = "rounded-md border px-2 py-1 text-[length:var(--text-sm)] disabled:opacity-50";
+  const field = "w-full rounded border px-2 py-1 font-mono text-[length:var(--text-sm)]";
+</script>
+
+<section aria-label="Configuration" class="space-y-3">
+  <header class="border-b pb-2" style="border-color: var(--color-border)">
+    <h2 class="text-[length:var(--text-lg)] font-medium">Configuration</h2>
+    <!--
+      The host is named throughout editing: two attached hosts have separate files,
+      and a panel that did not say which one it was about would let a reader save to
+      the wrong one.
+    -->
+    <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">Host {hostId}</p>
+  </header>
+
+  {#if state.kind === "loading"}
+    <p role="status" class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+      Reading the configuration from this host…
+    </p>
+  {:else if state.kind === "unavailable"}
+    <!--
+      Not an empty document: this host serves no configuration, or the read failed.
+      Showing an empty editor would invite a save that would replace whatever is
+      actually there.
+    -->
+    <p role="status" class="text-[length:var(--text-sm)]" style="color: var(--color-warning)">
+      This host's configuration is not readable here: {state.reason}
+    </p>
+  {:else}
+    <div class="flex flex-wrap items-center gap-2">
+      <nav aria-label="Configuration sections" class="flex flex-wrap gap-1">
+        {#each CONFIGURATION_SECTIONS as candidate (candidate.id)}
+          <button type="button" class={button}
+            style="border-color: var(--color-border)"
+            aria-current={candidate.id === section ? "true" : undefined}
+            onclick={() => onSectionChange(candidate.id)}>{candidate.label}</button>
+        {/each}
+      </nav>
+    </div>
+
+    <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+      <code>{state.document.path}</code>
+      {#if baseRevision}· revision {baseRevision}{/if}
+    </p>
+
+    {#if state.document.parseErrors.length > 0}
+      <!--
+        A parse error is reported with its position, and the file is not saved until
+        it parses. The list is not a summary count: the reader has to know which line.
+      -->
+      <div role="alert" class="rounded border p-2" style="border-color: var(--color-danger)">
+        <p class="text-[length:var(--text-sm)]" style="color: var(--color-danger)">
+          This configuration does not parse; nothing has been saved.
+        </p>
+        <ul class="mt-1 space-y-1 text-[length:var(--text-sm)]">
+          {#each state.document.parseErrors as error, index (index)}
+            <li>line {error.line}, column {error.column}: {error.message}</li>
+          {/each}
+        </ul>
+      </div>
+    {/if}
+
+    {#if lastError}
+      <p role="alert" class="text-[length:var(--text-sm)]"
+        style="color: {lastError.kind === "conflict" ? "var(--color-warning)" : "var(--color-danger)"}">
+        {lastError.message}
+      </p>
+    {/if}
+
+    <label class="block">
+      <span class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+        {CONFIGURATION_SECTIONS.find((candidate) => candidate.id === section)?.label ?? "Configuration"} · raw file
+      </span>
+      <!--
+        The raw file is the same document the sections describe, not an escape hatch
+        to a different one. Comments, key order and whitespace are the user's, so the
+        editor neither reformats what it shows nor what it saves.
+      -->
+      <textarea class={field} style="border-color: var(--color-border); background: var(--color-surface); color: var(--color-text)"
+        rows="18" spellcheck="false" value={text}
+        oninput={(event) => onEdit((event.currentTarget as HTMLTextAreaElement).value)}></textarea>
+    </label>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" class={button} style="border-color: var(--color-border)"
+        disabled={!edited || saving} onclick={onSave}>{saving ? "Saving…" : "Save"}</button>
+      <button type="button" class={button} style="border-color: var(--color-border)"
+        disabled={!edited} onclick={onRevert}>Discard draft</button>
+      <button type="button" class={button} style="border-color: var(--color-border)"
+        onclick={onReload}>Reload</button>
+      {#if edited}
+        <span class="text-[length:var(--text-sm)]" style="color: var(--color-warning)">Unsaved changes</span>
+      {/if}
+    </div>
+
+    <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+      Provider credentials are references in this file. Entering, importing or validating a secret is not part of this panel.
+    </p>
+  {/if}
+</section>

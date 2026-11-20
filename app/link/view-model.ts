@@ -25,6 +25,14 @@ export type { SearchHit, SearchState } from "./search-session.js";
  * take the reducer's whole surface with it.
  */
 export type { ViewDescriptor, ViewKind, ViewTarget } from "./workspace.js";
+/**
+ * The configuration panel's shared vocabulary.
+ *
+ * Re-exported for the same reason the view descriptor is: the render layer may
+ * import only this module from the data link, and the panel needs the section
+ * identifier the contract declares.
+ */
+export { CONFIGURATION_SECTIONS, readConfigurationSection, type ConfigurationParseError, type ConfigurationSectionId } from "./configuration-view.js";
 export { catalogMatches, type ToolsetCatalogNode, type ToolsetCatalogViewModel } from "./toolset-view.js";
 export { STORAGE_USAGE_CATEGORIES, type StorageUsageViewModel } from "./storage-view.js";
 export { currentProbeMonth, probeMonthCells, shiftProbeMonth, type ProbeCalendarMetric } from "./probe-calendar.js";

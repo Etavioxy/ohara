@@ -21,7 +21,7 @@ import { controlledExecutionId, deriveViewModel, executionCheckpoints, type View
 import { PendingRequests, type PendingRequestKey } from "./link/pending-requests.ts";
 import { isSettled, reconcileOutstanding } from "./link/pending-reconcile.ts";
 
-import { markWorkspaceUnsaved, publishSearchViews, searchViewState, publishViewState, viewState, workspaceUnsaved } from "./app-state.svelte.ts";
+import { markWorkspaceUnsaved, configurationViewState, publishConfigurationViews, publishSearchViews, searchViewState, publishViewState, viewState, workspaceUnsaved, type ConfigurationPanelState } from "./app-state.svelte.ts";
 import { createSearchSession, readSearchCriteria, SearchRestart, type SearchHit, type SearchPage, type SearchState } from "./link/search-session.ts";
 import { openWorkspacePersistence, openWorkspaceSession } from "./link/workspace-persistence.ts";
 import { QueryCache } from "./link/query-cache.ts";
@@ -32,6 +32,11 @@ import {
   applyIntent, emptyWorkspace, executionTargetOf, openView,
   type OpenPlacement, type ViewDescriptor, type WorkspaceIntent, type WorkspaceSnapshot,
 } from "./link/workspace.ts";
+import {
+  openConfigurationSession, readConfigurationSection,
+  type ConfigurationDocument, type ConfigurationOwner, type ConfigurationParseError,
+  type ConfigurationSectionId, type ConfigurationSession,
+} from "./link/configuration-view.ts";
 import "./render/app.css";
 
 const store = new InMemoryProjectionStore();
@@ -257,6 +262,32 @@ function applyObservationEffects(effects: RunObservationAttachmentEffect[]): voi
   }
 }
 
+/**
+ * Starts and stops configuration sessions as their views come and go.
+ *
+ * A session is opened when its view appears and dropped when the view is gone: the
+ * document belongs to the host, and a closed tab holding a draft would keep text
+ * nobody can see and nobody asked to save. The section a panel chose is dropped with
+ * it, because the next open is a fresh panel and reopening an old section would
+ * present a preference the reader did not restate.
+ */
+function syncConfigurationViews(previousViews: readonly ViewDescriptor[]): void {
+  const previous = new Set(previousViews.filter((view) => view.kind === "configuration").map((view) => view.viewId));
+  const current = new Set(workspace.views.filter((view) => view.kind === "configuration").map((view) => view.viewId));
+  for (const viewId of previous) {
+    if (current.has(viewId)) continue;
+    configurationSessions.delete(viewId);
+    configurationSections.delete(viewId);
+    configurationErrors.delete(viewId);
+    configurationSaving.delete(viewId);
+  }
+  for (const viewId of current) {
+    if (previous.has(viewId) || configurationSessions.has(viewId)) continue;
+    void loadConfiguration(viewId);
+  }
+  publishConfiguration();
+}
+
 /** Applies one workspace intent and re-renders through the projection change. */
 async function dispatch(intent: WorkspaceIntent): Promise<boolean> {
   const result = applyIntent(workspace, intent, {
@@ -276,6 +307,7 @@ async function dispatch(intent: WorkspaceIntent): Promise<boolean> {
     for (const [id, run] of nextRuns) {
       if (run !== undefined && run !== previousRuns.get(id)) applyObservationEffects(observationInterests.retain(id, run));
     }
+    syncConfigurationViews(previousViews);
   }
   if (result.unsupported !== undefined) {
     console.warn(`unsupported workspace capability: ${result.unsupported}`);
@@ -460,6 +492,159 @@ const http: { request(path: string, init: { method: string; body?: string }): Pr
 
 const development = new DevelopmentClient(http);
 const controls = new ControlClient(http);
+
+/**
+ * Reads and writes the configuration document over the host's own route.
+ *
+ * `docs/views/app-configuration.md` §Host payload: the revision is what a save
+ * names, and the host answers a stale one with a conflict rather than overwriting
+ * it. The three non-throwing outcomes are translated here because they are results
+ * the panel shows differently; anything else is a save that did not reach the host.
+ */
+const configurationOwner: ConfigurationOwner = {
+  async read() {
+    const response = await http.request("/api/configuration", { method: "GET" });
+    if (response.status !== 200) throw new Error(`configuration_unavailable (${response.status})`);
+    const body = response.body as Partial<ConfigurationDocument> | undefined;
+    if (typeof body?.text !== "string" || typeof body.revision !== "string" || typeof body.path !== "string") {
+      throw new Error("configuration_malformed");
+    }
+    return {
+      path: body.path,
+      revision: body.revision,
+      text: body.text,
+      parseErrors: Array.isArray(body.parseErrors) ? body.parseErrors : [],
+    };
+  },
+  async save(request) {
+    const response = await http.request("/api/configuration", {
+      method: "PUT",
+      body: JSON.stringify(request),
+    });
+    if (response.status === 200) {
+      const body = response.body as { revision?: unknown } | undefined;
+      if (typeof body?.revision !== "string") throw new Error("configuration_malformed");
+      return { kind: "saved", revision: body.revision };
+    }
+    if (response.status === 409) {
+      const body = response.body as { currentRevision?: unknown } | undefined;
+      return {
+        kind: "conflict",
+        currentRevision: typeof body?.currentRevision === "string" ? body.currentRevision : "",
+      };
+    }
+    if (response.status === 422) {
+      const body = response.body as { parseErrors?: unknown } | undefined;
+      return {
+        kind: "invalid",
+        parseErrors: Array.isArray(body?.parseErrors) ? body.parseErrors as ConfigurationParseError[] : [],
+      };
+    }
+    throw new Error(`configuration_save_failed (${response.status})`);
+  },
+};
+
+/**
+ * One configuration session per view.
+ *
+ * Keyed by view identity rather than by host: two tabs may open the panel at
+ * different sections, and each has its own draft and its own idea of which revision
+ * it edited. Sharing one session would let one tab's Save write another's text.
+ */
+const configurationSessions = new Map<string, ConfigurationSession>();
+
+/** The sections the panels chose, by view identity. */
+const configurationSections = new Map<string, ConfigurationSectionId>();
+
+/** The last refusal a panel showed, by view identity, until the next attempt. */
+const configurationErrors = new Map<string, { kind: "conflict" | "invalid" | "failed"; message: string }>();
+
+/** The panels currently saving, so their Save button cannot be pressed twice. */
+const configurationSaving = new Set<string>();
+
+function publishConfiguration(): void {
+  const views = new Map<string, ConfigurationPanelState>();
+  for (const [viewId, session] of configurationSessions) {
+    const state = session.state;
+    views.set(viewId, {
+      section: configurationSections.get(viewId) ?? "profiles",
+      state: state.kind === "ready"
+        ? {
+            kind: "ready",
+            // The parse errors a panel shows are the ones the host reported for the
+            // text it last saw; a draft that has not been submitted has none.
+            document: { ...state.document, parseErrors: state.document.parseErrors },
+          }
+        : state,
+      text: session.text(),
+      edited: session.edited(),
+      ...(session.baseRevision() === undefined ? {} : { baseRevision: session.baseRevision() }),
+      ...(configurationErrors.has(viewId) ? { lastError: configurationErrors.get(viewId)! } : {}),
+      ...(configurationSaving.has(viewId) ? { saving: true } : {}),
+    });
+  }
+  publishConfigurationViews(views);
+}
+
+/** Opens (or reuses) the panel session for one configuration view. */
+async function configurationSessionFor(viewId: string): Promise<ConfigurationSession> {
+  const existing = configurationSessions.get(viewId);
+  if (existing !== undefined) return existing;
+  const session = await openConfigurationSession(configurationOwner);
+  configurationSessions.set(viewId, session);
+  return session;
+}
+
+/**
+ * Reads the configuration for one view and publishes what the panel shows.
+ *
+ * The read happens when the view is opened rather than on every render: the file
+ * belongs to the host, and reading it on each paint would turn a panel into a poll.
+ */
+async function loadConfiguration(viewId: string): Promise<void> {
+  await configurationSessionFor(viewId);
+  // Only the panel cell changes: the projection did not move, so re-deriving the
+  // view model here would be a second render of the same facts.
+  publishConfiguration();
+}
+
+/**
+ * Submits one panel's draft.
+ *
+ * The request identity is minted before the write leaves, so a save whose answer was
+ * lost is read again by that identity rather than submitted as a second edit —
+ * `docs/views/app-configuration.md` §Save and effect requires the reconciliation.
+ * The three refusals the panel shows are kept apart because they ask different
+ * things of the reader: a conflict wants a comparison, a parse error wants a fix,
+ * and a transport failure wants another attempt.
+ */
+async function saveConfiguration(viewId: string): Promise<void> {
+  const session = configurationSessions.get(viewId);
+  if (session === undefined || configurationSaving.has(viewId)) return;
+  configurationSaving.add(viewId);
+  configurationErrors.delete(viewId);
+  publishConfiguration();
+  try {
+    const outcome = await session.save(crypto.randomUUID());
+    if (outcome.kind === "conflict") {
+      configurationErrors.set(viewId, {
+        kind: "conflict",
+        message: `The configuration changed since it was read (now ${outcome.currentRevision || "an unseen revision"}). Your draft is kept; reload to compare.`,
+      });
+    } else if (outcome.kind === "invalid") {
+      configurationErrors.set(viewId, {
+        kind: "invalid",
+        message: "The configuration did not parse, so the host did not write it. Fix the text and save again.",
+      });
+    } else if (outcome.kind === "failed") {
+      configurationErrors.set(viewId, { kind: "failed", message: `The save did not reach the host: ${outcome.reason}` });
+    }
+  } finally {
+    configurationSaving.delete(viewId);
+    publishConfiguration();
+    refresh();
+  }
+}
 
 /**
  * States what this reader is reading, to the tracker and to the host.
@@ -782,6 +967,32 @@ const app = restoreWorkspace().then(() => mount(App, {
     onSessionArchiveChange: (sessionKey, archived: boolean) => void dispatch({
       kind: "session_archive", sessionKey, archived,
     }),
+    configurationViewState: (viewId: string) => configurationViewState(viewId),
+    onConfigurationSection: (viewId: string, section: ConfigurationSectionId) => {
+      configurationSections.set(viewId, section);
+      publishConfiguration();
+    },
+    onConfigurationEdit: (viewId: string, text: string) => {
+      configurationSessions.get(viewId)?.edit(text);
+      // A fresh edit is not the previous attempt's refusal, so the message about it
+      // goes: leaving it would tell the reader their new text was already rejected.
+      configurationErrors.delete(viewId);
+      publishConfiguration();
+    },
+    onConfigurationRevert: (viewId: string) => {
+      configurationSessions.get(viewId)?.revert();
+      configurationErrors.delete(viewId);
+      publishConfiguration();
+    },
+    onConfigurationReload: (viewId: string) => {
+      void (async () => {
+        await configurationSessions.get(viewId)?.reload();
+        configurationErrors.delete(viewId);
+        publishConfiguration();
+        refresh();
+      })();
+    },
+    onConfigurationSave: (viewId: string) => void saveConfiguration(viewId),
     onNewTab: () => dispatch({
       kind: "open",
       viewId: `view-home-`,

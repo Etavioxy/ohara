@@ -8,6 +8,8 @@
    */
   import type { Appearance, SearchHit, SearchState, ViewDescriptor, WorkspaceViewModel } from "../link/view-model.ts";
   import { matchShellCommand } from "../link/view-model.ts";
+  import type { ConfigurationPanelState } from "../app-state.svelte.ts";
+  import type { ConfigurationSectionId } from "../link/view-model.ts";
   // The two arrangement questions the shell asks are answered where the command
   // list asks them too: one walker, so the keys and the enabled state cannot
   // disagree about which region is current.
@@ -24,6 +26,7 @@
   import ProbeWorkspace from "./components/ProbeWorkspace.svelte";
   import MemoryWorkspace from "./components/MemoryWorkspace.svelte";
   import ToolsetBrowser from "./components/ToolsetBrowser.svelte";
+  import ConfigurationPanel from "./components/ConfigurationPanel.svelte";
 
   interface Props {
     /**
@@ -57,6 +60,19 @@
     onSelectExecution?: (executionId: string) => void;
     searchHost: string;
     searchViewState: (viewId: string) => SearchState | undefined;
+    /**
+     * What one configuration panel shows.
+     *
+     * Read by view identity because two panels may be open at different sections
+     * with their own drafts; a single panel-state prop would let one tab's draft
+     * appear in the other.
+     */
+    configurationViewState?: (viewId: string) => ConfigurationPanelState | undefined;
+    onConfigurationSection?: (viewId: string, section: ConfigurationSectionId) => void;
+    onConfigurationEdit?: (viewId: string, text: string) => void;
+    onConfigurationRevert?: (viewId: string) => void;
+    onConfigurationReload?: (viewId: string) => void;
+    onConfigurationSave?: (viewId: string) => void;
     onOpenSearch: () => void;
     onOpenProbes: () => void;
     onSearchProbes: () => void;
@@ -97,8 +113,20 @@
     onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
     scenarioError, workspaceUnsaved, appearance, onAppearance,
     searchHost, searchViewState, onOpenSearch, onOpenProbes, onSearchProbes, onOpenMemory, onSearchMemory, onOpenToolset, onSearchToolset,
+    configurationViewState: configurationViewStateOf, onConfigurationSection, onConfigurationEdit, onConfigurationRevert, onConfigurationReload, onConfigurationSave,
     onOpenAttachedRun, onOpenInputEditor, onSearch, onMoreSearch, onOpenSearchHit,
   }: Props = $props();
+
+  /**
+   * Reads one panel's published state.
+   *
+   * Stated once rather than at each prop: the call site reads five fields of the
+   * same value, and repeating the lookup would both spell it five times and leave
+   * five places where an absent publisher is handled differently.
+   */
+  function configurationViewState(viewId: string): ConfigurationPanelState | undefined {
+    return configurationViewStateOf?.(viewId);
+  }
   const current = $derived(view());
   /** The execution the workspace is showing, which the display describes. */
   const selectedExecution = $derived(current.executions.find((execution) => execution.selected));
@@ -144,6 +172,17 @@
   /** Opens one sidebar row, which is the same intent a tab does. */
   function openSidebarEntry(view: Omit<ViewDescriptor, "viewId">): void {
     onOpenSidebarEntry?.(view);
+  }
+
+  /**
+   * What a panel shows before its session has read anything.
+   *
+   * A view whose session is still opening is loading, not unavailable: the read is
+   * in flight, and reporting a failure would send the reader to fix a host that has
+   * not answered yet.
+   */
+  function configurationPanel(viewId: string): ConfigurationPanelState["state"] {
+    return configurationViewState(viewId)?.state ?? { kind: "loading" };
   }
 
   /**
@@ -417,6 +456,24 @@
               <UnifiedSearch state={searchViewState(view.viewId)} host={searchHost}
                 onSearch={(text, kind) => onSearch(view.viewId, text, kind)} onMore={() => onMoreSearch(view.viewId)}
                 onOpen={onOpenSearchHit} />
+            {/key}
+          {:else if view?.kind === "configuration"}
+            {#key view.viewId}
+              <ConfigurationPanel
+                hostId={searchHost}
+                state={configurationPanel(view.viewId)}
+                section={configurationViewState(view.viewId)?.section ?? "profiles"}
+                text={configurationViewState(view.viewId)?.text ?? ""}
+                edited={configurationViewState(view.viewId)?.edited ?? false}
+                baseRevision={configurationViewState(view.viewId)?.baseRevision}
+                lastError={configurationViewState(view.viewId)?.lastError}
+                saving={configurationViewState(view.viewId)?.saving ?? false}
+                onSectionChange={(section: ConfigurationSectionId) => onConfigurationSection?.(view.viewId, section)}
+                onEdit={(text: string) => onConfigurationEdit?.(view.viewId, text)}
+                onRevert={() => onConfigurationRevert?.(view.viewId)}
+                onReload={() => onConfigurationReload?.(view.viewId)}
+                onSave={() => onConfigurationSave?.(view.viewId)}
+              />
             {/key}
           {:else if view?.kind === "presentation"}
             <!--
