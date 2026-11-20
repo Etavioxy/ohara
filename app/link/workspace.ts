@@ -205,7 +205,23 @@ export type ViewIntent =
    * is the host's execution identity, so the entry that moves is the one the
    * user pointed at even if they renamed it first.
    */
-  | { kind: "session_archive"; sessionKey: WorkspaceSessionKey; archived: boolean; displayName?: string };
+  | { kind: "session_archive"; sessionKey: WorkspaceSessionKey; archived: boolean; displayName?: string }
+  /**
+   * Rebuilds the window set and tiling at the default composition.
+   *
+   * The views survive with their targets and reading state: this resets where they
+   * sit, not what the reader was reading. It is one of three independent clearing
+   * entries in `docs/app-workspace.md` §Clearing local state, and it touches no host
+   * record.
+   */
+  | { kind: "restore_default_layout" }
+  /**
+   * Drops the interface history the snapshot holds.
+   *
+   * Closed views and navigation records go; drafts and host records do not, and
+   * neither do the tabs the reader has open.
+   */
+  | { kind: "clear_history" };
 
 /** A layout intent changes arrangement, not which view is showing. */
 export type LayoutIntent = { kind: "resize"; groupId: string; ratio: number };
@@ -224,7 +240,7 @@ export type WorkspaceIntent = ViewIntent | LayoutIntent | WorkspaceShellIntent;
 export type WorkspaceOperationKind =
   | "page_open" | "page_close" | "page_move" | "navigate"
   | "layout_change" | "filter_change" | "selection_change" | "retarget"
-  | "session_archive"
+  | "session_archive" | "history_cleared"
   | "draft_saved" | "request_submitted" | "request_settled";
 
 export interface WorkspaceOperation {
@@ -388,7 +404,130 @@ export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent
       return archiveSession(snapshot, intent, context);
     case "set_sidebar_visible":
       return setSidebarVisible(snapshot, intent, context);
+    case "restore_default_layout":
+      return restoreDefaultLayout(snapshot, context);
+    case "clear_history":
+      return clearHistory(snapshot, context);
   }
+}
+
+/**
+ * What one clear entry would delete, listed before it runs.
+ *
+ * `docs/app-workspace.md` §Clearing local state: "Each entry lists the categories and
+ * counts it will delete before it runs, and reports the actual scope afterwards." A
+ * preview is a separate call from the act so a reader can see the scope, and so the
+ * count is computed from the same snapshot the act applies to.
+ */
+export interface ClearScope {
+  categories: { label: string; count: number }[];
+}
+
+/** The scope clearing the interface history would remove. */
+export function historyClearScope(snapshot: WorkspaceSnapshot): ClearScope {
+  return {
+    categories: [
+      // The journal is not in the snapshot: it lives in the persistence layer, which
+      // the composition root owns. Its size is reported there, so this scope names the
+      // parts the snapshot holds and does not invent a journal count.
+      { label: "Closed views", count: snapshot.closedViews.length },
+      { label: "Navigation records", count: snapshot.navigation?.length ?? 0 },
+    ],
+  };
+}
+
+/** The scope restoring the default layout would reset. */
+export function layoutResetScope(snapshot: WorkspaceSnapshot): ClearScope {
+  const regions = snapshot.windows.reduce((total, window) => total + countGroups(window.root), 0);
+  return {
+    categories: [
+      { label: "Windows", count: snapshot.windows.length },
+      { label: "Tab groups", count: regions },
+      { label: "Tabs", count: snapshot.views.length },
+    ],
+  };
+}
+
+/**
+ * Resets the window set and tiling to the default composition.
+ *
+ * `docs/app-workspace.md`: this entry "resets windows and tiling to the default
+ * composition, keeping views and their reading state unless the user also chooses to
+ * close them". So the views survive with their targets and state, and only their
+ * placement and the window set are rebuilt: a reader who resets the layout has not
+ * asked to lose what they were reading.
+ */
+function restoreDefaultLayout(snapshot: WorkspaceSnapshot, context: IntentContext): IntentResult {
+  if (snapshot.windows.length === 0) return { snapshot, unsupported: "no_window" };
+  const restored = emptyWorkspace(snapshot.profileId);
+  // The views keep their identity and reading state; the default composition's own
+  // home view is the only one the reset introduces, and only when the reader has none.
+  const existing = snapshot.views;
+  const home = restored.views[0]!;
+  const views = existing.length === 0 ? [home] : existing;
+  const placed = existing.length === 0 ? new Set([home.viewId]) : new Set(existing.map((view) => view.viewId));
+  // A view the reader had open is placed in the focused group, in its saved order. The
+  // default composition's empty documents column is kept, so the arrangement a reader
+  // resets to is the one the application starts with.
+  const window = restored.windows[0]!;
+  const focused = findGroup(window.root, window.focusedGroupId) ?? firstGroup(window.root);
+  // Every saved view goes into the focused group in its saved order. The documents
+  // column stays empty, which is what the default composition starts with.
+  const root = placeInGroup(window.root, focused.id, [...placed]);
+  return {
+    snapshot: {
+      ...snapshot,
+      revision: snapshot.revision + 1,
+      views,
+      windows: [{ ...window, root }],
+      lastFocusedWindowId: window.windowId,
+      pendingRestoreWindowIds: [],
+      // Navigation describes where a view has been, and the reset moves the view. The
+      // history is kept: the contract's Clear history entry is what removes it, and a
+      // layout reset that also dropped it would do two entries' work under one name.
+    },
+    operation: operation(context, "layout_change"),
+  };
+}
+
+/** Places every saved view in one group, keeping their order and activating the first. */
+function placeInGroup(node: LayoutNode, groupId: string, viewIds: string[]): LayoutNode {
+  if (node.kind === "tabs") {
+    if (node.id !== groupId) return node;
+    return { ...node, viewIds, ...(viewIds.length === 0 ? {} : { activeViewId: viewIds[0]! }) };
+  }
+  return { ...node, first: placeInGroup(node.first, groupId, viewIds), second: placeInGroup(node.second, groupId, viewIds) };
+}
+
+/**
+ * Removes the interface history the snapshot holds.
+ *
+ * `docs/app-workspace.md`: Clear history removes "interface-operation journal, closed
+ * views, window history, navigation records" and does not remove drafts or host
+ * records. The journal itself is the persistence layer's, which is why it is dropped
+ * there; what this function owns is the part in the snapshot.
+ */
+function clearHistory(snapshot: WorkspaceSnapshot, context: IntentContext): IntentResult {
+  const empty = snapshot.closedViews.length === 0
+    && (snapshot.navigation?.length ?? 0) === 0
+    && (snapshot.pinnedTabIds?.length ?? 0) === 0;
+  if (empty) return { snapshot };
+  return {
+    snapshot: {
+      ...snapshot,
+      revision: snapshot.revision + 1,
+      closedViews: [],
+      navigation: [],
+      // A pin is a placement preference rather than history, and the entry does not
+      // list it: clearing history must not unpin the tabs a reader pinned.
+      pinnedTabIds: snapshot.pinnedTabIds,
+    },
+    operation: operation(context, "history_cleared"),
+  };
+}
+
+function countGroups(node: LayoutNode): number {
+  return node.kind === "tabs" ? 1 : countGroups(node.first) + countGroups(node.second);
 }
 
 /**

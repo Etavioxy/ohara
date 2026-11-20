@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyIntent,
   emptyWorkspace,
+  historyClearScope,
   openView,
   type ViewIntent,
   type WorkspaceSnapshot,
@@ -291,6 +292,58 @@ describe("session archive", () => {
     const again = applyIntent(both, { kind: "session_archive", sessionKey, archived: true }, context);
     expect(again.operation).toBeUndefined();
     expect(again.snapshot).toBe(both);
+  });
+});
+
+describe("clearing local state", () => {
+  const context = { at: "2026-01-02T09:00:00.000Z", operationId: "op-clear" };
+
+  it("clears closed views and navigation while keeping tabs, pins and drafts", () => {
+    // `docs/app-workspace.md` §Clearing local state: Clear history removes the journal,
+    // closed views, window history and navigation records, and does not remove drafts
+    // or host records. The open tabs are not history, so they stay.
+    const first = opened();
+    const withPinned = applyIntent(first, { kind: "pin_tab", viewId: "view-run", pinned: true }, context).snapshot;
+    const closed = applyIntent(withPinned, { kind: "close", viewId: "view-home" }, context).snapshot;
+
+    const { snapshot, operation } = applyIntent(closed, { kind: "clear_history" }, context);
+
+    expect(snapshot.closedViews).toEqual([]);
+    expect(snapshot.navigation).toEqual([]);
+    expect(snapshot.views.map((view) => view.viewId)).toEqual(["view-run"]);
+    expect(snapshot.pinnedTabIds).toEqual(["view-run"]);
+    expect(operation).toMatchObject({ kind: "history_cleared" });
+  });
+
+  it("reports the scope it would clear before clearing it", () => {
+    const first = opened();
+    const closed = applyIntent(first, { kind: "close", viewId: "view-home" }, context).snapshot;
+
+    const scope = historyClearScope(closed);
+
+    expect(scope.categories.find((category) => category.label === "Closed views")?.count).toBe(1);
+    // The journal is not in the snapshot, so the scope does not invent a count for it.
+    expect(scope.categories.map((category) => category.label)).toEqual(["Closed views", "Navigation records"]);
+  });
+
+  it("restores the default arrangement without dropping the views a reader had open", () => {
+    // The entry "resets windows and tiling to the default composition, keeping views
+    // and their reading state unless the user also chooses to close them."
+    const first = opened();
+    const split = openView(first, {
+      kind: "open", viewId: "view-report",
+      view: { hostId: "host-1", kind: "presentation", target: { recordRef: "ohara://report/r1?revision=1" }, viewState: {} },
+      placement: "split-right",
+    }, context).snapshot;
+    expect(split.views).toHaveLength(3);
+
+    const { snapshot } = applyIntent(split, { kind: "restore_default_layout" }, context);
+
+    expect(snapshot.views.map((view) => view.viewId).sort()).toEqual(split.views.map((view) => view.viewId).sort());
+    // One window with the default two-column split, and every view inside it.
+    expect(snapshot.windows).toHaveLength(1);
+    expect(snapshot.windows[0]?.root.kind).toBe("split");
+    expect(pageIdsOf(snapshot).sort()).toEqual(snapshot.views.map((view) => view.viewId).sort());
   });
 });
 

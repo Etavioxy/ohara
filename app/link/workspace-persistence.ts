@@ -34,12 +34,44 @@ export interface WorkspacePersistence {
   readDraft(profileId: string, draftRef: string): Promise<StoredDraft | undefined>;
   saveDraft(profileId: string, draft: DraftContent, expectedRevision: number | null): Promise<StoredDraft | undefined>;
   discardDraft(profileId: string, draftRef: string, expectedRevision: number): Promise<boolean>;
+  /**
+   * Removes this profile's interface-operation journal.
+   *
+   * The snapshot's own history (closed views, navigation) is the reducer's to clear; the
+   * journal is the store's, and one entry owns both halves.
+   */
+  clearJournal?(profileId: string): Promise<void>;
+  /**
+   * Removes every draft this profile holds, returning how many existed.
+   *
+   * The count is what the entry reports afterwards, so it is measured from the same
+   * transaction that deletes: counting first and deleting after would let a draft
+   * written in between be reported as removed without being removed.
+   */
+  clearDrafts?(profileId: string): Promise<number>;
   close(): void;
 }
 
 interface WorkspaceSession {
   snapshot: WorkspaceSnapshot;
   save(snapshot: WorkspaceSnapshot, operation?: WorkspaceOperation): Promise<boolean>;
+  /**
+   * Drops the interface-operation journal for this profile.
+   *
+   * `docs/app-workspace.md` §Clearing local state: Clear history removes the
+   * "interface-operation journal, closed views, window history, navigation records" and
+   * does not remove drafts or host records. The journal lives here rather than in the
+   * snapshot, so the entry has to reach it here; the rest of the scope is the reducer's.
+   */
+  clearHistory?(): Promise<void>;
+  /**
+   * Drops every unsaved draft for this profile.
+   *
+   * Returns how many it removed, because the contract requires the actual scope
+   * afterwards and a count the caller can report is the difference between "cleared
+   * drafts" and "cleared the drafts that existed".
+   */
+  clearDrafts?(): Promise<number>;
 }
 
 /** Serializes one window's writes without overwriting another window's revision. */
@@ -65,6 +97,17 @@ export async function openWorkspaceSession(initial: WorkspaceSnapshot, persisten
         }
       });
       return previousWrite;
+    },
+    async clearHistory() {
+      // Queued behind the pending snapshot write so the journal is not cleared while a
+      // save that names a revision is still landing: the save would record an entry the
+      // clear had already reported as gone.
+      await previousWrite;
+      await persistence.clearJournal?.(initial.profileId);
+    },
+    async clearDrafts() {
+      await previousWrite;
+      return await persistence.clearDrafts?.(initial.profileId) ?? 0;
     },
   };
 }
@@ -188,6 +231,42 @@ function workspacePersistence(database: IDBDatabase): WorkspacePersistence {
         return true;
       });
       return discarded === true;
+    },
+    async clearJournal(profileId) {
+      const transaction = database.transaction(JOURNAL, "readwrite");
+      const completed = transactionComplete(transaction);
+      const journal = transaction.objectStore(JOURNAL);
+      // The index names the profile; the whole profile's rows go, because the journal is
+      // one history rather than a set of entries a reader could keep half of.
+      const request = journal.index("profile").openCursor(profileId);
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (cursor === null) return;
+        cursor.delete();
+        cursor.continue();
+      };
+      await completed;
+    },
+    async clearDrafts(profileId) {
+      const transaction = database.transaction(DRAFTS, "readwrite");
+      const completed = transactionComplete(transaction);
+      const drafts = transaction.objectStore(DRAFTS);
+      let removed = 0;
+      // The key path is `[profileId, draftRef]`, so the range is every draft whose first
+      // component is this profile — including drafts for targets the reader has closed.
+      const request = drafts.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (cursor === null) return;
+        const key = cursor.key;
+        if (Array.isArray(key) && key[0] === profileId) {
+          cursor.delete();
+          removed += 1;
+        }
+        cursor.continue();
+      };
+      await completed;
+      return removed;
     },
     close: () => database.close(),
   };

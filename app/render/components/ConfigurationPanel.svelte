@@ -14,6 +14,7 @@
   import type { ConfigurationParseError, ConfigurationSectionId, GuideView } from "../../link/view-model.ts";
   import { CONFIGURATION_SECTIONS } from "../../link/view-model.ts";
   import UserGuide from "./UserGuide.svelte";
+  import LocalStateControls from "./LocalStateControls.svelte";
 
   interface Props {
     /** The host this document belongs to, named throughout the panel. */
@@ -31,6 +32,19 @@
     guide?: GuideView;
     onGuideSkip?: (stepId: string) => void;
     onGuideAcknowledge?: () => void;
+    /**
+     * The three local clearing entries.
+     *
+     * `docs/views/app-configuration.md` §Client preferences keeps them beside the
+     * device preferences and separate from any host-data operation, which is why they
+     * appear here rather than in the document editor above.
+     */
+    historyScope?: { categories: { label: string; count: number }[] };
+    layoutScope?: { categories: { label: string; count: number }[] };
+    onClearHistory?: () => void;
+    onClearDrafts?: () => void;
+    onRestoreDefaultLayout?: () => void;
+    draftsCleared?: number;
     state:
       | { kind: "loading" }
       | { kind: "unavailable"; reason: string }
@@ -53,6 +67,7 @@
   let {
     hostId, section, onSectionChange, state, text, edited, baseRevision, lastError, saving = false,
     guide, onGuideSkip, onGuideAcknowledge,
+    historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout, draftsCleared,
     onEdit, onRevert, onReload, onSave,
   }: Props = $props();
 
@@ -163,5 +178,20 @@
       is read from the path's facts rather than from where it is drawn.
     -->
     <UserGuide {guide} heading="Getting started" onSkipStep={onGuideSkip} onAcknowledge={onGuideAcknowledge} />
+  {/if}
+
+  {#if historyScope && layoutScope && onClearHistory && onClearDrafts && onRestoreDefaultLayout}
+    <!--
+      Beside the device preferences, and above the note that the document is the host's:
+      these entries clear this device's state and touch no host record.
+    -->
+    <LocalStateControls
+      {historyScope}
+      {layoutScope}
+      {onClearHistory}
+      {onClearDrafts}
+      {onRestoreDefaultLayout}
+      {draftsCleared}
+    />
   {/if}
 </section>

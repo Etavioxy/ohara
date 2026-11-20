@@ -87,6 +87,13 @@
     firstUseGuide?: () => GuideView;
     onGuideSkip?: (stepId: string) => void;
     onGuideAcknowledge?: () => void;
+    /** The scope clearing history would remove, listed before it runs. */
+    historyScope?: () => { categories: { label: string; count: number }[] };
+    layoutScope?: () => { categories: { label: string; count: number }[] };
+    onClearHistory?: () => void;
+    onClearDrafts?: () => void;
+    onRestoreDefaultLayout?: () => void;
+    draftsCleared?: number;
     onOpenSearch: () => void;
     onOpenProbes: () => void;
     onSearchProbes: () => void;
@@ -129,6 +136,7 @@
     searchHost, searchViewState, onOpenSearch, onOpenProbes, onSearchProbes, onOpenMemory, onSearchMemory, onOpenToolset, onSearchToolset,
     configurationViewState: configurationViewStateOf, onConfigurationSection, onConfigurationEdit, onConfigurationRevert, onConfigurationReload, onConfigurationSave,
     firstUseGuide, onGuideSkip, onGuideAcknowledge,
+    historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout, draftsCleared,
     onOpenAttachedRun, onOpenInputEditor, onSearch, onMoreSearch, onOpenSearchHit,
   }: Props = $props();
 
@@ -495,6 +503,12 @@
                 guide={firstUseGuide?.()}
                 onGuideSkip={onGuideSkip}
                 onGuideAcknowledge={onGuideAcknowledge}
+                historyScope={historyScope?.()}
+                layoutScope={layoutScope?.()}
+                {onClearHistory}
+                {onClearDrafts}
+                {onRestoreDefaultLayout}
+                {draftsCleared}
               />
             {/key}
           {:else if view?.kind === "presentation"}

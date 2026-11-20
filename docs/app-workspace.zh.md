@@ -45,7 +45,9 @@ type ViewIntent =
   | { kind: "navigate"; viewId: string; direction: "back" | "forward" }
   | { kind: "search_filters"; viewId: string; criteria: SearchCriteria }
   | { kind: "session_archive"; sessionKey: WorkspaceSessionKey;
-      archived: boolean; displayName?: string };
+      archived: boolean; displayName?: string }
+  | { kind: "restore_default_layout" }
+  | { kind: "clear_history" };
 ```
 
 注册表统一拥有各视图类型的身份、标题、能力与校验。`hostId` 固定已登记的宿主身份，不是任意 URL；只有不依赖宿主的设置起点和首页可以为空。本构建没有可读的登记记录，所以客户端陈述它被服务的来源并标明二者的差别：在登记身份存在之前，`hostId` 就是服务来源；本构建因此记录这一缺口，不把来源说成登记。目标使用经过授权的逻辑引用，不接受宿主私有文件路径。领域视图只声明自己的可序列化 `viewState` 与支持的意图。未知视图类型保留为可恢复的不可用视图，不执行恢复数据。
@@ -184,6 +186,7 @@ interface WorkspaceOperation {
   kind: "page_open" | "page_close" | "page_move" | "navigate"
     | "layout_change" | "filter_change" | "selection_change" | "retarget"
     | "session_archive"
+    | "history_cleared"
     | "draft_saved" | "request_submitted" | "request_settled"
     | "window_open" | "window_close" | "window_move";
   viewId?: string;

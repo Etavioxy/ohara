@@ -47,7 +47,9 @@ type ViewIntent =
   | { kind: "navigate"; viewId: string; direction: "back" | "forward" }
   | { kind: "search_filters"; viewId: string; criteria: SearchCriteria }
   | { kind: "session_archive"; sessionKey: WorkspaceSessionKey;
-      archived: boolean; displayName?: string };
+      archived: boolean; displayName?: string }
+  | { kind: "restore_default_layout" }
+  | { kind: "clear_history" };
 ```
 
 The registry owns identity, labels, capabilities and validation for each view kind. `hostId` pins an enrolled host identity, not an arbitrary URL; only host-independent setup/home views use null. This build has no enrollment record to read, so the client states the origin it was served from and marks the difference: `hostId` is the serving origin until an enrolled identity exists, and this build therefore records the gap rather than presenting the origin as an enrollment. Targets use logical authorized references, never host-private filesystem paths. A domain view declares its own serializable `viewState` and supported intents. Unknown view kinds remain recoverable as unavailable views; they do not execute restored data.
@@ -186,6 +188,7 @@ interface WorkspaceOperation {
   kind: "page_open" | "page_close" | "page_move" | "navigate"
     | "layout_change" | "filter_change" | "selection_change" | "retarget"
     | "session_archive"
+    | "history_cleared"
     | "draft_saved" | "request_submitted" | "request_settled"
     | "window_open" | "window_close" | "window_move";
   viewId?: string;

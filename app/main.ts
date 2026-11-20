@@ -29,7 +29,7 @@ import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentComma
 import { ControlClient, ControlRefusal, type ControlOutcome } from "./link/control.ts";
 import { applyAppearance, applyLogicalTime, readAppearance, writeAppearance, type Appearance } from "./link/appearance.ts";
 import {
-  applyIntent, emptyWorkspace, executionTargetOf, openView,
+  applyIntent, emptyWorkspace, executionTargetOf, historyClearScope, layoutResetScope, openView,
   type OpenPlacement, type ViewDescriptor, type WorkspaceIntent, type WorkspaceSnapshot,
 } from "./link/workspace.ts";
 import {
@@ -82,6 +82,9 @@ const pendingRequests = new PendingRequests();
  * left, so it clears exactly when the host answers it.
  */
 let outstandingFollowUp: string | undefined;
+
+/** How many drafts the last Clear drafts removed, for the report the contract requires. */
+let draftsCleared = 0;
 
 function followUpPending(): boolean {
   return outstandingFollowUp !== undefined && pendingRequests.entries()
@@ -1253,6 +1256,37 @@ const app = restoreWorkspace().then(() => mount(App, {
       kind: "close_tabs", groupId, mode, ...(keepViewId === undefined ? {} : { keepViewId }),
     }),
     onReopenTab: () => dispatch({ kind: "restore_closed" }),
+    /**
+     * The three local clearing entries.
+     *
+     * `docs/app-workspace.md` §Clearing local state keeps them independent and says
+     * each "lists the categories and counts it will delete before it runs". The scopes
+     * are computed from the same snapshot the act applies to, so the preview a reader
+     * confirms is the one that happens.
+     */
+    historyScope: () => historyClearScope(workspace),
+    layoutScope: () => layoutResetScope(workspace),
+    onClearHistory: () => {
+      // The journal is the persistence layer's, so it is cleared there and then
+      // reloaded: leaving the in-memory copy would show history the store no longer has.
+      void (async () => {
+        await dispatch({ kind: "clear_history" });
+        await workspaceSession?.clearHistory?.();
+        refresh();
+      })();
+    },
+    onRestoreDefaultLayout: () => dispatch({ kind: "restore_default_layout" }),
+    get draftsCleared() { return draftsCleared; },
+    onClearDrafts: () => {
+      void (async () => {
+        // Draft bodies are the draft store's, not the snapshot's. Clearing them removes
+        // unsaved editing text and no interface history, which is the separation the
+        // contract's table names. The count is what the store actually removed.
+        const cleared = await workspaceSession?.clearDrafts?.();
+        draftsCleared = cleared ?? 0;
+        refresh();
+      })();
+    },
     onNavigateView: (viewId: string, direction: "back" | "forward") => dispatch({ kind: "navigate", viewId, direction }),
     onSplit: (viewId: string, placement: "split-right" | "split-down") => {
       const view = workspace.views.find((candidate) => candidate.viewId === viewId);
