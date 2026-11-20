@@ -35,8 +35,10 @@
      * before" means — following it afterwards would fight the reader's own navigation.
      */
     viewState?: { calendar?: { month: string; timeZone: string; metric: ProbeCalendarMetric } };
+    /** Reports a calendar change so the page can record it. */
+    onCalendar?: (calendar: { month: string; timeZone: string; metric: ProbeCalendarMetric }) => void;
   }
-  let { revision, onSearchProbes, tagFilter, onTagFilter, tagQueryState, onTagQueryState, viewState }: Props = $props();
+  let { revision, onSearchProbes, tagFilter, onTagFilter, tagQueryState, onTagQueryState, viewState, onCalendar }: Props = $props();
   /**
    * The calendar's state, seeded from the page's saved one.
    *
@@ -90,8 +92,17 @@
   {/if}
   <div class="probe-section">
     <ProbeCalendar {month} {timeZone} {metric} selectedDay={day}
-      onMonth={(delta) => { month = shiftProbeMonth(month, delta); day = undefined; }}
-      onMetric={(next) => metric = next}
+      onMonth={(delta) => {
+        month = shiftProbeMonth(month, delta);
+        day = undefined;
+        // `docs/views/probe-workspace.md` §Page contract keeps the month in `viewState`, so a
+        // month the reader moved to has to be written back or reopening resets it.
+        onCalendar?.({ month, timeZone, metric });
+      }}
+      onMetric={(next) => {
+        metric = next;
+        onCalendar?.({ month, timeZone, metric });
+      }}
       onDay={(next) => day = next === day ? undefined : next} />
   </div>
   <section class="probe-section" aria-label="Probe revisions">

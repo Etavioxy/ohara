@@ -474,6 +474,36 @@ function syncPresentationReads(previousViews: readonly ViewDescriptor[]): void {
   }
 }
 
+/**
+ * Reads the comparison a restored Memory tab says it is showing.
+ *
+ * `docs/views/memory-workspace.md` §Page contract puts `mode`, `diffBase` and `revision` in
+ * `viewState`, so a restored page opens in the diff mode. The comparison itself is a read of two
+ * bodies, and a restored tab that never loads them would show the section with nothing in it while
+ * its own state claimed a pair.
+ *
+ * The previous-views comparison keeps this from re-reading on every unrelated render: the bodies
+ * are read when a tab appears or its pair changes, not once per frame.
+ */
+function syncMemoryComparisons(previousViews: readonly ViewDescriptor[]): void {
+  const before = new Map(previousViews.filter((view) => view.kind === "memory").map((view) => {
+    const state = view.viewState as { mode?: unknown; diffBase?: unknown; revision?: unknown };
+    return [view.viewId, state.mode === "diff" ? `${state.diffBase}\u0000${state.revision}` : ""] as const;
+  }));
+  for (const id of before.keys()) {
+    if (!workspace.views.some((view) => view.viewId === id && view.kind === "memory")) memoryComparisons.delete(id);
+  }
+  for (const view of workspace.views) {
+    if (view.kind !== "memory") continue;
+    const state = view.viewState as { mode?: unknown; diffBase?: unknown; revision?: unknown };
+    const pair = state.mode === "diff" ? `${state.diffBase}\u0000${state.revision}` : "";
+    if (pair === "") continue;
+    // Armed twice would read twice: the pair string is what changed, not the view identity.
+    if (before.get(view.viewId) === pair && memoryComparisons.has(view.viewId)) continue;
+    void loadMemoryComparison(view.viewId);
+  }
+}
+
 /** Applies one workspace intent and re-renders through the projection change. */
 async function dispatch(intent: WorkspaceIntent): Promise<boolean> {
   const result = applyIntent(workspace, intent, {
@@ -495,6 +525,7 @@ async function dispatch(intent: WorkspaceIntent): Promise<boolean> {
     }
     syncConfigurationViews(previousViews);
     syncPresentationReads(previousViews);
+    syncMemoryComparisons(previousViews);
   }
   if (result.unsupported !== undefined) {
     console.warn(`unsupported workspace capability: ${result.unsupported}`);
@@ -1355,6 +1386,15 @@ async function restoreWorkspace(): Promise<void> {
   } catch {
     markWorkspaceUnsaved();
   }
+  /**
+   * A restored tab's own content is read here, once, rather than left to the first intent.
+   *
+   * A Memory tab saved in the diff mode and a presentation tab both name a body their state does
+   * not contain, so without this they would restore as an empty section above a state that says it
+   * is showing something. Passing an empty previous list makes every restored view look new.
+   */
+  syncPresentationReads([]);
+  syncMemoryComparisons([]);
 }
 
 const app = restoreWorkspace().then(() => mount(App, {
@@ -1600,6 +1640,17 @@ const app = restoreWorkspace().then(() => mount(App, {
       void loadMemoryComparison(viewId);
     },
     memoryComparison: (viewId: string) => memoryComparisons.get(viewId),
+    onProbeCalendar: (viewId: string, calendar: { month: string; timeZone: string; metric: "published" | "read" | "adopted" }) => {
+      // A month or metric is reading state, not a layout operation: it goes into the descriptor
+      // without a revision bump, the same way the tag query text does.
+      workspace = {
+        ...workspace,
+        views: workspace.views.map((view) => view.viewId === viewId && view.kind === "probe"
+          ? { ...view, viewState: { ...view.viewState, calendar } }
+          : view),
+      };
+      refresh();
+    },
     configurationViewState: (viewId: string) => configurationViewState(viewId),
     firstUseGuide,
     onGuideSkip: (stepId: string) => {

@@ -125,6 +125,7 @@
     probeCalendarState?: (viewId: string) => {
       calendar?: { month: string; timeZone: string; metric: "published" | "read" | "adopted" };
     } | undefined;
+    onProbeCalendar?: (viewId: string, calendar: { month: string; timeZone: string; metric: "published" | "read" | "adopted" }) => void;
     /** The Toolset detail section a tab is on. */
     toolsetDetailTab?: (viewId: string) => "description" | "traits" | "binding" | undefined;
     onToolsetDetailTab?: (viewId: string, tab: "description" | "traits" | "binding") => void;
@@ -202,7 +203,7 @@
     configurationViewState: configurationViewStateOf, onConfigurationSection, onConfigurationEdit, onConfigurationRevert, onConfigurationReload, onConfigurationSave,
     storageViewState, storageSection, onStorageSection,
     presentationViewState, presentationReason, onReadPresentation, onOpenSource,
-    probeTagFilter, onProbeTagFilter, probeTagQueryState, onProbeTagQueryState, probeCalendarState,
+    probeTagFilter, onProbeTagFilter, probeTagQueryState, onProbeTagQueryState, probeCalendarState, onProbeCalendar,
     toolsetDetailTab, onToolsetDetailTab,
     memorySelection, onMemoryToggleRevision, memoryComparison,
     firstUseGuide, onGuideSkip, onGuideAcknowledge,
@@ -557,7 +558,8 @@
                 onTagFilter={probeTagFilter ? (next) => onProbeTagFilter?.(view.viewId, next) : undefined}
                 tagQueryState={probeTagQueryState?.(view.viewId)}
                 onTagQueryState={probeTagQueryState ? (state) => onProbeTagQueryState?.(view.viewId, state) : undefined}
-                viewState={probeCalendarState?.(view.viewId)} />
+                viewState={probeCalendarState?.(view.viewId)}
+                onCalendar={probeCalendarState ? (calendar) => onProbeCalendar?.(view.viewId, calendar) : undefined} />
             {/key}
           {:else if view?.kind === "memory"}
             {#key view.viewId}
