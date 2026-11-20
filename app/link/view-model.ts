@@ -33,6 +33,13 @@ export type { ViewDescriptor, ViewKind, ViewTarget } from "./workspace.js";
  * identifier the contract declares.
  */
 export { CONFIGURATION_SECTIONS, readConfigurationSection, type ConfigurationParseError, type ConfigurationSectionId } from "./configuration-view.js";
+/**
+ * The guidance capability's shared vocabulary.
+ *
+ * Re-exported like the configuration panel's: the render layer may import only this
+ * module from the data link, and a guide presentation needs the reviewed path.
+ */
+export { reviewGuide, type GuidePath, type GuideStep, type GuideStepView, type GuideView } from "./guide-progress.js";
 export { catalogMatches, type ToolsetCatalogNode, type ToolsetCatalogViewModel } from "./toolset-view.js";
 export { STORAGE_USAGE_CATEGORIES, type StorageUsageViewModel } from "./storage-view.js";
 export { currentProbeMonth, probeMonthCells, shiftProbeMonth, type ProbeCalendarMetric } from "./probe-calendar.js";

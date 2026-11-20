@@ -11,14 +11,26 @@
    * Sections are regions of this one document, so switching one changes what is
    * shown and never which view is open.
    */
-  import type { ConfigurationParseError, ConfigurationSectionId } from "../../link/view-model.ts";
+  import type { ConfigurationParseError, ConfigurationSectionId, GuideView } from "../../link/view-model.ts";
   import { CONFIGURATION_SECTIONS } from "../../link/view-model.ts";
+  import UserGuide from "./UserGuide.svelte";
 
   interface Props {
     /** The host this document belongs to, named throughout the panel. */
     hostId: string;
     section: ConfigurationSectionId;
     onSectionChange: (section: ConfigurationSectionId) => void;
+    /**
+     * The first-use path, when the caller has one to show here.
+     *
+     * The guide capability renders no page of its own, so the panel is one of the
+     * places a caller may host it. It is inline rather than a separate destination
+     * because a reader who has just installed O'Hara is already here to configure a
+     * model, and the two are the same act for them.
+     */
+    guide?: GuideView;
+    onGuideSkip?: (stepId: string) => void;
+    onGuideAcknowledge?: () => void;
     state:
       | { kind: "loading" }
       | { kind: "unavailable"; reason: string }
@@ -40,6 +52,7 @@
 
   let {
     hostId, section, onSectionChange, state, text, edited, baseRevision, lastError, saving = false,
+    guide, onGuideSkip, onGuideAcknowledge,
     onEdit, onRevert, onReload, onSave,
   }: Props = $props();
 
@@ -141,5 +154,14 @@
     <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
       Provider credentials are references in this file. Entering, importing or validating a secret is not part of this panel.
     </p>
+  {/if}
+
+  {#if guide}
+    <!--
+      Inline, beside the document it is about. The same path can be hosted on a page
+      or in a side region without changing what completes a step, because completion
+      is read from the path's facts rather than from where it is drawn.
+    -->
+    <UserGuide {guide} heading="Getting started" onSkipStep={onGuideSkip} onAcknowledge={onGuideAcknowledge} />
   {/if}
 </section>

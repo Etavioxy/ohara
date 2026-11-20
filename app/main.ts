@@ -37,6 +37,10 @@ import {
   type ConfigurationDocument, type ConfigurationOwner, type ConfigurationParseError,
   type ConfigurationSectionId, type ConfigurationSession,
 } from "./link/configuration-view.ts";
+import {
+  EMPTY_GUIDE_FACTS, emptyGuideProgress, recordCompletion, reviewGuide, skipStep,
+  type GuideFacts, type GuidePath, type GuideProgress,
+} from "./link/guide-progress.ts";
 import "./render/app.css";
 
 const store = new InMemoryProjectionStore();
@@ -596,6 +600,114 @@ async function configurationSessionFor(viewId: string): Promise<ConfigurationSes
 }
 
 /**
+ * The first-use path.
+ *
+ * `docs/user-guide.md` §First-use path: first use has an end — configure a model,
+ * produce a first result, then let that result introduce history and forking — and it
+ * is one path built on the capability rather than the capability's definition. Each
+ * step declares the fact that completes it, so a reader who does the work does not
+ * also have to tell the guide.
+ */
+const FIRST_USE_GUIDE: GuidePath = {
+  guideId: "first-use",
+  version: 1,
+  steps: [
+    {
+      stepId: "configure-model",
+      title: "Configure a model profile",
+      body: "Edit the configuration document below. This panel holds nonsecret settings and a reference to the credential the host operator already installed.",
+      completion: { kind: "durable_write", subjectRef: "ohara://configuration" },
+    },
+    {
+      stepId: "inspect-record",
+      title: "Inspect something real",
+      body: "Open Search, choose a record and read it in its own tab. A development host serves a designed dataset, so exploring needs no provider account.",
+      completion: { kind: "record_exists", subjectRef: "ohara://record/first" },
+    },
+    {
+      stepId: "read-limits",
+      title: "Read the recursion limits",
+      body: "Depth, invocations and goal rounds bound what the agent may do. They are in the same document, and you can change them here.",
+      completion: { kind: "acknowledged", by: "user" },
+    },
+  ],
+};
+
+const GUIDE_STORAGE_KEY = "ohara.guide";
+
+/**
+ * The guide progress this device recorded.
+ *
+ * Progress is device-local — `docs/user-guide.md` §Guidance capability — so it lives
+ * in local storage rather than in the workspace snapshot: it is about what this
+ * reader has been shown, not about how tabs are arranged, and clearing a layout must
+ * not reset the guide.
+ */
+function readGuideProgress(): GuideProgress | undefined {
+  try {
+    const stored = localStorage.getItem(GUIDE_STORAGE_KEY);
+    if (stored === null) return undefined;
+    const parsed = JSON.parse(stored) as Partial<GuideProgress> | null;
+    if (parsed === null || typeof parsed.guideId !== "string" || typeof parsed.version !== "number"
+      || !Array.isArray(parsed.completedStepIds) || !Array.isArray(parsed.skippedStepIds)) return undefined;
+    return {
+      guideId: parsed.guideId,
+      version: parsed.version,
+      completedStepIds: parsed.completedStepIds.filter((id): id is string => typeof id === "string"),
+      skippedStepIds: parsed.skippedStepIds.filter((id): id is string => typeof id === "string"),
+      updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : new Date().toISOString(),
+    };
+  } catch {
+    // A damaged record is treated as absent rather than as an error: the guide is
+    // guidance, and refusing to open the workspace over it would be the wrong trade.
+    return undefined;
+  }
+}
+
+let guideProgress: GuideProgress | undefined = readGuideProgress();
+let guideAcknowledged = false;
+/** Whether this session saw the host acknowledge a configuration save. */
+let configurationSavedOnce = false;
+
+function writeGuideProgress(next: GuideProgress): void {
+  guideProgress = next;
+  try {
+    localStorage.setItem(GUIDE_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // A device that cannot store progress still shows the path; its state then lasts
+    // as long as the page, and nothing else depends on it.
+  }
+}
+
+/**
+ * The facts the first-use path completes on.
+ *
+ * Each is something this client actually established: a configuration save the host
+ * acknowledged in this session, a record whose body was read, and the reader's own
+ * acknowledgment. None is inferred from having visited a page.
+ */
+function guideFacts(): GuideFacts {
+  return {
+    ...EMPTY_GUIDE_FACTS,
+    durableWrites: configurationSavedOnce ? new Set(["ohara://configuration"]) : new Set(),
+    existingRecords: [...bodies.keys()].some((ref) => ref.includes("ohara://record/"))
+      ? new Set(["ohara://record/first"]) : new Set(),
+    acknowledged: guideAcknowledged,
+  };
+}
+
+/** The reviewed first-use path, with the current facts recorded into progress. */
+function firstUseGuide(): ReturnType<typeof reviewGuide> {
+  const facts = guideFacts();
+  if (guideProgress === undefined) {
+    guideProgress = emptyGuideProgress(FIRST_USE_GUIDE, new Date().toISOString());
+  }
+  const recorded = recordCompletion(guideProgress, FIRST_USE_GUIDE, facts, new Date().toISOString());
+  if (recorded !== guideProgress) writeGuideProgress(recorded);
+  return reviewGuide(FIRST_USE_GUIDE, guideProgress, facts);
+}
+
+/**
  * Reads the configuration for one view and publishes what the panel shows.
  *
  * The read happens when the view is opened rather than on every render: the file
@@ -626,7 +738,12 @@ async function saveConfiguration(viewId: string): Promise<void> {
   publishConfiguration();
   try {
     const outcome = await session.save(crypto.randomUUID());
-    if (outcome.kind === "conflict") {
+    if (outcome.kind === "saved") {
+      // The guide completes its configuration step on an acknowledged write, so the
+      // fact is recorded here — where the host's answer arrived — rather than from the
+      // panel having been open.
+      configurationSavedOnce = true;
+    } else if (outcome.kind === "conflict") {
       configurationErrors.set(viewId, {
         kind: "conflict",
         message: `The configuration changed since it was read (now ${outcome.currentRevision || "an unseen revision"}). Your draft is kept; reload to compare.`,
@@ -968,6 +1085,19 @@ const app = restoreWorkspace().then(() => mount(App, {
       kind: "session_archive", sessionKey, archived,
     }),
     configurationViewState: (viewId: string) => configurationViewState(viewId),
+    firstUseGuide,
+    onGuideSkip: (stepId: string) => {
+      if (guideProgress === undefined) return;
+      const next = skipStep(guideProgress, FIRST_USE_GUIDE, stepId, new Date().toISOString());
+      if (next !== guideProgress) writeGuideProgress(next);
+      refresh();
+    },
+    onGuideAcknowledge: () => {
+      // The only completion a reader supplies by saying so, and it is recorded as the
+      // fact it is — not as dwell time or a dismissal.
+      guideAcknowledged = true;
+      refresh();
+    },
     onConfigurationSection: (viewId: string, section: ConfigurationSectionId) => {
       configurationSections.set(viewId, section);
       publishConfiguration();

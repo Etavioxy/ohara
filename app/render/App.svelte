@@ -6,7 +6,7 @@
    * no projection, no socket and no cursor: everything it shows arrives as a
    * view model, and everything it does is an intent the caller handles.
    */
-  import type { Appearance, SearchHit, SearchState, ViewDescriptor, WorkspaceViewModel } from "../link/view-model.ts";
+  import type { Appearance, GuideView, SearchHit, SearchState, ViewDescriptor, WorkspaceViewModel } from "../link/view-model.ts";
   import { matchShellCommand } from "../link/view-model.ts";
   import type { ConfigurationPanelState } from "../app-state.svelte.ts";
   import type { ConfigurationSectionId } from "../link/view-model.ts";
@@ -73,6 +73,16 @@
     onConfigurationRevert?: (viewId: string) => void;
     onConfigurationReload?: (viewId: string) => void;
     onConfigurationSave?: (viewId: string) => void;
+    /**
+     * The first-use path, when this session has one to show.
+     *
+     * A function rather than a value: the guide is reviewed against facts that change
+     * as the reader works, and reading it inside the template keeps the panel's copy
+     * current without the root pushing a new one.
+     */
+    firstUseGuide?: () => GuideView;
+    onGuideSkip?: (stepId: string) => void;
+    onGuideAcknowledge?: () => void;
     onOpenSearch: () => void;
     onOpenProbes: () => void;
     onSearchProbes: () => void;
@@ -114,6 +124,7 @@
     scenarioError, workspaceUnsaved, appearance, onAppearance,
     searchHost, searchViewState, onOpenSearch, onOpenProbes, onSearchProbes, onOpenMemory, onSearchMemory, onOpenToolset, onSearchToolset,
     configurationViewState: configurationViewStateOf, onConfigurationSection, onConfigurationEdit, onConfigurationRevert, onConfigurationReload, onConfigurationSave,
+    firstUseGuide, onGuideSkip, onGuideAcknowledge,
     onOpenAttachedRun, onOpenInputEditor, onSearch, onMoreSearch, onOpenSearchHit,
   }: Props = $props();
 
@@ -473,6 +484,9 @@
                 onRevert={() => onConfigurationRevert?.(view.viewId)}
                 onReload={() => onConfigurationReload?.(view.viewId)}
                 onSave={() => onConfigurationSave?.(view.viewId)}
+                guide={firstUseGuide?.()}
+                onGuideSkip={onGuideSkip}
+                onGuideAcknowledge={onGuideAcknowledge}
               />
             {/key}
           {:else if view?.kind === "presentation"}
