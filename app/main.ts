@@ -47,7 +47,7 @@ import {
   type StorageManagementViewModel, type StorageSectionId,
 } from "./link/storage-view.ts";
 import { readPresentation, type PresentationViewModel } from "./link/presentation-view.ts";
-import { initialViewState } from "./link/view-state.ts";
+import { declaresViewState, initialViewState } from "./link/view-state.ts";
 import type { TagSelection } from "./link/tag-selection.ts";
 import "./render/app.css";
 
@@ -202,9 +202,20 @@ function openScopedSearch(kind: SearchHit["kind"]): void {
     view: { kind: "search", hostId, target: {}, viewState: { text: "", kind } } });
 }
 
+/**
+ * The state a view opens with, when its kind declares one.
+ *
+ * Every open site goes through this rather than writing `{}`: a kind that declares a `viewState`
+ * and opens without one produces a tab that fails its own restore check and renders unavailable.
+ * A kind that declares none keeps an empty object, because it has no reading state to seed.
+ */
+function viewStateFor(kind: ViewDescriptor["kind"]): Record<string, unknown> {
+  return declaresViewState(kind) ? { ...initialViewState(kind) } : {};
+}
+
 function openSearchHit(hit: SearchHit): void {
   void dispatch({ kind: "open", placement: "tab", viewId: `view-${hit.kind}`, view: {
-    hostId: servingHost(), kind: hit.kind, viewState: {}, target: {
+    hostId: servingHost(), kind: hit.kind, viewState: viewStateFor(hit.kind), target: {
       recordRef: hit.recordRef, revision: hit.revision, ...(hit.anchor === undefined ? {} : { anchor: hit.anchor }),
     },
   } });
@@ -1349,7 +1360,10 @@ const app = restoreWorkspace().then(() => mount(App, {
     onReadPresentation: (viewId: string) => void readPresentationFor(viewId),
     onOpenSource: (recordRef: string) => void dispatch({
       kind: "open", placement: "tab", viewId: `view-source-${recordRef.replace(/[^a-z0-9]+/gi, "-")}`,
-      view: { hostId: servingHost(), kind: recordKindOf(recordRef) ?? "memory", target: { recordRef }, viewState: {} },
+      view: {
+        hostId: servingHost(), kind: recordKindOf(recordRef) ?? "memory", target: { recordRef },
+        viewState: viewStateFor(recordKindOf(recordRef) ?? "memory"),
+      },
     }),
     probeTagFilter: (viewId: string) => {
       // The page's `viewState` is the recorded selection — `docs/views/probe-workspace.md`
@@ -1546,14 +1560,10 @@ const app = restoreWorkspace().then(() => mount(App, {
       const descriptor = workspace.views.find((view) => view.viewId === viewId);
       const recordRef = descriptor?.target.recordRef;
       if (descriptor === undefined || recordRef === undefined) return;
+      const kind = recordKindOf(recordRef) ?? descriptor.kind;
       void dispatch({
         kind: "open", placement: "tab", viewId: `${viewId}-source`,
-        view: {
-          hostId: descriptor.hostId,
-          kind: recordKindOf(recordRef) ?? descriptor.kind,
-          target: { recordRef },
-          viewState: {},
-        },
+        view: { hostId: descriptor.hostId, kind, target: { recordRef }, viewState: viewStateFor(kind) },
       });
     },
     onFocusGroup: (groupId: string) => {
