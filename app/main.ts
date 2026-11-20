@@ -566,12 +566,20 @@ const configurationErrors = new Map<string, { kind: "conflict" | "invalid" | "fa
 /** The panels currently saving, so their Save button cannot be pressed twice. */
 const configurationSaving = new Set<string>();
 
+/** The section a configuration descriptor names, when it names one. */
+function descriptorSection(viewId: string): ConfigurationSectionId | undefined {
+  const view = workspace.views.find((candidate) => candidate.viewId === viewId && candidate.kind === "configuration");
+  return readConfigurationSection(view?.viewState);
+}
+
 function publishConfiguration(): void {
   const views = new Map<string, ConfigurationPanelState>();
   for (const [viewId, session] of configurationSessions) {
     const state = session.state;
     views.set(viewId, {
-      section: configurationSections.get(viewId) ?? "profiles",
+      // A section chosen in the panel wins; otherwise the descriptor's own state is
+      // read, so a link that opened this view at one section lands there.
+      section: configurationSections.get(viewId) ?? descriptorSection(viewId) ?? "profiles",
       state: state.kind === "ready"
         ? {
             kind: "ready",
