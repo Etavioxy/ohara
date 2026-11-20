@@ -1,8 +1,8 @@
 # Component Library
 
-> - **Document scope** — Defines the shared component layers, which layer a new component belongs to, and where each component's contract is owned; visual tokens belong to [app-design-system](app-design-system.md), and each component's actual contract belongs to the view document that owns it.
+> - **Document scope** — Defines shared component layers and indexes components by contract owner. Visual tokens belong to [app-design-system](app-design-system.md).
 > - **Three layers, one direction** — Primitives, composites and deep modules depend downward only; a lower layer never imports a higher one.
-> - **One home per component** — This document indexes components and states the layer rule; it does not restate a component's interface.
+> - **Index only** — List each concrete component by name and link to its owning module. Define its interface, states and behaviour only in the owning module document.
 > - **Components do not fetch** — A component receives data and emits intents; it never opens a socket, reads a record or advances a cursor.
 
 Terminology follows [concepts.md §App Workspace](../concepts.md). The library is the implementation of [app-design-system](app-design-system.md) tokens; it does not define colours, spacing or motion of its own.
@@ -72,6 +72,17 @@ interface DeepModule<TData, TViewport, TSelection, TIntent> {
 ```
 
 The interface has no layout options, no geometry and no render callback. A caller supplies data and a viewport, reads the current frame, asks what a point hit, and forwards intents. Everything between those two ends is the module's business.
+
+## Workspace shell components
+
+| Component | Contract owner |
+| --- | --- |
+| Workspace sidebar | [app-workspace §Workspace sidebar](app-workspace.md#workspace-sidebar) |
+| Sidebar toggle | [app-workspace §Workspace sidebar](app-workspace.md#workspace-sidebar) |
+| Host connection indicator | [app-workspace §Window controls and layout components](app-workspace.md#window-controls-and-layout-components) |
+| Command palette | [app-workspace §Window controls and layout components](app-workspace.md#window-controls-and-layout-components) |
+| Workspace tab strip | [app-workspace §Window controls and layout components](app-workspace.md#window-controls-and-layout-components) |
+| Split layout | [app-workspace §Window controls and layout components](app-workspace.md#window-controls-and-layout-components) |
 
 ## Why a module rather than a view
 

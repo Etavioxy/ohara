@@ -194,7 +194,7 @@ The user-facing application that organizes inspection and interaction across run
 
 ### 13a. Workspace View
 
-An independently navigable content view within **App Workspace**. **Workspace View** identifies the viewed resource and its reading, filtering or editing state, and is placed through **Workspace Tab**. Multiple views can show the same resource with different selections or revisions; moving a view does not copy its resource or repeat an execution action. **Workspace View** can contain **Run Workspace**, retained reports or other authorized content.
+An independently navigable content view within **App Workspace**. **Workspace View** identifies the viewed resource and its reading, filtering or editing state, and is placed through **Workspace Tab**. Multiple views can show the same resource with different selections or revisions; moving a view does not copy its resource or repeat an execution action. **Run Workspace** is a kind of **Workspace View**.
 
 **Workspace View** and **Workspace Layout** are decoupled: a view owns what is shown and how it is read, a layout owns where that view is placed. A view keeps its identity and reading state when its placement changes, and a layout change never rewrites what a view shows. This is why a view is not a tab: the tab is the placement, the view is the content.
 

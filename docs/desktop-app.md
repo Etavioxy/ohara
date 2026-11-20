@@ -64,7 +64,9 @@ A remote host is configured by the user with TLS or a tunnel and is reached thro
 
 ## Windows and layout
 
-Multiple native windows are supported. Each window restores its own layout from [app-workspace](app-workspace.md) state.
+Each native workspace window is a container for an independent tiled layout of tabs. A window can be empty, contain one tab group, or split horizontally or vertically into several tab groups. Each visible group shows its active tab alongside the other groups' active tabs. All workspace tab types, including Run and Fork, are supported in the same window; opening a tab does not open a native window.
+
+The shared Web and Electron renderer owns the [workspace layout and tab behavior](app-workspace.md#layout-model), including the tab strip, pinning, duplication, splitting, closing and reopening. Electron manages native windows and their bounds. Multiple native windows are supported; each restores its own tab groups, view state and sidebar visibility.
 
 - Restored bounds are clamped to a currently attached display; a window whose saved display is gone opens on the primary display at its default size.
 - A page moved between windows is handed off atomically: the destination receives the page state before the source removes it, and the move does not re-send a control action.

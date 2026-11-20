@@ -35,9 +35,9 @@ The application is not the scheduler. Activation is submitted by the host or by 
 
 ## Navigation model
 
-The workspace is a set of views arranged in tabs, split regions and windows. [app-workspace](app-workspace.md) owns view identity, the view-kind identifiers, open targets, layout and restore. This document states which views exist and what each is for.
+The table lists the workspace's tab types. Home, Run and Fork are tabs, just like Search, Memory and the Editor. The Run tab contains Run Workspace. The identifiers in the table name the view kind for each tab's content; see [app-workspace](app-workspace.md) for identity, targets, layout and restoration.
 
-| View kind | Purpose |
+| Tab type | Purpose |
 | --- | --- |
 | `home` | Today's activations, recent Runs, Chats and unfinished work |
 | `run` | One task-bearing execution: state, controls, trajectory, results |
@@ -55,11 +55,31 @@ Every view is reachable from at least two entry points: the navigation surface a
 
 ## Default composition
 
-The default workspace has three regions: sessions and navigation on the left, the current execution's goal, state and timeline in the middle, and documents and results on the right, expanded on demand. The middle region starts focused, so a view opened without a named destination lands there; before anything is opened its tab shows the home view. The right region collapses as the window narrows and the workspace becomes a single column, with the current view taking the available width. The collapse is the right region's, not whichever region is focused: it is the documents column that is "expanded on demand", and narrowing the window must not hide the execution the reader is working on. A column the reader splits off is not the documents region, so narrowing leaves it in place. The saved arrangement is unchanged either way, so widening the window brings the column back without restoring anything.
+```text
+Workspace window
+├─ Shared shell
+│  ├─ Toolbar sidebar toggle
+│  ├─ Sidebar: navigation and session list
+│  ├─ Host connection status
+│  └─ Command palette
+└─ Tiled workspace
+   ├─ Primary tab group
+   └─ Documents tab group
+```
 
-Progress and results are shown by default; debug information, raw record references and internal identifiers are collapsed until expanded.
+### Shared shell
 
-The default composition is an initial state, not an enforced layout: any region can be moved, split or closed, and restoring the default is an explicit action.
+The left sidebar is outside the tab layout. An always-visible toggle in the window toolbar shows or hides it. Hiding the sidebar gives its width back to the tab area without closing any tabs; reopening it restores the sidebar, not a different tab. The toggle is operable by keyboard and exposes its expanded state. If the sidebar closes while focus is inside it, focus returns to the toggle; opening it from the toggle leaves focus there so the next Tab key enters the sidebar. Each window remembers its own choice. Sidebar visibility is independent of the document column folding in a narrow window.
+
+Sidebar navigation opens application tabs such as Home, Search and Configuration. The session list spans Runs and Chats; activating a session opens or activates its Run or Fork tab. It does not change the observed child execution in another tab. The connection indicator describes the host, not whether an execution is running. The command palette is a window-level overlay: layout commands use the focused group, and commands that act on a view use that view's context rather than the last Run the user visited.
+
+### Tiled workspace
+
+The primary group starts focused with a Home tab. When no placement is specified, opening a view uses the focused group. Opening a Run displays the complete [run-workspace](views/run-workspace.md#composition) in its tab, not a fixed execution panel in the shell. The right document group expands on demand for related documents, reports and results that the reader opens alongside the primary view. A result shown inside the Run is distinct from a result opened as its own tab.
+
+In a narrow window the default document column folds without rewriting the saved arrangement. If it held focus, the primary group takes focus. Widening makes the document group visible again with its tabs and reading state intact. User-created splits are not treated as the default document column. In the default arrangement the primary group has the content width when the document column is folded; the navigation rail remains accessible outside that group.
+
+Progress and results are shown by default; debug information, raw record references and internal identifiers are collapsed until expanded. The default tiling is an initial state: readers can move, split or close tab groups and explicitly restore the default.
 
 ## Journeys
 

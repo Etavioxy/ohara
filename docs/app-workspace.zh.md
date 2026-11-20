@@ -61,16 +61,78 @@ interface WorkspaceWindow {
   focusedGroupId: string;
   presentation: "native" | "browser";
   bounds?: { x: number; y: number; width: number; height: number };
+  sidebarVisible?: boolean;
 }
+
+type WorkspaceShellIntent =
+  { kind: "set_sidebar_visible"; windowId: string; visible: boolean };
 ```
 
-**工作台窗口**是顶层承载面；每个窗口拥有一棵平铺树，`tabs` 叶节点可以承载零个、一个或多个视图。没有视图的窗口是合法状态而非错误：它是最后一个标签页关闭、窗口本身仍打开时留下的结果。**工作台状态**保留的是窗口列表，而不是一个隐式窗口。
+`sidebarVisible` 是所属窗口的设备本地呈现状态。新窗口或缺少此字段的旧快照使用 `true`。外壳意图通过工作台状态保存明确的取值，不改变平铺树、获得焦点的标签组、激活视图或宿主附着。
+
+**工作台窗口**是顶层承载面，拥有一棵平铺树。分屏节点排列区域；每个叶节点是一个标签组。组内标签页按顺序排列，非空组有一个激活的标签页。同一窗口可以同时显示多个标签组各自激活的标签页。获得焦点的组决定布局快捷键作用在哪里，不会取消其他组内可见视图的激活状态。
+
+```text
+窗口
+└─ 平铺树
+   ├─ 标签组
+   │  ├─ 标签页 → 首页视图
+   │  └─ 标签页 → 执行工作台
+   └─ 标签组
+      └─ 标签页 → 呈现视图
+```
+
+每个标签页放置一个视图。组的 `viewIds` 按显示顺序记录这些放置项，`activeViewId` 指向正在显示的视图。移动标签页改变放置，保留视图身份、目标和阅读状态；复制标签页则为同一目标建立另一个视图身份及独立状态。关闭最后一个标签页不会关闭窗口；空窗口是合法状态。**工作台状态**保留窗口列表，不假定只有一个隐式窗口。
 
 比例必须有限且严格处于零和一之间，渲染时按可访问的最小内容尺寸夹取。同一视图身份在已保存窗口集合中只出现一次；同目标的复制视图使用不同视图身份。分屏保留原标签组，并在指定方向加入选中视图。关闭最后一个标签页时折叠空分支；关闭窗口内最后一个视图时窗口变空而不被销毁，关闭最后一个窗口后保留首页。区域最大化是可逆的呈现状态，不销毁其他视图。
 
 标签页支持重排、固定／取消固定、复制视图、关闭、关闭其他、关闭未固定页与重新打开已关闭页。拖动提交前显示目标位置与方向；键盘提供不依赖拖动的等价操作。切换激活标签页保留其余视图状态。窄窗口收起默认构成里的文档列，并保留已保存的平铺布局，不将其覆写为单栏；收起的是哪个区域归 [app-experience](app-experience.zh.md#默认构成)。
 
 视图可以从窗口拖出成为新窗口、在已有窗口之间移动，或在显示器之间移动。跨窗口移动使用一个传递身份，目的窗口确认取得视图所有权前源窗口保留视图；创建失败时视图留在原处，重试确认不产生重复标签页。原生与浏览器窗口能力遵循 [desktop-app](desktop-app.zh.md)；浏览器阻止弹窗时显示放置失败，视图留在原处，不静默丢视图。
+
+## 工作台外壳组件契约
+
+共享渲染层按工作台窗口组成外壳。面向用户的排布见 [app-experience §共用外壳](app-experience.zh.md#共用外壳)。
+
+### 工作台侧栏
+
+侧栏接收可直接显示的导航和跨会话条目。选择条目发出带目标的打开意图，不发宿主请求。工具栏开关独立于侧栏保持挂载。
+
+```typescript
+type WorkspaceOpenIntent = Extract<ViewIntent, { kind: "open" }>;
+interface WorkspaceSidebarEntry {
+  id: string;
+  label: string;
+  detail?: string;
+  open: WorkspaceOpenIntent;
+}
+interface WorkspaceSidebarProps {
+  panelId: string;
+  visible: boolean;
+  navigation: readonly WorkspaceSidebarEntry[];
+  sessions: readonly WorkspaceSidebarEntry[];
+  sessionState: "loading" | "ready" | "unavailable";
+  onOpen(intent: WorkspaceOpenIntent): void;
+}
+interface WorkspaceSidebarToggleProps {
+  panelId: string;
+  visible: boolean;
+  onVisibilityChange(visible: boolean): void;
+}
+```
+
+开关使用按钮，`aria-controls` 指向 `panelId`，`aria-expanded` 对应 `visible`；按下时请求相反的值。侧栏使用对应的 ID，关闭时从键盘导航和辅助技术中隐藏。外壳用本窗口的 `windowId` 将回调转换成 `WorkspaceShellIntent`。会话列表处于 `ready` 且无条目时显示空态，与加载中或不可用区分；三种状态下导航仍可使用。
+
+### 窗口控件与布局组件
+
+| 组件 | 接收 | 发出 |
+| --- | --- | --- |
+| 宿主连接指示器 | 宿主标签、连接状态 | — |
+| 命令面板 | 可用命令、打开状态 | 关闭、调用命令 ID |
+| 工作台标签栏 | 组 ID、标签顺序、激活视图 ID | 视图与标签意图 |
+| 分屏框架 | 布局树、焦点组 | 聚焦组、拆分、调整尺寸意图 |
+
+工作台标签栏组合通用标签页基础件，以视图身份发出激活、关闭、固定和移动意图，不直接修改描述符。分屏框架在每个可见组放置激活视图的内容，不选择视图目标。组合根根据当前焦点与可用性解析命令面板发出的命令。键盘与焦点行为遵循 [app-design-system §键盘](app-design-system.zh.md#键盘)。
 
 ## 状态与有意义的操作
 

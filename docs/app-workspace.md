@@ -63,16 +63,78 @@ interface WorkspaceWindow {
   focusedGroupId: string;
   presentation: "native" | "browser";
   bounds?: { x: number; y: number; width: number; height: number };
+  sidebarVisible?: boolean;
 }
+
+type WorkspaceShellIntent =
+  { kind: "set_sidebar_visible"; windowId: string; visible: boolean };
 ```
 
-A **Workspace Window** is the top-level surface; each window owns one tiling tree, and a `tabs` leaf may hold zero, one or many views. A window with no view is a valid state, not an error: it is what remains after its last tab closes while the window itself stays open. The window list, not a single implicit window, is what **Workspace State** retains.
+`sidebarVisible` is device-local presentation state for the owning window. A new window or an older snapshot without this field uses `true`. The shell intent saves the explicit value through Workspace State; it does not change the tiling tree, focused group, active views, or host attachment.
+
+A **Workspace Window** is the top-level surface and owns one tiling tree. Split nodes arrange regions; each leaf is a tab group. A group holds an ordered list of tabs, with one active tab when the group is nonempty. More than one group's active tab can be visible in the same window. The focused group identifies where keyboard layout commands act; it does not deactivate the visible views in other groups.
+
+```text
+Window
+└─ Tiling tree
+   ├─ Tab group
+   │  ├─ Tab → Home view
+   │  └─ Tab → Run Workspace
+   └─ Tab group
+      └─ Tab → Presentation view
+```
+
+Each tab places one view. A group's `viewIds` record those placements in display order; `activeViewId` identifies the displayed view. Moving a tab changes the placement and keeps its view identity, target and reading state. Duplicating it creates a different view identity and independent state for the same target. Closing the last tab does not close the window; an empty window is valid. **Workspace State** retains the window list rather than assuming one implicit window.
 
 Ratios are finite and strictly between zero and one; rendering clamps them against accessible minimum content sizes. A view identity occurs once across the saved window set. A duplicate view has a different view identity even when its target matches. Split operations retain the existing group and add the selected view on the requested side. Closing the last tab collapses its empty split branch; closing the last view of a window leaves that window empty rather than destroying it, and closing the last window leaves the home view. Maximize-group is reversible presentation state, not destruction of neighboring views.
 
 Tabs support reorder, pin/unpin, duplicate view, close, close others, close unpinned and reopen closed. Drag previews identify the destination and side before committing. Keyboard actions provide equivalent placement without dragging. Changing the active tab preserves all other view states. A narrow viewport folds the default composition's documents column away and keeps the saved tiled layout rather than rewriting it to a single column; which region that is belongs to [app-experience](app-experience.md#default-composition).
 
 A view can be dragged out of a window into a new one, moved between existing windows, or moved between displays. A cross-window move uses one transfer identity. The source retains its view until the destination acknowledges ownership; a failed creation leaves it at the source. Retried acknowledgments cannot create duplicate tabs. Native and browser window capabilities follow [desktop-app](desktop-app.md); a blocked browser popup is a visible failed placement, not a silently lost view, and the view stays where it was.
+
+## Workspace shell component contracts
+
+The shared renderer composes the shell per workspace window. The user-facing arrangement is in [app-experience §Shared shell](app-experience.md#shared-shell).
+
+### Workspace sidebar
+
+The sidebar receives display-ready navigation and cross-session rows. Selecting a row emits an open intent with a target, not a host request. The toolbar toggle remains mounted independently of the sidebar.
+
+```typescript
+type WorkspaceOpenIntent = Extract<ViewIntent, { kind: "open" }>;
+interface WorkspaceSidebarEntry {
+  id: string;
+  label: string;
+  detail?: string;
+  open: WorkspaceOpenIntent;
+}
+interface WorkspaceSidebarProps {
+  panelId: string;
+  visible: boolean;
+  navigation: readonly WorkspaceSidebarEntry[];
+  sessions: readonly WorkspaceSidebarEntry[];
+  sessionState: "loading" | "ready" | "unavailable";
+  onOpen(intent: WorkspaceOpenIntent): void;
+}
+interface WorkspaceSidebarToggleProps {
+  panelId: string;
+  visible: boolean;
+  onVisibilityChange(visible: boolean): void;
+}
+```
+
+The toggle is a button with `aria-controls` set to `panelId` and `aria-expanded` set to `visible`; it requests the opposite value. The panel carries the matching ID and is hidden from keyboard navigation and assistive technology when closed. The shell adapts the callback to `WorkspaceShellIntent` with its own `windowId`. A `ready` session list with no rows shows an empty state, distinct from loading or unavailable; navigation remains usable in all three states.
+
+### Window controls and layout components
+
+| Component | Receives | Emits |
+| --- | --- | --- |
+| Host connection indicator | Host label, connection state | — |
+| Command palette | Available commands, open state | Dismiss, invoke command ID |
+| Workspace tab strip | Group ID, ordered tabs, active view ID | View and tab intents |
+| Split layout | Layout tree, focused group | Group focus, split, resize intents |
+
+The tab strip composes the Tabs primitive and emits activation, close, pin and move intents by view identity without mutating descriptors. The split layout places the active view content in each visible group without choosing view targets. The composition root resolves palette commands against current focus and availability. Keyboard and focus behaviour follow [app-design-system §Keyboard](app-design-system.md#keyboard).
 
 ## State and meaningful operations
 

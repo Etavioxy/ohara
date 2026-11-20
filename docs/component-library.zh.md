@@ -1,8 +1,8 @@
 # 组件库
 
-> - **本文档范围**——定义共享组件的分层、新组件应归入哪一层，以及每个组件的契约由谁拥有；视觉令牌归 [app-design-system](app-design-system.zh.md)，组件的实际契约归拥有它的视图文档。
+> - **本文档范围**——定义共享组件的分层，按契约归属索引组件。视觉令牌归 [app-design-system](app-design-system.zh.md)。
 > - **三层，一个方向**——基础件、组合件与深模块只向下依赖；下层绝不导入上层。
-> - **一个组件一个归属**——本文档索引组件并陈述分层规则，不复述组件接口。
+> - **只做索引**——具体组件只列名称和归属链接；接口、状态和交互行为只在所属模块文档定义。
 > - **组件不取数**——组件接收数据并发出意图；它绝不开启 socket、读取记录或推进游标。
 
 术语遵循[概念文档 §应用工作台](../concepts.zh.md)。组件库是 [app-design-system](app-design-system.zh.md) 令牌的实现；它不定义自己的颜色、间距或动效。
@@ -72,6 +72,17 @@ interface DeepModule<TData, TViewport, TSelection, TIntent> {
 ```
 
 接口没有布局选项、没有几何、没有渲染回调。调用方提供数据与视口，读取当前帧，询问某点命中了什么，并转发意图。两端之间的一切都是模块自己的事。
+
+## 工作台共用组件
+
+| 组件 | 契约归属 |
+| --- | --- |
+| 工作台侧栏 | [app-workspace §工作台侧栏](app-workspace.zh.md#工作台侧栏) |
+| 侧栏开关 | [app-workspace §工作台侧栏](app-workspace.zh.md#工作台侧栏) |
+| 宿主连接指示器 | [app-workspace §窗口控件与布局组件](app-workspace.zh.md#窗口控件与布局组件) |
+| 命令面板 | [app-workspace §窗口控件与布局组件](app-workspace.zh.md#窗口控件与布局组件) |
+| 工作台标签栏 | [app-workspace §窗口控件与布局组件](app-workspace.zh.md#窗口控件与布局组件) |
+| 分屏框架 | [app-workspace §窗口控件与布局组件](app-workspace.zh.md#窗口控件与布局组件) |
 
 ## 为什么是模块而不是视图
 

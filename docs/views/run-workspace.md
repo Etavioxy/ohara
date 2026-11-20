@@ -11,17 +11,20 @@ Terminology follows [concepts](../../concepts.md). Run Workspace is a Workspace 
 ## Composition
 
 ```text
-Run Workspace
-├─ session surface   conversation turns, input, queued follow-up
-├─ main display      the current artifact: report, document, result
-├─ controls          stop, resume, fork, checkpoint selection
-├─ usage meter       observed usage, estimated cost, billed amount
-└─ trajectory modal  opened on demand; owned by execution-inspector
+Run or Fork tab
+└─ Run Workspace
+   ├─ Execution context
+   ├─ Session surface
+   ├─ Main display
+   ├─ Controls
+   └─ Usage Meter
 ```
 
-The session surface and the main display are peers, not a header and a body. A run that produced a report shows the report in the main display while the session keeps the turns that led to it; a run still working shows its current progress in the main display while the session keeps the conversation. Neither is the page's only content.
+The tab contains the whole Run Workspace. Its execution context shows the goal when present, execution state, the observed execution, and the navigation for child executions and checkpoints of this Run or Fork. Its session surface shows turns, input and queued follow-up; its main display shows progress or the current artifact. The surface and display are peers: a report does not replace the conversation that led to it. Usage Meter and Stop, Resume and Fork controls belong to this tab, not to a window-level footer.
 
-The trajectory is not part of this composition. Recursive structure, lanes and marks belong to [execution-inspector](execution-inspector.md); this view opens it as a modal over the workspace, so inspecting structure does not replace what the user was reading.
+Selecting a child in the execution context changes what this view observes; it does not open another tab or retarget another view. Child and checkpoint selections, reading position and draft references are per-view. Display selection and control authority are distinct as described in [View derivation and rendering](#view-derivation-and-rendering). With a Run and Memory side by side, only the Run tab offers Run controls; with two Runs side by side, each available control identifies the execution it acts on.
+
+The tab opens the [trajectory inspector](#trajectory-modal) as a modal on demand. It does not replace the session or main display and is not an inline region of the tab.
 
 ## Attachment and data link
 
