@@ -46,6 +46,7 @@ import {
   emptyStorageManagement, readStorageSection,
   type StorageManagementViewModel, type StorageSectionId,
 } from "./link/storage-view.ts";
+import { readPresentation, type PresentationViewModel } from "./link/presentation-view.ts";
 import "./render/app.css";
 
 const store = new InMemoryProjectionStore();
@@ -368,6 +369,25 @@ function syncConfigurationViews(previousViews: readonly ViewDescriptor[]): void 
   publishConfiguration();
 }
 
+/**
+ * Reads a presentation when its tab appears and forgets it when the tab is gone.
+ *
+ * A presentation is a published record, so the read happens once per tab rather than on
+ * every render. A closed tab drops its copy: the text is content the reader no longer has
+ * on screen, and keeping it would leave a withdrawn or superseded report readable nowhere.
+ */
+function syncPresentationReads(previousViews: readonly ViewDescriptor[]): void {
+  const before = new Set(previousViews.filter((view) => view.kind === "presentation").map((view) => view.viewId));
+  const now = new Set(workspace.views.filter((view) => view.kind === "presentation").map((view) => view.viewId));
+  for (const viewId of before) {
+    if (!now.has(viewId)) presentationReads.delete(viewId);
+  }
+  for (const viewId of now) {
+    if (before.has(viewId) || presentationReads.has(viewId)) continue;
+    void readPresentationFor(viewId);
+  }
+}
+
 /** Applies one workspace intent and re-renders through the projection change. */
 async function dispatch(intent: WorkspaceIntent): Promise<boolean> {
   const result = applyIntent(workspace, intent, {
@@ -388,6 +408,7 @@ async function dispatch(intent: WorkspaceIntent): Promise<boolean> {
       if (run !== undefined && run !== previousRuns.get(id)) applyObservationEffects(observationInterests.retain(id, run));
     }
     syncConfigurationViews(previousViews);
+    syncPresentationReads(previousViews);
   }
   if (result.unsupported !== undefined) {
     console.warn(`unsupported workspace capability: ${result.unsupported}`);
@@ -681,6 +702,60 @@ const storageSections = new Map<string, StorageSectionId>();
  * client were polling a source it does not have.
  */
 const storageModel: StorageManagementViewModel = emptyStorageManagement();
+
+/**
+ * The presentations this client read, by view identity.
+ *
+ * `docs/presentation-harness.md`: a published presentation is a record the recipient reads,
+ * so this holds what was read rather than what the run announced. A reference that has not
+ * resolved stays absent, and the view says why instead of rendering an empty report.
+ */
+const presentationReads = new Map<string, { model?: PresentationViewModel; reason?: string }>();
+
+/** Reads the presentation one tab names, at the revision it recorded. */
+async function readPresentationFor(viewId: string): Promise<void> {
+  const view = workspace.views.find((candidate) => candidate.viewId === viewId && candidate.kind === "presentation");
+  const recordRef = view?.target.recordRef;
+  const revision = view?.target.revision;
+  if (recordRef === undefined) {
+    presentationReads.set(viewId, { reason: "This tab names no presentation record to read." });
+    refresh();
+    return;
+  }
+  if (revision === undefined) {
+    // A presentation is a published revision; reading without one would ask the host for a
+    // revision the client never confirmed.
+    presentationReads.set(viewId, { reason: "This tab names no revision, so there is no published payload to read." });
+    refresh();
+    return;
+  }
+  try {
+    const body = await records.read({
+      hostId: servingHost(), recordRef, revision, authorizationRevision: authorizationRevision(),
+    });
+    const payload = JSON.parse(body) as {
+      capabilityId?: unknown; payload?: unknown; actionIds?: unknown;
+      superseded?: unknown; withdrawn?: unknown;
+    };
+    const capabilityId = typeof payload.capabilityId === "string" ? payload.capabilityId : undefined;
+    if (capabilityId === undefined) {
+      presentationReads.set(viewId, { reason: "The published record does not declare a presentation capability." });
+    } else {
+      const model = readPresentation({
+        capabilityId, revision, payload: payload.payload,
+        superseded: payload.superseded === true, withdrawn: payload.withdrawn === true,
+        actionIds: Array.isArray(payload.actionIds)
+          ? payload.actionIds.filter((id): id is string => typeof id === "string") : [],
+      });
+      presentationReads.set(viewId, model === undefined
+        ? { reason: `This client has no renderer for the ${capabilityId} payload this record carries.` }
+        : { model });
+    }
+  } catch {
+    presentationReads.set(viewId, { reason: "The presentation could not be read from this host." });
+  }
+  refresh();
+}
 
 /** The last refusal a panel showed, by view identity, until the next attempt. */
 const configurationErrors = new Map<string, { kind: "conflict" | "invalid" | "failed"; message: string }>();
@@ -1253,6 +1328,13 @@ const app = restoreWorkspace().then(() => mount(App, {
     // No `onOpenStorageEntry`: a bundle's own page does not exist in this build, and
     // passing a handler that opens nothing would turn the row's identity into a control
     // that neither navigates nor explains. The component renders it as text instead.
+    presentationViewState: (viewId: string) => presentationReads.get(viewId)?.model,
+    presentationReason: (viewId: string) => presentationReads.get(viewId)?.reason,
+    onReadPresentation: (viewId: string) => void readPresentationFor(viewId),
+    onOpenSource: (recordRef: string) => void dispatch({
+      kind: "open", placement: "tab", viewId: `view-source-${recordRef.replace(/[^a-z0-9]+/gi, "-")}`,
+      view: { hostId: servingHost(), kind: recordKindOf(recordRef) ?? "memory", target: { recordRef }, viewState: {} },
+    }),
     configurationViewState: (viewId: string) => configurationViewState(viewId),
     firstUseGuide,
     onGuideSkip: (stepId: string) => {

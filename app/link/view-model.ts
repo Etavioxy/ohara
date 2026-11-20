@@ -36,6 +36,16 @@ export type { ViewDescriptor, ViewKind, ViewTarget } from "./workspace.js";
  */
 export { CONFIGURATION_SECTIONS, readConfigurationSection, type ConfigurationParseError, type ConfigurationSectionId } from "./configuration-view.js";
 /**
+ * The presentation view's shared vocabulary.
+ *
+ * Re-exported like the other view modules: the render layer imports one module from the
+ * data link, and the presentation renderer needs the shape it is handed.
+ */
+export {
+  readPresentation,
+  type PresentationAction, type PresentationEvidence, type PresentationViewModel,
+} from "./presentation-view.js";
+/**
  * The guidance capability's shared vocabulary.
  *
  * Re-exported like the configuration panel's: the render layer may import only this

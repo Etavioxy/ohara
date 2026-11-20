@@ -9,6 +9,7 @@
   import type { Appearance, GuideView, SearchHit, SearchState, ViewDescriptor, WorkspaceViewModel } from "../link/view-model.ts";
   import { matchShellCommand, readStorageSection } from "../link/view-model.ts";
   import type { StorageManagementViewModel, StorageSectionId } from "../link/view-model.ts";
+  import type { PresentationViewModel } from "../link/view-model.ts";
   import type { ConfigurationPanelState } from "../app-state.svelte.ts";
   import type { ConfigurationSectionId } from "../link/view-model.ts";
   // The two arrangement questions the shell asks are answered where the command
@@ -29,6 +30,7 @@
   import ToolsetBrowser from "./components/ToolsetBrowser.svelte";
   import ConfigurationPanel from "./components/ConfigurationPanel.svelte";
   import StorageManagement from "./components/StorageManagement.svelte";
+  import PresentationWorkspace from "./components/PresentationWorkspace.svelte";
 
   interface Props {
     /**
@@ -94,6 +96,18 @@
     storageSection?: (viewId: string) => StorageSectionId;
     onStorageSection?: (viewId: string, section: StorageSectionId) => void;
     /**
+     * The presentation a tab reads.
+     *
+     * Read by view identity because two report tabs may show different revisions, and the
+     * model is a read of one published payload rather than a projection fact.
+     */
+    presentationViewState?: (viewId: string) => PresentationViewModel | undefined;
+    /** Why a presentation is not readable, when it is not. */
+    presentationReason?: (viewId: string) => string | undefined;
+    onReadPresentation?: (viewId: string) => void;
+    /** Opens one cited source as its own destination. */
+    onOpenSource?: (recordRef: string) => void;
+    /**
      * The first-use path, when this session has one to show.
      *
      * A function rather than a value: the guide is reviewed against facts that change
@@ -153,6 +167,7 @@
     searchHost, searchViewState, onOpenSearch, onOpenProbes, onSearchProbes, onOpenMemory, onSearchMemory, onOpenToolset, onSearchToolset,
     configurationViewState: configurationViewStateOf, onConfigurationSection, onConfigurationEdit, onConfigurationRevert, onConfigurationReload, onConfigurationSave,
     storageViewState, storageSection, onStorageSection,
+    presentationViewState, presentationReason, onReadPresentation, onOpenSource,
     firstUseGuide, onGuideSkip, onGuideAcknowledge,
     historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout, draftsCleared,
     onOpenAttachedRun, onOpenInputEditor, onSearch, onMoreSearch, onOpenSearchHit,
@@ -551,15 +566,14 @@
               />
             {/key}
           {:else if view?.kind === "presentation"}
-            <!--
-              An unavailable view never reaches here: the layout renders its own
-              "could not be restored" state before calling this snippet, so a
-              branch on `view.unavailable` would be unreachable code claiming a
-              behaviour the shell does not have.
-            -->
-            <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
-              A report was published for this run. Its body is not read yet.
-            </p>
+            {#key view.viewId}
+              <PresentationWorkspace
+                model={presentationViewState?.(view.viewId)}
+                reason={presentationReason?.(view.viewId)}
+                onRetry={() => onReadPresentation?.(view.viewId)}
+                onOpenSource={onOpenSource}
+              />
+            {/key}
           {:else}
             <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
               {view?.title ?? "Home"} has no content module in this build.
