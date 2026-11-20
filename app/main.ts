@@ -47,6 +47,7 @@ import {
   type StorageManagementViewModel, type StorageSectionId,
 } from "./link/storage-view.ts";
 import { readPresentation, type PresentationViewModel } from "./link/presentation-view.ts";
+import { initialViewState } from "./link/view-state.ts";
 import type { TagSelection } from "./link/tag-selection.ts";
 import "./render/app.css";
 
@@ -1287,13 +1288,15 @@ const app = restoreWorkspace().then(() => mount(App, {
     onOpenSearch: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-search",
       view: { kind: "search", hostId: servingHost(), target: {}, viewState: {} } }),
     onOpenProbes: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-probes",
-      view: { kind: "probe", hostId: servingHost(), target: {}, viewState: {} } }),
+      // The declared state is written when the tab opens, not left empty: `viewState` is the
+      // payload the kind declares, and a tab without one would fail its own restore check.
+      view: { kind: "probe", hostId: servingHost(), target: {}, viewState: { ...initialViewState("probe") } } }),
     onSearchProbes: () => openScopedSearch("probe"),
     onOpenMemory: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-memory",
-      view: { kind: "memory", hostId: servingHost(), target: {}, viewState: {} } }),
+      view: { kind: "memory", hostId: servingHost(), target: {}, viewState: { ...initialViewState("memory") } } }),
     onSearchMemory: () => openScopedSearch("memory"),
     onOpenToolset: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-toolset",
-      view: { kind: "toolset", hostId: servingHost(), target: {}, viewState: {} } }),
+      view: { kind: "toolset", hostId: servingHost(), target: {}, viewState: { ...initialViewState("toolset") } } }),
     onSearchToolset: () => openScopedSearch("toolset"),
     onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void runSearch(viewId, text, kind),
     onMoreSearch: (viewId: string) => void runSearch(viewId),
@@ -1302,7 +1305,10 @@ const app = restoreWorkspace().then(() => mount(App, {
       if (attached !== undefined) openRunView("tab", attached);
     },
     onOpenInputEditor: (input: "about-me" | "whither") => void dispatch({ kind: "open", placement: "tab", viewId: `editor-${input}`,
-      view: { kind: "editor", hostId: servingHost(), target: { recordRef: `ohara://input/${input}` }, viewState: {} } }),
+      view: {
+        kind: "editor", hostId: servingHost(), target: { recordRef: `ohara://input/${input}` },
+        viewState: { ...initialViewState("editor"), target: input === "about-me" ? { kind: "about_me" } : { kind: "whither" } },
+      } }),
     onOpenSearchHit: openSearchHit,
     /**
      * Opens a sidebar row's destination through the same intent a tab uses.

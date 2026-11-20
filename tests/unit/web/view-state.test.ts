@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { STATEFUL_VIEW_KINDS, declaresViewState, readViewState } from "../../../app/link/view-state.js";
+import { STATEFUL_VIEW_KINDS, declaresViewState, initialViewState, readViewState } from "../../../app/link/view-state.js";
 
 /**
  * `docs/app-workspace.md` §View identity and navigation: "A domain view declares its own
@@ -66,6 +66,16 @@ describe("declared view state", () => {
     for (const kind of STATEFUL_VIEW_KINDS) {
       expect(readViewState(kind, undefined)).toEqual({ kind: "invalid", fields: ["viewState"] });
       expect(readViewState(kind, [])).toEqual({ kind: "invalid", fields: ["viewState"] });
+    }
+  });
+
+  it("opens every kind with a state that passes its own check", () => {
+    /**
+     * The two halves have to agree, or opening a tab produces a tab that fails to restore: the
+     * defaults are what a new view carries, and the validators are what a saved one must satisfy.
+     */
+    for (const kind of STATEFUL_VIEW_KINDS) {
+      expect(readViewState(kind, initialViewState(kind, new Date("2026-03-04T05:06:07Z"))), kind).toMatchObject({ kind: "valid" });
     }
   });
 });

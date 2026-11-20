@@ -278,6 +278,68 @@ export function readViewState<K extends StatefulViewKind>(
 }
 
 /**
+ * The state a view opens with when it is created.
+ *
+ * `docs/app-workspace.md` §View identity and navigation makes `viewState` the payload the view
+ * declares, so a tab opened without one would be a tab whose declared shape is missing: the
+ * restore check would refuse it on the next load, and the renderer would have nothing to seed its
+ * reading state from. Opening a view is therefore where its defaults are written, not only where
+ * its identity is.
+ *
+ * Overloads rather than one generic signature: with a single `K extends StatefulViewKind` the
+ * return type collapses to the intersection of every kind's state, which is not what any caller
+ * gets.
+ */
+export function initialViewState(kind: "probe", at?: Date): ProbeWorkspaceViewState;
+export function initialViewState(kind: "memory", at?: Date): MemoryWorkspaceViewState;
+export function initialViewState(kind: "toolset", at?: Date): ToolsetBrowserViewState;
+export function initialViewState(kind: "storage", at?: Date): StorageManagementViewState;
+export function initialViewState(kind: "editor", at?: Date): EditorViewState;
+export function initialViewState(kind: "execution", at?: Date): ExecutionInspectorViewState;
+/**
+ * The union form, for a caller walking every declared kind.
+ *
+ * Without it a loop over `STATEFUL_VIEW_KINDS` would resolve to whichever overload happens to
+ * match last, which is the opposite of what a union is for.
+ */
+export function initialViewState(kind: StatefulViewKind, at?: Date): DeclaredViewState[StatefulViewKind];
+export function initialViewState(kind: StatefulViewKind, at: Date = new Date()): DeclaredViewState[StatefulViewKind] {
+  switch (kind) {
+    case "probe":
+      return {
+        // The month is the reader's current one, in the zone their clock reports. `calendar.month`
+        // is a calendar month, not an instant, which is what lets a restored page show the same
+        // days it showed before.
+        calendar: { month: at.toISOString().slice(0, 7), timeZone: "UTC", metric: "published" },
+        filters: { tags: [], tagMode: "all" },
+        listScrollPx: 0,
+        matrix: { axis: "probe", collapsed: true },
+      };
+    case "memory":
+      return { mode: "read", linkDirection: "outgoing", searchTerms: [], outlineCollapsed: false };
+    case "toolset":
+      // The tree starts collapsed: an expanded list of every node is a page nobody arranged, and
+      // the reader's own expansions are what the state is for.
+      return {
+        expandedNodeIds: [], searchTerms: [], detailTab: "description", treeScrollPx: 0, detailScrollPx: 0,
+      };
+    case "storage":
+      return { section: "usage", scrollPx: 0 };
+    case "editor":
+      return { target: { kind: "about_me" }, mode: "edit", scrollTopPx: 0 };
+    case "execution":
+      return {
+        zoom: { unit: "day", anchor: at.toISOString().slice(0, 10) },
+        scroll: { leftMs: 0, topPx: 0 },
+        expandedExecutionIds: [], laneOrder: "start",
+        filters: { kinds: [], onlyUnsettled: false }, textFallback: false,
+      };
+    default:
+      throw new Error(`no declared view state for ${String(kind satisfies never)}`);
+  }
+}
+
+/**
  * Whether a view kind declares a state at all.
  *
  * The remaining kinds — `home`, `run`, `fork`, `search`, `configuration`, `presentation` — either
