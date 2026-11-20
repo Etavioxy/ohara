@@ -16,6 +16,8 @@
   import UserGuide from "./UserGuide.svelte";
   import LocalStateControls from "./LocalStateControls.svelte";
   import ThemeImport from "./ThemeImport.svelte";
+  import MarkdownEditor from "./MarkdownEditor.svelte";
+  import type { DocumentSelection } from "../editor-state.ts";
 
   interface Props {
     /** The host this document belongs to, named throughout the panel. */
@@ -69,6 +71,14 @@
     /** The verdict the last save produced, when it was not a success. */
     lastError?: { kind: "conflict" | "invalid" | "failed"; message: string };
     saving?: boolean;
+    /**
+     * The current file, shown against the draft after a conflict.
+     *
+     * `docs/views/app-configuration.md` §Raw file editing: "A stale revision returns a conflict and
+     * keeps the edited text; the panel offers a diff between the edited text and the current file
+     * rather than discarding either side." Undefined means there is no conflict to compare.
+     */
+    conflictBase?: string;
     onEdit: (text: string) => void;
     onRevert: () => void;
     onReload: () => void;
@@ -76,7 +86,7 @@
   }
 
   let {
-    hostId, section, onSectionChange, state, text, edited, baseRevision, lastError, saving = false,
+    hostId, section, onSectionChange, state, text, edited, baseRevision, lastError, saving = false, conflictBase,
     guide, onGuideSkip, onGuideAcknowledge,
     historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout, draftsCleared,
     customTheme, onApplyTheme, onClearTheme,
@@ -84,7 +94,14 @@
   }: Props = $props();
 
   const button = "rounded-md border px-2 py-1 text-[length:var(--text-sm)] disabled:opacity-50";
-  const field = "w-full rounded border px-2 py-1 font-mono text-[length:var(--text-sm)]";
+  /**
+   * The caret the shared editor starts from.
+   *
+   * A constant rather than a rune: the component has a prop named `state`, so `$state(...)` here
+   * resolves to a store subscription on that prop rather than the rune. The caret is not part of
+   * the panel's model — the draft text is — so this reports a position and nothing depends on it.
+   */
+  const caret: DocumentSelection = { from: 0, to: 0 };
 </script>
 
 <section aria-label="Configuration" class="space-y-3">
@@ -152,19 +169,28 @@
       </p>
     {/if}
 
-    <label class="block">
+    <div class="block">
       <span class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
         {CONFIGURATION_SECTIONS.find((candidate) => candidate.id === section)?.label ?? "Configuration"} · raw file
       </span>
       <!--
-        The raw file is the same document the sections describe, not an escape hatch
-        to a different one. Comments, key order and whitespace are the user's, so the
-        editor neither reformats what it shows nor what it saves.
+        `docs/views/app-configuration.md` §Raw file editing: "The panel can open the configuration
+        file as text in the shared editor. Raw editing is the same document, not an escape hatch to
+        a different one." So this is the same CodeMirror surface the editor tabs use, not a
+        `<textarea>`: input-method composition, undo and the comparison view come from one
+        maintained implementation rather than a second text engine.
       -->
-      <textarea class={field} style="border-color: var(--color-border); background: var(--color-surface); color: var(--color-text)"
-        rows="18" spellcheck="false" value={text}
-        oninput={(event) => onEdit((event.currentTarget as HTMLTextAreaElement).value)}></textarea>
-    </label>
+      <MarkdownEditor label="Configuration file" text={text} selection={caret}
+        comparison={conflictBase === undefined ? undefined : { base: conflictBase, layout: "unified" }}
+        {onEdit} />
+    </div>
+
+    {#if conflictBase !== undefined}
+      <p role="status" class="text-[length:var(--text-sm)]" style="color: var(--color-warning)">
+        The file changed under this draft. The draft is kept and shown against the current file;
+        neither side is discarded.
+      </p>
+    {/if}
 
     <div class="flex flex-wrap items-center gap-2">
       <button type="button" class={button} style="border-color: var(--color-border)"

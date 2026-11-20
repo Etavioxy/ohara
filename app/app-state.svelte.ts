@@ -32,6 +32,8 @@ export interface ConfigurationPanelState {
   edited: boolean;
   baseRevision?: string;
   lastError?: { kind: "conflict" | "invalid" | "failed"; message: string };
+  /** The current file, kept beside a conflicted draft so the panel can show the comparison. */
+  conflictBase?: string;
   saving?: boolean;
 }
 

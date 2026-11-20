@@ -566,6 +566,7 @@
                 edited={configurationViewState(view.viewId)?.edited ?? false}
                 baseRevision={configurationViewState(view.viewId)?.baseRevision}
                 lastError={configurationViewState(view.viewId)?.lastError}
+                conflictBase={configurationViewState(view.viewId)?.conflictBase}
                 saving={configurationViewState(view.viewId)?.saving ?? false}
                 onSectionChange={(section: ConfigurationSectionId) => onConfigurationSection?.(view.viewId, section)}
                 onEdit={(text: string) => onConfigurationEdit?.(view.viewId, text)}
