@@ -124,6 +124,9 @@
     probeCalendarState?: (viewId: string) => {
       calendar?: { month: string; timeZone: string; metric: "published" | "read" | "adopted" };
     } | undefined;
+    /** The Toolset detail section a tab is on. */
+    toolsetDetailTab?: (viewId: string) => "description" | "traits" | "binding" | undefined;
+    onToolsetDetailTab?: (viewId: string, tab: "description" | "traits" | "binding") => void;
     /**
      * The first-use path, when this session has one to show.
      *
@@ -190,6 +193,7 @@
     storageViewState, storageSection, onStorageSection,
     presentationViewState, presentationReason, onReadPresentation, onOpenSource,
     probeTagFilter, onProbeTagFilter, probeTagQueryState, onProbeTagQueryState, probeCalendarState,
+    toolsetDetailTab, onToolsetDetailTab,
     firstUseGuide, onGuideSkip, onGuideAcknowledge,
     historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout, draftsCleared,
     customTheme, onApplyTheme, onClearTheme,
@@ -550,7 +554,9 @@
             {/key}
           {:else if view?.kind === "toolset"}
             {#key view.viewId}
-              <ToolsetBrowser reference={view.targetReference} revision={view.targetRevision} {onSearchToolset} />
+              <ToolsetBrowser reference={view.targetReference} revision={view.targetRevision} {onSearchToolset}
+                detailTab={toolsetDetailTab?.(view.viewId)}
+                onDetailTab={toolsetDetailTab ? (tab) => onToolsetDetailTab?.(view.viewId, tab) : undefined} />
             {/key}
           {:else if view?.kind === "search"}
             {#key view.viewId}

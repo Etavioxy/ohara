@@ -1473,6 +1473,24 @@ const app = restoreWorkspace().then(() => mount(App, {
       if (typeof calendar !== "object" || calendar === null) return undefined;
       return { calendar: calendar as { month: string; timeZone: string; metric: "published" | "read" | "adopted" } };
     },
+    toolsetDetailTab: (viewId: string) => {
+      // `docs/views/toolset-browser.md` §Page contract keeps `detailTab` in this view's
+      // `viewState`, so a restored page reopens on the section the reader left.
+      const recorded = workspace.views.find((view) => view.viewId === viewId && view.kind === "toolset")?.viewState;
+      const tab = (recorded as { detailTab?: unknown } | undefined)?.detailTab;
+      return tab === "traits" || tab === "binding" ? tab : tab === "description" ? "description" : undefined;
+    },
+    onToolsetDetailTab: (viewId: string, tab: "description" | "traits" | "binding") => {
+      // A section is reading state, not a layout operation: it goes into the descriptor without a
+      // revision bump, the same way the tag query text does.
+      workspace = {
+        ...workspace,
+        views: workspace.views.map((view) => view.viewId === viewId && view.kind === "toolset"
+          ? { ...view, viewState: { ...view.viewState, detailTab: tab } }
+          : view),
+      };
+      refresh();
+    },
     configurationViewState: (viewId: string) => configurationViewState(viewId),
     firstUseGuide,
     onGuideSkip: (stepId: string) => {

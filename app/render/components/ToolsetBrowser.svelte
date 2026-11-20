@@ -9,8 +9,17 @@
     catalog?: ToolsetCatalogViewModel;
     onSearchToolset: () => void;
     onRetry?: () => void;
+    /**
+     * The detail section this tab is on, and the two actions that change it.
+     *
+     * `docs/views/toolset-browser.md` §Page contract puts `detailTab` in the view's `viewState`, so
+     * the page owns it rather than the detail component: a section kept inside the detail would be
+     * lost every time the selection changed, which is the same restore the contract asks for.
+     */
+    detailTab?: "description" | "traits" | "binding";
+    onDetailTab?: (tab: "description" | "traits" | "binding") => void;
   }
-  let { reference, revision, catalog, onSearchToolset, onRetry }: Props = $props();
+  let { reference, revision, catalog, onSearchToolset, onRetry, detailTab, onDetailTab }: Props = $props();
   let query = $state("");
   let selectedId = $state<string>();
   let expanded = $state<string[]>([]);
@@ -90,7 +99,7 @@
         {:else}<li>No nodes match this filter.</li>{/each}
       </ol>
       <div class="catalog-section">
-        {#if selected}<ToolsetNodeDetail node={selected} />
+        {#if selected}<ToolsetNodeDetail node={selected} tab={detailTab} onTab={onDetailTab} />
         {:else}<p>Choose a node to inspect its registered details.</p>{/if}
       </div>
     {/if}
