@@ -271,6 +271,9 @@ async function loadMemoryComparison(viewId: string): Promise<void> {
   }
   const documentId = memoryDocumentIdOf(view?.target.recordRef);
   const recordRef = view?.target.recordRef;
+  // Captured before the reads start: the reset may happen while they are in flight, and reading
+  // the counter afterwards would compare the new value with itself.
+  const generation = recordReadGeneration;
 
   /** One revision's body, or absent when the host would not serve it. */
   const read = async (revision: string): Promise<string | undefined> => {
@@ -285,6 +288,14 @@ async function loadMemoryComparison(viewId: string): Promise<void> {
   };
 
   const [before, after] = await Promise.all([read(base), read(target)]);
+  /**
+   * A read that started before an authority reset must not land after it.
+   *
+   * `forgetReadBodies` clears this map, but an in-flight pair would otherwise be written when it
+   * finishes, repopulating text read under authority that no longer holds. The generation is the
+   * same one the record bodies use, so both caches are invalidated by one event.
+   */
+  if (generation !== recordReadGeneration) return;
   const result = compareRevisions(
     // The document identity comes from the reference, which is what actually names the document:
     // `viewState.documentId` is optional and this client never writes it, so reading it here would
@@ -525,6 +536,20 @@ function syncMemoryComparisons(previousViews: readonly ViewDescriptor[]): void {
     if (before.get(view.viewId) === pair && memoryComparisons.has(view.viewId)) continue;
     void loadMemoryComparison(view.viewId);
   }
+}
+
+/**
+ * Saves a reading-state change that is not a layout operation.
+ *
+ * `docs/views/probe-workspace.md` §Tag selection state calls the query and open state "transient
+ * reading state, coalesced like any other typing; they are not journal entries", and the page
+ * contract puts the calendar's month and metric in `viewState` so a restored page shows the same
+ * days. Neither bumps the revision nor writes a journal entry, but both have to reach the store:
+ * a change kept only in memory is lost on the next reload, which would make the restore work
+ * pointless.
+ */
+function saveReadingState(): void {
+  void workspaceSession?.save(workspace).catch(() => markWorkspaceUnsaved());
 }
 
 /** Applies one workspace intent and re-renders through the projection change. */
@@ -1582,6 +1607,7 @@ const app = restoreWorkspace().then(() => mount(App, {
           ? { ...view, viewState: { ...view.viewState, query: next.query, open: next.open } }
           : view),
       };
+      saveReadingState();
     },
     onProbeTagFilter: (viewId: string, next: TagSelection) => {
       /**
@@ -1627,6 +1653,7 @@ const app = restoreWorkspace().then(() => mount(App, {
           ? { ...view, viewState: { ...view.viewState, detailTab: tab } }
           : view),
       };
+      saveReadingState();
       refresh();
     },
     memorySelection: (viewId: string) => {
@@ -1683,6 +1710,7 @@ const app = restoreWorkspace().then(() => mount(App, {
           ? { ...view, viewState: { ...view.viewState, calendar } }
           : view),
       };
+      saveReadingState();
       refresh();
     },
     configurationViewState: (viewId: string) => configurationViewState(viewId),
