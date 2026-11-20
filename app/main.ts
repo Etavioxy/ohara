@@ -271,7 +271,7 @@ async function loadMemoryComparison(viewId: string): Promise<void> {
   );
   memoryComparisons.set(viewId, isRefusal(result)
     ? { kind: "refused", reason: result.reason, detail: result.detail }
-    : { kind: "compared", base: result.base, target: result.target, lines: result.lines });
+    : { kind: "compared", base: result.base, target: result.target });
   refresh();
 }
 
@@ -807,14 +807,6 @@ const storageModel: StorageManagementViewModel = emptyStorageManagement();
  * step so they cannot disagree.
  */
 const probeTagFilters = new Map<string, TagSelection>();
-
-/**
- * The tag query text and open state each Probe tab is showing.
- *
- * Mirrors the descriptor the same way `probeTagFilters` does, so a keystroke does not have to
- * re-read the snapshot to seed the control it came from.
- */
-const probeTagQueryStates = new Map<string, { query: string; open: boolean }>();
 
 /**
  * The presentations this client read, by view identity.
@@ -1516,7 +1508,6 @@ const app = restoreWorkspace().then(() => mount(App, {
           ? { ...view, viewState: { ...view.viewState, query: next.query, open: next.open } }
           : view),
       };
-      probeTagQueryStates.set(viewId, next);
     },
     onProbeTagFilter: (viewId: string, next: TagSelection) => {
       /**

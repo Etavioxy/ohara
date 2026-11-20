@@ -17,7 +17,7 @@ import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
 import { deriveUsageMeter, type UsageMeterViewModel, type UsageReading } from "./usage-meter.js";
 import type { TextScalePreference } from "./text-scale.js";
-import type { ComparisonRefusal, DiffLine } from "./memory-diff.js";
+import type { ComparisonRefusal } from "./memory-diff.js";
 import { declaresViewState, initialViewState, readViewState } from "./view-state.js";
 export { deriveUsageMeter, readUsageReading, type MeterValue, type UsageMeterViewModel, type UsageReading } from "./usage-meter.js";
 export { hitTestTimeline, layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom } from "./timeline-layout.js";
@@ -97,7 +97,7 @@ export {
  */
 export {
   compareRevisions, isRefusal,
-  type Comparison, type ComparisonRefusal, type ComparisonSide, type DiffLine,
+  type Comparison, type ComparisonRefusal, type ComparisonSide,
 } from "./memory-diff.js";
 /**
  * The guidance capability's shared vocabulary.
@@ -383,8 +383,8 @@ export interface MemoryDocumentViewModel {
  * absence: `kind` keeps the two apart at the type level, which a `Comparison | undefined` would not.
  */
 export type MemoryComparisonViewModel =
-  | { kind: "compared"; base: { documentId: string; revision: string };
-      target: { documentId: string; revision: string }; lines: DiffLine[] }
+  | { kind: "compared"; base: { documentId: string; revision: string; text: string };
+      target: { documentId: string; revision: string; text: string } }
   | { kind: "refused"; reason: ComparisonRefusal["reason"]; detail: string };
 
 export interface ViewViewModel {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { MemoryComparisonViewModel, MemoryDocumentViewModel } from "../../link/view-model.ts";
   import MarkdownReader from "./MarkdownReader.svelte";
+  import MarkdownEditor from "./MarkdownEditor.svelte";
 
   interface Props {
     viewId: string;
@@ -89,26 +90,22 @@
         <h3>Comparison</h3>
         {#if comparison.kind === "refused"}
           <!--
-            A refusal is not an empty diff: the three reasons ask different things of the reader, so
-            the message names which one it is rather than saying the comparison found nothing.
+            A refusal is not an empty diff: the reasons ask different things of the reader, so the
+            message names which one it is rather than saying the comparison found nothing.
           -->
           <p role="status">{comparison.detail}</p>
         {:else}
+          <!--
+            The comparison is drawn by the shared editor, not a second diff renderer:
+            `app/spec.md:96` — "Use `@codemirror/merge` for comparison, so the diff shares the
+            editor's document model instead of introducing a second text engine."
+          -->
           <p class="hint">{comparison.base.revision} → {comparison.target.revision}</p>
-          <ol class="diff">
-            {#each comparison.lines as line, index (index)}
-              <li class:added={line.kind === "added"} class:removed={line.kind === "removed"}>
-                <span class="diff-position">
-                  {#if line.kind !== "added"}{line.before}{/if}
-                  {#if line.kind === "unchanged"}·{/if}
-                  {#if line.kind !== "removed"}{line.after}{/if}
-                </span>
-                <span class="diff-marker" aria-hidden="true">{line.kind === "added" ? "+" : line.kind === "removed" ? "-" : " "}</span>
-                <span class="diff-text">{line.text}</span>
-                <span class="visually-hidden">{line.kind}</span>
-              </li>
-            {/each}
-          </ol>
+          <div class="memory-comparison">
+            <MarkdownEditor label="Revision comparison" text={comparison.target.text}
+              selection={{ from: 0, to: 0 }}
+              comparison={{ base: comparison.base.text, layout: "split" }} />
+          </div>
         {/if}
       </section>
     {/if}
@@ -136,21 +133,5 @@
   ul { padding-block-start: var(--space-2); }
   li { overflow-wrap: anywhere; }
   .hint { font-size: var(--text-sm); }
-  .diff {
-    display: grid;
-    gap: var(--space-1);
-    padding-block-start: var(--space-2);
-    font-family: var(--font-mono);
-    font-size: var(--text-sm);
-  }
-  .diff li { display: grid; grid-template-columns: auto 1ch 1fr; gap: var(--space-2); align-items: baseline; }
-  /*
-    Added and removed are distinguished by the marker and by the hidden word, not by colour alone:
-    `docs/app-design-system.md` §Status requires a label and a shape beside the colour.
-  */
-  .diff .added { background: color-mix(in srgb, var(--color-success) 12%, transparent); }
-  .diff .removed { background: color-mix(in srgb, var(--color-danger) 12%, transparent); }
-  .diff-position { color: var(--color-text-muted); font-variant-numeric: tabular-nums; }
-  .diff-marker { color: var(--color-text-muted); }
-  .diff-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .memory-comparison { margin-block-start: var(--space-2); }
 </style>
