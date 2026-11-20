@@ -110,6 +110,10 @@
   --motion-fast: 120ms;
   --motion-base: 180ms;
   --motion-ease: cubic-bezier(0.2, 0, 0, 1);
+  /* A mark's stroke is a size: emphasised for the selection, base for the rest, so a component
+     that draws a timeline does not pick its own numbers. */
+  --stroke-base: 2;
+  --stroke-emphasis: 5;
   --focus-width: 2px;
   --focus-offset: 2px;
   --elevation-raised: 0 1px 3px color-mix(in srgb, var(--color-text) 8%, transparent);

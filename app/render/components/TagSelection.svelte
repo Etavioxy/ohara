@@ -179,8 +179,8 @@
       />
       {#if open}
         <ul id={listId} role="listbox" aria-label="Tag candidates"
-          class="absolute z-10 mt-1 max-h-64 w-full overflow-auto rounded border"
-          style="border-color: var(--color-border); background: var(--color-surface)">
+          class="absolute z-10 mt-1 w-full overflow-auto rounded border"
+          style="max-block-size: var(--overlay-body-block-max); border-color: var(--color-border); background: var(--color-surface)">
           {#if rows.length === 0}
             <li class="px-2 py-1" style="color: var(--color-text-muted)">No matching tag.</li>
           {:else}

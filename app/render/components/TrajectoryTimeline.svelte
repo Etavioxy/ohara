@@ -233,7 +233,9 @@
 
   .timeline-track .track-selected {
     color: var(--color-accent);
-    stroke-width: 5;
+    /* A selected mark's stroke is a size like any other: named once with the other tokens so
+       density and scale can move it, rather than a literal here. */
+    stroke-width: var(--stroke-emphasis);
   }
 
   .timeline-toolbar button {
