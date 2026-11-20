@@ -67,3 +67,17 @@ describe("memory revision comparison", () => {
     });
   });
 });
+
+it("refuses a pair too large to compare instead of freezing the page", () => {
+  /**
+   * The diff is quadratic in lines, so a table for two long documents would be tens of millions of
+   * cells allocated on the main thread. Refusing is not the same as truncating: a partial diff shows
+   * differences that are real but hides the ones past the cut, which reads as "these are all the
+   * changes".
+   */
+  const long = Array.from({ length: 3_000 }, (_, index) => `line ${index}`).join("\n");
+
+  expect(compareRevisions(side("doc-1", "r1", long), side("doc-1", "r2", long))).toMatchObject({ reason: "too_large" });
+  // A lopsided pair is cheap even when one side is long: it is the table that costs.
+  expect(isRefusal(compareRevisions(side("doc-1", "r1", long), side("doc-1", "r2", "one")))).toBe(false);
+});

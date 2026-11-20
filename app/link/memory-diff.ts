@@ -18,9 +18,19 @@ export type DiffLine =
   | { kind: "added"; text: string; after: number }
   | { kind: "removed"; text: string; before: number };
 
+/**
+ * The largest pair of bodies this comparison will attempt.
+ *
+ * The diff is quadratic in lines, so the table for two 5,000-line bodies is 25 million cells. That
+ * is not a document a reader compares by eye, and allocating it on the main thread would freeze the
+ * page rather than show anything. The bound is a product rather than a per-side limit because it is
+ * the table that costs, so 2,000 lines against 20 is cheap and 4,000 against 3,000 is not.
+ */
+export const MAX_COMPARISON_CELLS = 4_000_000;
+
 /** The pairing that was refused before any text was compared. */
 export interface ComparisonRefusal {
-  reason: "different_documents" | "same_revision" | "unreadable";
+  reason: "different_documents" | "same_revision" | "unreadable" | "too_large";
   detail: string;
 }
 
@@ -56,10 +66,20 @@ export function compareRevisions(base: ComparisonSide, target: ComparisonSide): 
   if (base.markdown === undefined || target.markdown === undefined) {
     return { reason: "unreadable", detail: "One of the two revisions could not be read, so the comparison is unavailable." };
   }
+  const before = splitLines(base.markdown);
+  const after = splitLines(target.markdown);
+  if (before.length * after.length > MAX_COMPARISON_CELLS) {
+    // Refused rather than truncated: a partial diff would show differences that are real but hide
+    // the ones past the cut, which reads as "these are all the changes".
+    return {
+      reason: "too_large",
+      detail: `These revisions are too large to compare here (${before.length} and ${after.length} lines).`,
+    };
+  }
   return {
     base: { documentId: base.documentId, revision: base.revision },
     target: { documentId: target.documentId, revision: target.revision },
-    lines: lineDiff(splitLines(base.markdown), splitLines(target.markdown)),
+    lines: lineDiff(before, after),
   };
 }
 
