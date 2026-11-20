@@ -186,13 +186,22 @@
         <!--
           `app/spec.md` §Workspace: "Use shared inspectable content for dialogs and views so Open in
           Tab preserves context without duplicate implementations." The report arrives here as a
-          reference, and this transfers it to its own tab carrying the same target and revision
-          rather than opening a second reading surface. The reference stays available as a
-          diagnostic, folded away so an internal identifier does not sit where content belongs.
+          reference, and this transfers it to its own tab rather than opening a second reading
+          surface. The reference stays available as a diagnostic, folded away so an internal
+          identifier does not sit where content belongs.
+
+          The border is the ordinary one, not `--color-border-strong`: that token is what the shared
+          `button:hover` rule paints, so using it at rest would leave this button looking hovered
+          next to controls that are not. The transfer is secondary navigation, not the page's
+          primary action, and the weaker border says so.
+
+          The guard is not a dead condition: `MainDisplay.recordRef` is optional in the model, and a
+          report without one would have nothing to transfer. Today the derived display always sets
+          it, so the button shows whenever a report does.
         -->
-        {#if onOpenReport && mainDisplay.recordRef}
-          <button type="button" class="mt-1 rounded-md border px-3 py-1 text-[length:var(--text-sm)]"
-            style="border-color: var(--color-border-strong)"
+        {{#if onOpenReport && mainDisplay.recordRef}}
+          <button type="button" class="mt-1 rounded border px-3 py-1 text-[length:var(--text-sm)]"
+            style="border-color: var(--color-border)"
             onclick={() => onOpenReport(mainDisplay.recordRef!, mainDisplay.revision)}>
             Open in Tab
           </button>
