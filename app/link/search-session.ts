@@ -141,6 +141,14 @@ export function createSearchSession(read: (request: SearchRequest) => Promise<Se
         // `docs/views/global-search.md` §Ordering and snapshots: "An old page never silently mixes
         // revisions." A continuation answered from another snapshot is a restart, not a longer list.
         current = { ...current, status: "restart" };
+      } else if (page.queryId !== queryId) {
+        /**
+         * `docs/views/global-search.md` §Ordering and snapshots: "The client discards a slower
+         * response for a superseded query ID." A page answered under a different identity is not
+         * this request's answer — its filters may be another query's — so showing it under this
+         * state would attribute one search's results to another's filters.
+         */
+        current = { ...current, status: "restart" };
       } else if (page.state === "unavailable") {
         current = { ...current, status: "error" };
       } else {

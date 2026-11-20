@@ -43,3 +43,20 @@ it("discards superseded queries and never appends a page from another snapshot",
   await more;
   expect(search.state()).toMatchObject({ text: "new", status: "restart", page: { snapshotRevision: "1" } });
 });
+
+it("discards a response answered under a different query identity", async () => {
+  /**
+   * `docs/views/global-search.md` §Ordering and snapshots: "The client discards a slower response
+   * for a superseded query ID." A page whose identity is not the one this request asked for may
+   * belong to another query, so showing it under this state would attribute one search's results
+   * to another's filters.
+   */
+  const search = createSearchSession(
+    async () => ({ queryId: "someone-else", snapshotRevision: "1", hits: [], completeness: "complete", state: "ok" }),
+    () => "asked-for",
+  );
+  await search.submit({ text: "notes" });
+
+  expect(search.state()).toMatchObject({ text: "notes", status: "restart" });
+  expect(search.state().page).toBeUndefined();
+});
