@@ -536,6 +536,12 @@ function revisionOf(recordRef: string): string | undefined {
  * authority the reads were made under is gone, and a dataset replacement means
  * the references name content in a run that no longer exists. Keeping either
  * would serve text the client can no longer justify.
+ *
+ * A presentation read is one of these bodies. `docs/presentation-harness.md` §Recipient and
+ * publication lifecycle: "Source revocation withdraws affected projections; cached client
+ * content is cleared on authorization reset." `presentationReads` holds the report text the
+ * renderer shows, so leaving it here would serve a withdrawn report's body after the authority
+ * that permitted it was gone — which is exactly the case the sentence is about.
  */
 function forgetReadBodies(): void {
   recordReadGeneration += 1;
@@ -545,6 +551,10 @@ function forgetReadBodies(): void {
   for (const search of searchSessions.values()) search.clear();
   searchSessions.clear();
   publishSearch();
+  // The presentation tabs stay where they are and re-read on the next activation: dropping the
+  // text is not closing the reader's tab.
+  presentationReads.clear();
+  refresh();
 }
 
 // The socket emits its own state as a frame, so the projection has one entry
@@ -782,6 +792,16 @@ async function readPresentationFor(viewId: string): Promise<void> {
 /** The last refusal a panel showed, by view identity, until the next attempt. */
 const configurationErrors = new Map<string, { kind: "conflict" | "invalid" | "failed"; message: string }>();
 
+/**
+ * The current file text, kept for the panel to compare a conflicted draft against.
+ *
+ * `docs/views/app-configuration.md` §Raw file editing requires the diff to be offered rather than
+ * the reader being told to reload: a panel that only says "reload to compare" has discarded the
+ * comparison it promised. Cleared when the panel reloads or the draft is discarded, because at that
+ * point there is no conflicting draft left to compare.
+ */
+const configurationConflictBases = new Map<string, string>();
+
 /** The panels currently saving, so their Save button cannot be pressed twice. */
 const configurationSaving = new Set<string>();
 
@@ -811,6 +831,7 @@ function publishConfiguration(): void {
       edited: session.edited(),
       ...(session.baseRevision() === undefined ? {} : { baseRevision: session.baseRevision() }),
       ...(configurationErrors.has(viewId) ? { lastError: configurationErrors.get(viewId)! } : {}),
+      ...(configurationConflictBases.has(viewId) ? { conflictBase: configurationConflictBases.get(viewId)! } : {}),
       ...(configurationSaving.has(viewId) ? { saving: true } : {}),
     });
   }
@@ -973,8 +994,21 @@ async function saveConfiguration(viewId: string): Promise<void> {
     } else if (outcome.kind === "conflict") {
       configurationErrors.set(viewId, {
         kind: "conflict",
-        message: `The configuration changed since it was read (now ${outcome.currentRevision || "an unseen revision"}). Your draft is kept; reload to compare.`,
+        message: `The configuration changed since it was read (now ${outcome.currentRevision || "an unseen revision"}). Your draft is kept and shown against the current file.`,
       });
+      /**
+       * `docs/views/app-configuration.md` §Raw file editing: "the panel offers a diff between the
+       * edited text and the current file rather than discarding either side." So the current file
+       * is read here, on the conflict, and kept as the comparison base — the draft stays in the
+       * session and neither side is thrown away.
+       */
+      try {
+        const current = await configurationOwner?.read();
+        if (current !== undefined) configurationConflictBases.set(viewId, current.text);
+      } catch {
+        // A conflict whose current file cannot be read is still a conflict: the message names the
+        // revision and the draft is untouched, so the reader is not worse off than before the save.
+      }
     } else if (outcome.kind === "invalid") {
       configurationErrors.set(viewId, {
         kind: "invalid",
@@ -1419,12 +1453,15 @@ const app = restoreWorkspace().then(() => mount(App, {
     onConfigurationRevert: (viewId: string) => {
       configurationSessions.get(viewId)?.revert();
       configurationErrors.delete(viewId);
+      // No draft is left to compare, so the comparison base goes with it.
+      configurationConflictBases.delete(viewId);
       publishConfiguration();
     },
     onConfigurationReload: (viewId: string) => {
       void (async () => {
         await configurationSessions.get(viewId)?.reload();
         configurationErrors.delete(viewId);
+        configurationConflictBases.delete(viewId);
         publishConfiguration();
         refresh();
       })();
