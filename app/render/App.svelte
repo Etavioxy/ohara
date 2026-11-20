@@ -50,6 +50,10 @@
     onNavigateView?: (viewId: string, direction: "back" | "forward") => void;
     onSplit?: (viewId: string, placement: "split-right" | "split-down") => void;
     onFocusGroup?: (groupId: string) => void;
+    /** Retries resolving an unavailable view's target, keeping its tab. */
+    onRetryView?: (viewId: string) => void;
+    /** Opens the resource an unavailable view's reference names. */
+    onOpenViewSource?: (viewId: string) => void;
     onPinTab: (viewId: string, pinned: boolean) => void;
     onDuplicateTab: (viewId: string) => void;
     onMoveTab: (viewId: string, groupId: string, index: number) => void;
@@ -127,6 +131,7 @@
   let {
     view, onStop, onResume, onFork, onSendFollowUp, followUpPending,
     onSelectView, onCloseView, onNavigateView, onSplit, onFocusGroup, onSelectExecution, onNewTab,
+    onRetryView, onOpenViewSource,
     onPinTab, onDuplicateTab, onMoveTab, onCloseTabs, onReopenTab,
     onSidebarVisibilityChange, onSessionArchiveChange, onOpenSidebarEntry,
     onOpenTrajectory, onCloseTrajectory, trajectoryOpen,
@@ -425,6 +430,8 @@
         {onCloseTabs}
         {onReopenTab}
         {narrowColumn}
+        {onRetryView}
+        {onOpenViewSource}
       >
         {#snippet content(view)}
           {#if view?.kind === "home"}

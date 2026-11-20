@@ -24,6 +24,21 @@
     onCloseTabs: (groupId: string, mode: "others" | "unpinned", keepViewId?: string) => void;
     onReopenTab: () => void;
     /**
+     * Tries to resolve an unavailable view's target again.
+     *
+     * Separate from opening it: the view identity and its saved target stay, and only the
+     * resolution is retried, so a success shows the content in the tab the reader
+     * already has rather than in a second one.
+     */
+    onRetryView?: (viewId: string) => void;
+    /**
+     * Goes to whatever the unavailable view's reference names that is still reachable.
+     *
+     * Absent when the caller cannot name one, so the control is not offered where it
+     * would do nothing.
+     */
+    onOpenViewSource?: (viewId: string) => void;
+    /**
      * Which column a narrow window is showing.
      *
      * `documents` shows the folded default column in place of the primary one.
@@ -36,6 +51,7 @@
   let {
     layout, content, onSelectView, onCloseView, onSplit, onFocusGroup, onNavigateView,
     onPinTab, onDuplicateTab, onMoveTab, onCloseTabs, onReopenTab, narrowColumn = "primary",
+    onRetryView, onOpenViewSource,
   }: Props = $props();
 
   const regions = $derived(tabRegions(layout));
@@ -293,9 +309,35 @@
           </nav>
         {/if}
         {#if activeView?.unavailable}
-          <p class="text-[length:var(--text-sm)]" style="color: var(--color-warning)">
-            This view could not be restored. Its saved target is kept.
-          </p>
+          <!--
+            `docs/app-workspace.md` §Restore and concurrent windows: "Unresolved
+            references render unavailable views with retry, remove and open-source
+            actions." The three are separate because they are different decisions: try
+            resolving the target again, forget the tab, or go to whatever the reference
+            names that is still reachable.
+          -->
+          <div role="group" aria-label="Unavailable view" class="space-y-2">
+            <p class="text-[length:var(--text-sm)]" style="color: var(--color-warning)">
+              This view could not be restored. Its saved target is kept.
+            </p>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" class="rounded border px-2 py-1 text-[length:var(--text-sm)]"
+                style="border-color: var(--color-border); color: var(--color-text)"
+                onclick={() => onRetryView?.(activeView!.viewId)}>Retry</button>
+              <button type="button" class="rounded border px-2 py-1 text-[length:var(--text-sm)]"
+                style="border-color: var(--color-border); color: var(--color-text)"
+                onclick={() => onCloseView?.(activeView!.viewId)}>Remove</button>
+              {#if onOpenViewSource}
+                <!--
+                  Offered only when the caller can name a source. A button that opens
+                  nothing would be a fourth unavailable thing on a page about one.
+                -->
+                <button type="button" class="rounded border px-2 py-1 text-[length:var(--text-sm)]"
+                  style="border-color: var(--color-border); color: var(--color-text)"
+                  onclick={() => onOpenViewSource?.(activeView!.viewId)}>Open source</button>
+              {/if}
+            </div>
+          </div>
         {:else}
           {@render content(activeOf(node.views, node.activeViewId))}
         {/if}

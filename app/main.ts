@@ -395,6 +395,27 @@ async function dispatch(intent: WorkspaceIntent): Promise<boolean> {
   return saved;
 }
 
+/**
+ * The view kind a record reference names, when it names one this build renders.
+ *
+ * `ohara://<kind>/<id>` is the reference form (`src/storage/reference.ts` lists the
+ * kinds), so the kind is read from the reference rather than guessed from the view that
+ * held it: an unavailable tab may have been pointed at a kind other than its own, and
+ * opening the source should show what the reference actually names.
+ */
+function recordKindOf(recordRef: string): ViewDescriptor["kind"] | undefined {
+  try {
+    const reference = new URL(recordRef);
+    if (reference.protocol !== "ohara:") return undefined;
+    const known: ViewDescriptor["kind"][] = ["home", "run", "fork", "probe", "memory", "search",
+      "toolset", "storage", "configuration", "presentation", "editor"];
+    const kind = reference.hostname;
+    return known.includes(kind as ViewDescriptor["kind"]) ? kind as ViewDescriptor["kind"] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function openRunView(placement: OpenPlacement = "tab", targetRunId = runId): void {
   if (targetRunId === undefined) return;
   dispatch({
@@ -1297,6 +1318,65 @@ const app = restoreWorkspace().then(() => mount(App, {
         view: { hostId: view.hostId, kind: view.kind, target: view.target, viewState: view.viewState },
         placement,
         duplicateView: true,
+      });
+    },
+    /**
+     * Retries resolving an unavailable view's saved target.
+     *
+     * The tab keeps its identity and target; what is retried is whether the target now
+     * resolves, which is a read rather than an open. Nothing is opened in its place: a
+     * failure here is still the same unavailable view, not a second one.
+     */
+    onRetryView: (viewId: string) => {      const descriptor = workspace.views.find((view) => view.viewId === viewId);
+      if (descriptor === undefined) return;
+      if (descriptor.kind === "configuration") {
+        // The panel's content is its host document, so resolving it again means reading
+        // it again rather than reloading the workspace.
+        void configurationSessions.get(viewId)?.reload().then(() => {
+          publishConfiguration();
+          refresh();
+        });
+        return;
+      }
+      // For every other view the target is a record reference, and a retry is a read of
+      // what it names at the revision it recorded.
+      const recordRef = descriptor.target.recordRef;
+      const revision = descriptor.target.revision;
+      if (recordRef === undefined || revision === undefined) {
+        // Nothing to resolve: the view records no addressable target, so the retry is a
+        // re-derivation rather than a read.
+        refresh();
+        return;
+      }
+      void records.read({
+        hostId: servingHost(), recordRef, revision, authorizationRevision: authorizationRevision(),
+      }).then((body) => {
+        bodies.set(recordRef, body);
+        unreadable.delete(recordRef);
+      }).catch(() => {
+        unreadable.add(recordRef);
+      }).finally(() => refresh());
+    },
+    /**
+     * Opens the resource an unavailable view's reference names.
+     *
+     * The saved reference is what the reader still has, so this is where "open source"
+     * can go: the same logical reference, opened as its own tab. When the descriptor
+     * carries no reference there is no source to open, and the layout does not offer the
+     * control.
+     */
+    onOpenViewSource: (viewId: string) => {
+      const descriptor = workspace.views.find((view) => view.viewId === viewId);
+      const recordRef = descriptor?.target.recordRef;
+      if (descriptor === undefined || recordRef === undefined) return;
+      void dispatch({
+        kind: "open", placement: "tab", viewId: `${viewId}-source`,
+        view: {
+          hostId: descriptor.hostId,
+          kind: recordKindOf(recordRef) ?? descriptor.kind,
+          target: { recordRef },
+          viewState: {},
+        },
       });
     },
     onFocusGroup: (groupId: string) => {
