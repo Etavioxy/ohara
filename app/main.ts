@@ -930,6 +930,9 @@ async function readPresentationFor(viewId: string): Promise<void> {
   const view = workspace.views.find((candidate) => candidate.viewId === viewId && candidate.kind === "presentation");
   const recordRef = view?.target.recordRef;
   const revision = view?.target.revision;
+  // Captured before the read starts, so a reset that lands while it is in flight is detectable:
+  // reading the counter afterwards would compare the new value with itself.
+  const generation = recordReadGeneration;
   if (recordRef === undefined) {
     presentationReads.set(viewId, { reason: "This tab names no presentation record to read." });
     refresh();
@@ -946,6 +949,15 @@ async function readPresentationFor(viewId: string): Promise<void> {
     const body = await records.read({
       hostId: servingHost(), recordRef, revision, authorizationRevision: authorizationRevision(),
     });
+    /**
+     * A read started before an authority reset must not publish after it.
+     *
+     * `forgetReadBodies` clears this map, but a read already in flight would otherwise be written
+     * when it finishes, showing a report body read under authority that no longer holds.
+     * `docs/app-workspace.md` requires cached sensitive content to be cleared on an authorization
+     * reset; clearing is not enough on its own if a pending read can repopulate it.
+     */
+    if (generation !== recordReadGeneration) return;
     const payload = JSON.parse(body) as {
       capabilityId?: unknown; payload?: unknown; actionIds?: unknown;
       superseded?: unknown; withdrawn?: unknown;
@@ -965,6 +977,9 @@ async function readPresentationFor(viewId: string): Promise<void> {
         : { model });
     }
   } catch {
+    // A failure after a reset is not this tab's answer either: the read was made under authority
+    // that has since changed, so the reason it failed describes the old state.
+    if (generation !== recordReadGeneration) return;
     presentationReads.set(viewId, { reason: "The presentation could not be read from this host." });
   }
   refresh();
