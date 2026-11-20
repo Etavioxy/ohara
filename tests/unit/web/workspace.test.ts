@@ -250,3 +250,46 @@ describe("workspace navigation", () => {
     expect(forward.snapshot.views).toEqual([{ ...next, viewId: "view-run" }, initial.views[0]].reverse());
   });
 });
+
+describe("session archive", () => {
+  const context = { at: "2026-01-02T09:00:00.000Z", operationId: "op-archive" };
+  const sessionKey = { hostId: "host-1", executionId: "execution-1" };
+
+  it("moves one session out of the default list without touching its views or execution", () => {
+    // [app-experience](../docs/app-experience.md) §Session archive: archiving is
+    // local session organisation. It leaves tabs open and writes nothing the host
+    // reads, so neither the views nor their placement may move with it.
+    const first = opened();
+    const { snapshot, operation } = applyIntent(first, { kind: "session_archive", sessionKey, archived: true }, context);
+
+    expect(snapshot.sessionArchive).toEqual([{ ...sessionKey, archived: true }]);
+    expect(snapshot.views).toEqual(first.views);
+    expect(snapshot.windows).toEqual(first.windows);
+    expect(operation).toMatchObject({ kind: "session_archive", hostId: "host-1" });
+  });
+
+  it("keeps a user's name when the session is restored to the default list", () => {
+    // Dropping the row on unarchive would lose the name the user gave it, and the
+    // session would come back in the unnamed form they had already replaced.
+    const named = applyIntent(opened(), {
+      kind: "session_archive", sessionKey, archived: true, displayName: "Refactor the parser",
+    }, context).snapshot;
+    const restored = applyIntent(named, { kind: "session_archive", sessionKey, archived: false }, context);
+
+    expect(restored.snapshot.sessionArchive).toEqual([{
+      ...sessionKey, archived: false, displayName: "Refactor the parser",
+    }]);
+  });
+
+  it("records one row for one session even when two hosts issue the same execution id", () => {
+    const other = { hostId: "host-2", executionId: "execution-1" };
+    const first = applyIntent(opened(), { kind: "session_archive", sessionKey, archived: true }, context).snapshot;
+    const both = applyIntent(first, { kind: "session_archive", sessionKey: other, archived: true }, context).snapshot;
+
+    expect(both.sessionArchive?.map((entry) => entry.hostId).sort()).toEqual(["host-1", "host-2"]);
+    // Archiving the same session twice is one archive, not a second entry.
+    const again = applyIntent(both, { kind: "session_archive", sessionKey, archived: true }, context);
+    expect(again.operation).toBeUndefined();
+    expect(again.snapshot).toBe(both);
+  });
+});

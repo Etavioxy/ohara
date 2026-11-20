@@ -75,6 +75,25 @@ interface ViewNavigation {
   forward: ViewDescriptor[];
 }
 
+/**
+ * A session as the device knows it, independent of how it is labelled.
+ *
+ * The pair is the identity: the host issues the execution identity, and two
+ * hosts may issue the same one. A display name is a user's label for a session,
+ * so renaming never changes the key — otherwise renaming a session would move
+ * its archive entry to a different session.
+ */
+export interface WorkspaceSessionKey {
+  hostId: string;
+  executionId: string;
+}
+
+/** How the device organises one session in the sidebar. */
+export interface SessionArchiveEntry extends WorkspaceSessionKey {
+  archived: boolean;
+  displayName?: string;
+}
+
 export interface WorkspaceSnapshot {
   schemaVersion: number;
   revision: number;
@@ -82,12 +101,37 @@ export interface WorkspaceSnapshot {
   views: ViewDescriptor[];
   windows: WindowLayout[];
   /**
+   * The window that most recently had focus.
+   *
+   * Recorded so a relaunch restores the window the reader was in rather than the
+   * first one saved. It is a placement fact, so it lives beside the window list
+   * rather than inside the view that happened to be showing.
+   */
+  lastFocusedWindowId?: string;
+  /**
+   * Saved windows this device has not opened.
+   *
+   * A saved window is not a live window: the launch restores one, and the rest
+   * wait for an explicit restore. Their descriptors stay in `windows` so the
+   * arrangement survives, and this set is what says which of them are not on
+   * screen.
+   */
+  pendingRestoreWindowIds?: string[];
+  /**
    * Closed views, most recently closed last.
    *
    * The descriptors are retained rather than their ids: an id alone cannot
    * restore what the view was showing.
    */
   closedViews: ViewDescriptor[];
+  /**
+   * Session organisation for this device.
+   *
+   * Archiving moves a session out of the default list while leaving its records,
+   * tabs and execution untouched; it writes nothing to the host. It is a local
+   * list fact, which is why it is here and not in the projection.
+   */
+  sessionArchive?: SessionArchiveEntry[];
   /** Placement preference by view identity, including tabs retained for reopening. */
   pinnedTabIds?: string[];
   navigation?: ViewNavigation[];
@@ -143,7 +187,16 @@ export type ViewIntent =
    */
   | { kind: "request_settled"; hostId: string; requestId: string }
   | { kind: "navigate"; viewId: string; direction: "back" | "forward" }
-  | { kind: "search_filters"; viewId: string; criteria: SearchCriteria };
+  | { kind: "search_filters"; viewId: string; criteria: SearchCriteria }
+  /**
+   * Organises one session in the default list or out of it.
+   *
+   * Archiving is local: it changes which list shows the session, not the
+   * session's records, its execution state or any tab that has it open. The key
+   * is the host's execution identity, so the entry that moves is the one the
+   * user pointed at even if they renamed it first.
+   */
+  | { kind: "session_archive"; sessionKey: WorkspaceSessionKey; archived: boolean; displayName?: string };
 
 /** A layout intent changes arrangement, not which view is showing. */
 export type LayoutIntent = { kind: "resize"; groupId: string; ratio: number };
@@ -153,6 +206,7 @@ export type WorkspaceIntent = ViewIntent | LayoutIntent;
 export type WorkspaceOperationKind =
   | "page_open" | "page_close" | "page_move" | "navigate"
   | "layout_change" | "filter_change" | "selection_change" | "retarget"
+  | "session_archive"
   | "draft_saved" | "request_submitted" | "request_settled";
 
 export interface WorkspaceOperation {
@@ -213,6 +267,7 @@ export function emptyWorkspace(profileId: string): WorkspaceSnapshot {
     profileId,
     views: [home],
     windows: [{ windowId: "window-1", root: columns, focusedGroupId: middle.id }],
+    lastFocusedWindowId: "window-1",
     closedViews: [],
     pendingRequestRefs: [],
   };
@@ -311,7 +366,46 @@ export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent
       const views = snapshot.views.map((candidate) => candidate === view ? { ...view, viewState: { ...criteria } } : candidate);
       return { snapshot: { ...snapshot, revision: snapshot.revision + 1, views }, operation: operation(context, "filter_change", view.viewId) };
     }
+    case "session_archive":
+      return archiveSession(snapshot, intent, context);
   }
+}
+
+/**
+ * Records how this device lists one session.
+ *
+ * The entry is written under the host's execution identity, so a rename lands on
+ * the same session it is a rename of. Writing `archived: false` keeps an entry
+ * rather than dropping it when the user also named it: dropping the row would
+ * lose the name the user gave the session, and the default list would then show
+ * the unnamed form of a session they had named.
+ */
+function archiveSession(
+  snapshot: WorkspaceSnapshot,
+  intent: Extract<ViewIntent, { kind: "session_archive" }>,
+  context: IntentContext,
+): IntentResult {
+  const { hostId, executionId } = intent.sessionKey;
+  if (hostId.length === 0 || executionId.length === 0) return { snapshot, unsupported: "session_archive" };
+
+  const entries = snapshot.sessionArchive ?? [];
+  const previous = entries.find((entry) => entry.hostId === hostId && entry.executionId === executionId);
+  const displayName = intent.displayName ?? previous?.displayName;
+  // The row a caller asked for is already the row recorded: archiving twice is
+  // one archive, and the journal holds no second operation for it.
+  if (previous?.archived === intent.archived && previous.displayName === displayName) return { snapshot };
+
+  const entry: SessionArchiveEntry = {
+    hostId, executionId, archived: intent.archived,
+    ...(displayName === undefined ? {} : { displayName }),
+  };
+  const sessionArchive = previous === undefined
+    ? [...entries, entry]
+    : entries.map((candidate) => candidate === previous ? entry : candidate);
+  return {
+    snapshot: { ...snapshot, revision: snapshot.revision + 1, sessionArchive },
+    operation: { ...operation(context, "session_archive"), hostId },
+  };
 }
 
 function viewHistory(snapshot: WorkspaceSnapshot, viewId: string): ViewNavigation {

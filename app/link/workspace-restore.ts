@@ -15,6 +15,19 @@ function isDescriptor(value: unknown): value is Record<string, unknown> & { view
     .every((field) => field === undefined || typeof field === "string");
 }
 
+/**
+ * One recorded session-organisation row.
+ *
+ * Both halves of the key are required: the execution identity is the host's, so
+ * a row missing the host cannot be matched to the session it organises. The name
+ * is a user's label and is optional — an unnamed session is still organisable.
+ */
+function isSessionArchiveEntry(value: unknown): boolean {
+  return isObject(value) && isIdentifier(value.hostId) && isIdentifier(value.executionId)
+    && typeof value.archived === "boolean"
+    && (value.displayName === undefined || typeof value.displayName === "string");
+}
+
 /** Validates saved topology before a shell can walk it or restore subscriptions. */
 export function hasRestorableWorkspace(snapshot: unknown, profileId: WorkspaceSnapshot["profileId"]): boolean {
   if (!isObject(snapshot) || snapshot.profileId !== profileId || typeof snapshot.revision !== "number"
@@ -31,6 +44,17 @@ export function hasRestorableWorkspace(snapshot: unknown, profileId: WorkspaceSn
     || new Set(snapshot.pinnedTabIds).size !== snapshot.pinnedTabIds.length
     || !snapshot.pinnedTabIds.every((id: unknown) => isIdentifier(id) && descriptors.has(id)))) return false;
   if (!snapshot.pendingRequestRefs.every((ref: unknown) => isObject(ref) && isIdentifier(ref.hostId) && isIdentifier(ref.requestId))) return false;
+  if (snapshot.sessionArchive !== undefined) {
+    if (!Array.isArray(snapshot.sessionArchive) || !snapshot.sessionArchive.every(isSessionArchiveEntry)) return false;
+    // One row per session: two rows for one key would let the default list and
+    // the archived list each show the same session, or show it under two names.
+    const sessions = new Set<string>();
+    for (const entry of snapshot.sessionArchive) {
+      const key = `${entry.hostId}\u0000${entry.executionId}`;
+      if (sessions.has(key)) return false;
+      sessions.add(key);
+    }
+  }
   if (snapshot.navigation !== undefined) {
     if (!Array.isArray(snapshot.navigation)) return false;
     const histories = new Set<string>();
@@ -70,5 +94,21 @@ export function hasRestorableWorkspace(snapshot: unknown, profileId: WorkspaceSn
     }
     if (!focusExists) return false;
   }
+
+  // A named window that is not in the saved set names nothing: the launch would
+  // read it as a pending window this device never had, and the reader's focus
+  // would be restored into a window that does not exist.
+  if (snapshot.lastFocusedWindowId !== undefined && !windows.has(snapshot.lastFocusedWindowId as string)) return false;
+  if (snapshot.pendingRestoreWindowIds !== undefined) {
+    if (!Array.isArray(snapshot.pendingRestoreWindowIds)
+      || new Set(snapshot.pendingRestoreWindowIds).size !== snapshot.pendingRestoreWindowIds.length) return false;
+    for (const windowId of snapshot.pendingRestoreWindowIds) {
+      if (!isIdentifier(windowId) || !windows.has(windowId)) return false;
+    }
+    // The window the launch restores is not pending: a set that names it would
+    // ask for a window to be both on screen and waiting to be opened.
+    if (snapshot.lastFocusedWindowId !== undefined && snapshot.pendingRestoreWindowIds.includes(snapshot.lastFocusedWindowId)) return false;
+  }
+
   return snapshot.views.every((view) => placed.has(view.viewId));
 }
