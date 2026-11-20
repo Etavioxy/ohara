@@ -53,6 +53,15 @@
     onFork?: (question: string) => void;
     onOpenTrajectory?: () => void;
     onCloseTrajectory?: () => void;
+    /**
+     * Opens the produced report as its own tab.
+     *
+     * `app/spec.md` §Workspace: "Use shared inspectable content for dialogs and views so Open in
+     * Tab preserves context without duplicate implementations." The run page is where a reader
+     * first meets the report, so the transfer starts here rather than requiring them to open a
+     * presentation page first.
+     */
+    onOpenReport?: (recordRef: string, revision?: string) => void;
     trajectoryOpen?: boolean;
   }
 
@@ -60,6 +69,7 @@
     session, mainDisplay, executionState, stopReason, trajectoryAvailable, trajectory, timeline,
     controls, input, usage, resumeChoices, executions, checkpoints, pending, onSelectExecution, onStop, onResume, onFork,
     onSendFollowUp, followUpPending, onOpenTrajectory, onCloseTrajectory, trajectoryOpen = false,
+    onOpenReport,
   }: Props = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
@@ -169,6 +179,20 @@
         <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
           A report was published for this run.
         </p>
+        <!--
+          `app/spec.md` §Workspace: "Use shared inspectable content for dialogs and views so Open in
+          Tab preserves context without duplicate implementations." The report arrives here as a
+          reference, and this transfers it to its own tab carrying the same target and revision
+          rather than opening a second reading surface. The reference stays available as a
+          diagnostic, folded away so an internal identifier does not sit where content belongs.
+        -->
+        {#if onOpenReport && mainDisplay.recordRef}
+          <button type="button" class="mt-1 rounded-md border px-3 py-1 text-[length:var(--text-sm)]"
+            style="border-color: var(--color-border-strong)"
+            onclick={() => onOpenReport(mainDisplay.recordRef!, mainDisplay.revision)}>
+            Open in Tab
+          </button>
+        {/if}
         <details class="mt-1">
           <summary class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
             Reference

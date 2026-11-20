@@ -433,3 +433,25 @@ describe("workspace shell", () => {
     expect(shown.snapshot).toBe(first);
   });
 });
+
+describe("opening a report in a tab", () => {
+  it("pins the tab to the revision the reader was pointed at", () => {
+    /**
+     * `app/spec.md` §Workspace: "Use shared inspectable content for dialogs and views so Open in
+     * Tab preserves context without duplicate implementations." The run page shows a report as a
+     * reference; transferring it has to carry the revision named there, or the tab opens whatever
+     * revision is newest and the reader's context moves under them.
+     */
+    const snapshot = openView(emptyWorkspace("profile-1"), {
+      kind: "open", viewId: "view-report-r7",
+      view: { hostId: "host-1", kind: "presentation",
+        target: { recordRef: "ohara://report/r1", revision: "7" }, viewState: {} },
+      placement: "tab",
+    }, { at: "2026-01-02T09:00:00.000Z", operationId: "op-1" }).snapshot;
+
+    const view = snapshot.views.find((candidate) => candidate.viewId === "view-report-r7");
+    expect(view?.kind).toBe("presentation");
+    // The revision travels with the target, so the tab names a fixed revision rather than latest.
+    expect(view?.target).toEqual({ recordRef: "ohara://report/r1", revision: "7" });
+  });
+});

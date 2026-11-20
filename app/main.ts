@@ -1582,10 +1582,14 @@ const app = restoreWorkspace().then(() => mount(App, {
     presentationViewState: (viewId: string) => presentationReads.get(viewId)?.model,
     presentationReason: (viewId: string) => presentationReads.get(viewId)?.reason,
     onReadPresentation: (viewId: string) => void readPresentationFor(viewId),
-    onOpenSource: (recordRef: string) => void dispatch({
+    onOpenSource: (recordRef: string, revision?: string) => void dispatch({
       kind: "open", placement: "tab", viewId: `view-source-${recordRef.replace(/[^a-z0-9]+/gi, "-")}`,
       view: {
-        hostId: servingHost(), kind: recordKindOf(recordRef) ?? "memory", target: { recordRef },
+        hostId: servingHost(), kind: recordKindOf(recordRef) ?? "memory",
+        // `app/spec.md` §Workspace: "Open in Tab preserves context". A report read from the run
+        // page is pinned to the revision named there, so the tab shows the same text the reader
+        // was pointed at rather than whatever the latest revision happens to be.
+        target: revision === undefined ? { recordRef } : { recordRef, revision },
         viewState: viewStateFor(recordKindOf(recordRef) ?? "memory"),
       },
     }),

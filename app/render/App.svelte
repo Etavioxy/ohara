@@ -108,7 +108,7 @@
     presentationReason?: (viewId: string) => string | undefined;
     onReadPresentation?: (viewId: string) => void;
     /** Opens one cited source as its own destination. */
-    onOpenSource?: (recordRef: string) => void;
+    onOpenSource?: (recordRef: string, revision?: string) => void;
     /**
      * The Probe page's tag filter, by view identity.
      *
@@ -543,6 +543,7 @@
               {onResume}
               {onFork}
               {onOpenTrajectory}
+              onOpenReport={onOpenSource ? (recordRef, revision) => onOpenSource(recordRef, revision) : undefined}
               {onCloseTrajectory}
               {trajectoryOpen}
             />
