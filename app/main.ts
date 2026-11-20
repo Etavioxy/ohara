@@ -539,17 +539,31 @@ function syncMemoryComparisons(previousViews: readonly ViewDescriptor[]): void {
 }
 
 /**
- * Saves a reading-state change that is not a layout operation.
+ * Writes one view's reading state into the descriptor and persists it.
  *
  * `docs/views/probe-workspace.md` §Tag selection state calls the query and open state "transient
  * reading state, coalesced like any other typing; they are not journal entries", and the page
  * contract puts the calendar's month and metric in `viewState` so a restored page shows the same
- * days. Neither bumps the revision nor writes a journal entry, but both have to reach the store:
- * a change kept only in memory is lost on the next reload, which would make the restore work
- * pointless.
+ * days. "Not journal entries" is about the operation record, not about the revision: the store's
+ * save refuses a snapshot whose revision did not advance, so a change that skips the bump reaches
+ * memory and then silently fails to persist.
+ *
+ * A reading-state change therefore advances the revision and writes no operation. Callers pass the
+ * viewState they want merged, so the three sites cannot drift on how they spell the write.
  */
-function saveReadingState(): void {
-  void workspaceSession?.save(workspace).catch(() => markWorkspaceUnsaved());
+function saveReadingState(viewId: string, viewState: Record<string, unknown>): void {
+  const view = workspace.views.find((candidate) => candidate.viewId === viewId);
+  if (view === undefined) return;
+  workspace = {
+    ...workspace,
+    revision: workspace.revision + 1,
+    views: workspace.views.map((candidate) => candidate === view
+      ? { ...candidate, viewState: { ...candidate.viewState, ...viewState } }
+      : candidate),
+  };
+  void workspaceSession?.save(workspace).then((saved) => {
+    if (!saved) markWorkspaceUnsaved();
+  }).catch(() => markWorkspaceUnsaved());
 }
 
 /** Applies one workspace intent and re-renders through the projection change. */
@@ -1594,20 +1608,9 @@ const app = restoreWorkspace().then(() => mount(App, {
       };
     },
     onProbeTagQueryState: (viewId: string, next: { query: string; open: boolean }) => {
-      /**
-       * `docs/views/probe-workspace.md` §Tag selection state: `query` and `open` are part of the
-       * page's `viewState`, but "transient reading state, coalesced like any other typing; they are
-       * not journal entries." So they go into the descriptor without a revision bump: a keystroke
-       * is not a layout operation, and recording one per character would fill the journal with
-       * typing.
-       */
-      workspace = {
-        ...workspace,
-        views: workspace.views.map((view) => view.viewId === viewId && view.kind === "probe"
-          ? { ...view, viewState: { ...view.viewState, query: next.query, open: next.open } }
-          : view),
-      };
-      saveReadingState();
+      // "Transient reading state, coalesced like any other typing; they are not journal entries":
+      // so no operation is recorded, while the revision still has to advance for the write to land.
+      saveReadingState(viewId, { query: next.query, open: next.open });
     },
     onProbeTagFilter: (viewId: string, next: TagSelection) => {
       /**
@@ -1645,15 +1648,7 @@ const app = restoreWorkspace().then(() => mount(App, {
       return tab === "traits" || tab === "binding" ? tab : tab === "description" ? "description" : undefined;
     },
     onToolsetDetailTab: (viewId: string, tab: "description" | "traits" | "binding") => {
-      // A section is reading state, not a layout operation: it goes into the descriptor without a
-      // revision bump, the same way the tag query text does.
-      workspace = {
-        ...workspace,
-        views: workspace.views.map((view) => view.viewId === viewId && view.kind === "toolset"
-          ? { ...view, viewState: { ...view.viewState, detailTab: tab } }
-          : view),
-      };
-      saveReadingState();
+      saveReadingState(viewId, { detailTab: tab });
       refresh();
     },
     memorySelection: (viewId: string) => {
@@ -1702,15 +1697,7 @@ const app = restoreWorkspace().then(() => mount(App, {
     },
     memoryComparison: (viewId: string) => memoryComparisons.get(viewId),
     onProbeCalendar: (viewId: string, calendar: { month: string; timeZone: string; metric: "published" | "read" | "adopted" }) => {
-      // A month or metric is reading state, not a layout operation: it goes into the descriptor
-      // without a revision bump, the same way the tag query text does.
-      workspace = {
-        ...workspace,
-        views: workspace.views.map((view) => view.viewId === viewId && view.kind === "probe"
-          ? { ...view, viewState: { ...view.viewState, calendar } }
-          : view),
-      };
-      saveReadingState();
+      saveReadingState(viewId, { calendar });
       refresh();
     },
     configurationViewState: (viewId: string) => configurationViewState(viewId),
