@@ -93,12 +93,22 @@
         onchange={(event) => onAppearance?.({
           theme: (event.currentTarget as HTMLSelectElement).value as Appearance["theme"],
           density: appearance?.density ?? "comfortable",
+          /*
+            Choosing a preset drops the custom palette. Keeping it would apply a user theme's
+            colours on top of a preset the reader just selected, which is neither of the two
+            things the control offers.
+          */
         })}>
         <option value="system">System</option>
         <option value="warm-paper">Warm paper</option>
         <option value="deep-charcoal">Deep charcoal</option>
       </select>
     </label>
+    {#if appearance?.customTheme}
+      <span class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
+        Custom theme “{appearance.customTheme.name}”
+      </span>
+    {/if}
     <label class="flex items-center gap-1 text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
       Density
       <select class={select} style="border-color: var(--color-border); background: var(--color-surface); color: var(--color-text)"

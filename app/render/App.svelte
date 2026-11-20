@@ -134,6 +134,10 @@
     onClearDrafts?: () => void;
     onRestoreDefaultLayout?: () => void;
     draftsCleared?: number;
+    /** The user theme in effect, and the two actions that change it. */
+    customTheme?: { themeId: string; name: string; tokens: Record<string, string> };
+    onApplyTheme?: (theme: { themeId: string; name: string; tokens: Record<string, string> }) => void;
+    onClearTheme?: () => void;
     onOpenSearch: () => void;
     onOpenProbes: () => void;
     onSearchProbes: () => void;
@@ -181,6 +185,7 @@
     probeTagFilter, onProbeTagFilter,
     firstUseGuide, onGuideSkip, onGuideAcknowledge,
     historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout, draftsCleared,
+    customTheme, onApplyTheme, onClearTheme,
     onOpenAttachedRun, onOpenInputEditor, onSearch, onMoreSearch, onOpenSearchHit,
   }: Props = $props();
 
@@ -576,6 +581,9 @@
                 {onClearDrafts}
                 {onRestoreDefaultLayout}
                 {draftsCleared}
+                {customTheme}
+                {onApplyTheme}
+                {onClearTheme}
               />
             {/key}
           {:else if view?.kind === "presentation"}

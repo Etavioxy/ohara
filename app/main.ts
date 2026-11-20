@@ -1460,6 +1460,25 @@ const app = restoreWorkspace().then(() => mount(App, {
         refresh();
       })();
     },
+    get customTheme() { return appearance.customTheme; },
+    onApplyTheme: (theme: { themeId: string; name: string; tokens: Record<string, string> }) => {
+      // A validated theme is a device-local preference, so it is stored with the appearance and
+      // applied through the same path a preset takes: the palette is already resolved and
+      // measured by the panel before this runs.
+      appearance = { ...appearance, customTheme: theme };
+      writeAppearance(appearance);
+      applyAppearance(appearance);
+      refresh();
+    },
+    onClearTheme: () => {
+      const { customTheme: _dropped, ...rest } = appearance;
+      // Returning to the preset is a real change, not an absence: the tokens the custom theme
+      // set are removed so a colour it introduced cannot survive the switch.
+      appearance = rest;
+      writeAppearance(appearance);
+      applyAppearance(appearance);
+      refresh();
+    },
     onNavigateView: (viewId: string, direction: "back" | "forward") => dispatch({ kind: "navigate", viewId, direction }),
     onSplit: (viewId: string, placement: "split-right" | "split-down") => {
       const view = workspace.views.find((candidate) => candidate.viewId === viewId);

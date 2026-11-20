@@ -46,6 +46,16 @@ export {
   type PresentationAction, type PresentationEvidence, type PresentationViewModel,
 } from "./presentation-view.js";
 /**
+ * User theme validation.
+ *
+ * Re-exported because the panel that imports a theme has to refuse one and name the failing
+ * pair, and the render layer may import only this module from the data link.
+ */
+export {
+  THEME_TOKENS, acceptTheme, contrastRatio, readThemeDefinition, resolveTheme, themeContrastFailures,
+  themeDeclarations, type ThemeDefinition, type ThemeFailure, type ThemeToken,
+} from "./theme-definition.js";
+/**
  * The tag filter's shared vocabulary.
  *
  * Re-exported like the other view modules: the render layer imports one module from the
@@ -281,10 +291,27 @@ export interface WorkspaceViewModel {
  * data link; the storage and application live in `appearance.ts`.
  */
 export type ThemeSelection = "system" | "warm-paper" | "deep-charcoal";
+/**
+ * A user theme's identifier.
+ *
+ * `docs/app-design-system.md` §Themes: selection "is one of: `system`, a preset id, or a user
+ * theme id". The user id is not folded into `ThemeSelection` because a preset and a user theme
+ * resolve differently — one is a stylesheet preset the client ships, the other is a palette the
+ * user's own definition produced — and a union that could not tell them apart would let a saved
+ * preference name a theme that no longer exists without saying so.
+ */
+export interface ThemeChoice {
+  /** The preset, or `system`, that is selected. */
+  selection: ThemeSelection;
+  /** The user theme applied on top, when one is selected. */
+  customThemeId?: string;
+}
 export type DensitySelection = "comfortable" | "compact";
 export interface Appearance {
   theme: ThemeSelection;
   density: DensitySelection;
+  /** The user theme in effect, when the selection names one. */
+  customTheme?: { themeId: string; name: string; tokens: Record<string, string> };
 }
 
 /**

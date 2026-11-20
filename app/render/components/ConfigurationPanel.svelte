@@ -15,6 +15,7 @@
   import { CONFIGURATION_SECTIONS } from "../../link/view-model.ts";
   import UserGuide from "./UserGuide.svelte";
   import LocalStateControls from "./LocalStateControls.svelte";
+  import ThemeImport from "./ThemeImport.svelte";
 
   interface Props {
     /** The host this document belongs to, named throughout the panel. */
@@ -45,6 +46,16 @@
     onClearDrafts?: () => void;
     onRestoreDefaultLayout?: () => void;
     draftsCleared?: number;
+    /**
+     * The user theme in effect, and the two actions that change it.
+     *
+     * `docs/app-design-system.md` §Themes makes a theme file importable data, and the
+     * configuration panel is where the device preferences live; the import belongs here
+     * rather than in a second preferences surface.
+     */
+    customTheme?: { themeId: string; name: string; tokens: Record<string, string> };
+    onApplyTheme?: (theme: { themeId: string; name: string; tokens: Record<string, string> }) => void;
+    onClearTheme?: () => void;
     state:
       | { kind: "loading" }
       | { kind: "unavailable"; reason: string }
@@ -68,6 +79,7 @@
     hostId, section, onSectionChange, state, text, edited, baseRevision, lastError, saving = false,
     guide, onGuideSkip, onGuideAcknowledge,
     historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout, draftsCleared,
+    customTheme, onApplyTheme, onClearTheme,
     onEdit, onRevert, onReload, onSave,
   }: Props = $props();
 
@@ -178,6 +190,14 @@
       is read from the path's facts rather than from where it is drawn.
     -->
     <UserGuide {guide} heading="Getting started" onSkipStep={onGuideSkip} onAcknowledge={onGuideAcknowledge} />
+  {/if}
+
+  {#if section === "appearance"}
+    <!--
+      The appearance section carries the theme file, because a theme is a device-local client
+      preference: importing one does not rewrite host configuration.
+    -->
+    <ThemeImport current={customTheme} onApply={onApplyTheme} onClear={onClearTheme} />
   {/if}
 
   {#if historyScope && layoutScope && onClearHistory && onClearDrafts && onRestoreDefaultLayout}

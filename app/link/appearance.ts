@@ -23,10 +23,28 @@ export function readAppearance(storage: Pick<Storage, "getItem"> = localStorage)
     return {
       theme: isTheme(parsed.theme) ? parsed.theme : DEFAULT.theme,
       density: isDensity(parsed.density) ? parsed.density : DEFAULT.density,
+      ...(isCustomTheme(parsed.customTheme) ? { customTheme: parsed.customTheme } : {}),
     };
   } catch {
     return DEFAULT;
   }
+}
+
+/**
+ * Whether a stored value is a theme this build can apply.
+ *
+ * The saved palette is re-checked rather than trusted: a preference written by an older build, or
+ * edited by hand, must not reach the document as an unknown shape. A definition that no longer
+ * validates is dropped and the preset takes over, which is a visible outcome rather than a
+ * half-applied palette.
+ */
+function isCustomTheme(value: unknown): value is NonNullable<Appearance["customTheme"]> {
+  if (typeof value !== "object" || value === null) return false;
+  const record = value as Record<string, unknown>;
+  const tokens = record["tokens"];
+  return typeof record["themeId"] === "string" && typeof record["name"] === "string"
+    && typeof tokens === "object" && tokens !== null
+    && Object.values(tokens as Record<string, unknown>).every((token) => typeof token === "string");
 }
 
 /** Saves the preference; applying it is the caller's step. */
@@ -51,11 +69,58 @@ export interface AttributeTarget {
 
 export function applyAppearance(
   appearance: Appearance,
-  root: AttributeTarget = (globalThis as { document?: { documentElement: AttributeTarget } }).document!.documentElement,
+  root: StyleTarget = (globalThis as { document?: { documentElement: StyleTarget } }).document!.documentElement,
 ): void {
   if (appearance.theme === "system") root.removeAttribute("data-theme");
   else root.setAttribute("data-theme", appearance.theme);
   root.setAttribute("data-density", appearance.density);
+  applyThemeTokens(appearance.customTheme?.tokens, root);
+}
+
+/**
+ * The element surface a custom palette is applied to.
+ *
+ * `style` is optional because the attribute surface and the declaration surface are not always
+ * the same object in a caller's hands — a test's stand-in may implement only attributes — and a
+ * theme that cannot be declared is a no-op rather than a crash that leaves the shell unrendered.
+ */
+export interface StyleTarget extends AttributeTarget {
+  style?: { setProperty(name: string, value: string): void; removeProperty(name: string): void };
+}
+
+/**
+ * The palette tokens are set on, in the order they are cleared.
+ *
+ * A fixed list rather than whatever the previous theme happened to declare: a theme that set a
+ * token the next one does not would otherwise leave that colour behind, and the palette would be
+ * a mixture of two themes neither of which the reader chose.
+ */
+const APPLIED_TOKENS = [
+  "--color-canvas", "--color-surface", "--color-surface-raised", "--color-border",
+  "--color-border-strong", "--color-text", "--color-text-muted", "--color-accent",
+  "--color-accent-contrast", "--color-focus", "--color-danger", "--color-warning", "--color-success",
+] as const;
+
+/**
+ * Applies a custom theme's resolved palette, or clears it.
+ *
+ * `docs/app-design-system.md` §Themes: a theme "is a named set of token values, not a code path".
+ * So applying one sets the custom properties the stylesheet already consumes; it adds no rule and
+ * does not replace the stylesheet, and every component reads the same token either way.
+ *
+ * The declarations sit on the document element so they override `@theme`. Every managed token is
+ * removed first, including ones the incoming theme leaves unset: a preset selected after a custom
+ * theme must not keep the custom colour, and a state class cannot help here because these are
+ * inline declarations.
+ */
+export function applyThemeTokens(
+  tokens: Record<string, string> | undefined,
+  root: StyleTarget = (globalThis as { document?: { documentElement: StyleTarget } }).document!.documentElement,
+): void {
+  const style = root.style;
+  if (style === undefined) return;
+  for (const name of APPLIED_TOKENS) style.removeProperty(name);
+  for (const [name, value] of Object.entries(tokens ?? {})) style.setProperty(name, value);
 }
 
 /**
