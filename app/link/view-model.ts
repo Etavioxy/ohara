@@ -17,6 +17,7 @@ import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
 import { deriveUsageMeter, type UsageMeterViewModel, type UsageReading } from "./usage-meter.js";
 import type { TextScalePreference } from "./text-scale.js";
+import { declaresViewState, readViewState } from "./view-state.js";
 export { deriveUsageMeter, readUsageReading, type MeterValue, type UsageMeterViewModel, type UsageReading } from "./usage-meter.js";
 export { hitTestTimeline, layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom } from "./timeline-layout.js";
 export type { SearchHit, SearchState } from "./search-session.js";
@@ -1136,6 +1137,18 @@ function layoutOf(workspace: WorkspaceSnapshot | undefined, attachedRunId: strin
       const view = byId.get(viewId);
       if (view === undefined || !Object.hasOwn(VIEW_TITLES, view.kind)) {
         return { viewId, kind: "home", title: "Unavailable", unavailable: "unknown_view" };
+      }
+      /**
+       * A kind that declares a `viewState` must carry one that validates.
+       *
+       * `docs/app-workspace.md` §Restore and concurrent windows: "Restore loads the last committed
+       * snapshot… validates view/layout references" and unresolved references "render unavailable
+       * views with retry, remove and open-source actions". So a malformed payload makes the view
+       * unavailable rather than being carried into a renderer that would show a half-restored
+       * state — and the layout keeps its other tabs, which a whole-snapshot refusal would discard.
+       */
+      if (declaresViewState(view.kind) && readViewState(view.kind, view.viewState).kind === "invalid") {
+        return { viewId, kind: view.kind, title: VIEW_TITLES[view.kind], unavailable: "invalid_view_state" };
       }
       const history = historyById.get(viewId);
       const runTarget = executionTargetOf(view);

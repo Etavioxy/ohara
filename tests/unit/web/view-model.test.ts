@@ -518,4 +518,37 @@ describe("deriveViewModel", () => {
 
     expect(view.activeView).toMatchObject({ viewId: "view-gone", unavailable: "unknown_view" });
   });
+
+  it("renders a view whose declared state does not validate as unavailable, without dropping its neighbours", () => {
+    /**
+     * `docs/app-workspace.md` §View identity and navigation: "A domain view declares its own
+     * serializable `viewState`". A payload that does not validate — an older build's shape, a
+     * hand-edited row — must not reach the renderer as a half-restored state, and the refusal must
+     * not cost the reader the rest of their layout.
+     */
+    const store = seeded();
+    const workspace = emptyWorkspace("profile-1");
+    const malformed = {
+      ...workspace,
+      views: [
+        // A storage view without a section: required, and absent.
+        { viewId: "view-bad", hostId: "host-test", kind: "storage" as const, target: {}, viewState: { scrollPx: 0 } },
+        // A valid neighbour, to show the bad tab alone is degraded.
+        { viewId: "view-good", hostId: null, kind: "home" as const, target: {}, viewState: {} },
+      ],
+      windows: [{
+        ...workspace.windows[0]!,
+        root: { kind: "tabs" as const, id: "group-1", viewIds: ["view-bad", "view-good"], activeViewId: "view-bad" },
+      }],
+    };
+
+    const view = deriveViewModel(store.state(), viewInputs({ workspace: malformed }));
+
+    expect(view.activeView).toMatchObject({ viewId: "view-bad", unavailable: "invalid_view_state" });
+    // The tab bar still shows both: one unavailable view is not a broken window.
+    const layout = view.layout;
+    expect(layout.kind === "tabs" ? layout.views.map((row) => row.viewId) : []).toEqual(["view-bad", "view-good"]);
+    expect(layout.kind === "tabs" ? layout.views.find((row) => row.viewId === "view-good")?.unavailable : "x")
+      .toBeUndefined();
+  });
 });
