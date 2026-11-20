@@ -233,6 +233,26 @@ function openScopedSearch(kind: SearchHit["kind"]): void {
 const memoryComparisons = new Map<string, MemoryComparisonViewModel>();
 
 /**
+ * The document a Memory reference names.
+ *
+ * `ohara://memory_revision/<documentId>` is the form the host emits, so the identity is read from
+ * the reference rather than from `viewState.documentId`, which is optional and unused by this
+ * client. Returning `undefined` leaves the comparison's cross-document check without a basis, which
+ * is honest: a reference this client cannot read is not evidence that two revisions share a
+ * document.
+ */
+function memoryDocumentIdOf(recordRef: string | undefined): string | undefined {
+  if (recordRef === undefined) return undefined;
+  try {
+    const reference = new URL(recordRef);
+    if (reference.protocol !== "ohara:" || reference.hostname !== "memory_revision") return undefined;
+    return decodeURIComponent(reference.pathname.slice(1)) || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Reads both revisions of a picked pair and compares them.
  *
  * The refusal cases are decided by `compareRevisions` rather than here, so the page and this
@@ -249,7 +269,7 @@ async function loadMemoryComparison(viewId: string): Promise<void> {
     memoryComparisons.delete(viewId);
     return;
   }
-  const documentId = typeof state.documentId === "string" ? state.documentId : undefined;
+  const documentId = memoryDocumentIdOf(view?.target.recordRef);
   const recordRef = view?.target.recordRef;
 
   /** One revision's body, or absent when the host would not serve it. */
@@ -266,6 +286,9 @@ async function loadMemoryComparison(viewId: string): Promise<void> {
 
   const [before, after] = await Promise.all([read(base), read(target)]);
   const result = compareRevisions(
+    // The document identity comes from the reference, which is what actually names the document:
+    // `viewState.documentId` is optional and this client never writes it, so reading it here would
+    // have made the cross-document check compare two empty strings and always pass.
     { documentId: documentId ?? "", revision: base, ...(before === undefined ? {} : { markdown: before }) },
     { documentId: documentId ?? "", revision: target, ...(after === undefined ? {} : { markdown: after }) },
   );
@@ -658,6 +681,17 @@ function forgetReadBodies(): void {
   // The presentation tabs stay where they are and re-read on the next activation: dropping the
   // text is not closing the reader's tab.
   presentationReads.clear();
+  /**
+   * A comparison holds both document bodies, so it is content read under the authority that just
+   * changed — the same reason the record bodies above are dropped. The tab stays where it is, and
+   * the next sync reads the pair again under the current authorization; a comparison that cannot
+   * be re-read then reports unavailable rather than showing the text from before the reset.
+   */
+  memoryComparisons.clear();
+  // Dropping the text is not the whole operation: a tab still open in the diff mode has to read
+  // its pair again under the new authority, or it stays blank until the reader picks the pair
+  // again. Both reset call sites want that, so it lives here rather than beside each of them.
+  syncMemoryComparisons([]);
   refresh();
 }
 
