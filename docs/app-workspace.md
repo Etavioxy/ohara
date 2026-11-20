@@ -28,9 +28,13 @@ interface ViewDescriptor {
 }
 type OpenPlacement = "current" | "tab" | "split-left" | "split-right"
   | "split-up" | "split-down" | "window";
+type OpenViewPlacement =
+  | { placement: "current"; destinationGroupId?: never; duplicateView?: never }
+  | { placement: "tab"; destinationGroupId?: string; duplicateView?: boolean }
+  | { placement: Exclude<OpenPlacement, "current" | "tab">;
+      destinationGroupId?: never; duplicateView?: never };
 type ViewIntent =
-  | { kind: "open"; view: Omit<ViewDescriptor, "viewId">;
-      placement: OpenPlacement; duplicateView?: boolean }
+  | ({ kind: "open"; view: Omit<ViewDescriptor, "viewId"> } & OpenViewPlacement)
   | { kind: "activate"; viewId: string }
   | { kind: "retarget"; viewId: string; recordRef: string }
   | { kind: "move"; viewId: string; destinationId: string; index: number }
@@ -48,7 +52,13 @@ The registry owns identity, labels, capabilities and validation for each view ki
 
 `activate` changes which view of a region is showing without moving it, and `retarget` re-points a view at the record it now reads — a dataset replacement gives the run a new identity, and the views reading it follow while keeping their own identity and reading state. The replaced target's revision and anchor are dropped rather than carried: they name content in the dataset that is gone, while the view's own filters, query text and expanded nodes describe what the reader was looking for and survive it.
 
-Opening an already matching target/view in the current window activates it by default. `duplicateView` creates a new view identity with independent reading state; `current` navigates the current unpinned tab and adds to its history. A pinned tab opens unrelated navigation in a new tab. Reference links, search results and inspectable dialogs share the same open-placement menu and keyboard actions. The `navigate` intent restores the tab's previous or next descriptor, including its host, target and reading position, without changing other tabs. Navigating to a new target in the current tab drops that tab's forward history.
+Reference links, search results and inspectable dialogs use the same open-placement menu and keyboard actions. The open intent resolves placement before reusing a view:
+
+- **Default open (`tab`)**: In the current window, reuse a tab with the same host, view kind, resource reference and revision target. Prefer a match in the focused group, then the first match in layout and tab order. With no match, open a tab in the focused group.
+- **Current tab (`current`)**: Navigate the focused tab in place. If it is pinned, unrelated navigation opens a new tab in that group instead. With no active tab, create one in the focused group.
+- **Explicit placement**: A split or window placement creates an independent view at that destination. With `tab` and a `destinationGroupId`, reuse is limited to that group; if the group no longer exists, report the placement failure instead of falling back to another group. `duplicateView` always creates an independent view. Moving an existing tab is a separate intent.
+
+An anchor locates content within a target revision; it does not determine tab identity. On reuse, an explicit anchor navigates to that position and records the prior position in the tab's history. An open without an anchor preserves the reading position. The `navigate` intent restores the previous or next descriptor, including host, target and reading position, without changing other tabs. A new navigation drops only that tab's forward history.
 
 ## Layout model
 
@@ -108,12 +118,22 @@ interface WorkspaceSidebarEntry {
   detail?: string;
   open: WorkspaceOpenIntent;
 }
+interface WorkspaceSessionKey {
+  hostId: string;
+  executionId: string;
+}
+interface WorkspaceSessionEntry extends WorkspaceSidebarEntry {
+  sessionKey: WorkspaceSessionKey;
+}
 interface WorkspaceSidebarProps {
   panelId: string;
   visible: boolean;
   navigation: readonly WorkspaceSidebarEntry[];
-  sessions: readonly WorkspaceSidebarEntry[];
+  sessions: readonly WorkspaceSessionEntry[];
   sessionState: "loading" | "ready" | "unavailable";
+  sessionList: "default" | "archived";
+  onSessionListChange(list: "default" | "archived"): void;
+  onSessionArchiveChange(sessionKey: WorkspaceSessionKey, archived: boolean): void;
   onOpen(intent: WorkspaceOpenIntent): void;
 }
 interface WorkspaceSidebarToggleProps {
@@ -123,7 +143,7 @@ interface WorkspaceSidebarToggleProps {
 }
 ```
 
-The toggle is a button with `aria-controls` set to `panelId` and `aria-expanded` set to `visible`; it requests the opposite value. The panel carries the matching ID and is hidden from keyboard navigation and assistive technology when closed. The shell adapts the callback to `WorkspaceShellIntent` with its own `windowId`. A `ready` session list with no rows shows an empty state, distinct from loading or unavailable; navigation remains usable in all three states.
+The toggle is a button with `aria-controls` set to `panelId` and `aria-expanded` set to `visible`; it requests the opposite value. The panel carries the matching ID and is hidden from keyboard navigation and assistive technology when closed. The shell adapts the callback to `WorkspaceShellIntent` with its own `windowId`. A `ready` session list with no rows shows an empty state, distinct from loading or unavailable; navigation remains usable in all three states. Archive callbacks carry the session's enrolled host and execution identity, not the display row ID or label. The composition root updates `sessionArchive` under that key in device-local workspace state; no host request is sent.
 
 ### Window controls and layout components
 
@@ -150,7 +170,10 @@ interface WorkspaceSnapshot {
   profileId: string;
   views: ViewDescriptor[];
   windows: WorkspaceWindow[];
+  lastFocusedWindowId?: string;
+  pendingRestoreWindowIds?: string[];
   closedWindows: WorkspaceWindow[];
+  sessionArchive?: (WorkspaceSessionKey & { archived: boolean; displayName?: string })[];
   pinnedTabIds?: string[];
   navigation?: ViewNavigation[];
   pendingRequestRefs: { hostId: string; requestId: string }[];
@@ -186,11 +209,13 @@ Hosts are reconciled by enrolled identity. A changed host identity at the same a
 
 One local coordinator serializes workspace revisions across windows. Web windows use a shared-origin coordination channel and transactional storage; desktop windows use the main-process coordinator. Unrelated view-state updates merge by view identity; competing layout updates require a new revision and retain the losing proposal for undo instead of silently overwriting it. A closed window's saved views are retained until explicit removal.
 
-Restoring after the application closes restores the window set: each window's position, size, internal tiling tree and tab order. What is restored is the arrangement, not the execution — no Run is restarted, no draft is resent and no report control is replayed.
+Restoring a saved window restores its bounds where supported, tiling tree, tab order, view state and sidebar visibility. Reloading a live window restores that same window.
 
-Window history records recently closed windows in close order. Reopening the most recent one is an explicit user action that restores that window's complete tiling tree rather than flattening its views into a list. Window history has a configured bound; beyond it the oldest entry is discarded.
+The workspace coordinator records `lastFocusedWindowId` when a workspace window gains focus. At launch, restore that window if it remains in `windows` and is not pending restore. Otherwise use the first non-pending window in saved order, or open Home if none qualifies. Put the remaining saved window IDs in `pendingRestoreWindowIds` without creating their windows.
 
-A browser cannot guarantee that a window is created. When restoring a multi-window arrangement and the browser blocks creation, the interface offers an explicit restore-window entry that restores the blocked windows one at a time. A blocked window stays closed and remains in window history; it is neither silently lost nor reported as restored.
+**Restore Window** opens one selected pending window. Remove its ID from the pending set only after creation succeeds; failure, including a blocked browser popup, keeps it available for retry. New snapshots keep pending window descriptors in `windows` and preserve their IDs across app restarts. Pending windows are neither live windows nor entries in `closedWindows`.
+
+Window history separately records windows the user explicitly closed. **Reopen Closed Window** restores the most recent entry's complete tiling tree rather than flattening its views into a list. Window history has a configured bound; beyond it the oldest entry is discarded.
 
 ## Clearing local state
 

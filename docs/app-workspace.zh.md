@@ -26,9 +26,13 @@ interface ViewDescriptor {
 }
 type OpenPlacement = "current" | "tab" | "split-left" | "split-right"
   | "split-up" | "split-down" | "window";
+type OpenViewPlacement =
+  | { placement: "current"; destinationGroupId?: never; duplicateView?: never }
+  | { placement: "tab"; destinationGroupId?: string; duplicateView?: boolean }
+  | { placement: Exclude<OpenPlacement, "current" | "tab">;
+      destinationGroupId?: never; duplicateView?: never };
 type ViewIntent =
-  | { kind: "open"; view: Omit<ViewDescriptor, "viewId">;
-      placement: OpenPlacement; duplicateView?: boolean }
+  | ({ kind: "open"; view: Omit<ViewDescriptor, "viewId"> } & OpenViewPlacement)
   | { kind: "activate"; viewId: string }
   | { kind: "retarget"; viewId: string; recordRef: string }
   | { kind: "move"; viewId: string; destinationId: string; index: number }
@@ -46,7 +50,13 @@ type ViewIntent =
 
 `activate` 切换某个区域显示哪个视图，不改变它的位置；`retarget` 把视图重新指向它现在读取的记录——数据集替换使运行换了身份，读它的视图跟着换，而视图自身的身份与阅读状态不变。被替换目标的 `revision` 与 `anchor` 一并丢弃，不随视图带过去：它们指向的是那个已经不存在的数据集里的内容；而视图自己的筛选、查询文本与展开状态描述的是读者在找什么，因此保留。
 
-在当前窗口打开已匹配的目标和视图时默认激活已有视图。`duplicateView` 创建阅读状态独立的新视图身份；`current` 在未固定的当前标签页内导航并加入其历史。固定标签页遇到无关导航时改开新标签页。引用链接、搜索结果与可检查对话框共享放置菜单和键盘动作。`navigate` 意图恢复标签页前一个或后一个描述符，包括宿主、目标与阅读位置，不改变其他标签页。在当前标签页导航到新目标时，清空该标签页的前进历史。
+引用链接、搜索结果与可检查对话框共享打开位置菜单和键盘动作。打开意图先确定放置方式，再决定是否复用视图：
+
+- **默认打开（`tab`）**：在当前窗口复用宿主、视图类型、资源引用和目标修订相同的标签页。优先使用焦点组中的匹配项，其次按布局与标签顺序取第一个匹配项。没有匹配项时在焦点组新开标签页。
+- **在当前标签页打开（`current`）**：在焦点标签页内导航。如果该页已固定，无关导航改在同组新开标签页。没有激活标签页时在焦点组新建。
+- **显式放置**：分屏或在新窗口打开时，在指定位置创建独立视图。`tab` 带 `destinationGroupId` 时只在指定组内复用；如果该组已不存在，报告放置失败，不退回其他组。`duplicateView` 始终创建独立视图。移动已有标签页是独立意图。
+
+锚点用于定位目标修订内的内容，不决定标签页身份。复用时，显式锚点会导航到指定位置，并将原位置记入该标签页的历史。不带锚点的打开操作保留阅读位置。`navigate` 意图恢复前一个或后一个描述符，包括宿主、目标和阅读位置，不影响其他标签页。新导航只清空本标签页的前进历史。
 
 ## 布局模型
 
@@ -106,12 +116,22 @@ interface WorkspaceSidebarEntry {
   detail?: string;
   open: WorkspaceOpenIntent;
 }
+interface WorkspaceSessionKey {
+  hostId: string;
+  executionId: string;
+}
+interface WorkspaceSessionEntry extends WorkspaceSidebarEntry {
+  sessionKey: WorkspaceSessionKey;
+}
 interface WorkspaceSidebarProps {
   panelId: string;
   visible: boolean;
   navigation: readonly WorkspaceSidebarEntry[];
-  sessions: readonly WorkspaceSidebarEntry[];
+  sessions: readonly WorkspaceSessionEntry[];
   sessionState: "loading" | "ready" | "unavailable";
+  sessionList: "default" | "archived";
+  onSessionListChange(list: "default" | "archived"): void;
+  onSessionArchiveChange(sessionKey: WorkspaceSessionKey, archived: boolean): void;
   onOpen(intent: WorkspaceOpenIntent): void;
 }
 interface WorkspaceSidebarToggleProps {
@@ -121,7 +141,7 @@ interface WorkspaceSidebarToggleProps {
 }
 ```
 
-开关使用按钮，`aria-controls` 指向 `panelId`，`aria-expanded` 对应 `visible`；按下时请求相反的值。侧栏使用对应的 ID，关闭时从键盘导航和辅助技术中隐藏。外壳用本窗口的 `windowId` 将回调转换成 `WorkspaceShellIntent`。会话列表处于 `ready` 且无条目时显示空态，与加载中或不可用区分；三种状态下导航仍可使用。
+开关使用按钮，`aria-controls` 指向 `panelId`，`aria-expanded` 对应 `visible`；按下时请求相反的值。侧栏使用对应的 ID，关闭时从键盘导航和辅助技术中隐藏。外壳用本窗口的 `windowId` 将回调转换成 `WorkspaceShellIntent`。会话列表处于 `ready` 且无条目时显示空态，与加载中或不可用区分；三种状态下导航仍可使用。归档回调携带会话所属的已登记宿主和执行身份，不使用显示行 ID 或标签。组合根按该键更新设备本地工作台状态中的 `sessionArchive`，不发宿主请求。
 
 ### 窗口控件与布局组件
 
@@ -148,7 +168,10 @@ interface WorkspaceSnapshot {
   profileId: string;
   views: ViewDescriptor[];
   windows: WorkspaceWindow[];
+  lastFocusedWindowId?: string;
+  pendingRestoreWindowIds?: string[];
   closedWindows: WorkspaceWindow[];
+  sessionArchive?: (WorkspaceSessionKey & { archived: boolean; displayName?: string })[];
   pinnedTabIds?: string[];
   navigation?: ViewNavigation[];
   pendingRequestRefs: { hostId: string; requestId: string }[];
@@ -182,11 +205,13 @@ Web 使用事务化 IndexedDB；桌面通过窄桥接提供等价的私有本地
 
 本地协调者串行提交跨窗口工作台修订：Web 使用同源协调通道与事务存储，桌面使用主进程协调者。不相关的视图状态按视图身份合并；竞争布局变更需要新修订，将未采用的提案保留供撤销，而不是静默覆盖。已关闭窗口的视图保留到用户明确移除。
 
-关闭应用再打开时恢复窗口集合：每个窗口的位置、大小、内部平铺结构与标签页顺序。恢复的是布局而非执行——不重启执行、不重发草稿、不重放报告控件。
+恢复已保存的窗口时，还原平台所支持的窗口位置与大小、平铺树、标签页顺序、视图状态和侧栏显隐。刷新仍打开的窗口时恢复原窗口。
 
-窗口历史按关闭顺序记录最近关闭的窗口。重新打开最近关闭的窗口是明确的用户动作，恢复该窗口关闭时的完整平铺树，而不是把它的视图摊平成列表。窗口历史有配置上限，超出后最旧条目被丢弃。
+工作台协调者在窗口获得焦点时记录 `lastFocusedWindowId`。启动时若该窗口仍在 `windows` 且不处于待恢复状态，则恢复该窗口；否则按保存顺序恢复第一个不处于待恢复状态的窗口。没有符合条件的窗口才打开首页。其余已保存窗口的 ID 进入 `pendingRestoreWindowIds`，不创建窗口。
 
-浏览器不能保证创建窗口。恢复多窗口布局时若浏览器阻止创建，界面提供显式的恢复窗口入口，逐个恢复被阻止的窗口。被阻止的窗口保持关闭并留在窗口历史中，既不静默丢失，也不报告为已恢复。
+「恢复窗口」打开所选的一个待恢复窗口。窗口创建成功后才从待恢复集合移除其 ID；创建失败（包括浏览器拦截）时保留供重试。新快照将尚未恢复的窗口描述符保留在 `windows`，对应 ID 跨重启保留。待恢复窗口既不算打开的窗口，也不进入 `closedWindows`。
+
+窗口历史单独记录用户明确关闭的窗口。「重开已关闭窗口」恢复最近关闭条目的完整平铺树，不把视图摊平成列表。窗口历史有配置上限，超出后最旧条目被丢弃。
 
 ## 清除本地状态
 

@@ -57,21 +57,7 @@ A deep module is where the library earns its keep. Its interface is small enough
 | Diff viewer | [workspace-editor §Diff](views/workspace-editor.md#diff-and-selection-reference) |
 | Editor | [workspace-editor](views/workspace-editor.md) |
 
-Each deep module follows the same shape, stated once here because it is the layer rule rather than any one module's interface:
-
-```typescript
-interface DeepModule<TData, TViewport, TSelection, TIntent> {
-  setSource(source: () => Promise<TData>): void;
-  setViewport(viewport: TViewport): void;
-  setSelection(selection: TSelection | null): void;
-  frame(): unknown;
-  hitTest(point: { x: number; y: number }): unknown;
-  subscribe(listener: (frame: unknown) => void): () => void;
-  onIntent(listener: (intent: TIntent) => void): () => void;
-}
-```
-
-The interface has no layout options, no geometry and no render callback. A caller supplies data and a viewport, reads the current frame, asks what a point hit, and forwards intents. Everything between those two ends is the module's business.
+Deep modules share dependency and data-flow rules, not a required method set. Each owning document defines the smallest interface its callers need. Viewport and hit testing belong in a contract only when callers use them; render modules receive prepared data rather than asynchronous source callbacks.
 
 ## Workspace shell components
 
@@ -100,8 +86,8 @@ It consumes tokens. A hardcoded colour, radius or duration is a defect, and the 
 
 It exposes every state it can be in. A component that renders nothing for an unhandled state hides a bug; an explicit empty, unavailable or failed state is part of its contract.
 
-It is testable without a browser. A deep module's layout function is pure, so its behaviour is checked by calling it; a component that can only be verified by looking at it has put its logic in the wrong place.
+Module logic is testable through its public contract without a browser.
 
 ## Verification
 
-Primitive and composite checks assert the states a caller depends on, not the markup. Deep module checks call the pure layout function with recorded input and compare results, so no check requires a running Agent or a browser. A check that a component does not fetch asserts that its module graph has no import of the data link.
+Primitive and composite checks assert the states a caller depends on, not the markup. Deep module checks supply inputs and assert the public outputs or emitted intents; a module that owns geometry checks the output of its pure layout function. The component import graph is checked for direct data-link access.

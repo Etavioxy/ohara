@@ -70,7 +70,7 @@ The shared Web and Electron renderer owns the [workspace layout and tab behavior
 
 - Restored bounds are clamped to a currently attached display; a window whose saved display is gone opens on the primary display at its default size.
 - A page moved between windows is handed off atomically: the destination receives the page state before the source removes it, and the move does not re-send a control action.
-- A window opened by the application in response to a user gesture is permitted; the shell never opens windows automatically on restore, and the web build cannot promise automatic popups at all.
+- An explicit window-restore command can create a native window. Startup and the saved window set follow [app-workspace §Restore and concurrent windows](app-workspace.md#restore-and-concurrent-windows).
 
 ## System tray
 

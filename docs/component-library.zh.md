@@ -57,21 +57,7 @@
 | 差异查看器 | [workspace-editor §差异](views/workspace-editor.zh.md#差异与选区引用) |
 | 编辑器 | [workspace-editor](views/workspace-editor.zh.md) |
 
-每个深模块遵循同一形状，此处陈述一次，因为它是分层规则而非某个模块的接口：
-
-```typescript
-interface DeepModule<TData, TViewport, TSelection, TIntent> {
-  setSource(source: () => Promise<TData>): void;
-  setViewport(viewport: TViewport): void;
-  setSelection(selection: TSelection | null): void;
-  frame(): unknown;
-  hitTest(point: { x: number; y: number }): unknown;
-  subscribe(listener: (frame: unknown) => void): () => void;
-  onIntent(listener: (intent: TIntent) => void): () => void;
-}
-```
-
-接口没有布局选项、没有几何、没有渲染回调。调用方提供数据与视口，读取当前帧，询问某点命中了什么，并转发意图。两端之间的一切都是模块自己的事。
+深模块共享依赖和数据流规则，不强制使用同一组方法。所属文档定义调用方所需的最小接口。只有调用方需要时，契约才暴露视口或命中测试；渲染模块接收已准备好的数据，不接收异步取数回调。
 
 ## 工作台共用组件
 
@@ -100,8 +86,8 @@ interface DeepModule<TData, TViewport, TSelection, TIntent> {
 
 它暴露自己可能处于的每个状态。对未处理状态什么都不渲染的组件隐藏了一个缺陷；显式的空、不可用或失败状态是其契约的一部分。
 
-它无需浏览器即可测试。深模块的布局函数是纯的，因此其行为通过调用它来检查；只能靠看才能验证的组件，把逻辑放错了地方。
+模块逻辑可通过公开契约在浏览器之外检查。
 
 ## 验证
 
-基础件与组合件的检查断言调用方依赖的状态，而不是标记。深模块检查用已记录输入调用纯布局函数并比较结果，因此没有检查需要运行中的 Agent 或浏览器。断言组件不取数的检查，断言其模块图没有导入数据链路。
+基础件与组合件的检查断言调用方依赖的状态，而不是标记。深模块检查提供输入，核对公开输出或发出的意图；只有负责几何布局的模块才检查纯布局函数的结果。组件的导入图用于检查是否直接访问数据链路。

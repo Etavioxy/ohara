@@ -51,7 +51,7 @@ The table lists the workspace's tab types. Home, Run and Fork are tabs, just lik
 | `presentation` | A published presentation payload |
 | `editor` | Editing a document or draft |
 
-Every view is reachable from at least two entry points: the navigation surface and a reference from another object. A reference that cannot open its target is a defect, not a dead end.
+Application-level destinations (Home, Search, Probe, Memory, Toolset, Storage and Configuration) are reachable from navigation or the command palette. Specific Runs and Forks are reached through the session list, search or execution references. Reports and Editor tabs open from the objects or actions that supply their targets, not from permanent sidebar buttons. A viable reference opens its target; an inaccessible target shows the reason it cannot be opened.
 
 ## Default composition
 
@@ -71,13 +71,17 @@ Workspace window
 
 The left sidebar is outside the tab layout. An always-visible toggle in the window toolbar shows or hides it. Hiding the sidebar gives its width back to the tab area without closing any tabs; reopening it restores the sidebar, not a different tab. The toggle is operable by keyboard and exposes its expanded state. If the sidebar closes while focus is inside it, focus returns to the toggle; opening it from the toggle leaves focus there so the next Tab key enters the sidebar. Each window remembers its own choice. Sidebar visibility is independent of the document column folding in a narrow window.
 
-Sidebar navigation opens application tabs such as Home, Search and Configuration. The session list spans Runs and Chats; activating a session opens or activates its Run or Fork tab. It does not change the observed child execution in another tab. The connection indicator describes the host, not whether an execution is running. The command palette is a window-level overlay: layout commands use the focused group, and commands that act on a view use that view's context rather than the last Run the user visited.
+Selecting a Run or Fork in the session list opens or activates its tab without changing the observed child execution in another tab. The connection indicator describes the host, not whether an execution is running. The command palette is a window-level overlay: layout commands use the focused group, and commands that act on a view use that view's context rather than the last Run the user visited.
+
+### Session archive
+
+The session list offers **Archive** on a session and an **Archived Sessions** entry for finding and restoring archived items. The default list and Home's recent session list omit archived entries; search can still find them. Archiving an open session leaves its tabs open. **Restore to Session List** makes the entry visible in the default list again without opening a tab. Session Archive is local session organization, distinct from reopening a closed tab or restoring a storage backup.
 
 ### Tiled workspace
 
-The primary group starts focused with a Home tab. When no placement is specified, opening a view uses the focused group. Opening a Run displays the complete [run-workspace](views/run-workspace.md#composition) in its tab, not a fixed execution panel in the shell. The right document group expands on demand for related documents, reports and results that the reader opens alongside the primary view. A result shown inside the Run is distinct from a result opened as its own tab.
+The primary group starts focused with a Home tab. A default open that needs a new tab uses the focused group. Opening a Run displays the complete [run-workspace](views/run-workspace.md#composition) in its tab, not a fixed execution panel in the shell. The right document group expands on demand for related documents, reports and results that the reader opens alongside the primary view. A result shown inside the Run is distinct from a result opened as its own tab.
 
-In a narrow window the default document column folds without rewriting the saved arrangement. If it held focus, the primary group takes focus. Widening makes the document group visible again with its tabs and reading state intact. User-created splits are not treated as the default document column. In the default arrangement the primary group has the content width when the document column is folded; the navigation rail remains accessible outside that group.
+In a narrow window the default document column folds without rewriting the saved arrangement. If it held focus, the primary group takes focus. When the folded group contains tabs, a **Documents** control in the window toolbar shows that group in place of the primary group. A successful open makes the destination tab visible, whether it creates or reuses a tab. If that tab is in the folded group, show that group and focus the destination tab. **Back to Primary** returns focus to the primary group and restores its active tab and reading state. This switch is temporary and does not move tabs between groups. Widening shows both groups again with their tabs and reading state intact. User-created splits are not treated as the default document column.
 
 Progress and results are shown by default; debug information, raw record references and internal identifiers are collapsed until expanded. The default tiling is an initial state: readers can move, split or close tab groups and explicitly restore the default.
 
