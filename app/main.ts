@@ -1889,12 +1889,17 @@ const app = restoreWorkspace().then(() => mount(App, {
         refresh();
         return;
       }
+      // Same guard as every other read: a retry started before an authority reset must not write
+      // its body into the cache the reset just cleared.
+      const generation = recordReadGeneration;
       void records.read({
         hostId: servingHost(), recordRef, revision, authorizationRevision: authorizationRevision(),
       }).then((body) => {
+        if (generation !== recordReadGeneration) return;
         bodies.set(recordRef, body);
         unreadable.delete(recordRef);
       }).catch(() => {
+        if (generation !== recordReadGeneration) return;
         unreadable.add(recordRef);
       }).finally(() => refresh());
     },
