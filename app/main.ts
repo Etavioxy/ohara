@@ -550,9 +550,13 @@ function syncMemoryComparisons(previousViews: readonly ViewDescriptor[]): void {
  *
  * A reading-state change therefore advances the revision and writes no operation. Callers pass the
  * viewState they want merged, so the three sites cannot drift on how they spell the write.
+ *
+ * The kind is required rather than inferred. Folding three writers into one dropped the guard each
+ * of them had, so a callback naming a view of another kind would have merged a probe calendar into
+ * an editor and advanced its revision — a shape the per-kind validator then rejects on restore.
  */
-function saveReadingState(viewId: string, viewState: Record<string, unknown>): void {
-  const view = workspace.views.find((candidate) => candidate.viewId === viewId);
+function saveReadingState(kind: ViewDescriptor["kind"], viewId: string, viewState: Record<string, unknown>): void {
+  const view = workspace.views.find((candidate) => candidate.viewId === viewId && candidate.kind === kind);
   if (view === undefined) return;
   workspace = {
     ...workspace,
@@ -1610,7 +1614,9 @@ const app = restoreWorkspace().then(() => mount(App, {
     onProbeTagQueryState: (viewId: string, next: { query: string; open: boolean }) => {
       // "Transient reading state, coalesced like any other typing; they are not journal entries":
       // so no operation is recorded, while the revision still has to advance for the write to land.
-      saveReadingState(viewId, { query: next.query, open: next.open });
+      // No `refresh()`: the control owns the text it is showing, and re-deriving the shell on every
+      // keystroke would rebuild the field the reader is typing into.
+      saveReadingState("probe", viewId, { query: next.query, open: next.open });
     },
     onProbeTagFilter: (viewId: string, next: TagSelection) => {
       /**
@@ -1648,7 +1654,7 @@ const app = restoreWorkspace().then(() => mount(App, {
       return tab === "traits" || tab === "binding" ? tab : tab === "description" ? "description" : undefined;
     },
     onToolsetDetailTab: (viewId: string, tab: "description" | "traits" | "binding") => {
-      saveReadingState(viewId, { detailTab: tab });
+      saveReadingState("toolset", viewId, { detailTab: tab });
       refresh();
     },
     memorySelection: (viewId: string) => {
@@ -1697,7 +1703,7 @@ const app = restoreWorkspace().then(() => mount(App, {
     },
     memoryComparison: (viewId: string) => memoryComparisons.get(viewId),
     onProbeCalendar: (viewId: string, calendar: { month: string; timeZone: string; metric: "published" | "read" | "adopted" }) => {
-      saveReadingState(viewId, { calendar });
+      saveReadingState("probe", viewId, { calendar });
       refresh();
     },
     configurationViewState: (viewId: string) => configurationViewState(viewId),
