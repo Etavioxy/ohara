@@ -42,6 +42,10 @@ import {
   type GuideFacts, type GuidePath, type GuideProgress,
 } from "./link/guide-progress.ts";
 import { readUsageReading, type UsageReading } from "./link/usage-meter.ts";
+import {
+  emptyStorageManagement, readStorageSection,
+  type StorageManagementViewModel, type StorageSectionId,
+} from "./link/storage-view.ts";
 import "./render/app.css";
 
 const store = new InMemoryProjectionStore();
@@ -659,6 +663,25 @@ const configurationSessions = new Map<string, ConfigurationSession>();
 /** The sections the panels chose, by view identity. */
 const configurationSections = new Map<string, ConfigurationSectionId>();
 
+/**
+ * The section each Storage tab is on, by view identity.
+ *
+ * A section is a region of one page rather than a view identity, so it is not part of the
+ * descriptor: it belongs to the tab's own choice, and two Storage tabs may sit on
+ * different sections.
+ */
+const storageSections = new Map<string, StorageSectionId>();
+
+/**
+ * The storage page's state.
+ *
+ * The host serves no storage route in this build, so the state reports every section as
+ * unavailable with the capability it lacks. It is derived once rather than per view: the
+ * answer is the same for all of them, and recomputing it per render would suggest the
+ * client were polling a source it does not have.
+ */
+const storageModel: StorageManagementViewModel = emptyStorageManagement();
+
 /** The last refusal a panel showed, by view identity, until the next attempt. */
 const configurationErrors = new Map<string, { kind: "conflict" | "invalid" | "failed"; message: string }>();
 
@@ -1219,6 +1242,17 @@ const app = restoreWorkspace().then(() => mount(App, {
     onSessionArchiveChange: (sessionKey, archived: boolean) => void dispatch({
       kind: "session_archive", sessionKey, archived,
     }),
+    storageViewState: () => storageModel,
+    storageSection: (viewId: string) => storageSections.get(viewId) ?? readStorageSection(
+      workspace.views.find((view) => view.viewId === viewId)?.viewState,
+    ) ?? "usage",
+    onStorageSection: (viewId: string, section: StorageSectionId) => {
+      storageSections.set(viewId, section);
+      refresh();
+    },
+    // No `onOpenStorageEntry`: a bundle's own page does not exist in this build, and
+    // passing a handler that opens nothing would turn the row's identity into a control
+    // that neither navigates nor explains. The component renders it as text instead.
     configurationViewState: (viewId: string) => configurationViewState(viewId),
     firstUseGuide,
     onGuideSkip: (stepId: string) => {

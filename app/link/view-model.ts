@@ -43,7 +43,11 @@ export { CONFIGURATION_SECTIONS, readConfigurationSection, type ConfigurationPar
  */
 export { reviewGuide, type GuidePath, type GuideStep, type GuideStepView, type GuideView } from "./guide-progress.js";
 export { catalogMatches, type ToolsetCatalogNode, type ToolsetCatalogViewModel } from "./toolset-view.js";
-export { STORAGE_USAGE_CATEGORIES, type StorageUsageViewModel } from "./storage-view.js";
+export {
+  STORAGE_SECTIONS, STORAGE_USAGE_CATEGORIES, emptyStorageManagement, readStorageSection, storageTotal,
+  type ArchiveEntryView, type BackupEntryView, type IndexEntryView, type StorageManagementViewModel,
+  type StorageSectionId, type StorageSectionState, type StorageUsageViewModel,
+} from "./storage-view.js";
 export { currentProbeMonth, probeMonthCells, shiftProbeMonth, type ProbeCalendarMetric } from "./probe-calendar.js";
 import type { TimelineLane, TimelineWindow, TimelineMark, TimelineMarkState } from "./timeline-layout.js";
 

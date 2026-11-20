@@ -7,7 +7,8 @@
    * view model, and everything it does is an intent the caller handles.
    */
   import type { Appearance, GuideView, SearchHit, SearchState, ViewDescriptor, WorkspaceViewModel } from "../link/view-model.ts";
-  import { matchShellCommand } from "../link/view-model.ts";
+  import { matchShellCommand, readStorageSection } from "../link/view-model.ts";
+  import type { StorageManagementViewModel, StorageSectionId } from "../link/view-model.ts";
   import type { ConfigurationPanelState } from "../app-state.svelte.ts";
   import type { ConfigurationSectionId } from "../link/view-model.ts";
   // The two arrangement questions the shell asks are answered where the command
@@ -27,6 +28,7 @@
   import MemoryWorkspace from "./components/MemoryWorkspace.svelte";
   import ToolsetBrowser from "./components/ToolsetBrowser.svelte";
   import ConfigurationPanel from "./components/ConfigurationPanel.svelte";
+  import StorageManagement from "./components/StorageManagement.svelte";
 
   interface Props {
     /**
@@ -81,6 +83,16 @@
     onConfigurationRevert?: (viewId: string) => void;
     onConfigurationReload?: (viewId: string) => void;
     onConfigurationSave?: (viewId: string) => void;
+    /**
+     * The storage page's state and section.
+     *
+     * Read by view identity for the same reason the configuration panel is: two Storage
+     * tabs can sit on different sections, and a single value would show one tab the
+     * other's choice.
+     */
+    storageViewState?: (viewId: string) => StorageManagementViewModel | undefined;
+    storageSection?: (viewId: string) => StorageSectionId;
+    onStorageSection?: (viewId: string, section: StorageSectionId) => void;
     /**
      * The first-use path, when this session has one to show.
      *
@@ -140,6 +152,7 @@
     scenarioError, workspaceUnsaved, appearance, onAppearance,
     searchHost, searchViewState, onOpenSearch, onOpenProbes, onSearchProbes, onOpenMemory, onSearchMemory, onOpenToolset, onSearchToolset,
     configurationViewState: configurationViewStateOf, onConfigurationSection, onConfigurationEdit, onConfigurationRevert, onConfigurationReload, onConfigurationSave,
+    storageViewState, storageSection, onStorageSection,
     firstUseGuide, onGuideSkip, onGuideAcknowledge,
     historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout, draftsCleared,
     onOpenAttachedRun, onOpenInputEditor, onSearch, onMoreSearch, onOpenSearchHit,
@@ -211,6 +224,17 @@
    */
   function configurationPanel(viewId: string): ConfigurationPanelState["state"] {
     return configurationViewState(viewId)?.state ?? { kind: "loading" };
+  }
+
+  /**
+   * The section a Storage tab is on.
+   *
+   * The caller owns it: a section is a region of one document rather than a separate view
+   * identity, so it is not part of the derived view model, and the composition root is
+   * where the recorded choice lives.
+   */
+  function storageSectionOf(viewId: string): StorageSectionId {
+    return storageSection?.(viewId) ?? "usage";
   }
 
   /**
@@ -490,6 +514,14 @@
               <UnifiedSearch state={searchViewState(view.viewId)} host={searchHost}
                 onSearch={(text, kind) => onSearch(view.viewId, text, kind)} onMore={() => onMoreSearch(view.viewId)}
                 onOpen={onOpenSearchHit} />
+            {/key}
+          {:else if view?.kind === "storage"}
+            {#key view.viewId}
+              <StorageManagement
+                section={storageSectionOf(view.viewId)}
+                onSectionChange={(section) => onStorageSection?.(view.viewId, section)}
+                model={storageViewState?.(view.viewId)}
+              />
             {/key}
           {:else if view?.kind === "configuration"}
             {#key view.viewId}
