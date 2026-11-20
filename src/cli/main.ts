@@ -21,6 +21,7 @@ import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { providerConfigurationOf } from "./provider-configuration.js";
 import { configuredProfile } from "./configured-profile.js";
+import { resolveWorkspaceAssets } from "./workspace-assets.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
 import type { ExtensionOperation } from "../pi/extensions.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
@@ -1874,6 +1875,10 @@ const dependencies: CliDependencies = {
       // The durable identity, written down once so a restart reports the same host
       // with a new instance rather than a new host.
       hostId: hostIdentity(dataRoot()),
+      // `docs/views/run-workspace.md:28`: "The host serves built Web assets". Without
+      // this the host answers `/` with `no assets are configured`, so an installed
+      // package or a compiled binary would start a host that has no workspace to open.
+      ...workspaceAssets(),
     });
     const published = await server.listen();
     // The observation socket is served by the same HTTP server: the endpoint
@@ -2401,13 +2406,11 @@ const dependencies: CliDependencies = {
 
   async scenario(options: { packId: string; seed: string; port?: number }) {
     const { ScenarioHost } = await import("../scenarios/scenario-host.js");
-    const { existsSync: exists } = await import("node:fs");
     // The built SPA is what a browser opens; without it the host would answer
     // the enrollment URL with a 404 and look like a broken scenario.
-    const assets = join(import.meta.dirname, "..", "..", "app", "dist");
     const host = await ScenarioHost.open({
       packId: options.packId, seed: options.seed, port: options.port ?? 0,
-      ...(exists(assets) ? { assetsDirectory: assets } : {}),
+      ...workspaceAssets(),
     });
     // The host stays alive for the browser session; the process is the host.
     const shutdown = (): void => { void host.close().finally(() => process.exit(0)); };
@@ -2470,6 +2473,18 @@ function parseReferenceOrUndefined(reference: string): { id: string; revision: s
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The asset directory to hand a host, or no option at all when there is none.
+ *
+ * The host reports a missing directory rather than serving an empty one, so the
+ * option is left out instead of being passed as `undefined`: an unconfigured host
+ * answers every asset request with `no assets are configured`.
+ */
+function workspaceAssets(): { assetsDirectory?: string } {
+  const directory = resolveWorkspaceAssets({ moduleDirectory: import.meta.dirname, executablePath: process.execPath });
+  return directory === undefined ? {} : { assetsDirectory: directory };
 }
 
 /**
