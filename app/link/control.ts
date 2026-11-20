@@ -14,7 +14,17 @@
 export type ControlAction =
   | { kind: "stop"; executionId: string }
   | { kind: "resume"; executionId: string; checkpointId: string }
-  | { kind: "fork"; executionId: string; checkpointId: string; question: string };
+  | { kind: "fork"; executionId: string; checkpointId: string; question: string }
+  /**
+   * Sends a follow-up to one execution.
+   *
+   * `docs/run-lifecycle.md` §Actions: "`wake` on a running execution queues a
+   * follow-up at the next delivery boundary; on a waiting execution it activates
+   * work." One action covers both because the host decides which it is; a client that
+   * chose between "queue" and "activate" itself would be reporting a distinction it
+   * cannot see.
+   */
+  | { kind: "wake"; executionId: string; prompt: string };
 
 /** What the host reports about a submitted action. */
 export interface ControlOutcome {
@@ -69,6 +79,21 @@ export class ControlClient {
   fork(target: ControlTarget & { checkpointId: string; question: string; requestId: string }): Promise<ControlOutcome> {
     return this.#submit(
       { kind: "fork", executionId: target.executionId, checkpointId: target.checkpointId, question: target.question },
+      target.expectedRevision,
+      target.requestId,
+    );
+  }
+
+  /**
+   * Sends one follow-up.
+   *
+   * The prompt is sent with the action rather than as a document: `wake` carries the
+   * text the host delivers, and a separate write would leave a message queued with no
+   * prompt or a prompt with no message.
+   */
+  wake(target: ControlTarget & { prompt: string; requestId: string }): Promise<ControlOutcome> {
+    return this.#submit(
+      { kind: "wake", executionId: target.executionId, prompt: target.prompt },
       target.expectedRevision,
       target.requestId,
     );

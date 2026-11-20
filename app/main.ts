@@ -72,6 +72,21 @@ let simulated: DevelopmentState | undefined;
 /** Submissions whose outcome the host has not yet reported, keyed by host and request. */
 const pendingRequests = new PendingRequests();
 
+/**
+ * The follow-up this client is still waiting to have answered.
+ *
+ * The pending store holds outcomes, not action kinds, and a follow-up is the one
+ * action whose acceptance the reader is waiting on inside the composer rather than in
+ * the source list. It is tracked by the request identity that was recorded before it
+ * left, so it clears exactly when the host answers it.
+ */
+let outstandingFollowUp: string | undefined;
+
+function followUpPending(): boolean {
+  return outstandingFollowUp !== undefined && pendingRequests.entries()
+    .some((entry) => entry.requestId === outstandingFollowUp);
+}
+
 /** The device-local appearance, applied before the first render. */
 let appearance: Appearance = readAppearance();
 applyAppearance(appearance);
@@ -827,7 +842,16 @@ function selectedRevision(id: string): number | undefined {
 type ControlRequest =
   | { action: "stop" }
   | { action: "resume"; checkpointId: string }
-  | { action: "fork"; question: string };
+  | { action: "fork"; question: string }
+  /**
+   * A follow-up.
+   *
+   * It is a control rather than a document write: `docs/run-lifecycle.md` §Actions
+   * makes `wake` the action that queues or activates work, so it goes through the same
+   * submission path — recorded before it leaves, reconciled by its request identity —
+   * as stop and resume.
+   */
+  | { action: "wake"; prompt: string };
 
 /**
  * Submits one control action and reports a rejection rather than swallowing it.
@@ -852,11 +876,19 @@ async function submitControl(request: ControlRequest): Promise<void> {
   // The checkpoint a resume continues from, or the one a Fork branches at. Both
   // are chosen here so the reference can be recorded before the submission leaves:
   // a caller that has to await a response to learn the identity has nothing
-  // recorded for the loss the reference exists to survive.
-  const checkpointId = request.action === "stop"
-    ? undefined
-    : request.action === "resume" ? request.checkpointId : newestResumable(state, id);
-  if (request.action !== "stop" && checkpointId === undefined) return;
+  // recorded for the loss the reference exists to survive. A stop and a wake name
+  // none: neither continues work from a recorded position.
+  const needsCheckpoint = request.action === "resume" || request.action === "fork";
+  const checkpointId = request.action === "resume" ? request.checkpointId
+    : request.action === "fork" ? newestResumable(state, id) : undefined;
+  if (needsCheckpoint && checkpointId === undefined) return;
+  if (request.action === "wake" && request.prompt.trim().length === 0) {
+    // The control is disabled without a prompt; reaching here means the caller asked
+    // to send text it does not have.
+    scenarioError = "a follow-up needs a message";
+    refresh();
+    return;
+  }
   if (request.action === "fork" && request.question.trim().length === 0) {
     // The control is disabled without a question; reaching here means the caller
     // asked for a fork it cannot describe.
@@ -880,16 +912,22 @@ async function submitControl(request: ControlRequest): Promise<void> {
     return;
   }
   pendingRequests.submit({ hostId, requestId, executionId: id, answer: "submitted", answered: false });
+  if (request.action === "wake") outstandingFollowUp = requestId;
 
   try {
     const target = { executionId: id, expectedRevision: revision, requestId };
     let outcome: ControlOutcome;
     if (request.action === "stop") {
       outcome = await controls.stop(target);
+    } else if (request.action === "wake") {
+      // A follow-up is a control action here, not a separate message route: the host
+      // queues it behind a running execution or activates a waiting one, and the
+      // reader is told acceptance rather than completion like every other action.
+      outcome = await controls.wake({ ...target, prompt: request.prompt });
     } else if (checkpointId === undefined) {
-      // Unreachable: a non-stop action returns above when no frame was found. It
-      // is stated as a return rather than an assertion so the types agree without
-      // a `!` claiming what the code did not check.
+      // Unreachable: a checkpoint-bearing action returns above when no frame was
+      // found. It is stated as a return rather than an assertion so the types agree
+      // without a `!` claiming what the code did not check.
       return;
     } else if (request.action === "resume") {
       outcome = await controls.resume({ ...target, checkpointId });
@@ -910,6 +948,7 @@ async function submitControl(request: ControlRequest): Promise<void> {
       // A refusal is not an execution state, so the row is dropped rather than
       // recorded: the answer is that this submission will not happen.
       pendingRequests.settle({ hostId, requestId });
+      if (requestId === outstandingFollowUp) outstandingFollowUp = undefined;
       dispatch({ kind: "request_settled", hostId, requestId });
     }
     scenarioError = error instanceof Error ? error.message : "control_failed";
@@ -946,6 +985,10 @@ async function readOutstandingAnswers(): Promise<void> {
  * progress, and progress is not settlement.
  */
 function applyAnswer(key: PendingRequestKey, state: string): void {
+  // The follow-up's waiting state ends with any answer about it: a refusal settles it
+  // too, and leaving the composer sending forever would describe a request the host
+  // already declined.
+  if (key.requestId === outstandingFollowUp) outstandingFollowUp = undefined;
   if (isSettled(state)) {
     pendingRequests.settle(key);
     dispatch({ kind: "request_settled", hostId: key.hostId, requestId: key.requestId });
@@ -1169,6 +1212,15 @@ const app = restoreWorkspace().then(() => mount(App, {
       refresh();
     },
     onStop: () => void submitControl({ action: "stop" }),
+    /**
+     * Sends one follow-up through the control path.
+     *
+     * A follow-up is a host action, not a local message: it is recorded before it
+     * leaves and reconciled by its request identity like a stop, because the case a
+     * reference exists for — the answer lost on the way back — is the same case.
+     */
+    onSendFollowUp: (prompt: string) => void submitControl({ action: "wake", prompt }),
+    get followUpPending() { return followUpPending(); },
     onResume: (checkpointId: string) => void submitControl({ action: "resume", checkpointId }),
     onFork: (question: string) => void submitControl({ action: "fork", question }),
     get appearance() { return appearance; },

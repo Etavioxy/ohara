@@ -40,6 +40,10 @@
     onStop?: () => void;
     onResume?: (checkpointId: string) => void;
     onFork?: (question: string) => void;
+    /** Sends a follow-up to the execution this tab controls. */
+    onSendFollowUp?: (prompt: string) => void;
+    /** True while the last follow-up has not been answered. */
+    followUpPending?: boolean;
     onSelectView?: (viewId: string) => void;
     onNewTab?: () => void;
     onCloseView?: (viewId: string) => void;
@@ -114,7 +118,7 @@
   }
 
   let {
-    view, onStop, onResume, onFork,
+    view, onStop, onResume, onFork, onSendFollowUp, followUpPending,
     onSelectView, onCloseView, onNavigateView, onSplit, onFocusGroup, onSelectExecution, onNewTab,
     onPinTab, onDuplicateTab, onMoveTab, onCloseTabs, onReopenTab,
     onSidebarVisibilityChange, onSessionArchiveChange, onOpenSidebarEntry,
@@ -433,10 +437,13 @@
               trajectory={() => current.trajectory}
               timeline={current.timeline}
               controls={current.controls}
+              input={current.input}
               resumeChoices={current.resumeChoices}
               executions={current.executions}
               checkpoints={current.checkpoints}
               pending={current.pending}
+              {onSendFollowUp}
+              followUpPending={followUpPending}
               {onSelectExecution}
               {onStop}
               {onResume}

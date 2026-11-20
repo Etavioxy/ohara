@@ -117,7 +117,7 @@ interface WorkspaceViewModel {
   timeline?: TimelineWindow;
   checkpoints: { id: string; executionId: string; resumable: boolean }[];
   resumeChoices: { id: string; executionId: string; resumable: boolean }[];
-  controls: { stop: boolean; resume: boolean; fork: boolean };
+  controls: { stop: boolean; resume: boolean; fork: boolean; wake: boolean };
   pending: { hostId: string; requestId: string; executionId: string; answer: string; answered: boolean }[];
   refusedRequest?: { requestId: string; code: string; message: string };
   layout: LayoutViewModel;
@@ -132,6 +132,7 @@ interface WorkspaceViewModel {
       | { kind: "unavailable"; reason: string };
     visible: boolean;
   };
+  input: { available: boolean; effect: "queue" | "activate"; reason?: string };
   simulated?: SimulatedSource;
 }
 interface ShellCommand {

@@ -151,7 +151,22 @@ export interface WorkspaceViewModel {
    * observed.
    */
   resumeChoices: CheckpointChoice[];
-  controls: { stop: boolean; resume: boolean; fork: boolean };
+  controls: {
+    stop: boolean;
+    resume: boolean;
+    fork: boolean;
+    /**
+     * Whether a follow-up can be sent to the held execution.
+     *
+     * `docs/run-lifecycle.md` §Actions: "`wake` on a running execution queues a
+     * follow-up at the next delivery boundary; on a waiting execution it activates
+     * work… A stopped execution requires explicit resume, not an implicit wake.
+     * Terminal executions reject wake." So the answer is its own condition rather
+     * than any of the other three: a completed run offers no follow-up, while a
+     * waiting one does even though it has nothing to stop.
+     */
+    wake: boolean;
+  };
   /**
    * Actions that have been sent and have not been reported finished.
    *
@@ -188,6 +203,21 @@ export interface WorkspaceViewModel {
    * the sidebar sits beside the tiling tree and hiding it closes no tab.
    */
   sidebar: WorkspaceShellSidebar;
+  /**
+   * What a follow-up sent now would do.
+   *
+   * `docs/run-lifecycle.md` §Actions: "`wake` on a running execution queues a
+   * follow-up at the next delivery boundary; on a waiting execution it activates
+   * work." The distinction belongs in the view model because it is read from the
+   * execution's state, and the composer has to say which will happen before the
+   * reader presses Send rather than after.
+   */
+  input: {
+    available: boolean;
+    effect: "queue" | "activate";
+    /** Why it is unavailable, when it is. A reader needs the reason, not just a grey button. */
+    reason?: string;
+  };
   /**
    * The simulated source, when the host exposes a development surface.
    *
@@ -692,12 +722,36 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
       stop: canControl,
       resume: resumableHere,
       fork: resumableHere,
+      // A follow-up needs an execution that can still receive one. `stopping` is
+      // included in the refusal: the host is settling that execution, and a prompt
+      // queued behind a stop would either be dropped or resurrect work the reader
+      // asked to end.
+      wake: canControl && held !== undefined && held.state !== "stopping" && held.state !== "stopped",
     },
     ...(inputs.simulated === undefined ? {} : { simulated: inputs.simulated }),
     pending: inputs.pending,
     ...(state.refusedRequest === undefined ? {} : { refusedRequest: state.refusedRequest }),
     ...layout,
     sidebar: deriveSidebar(inputs),
+    input: (() => {
+      const wake = canControl && held !== undefined && held.state !== "stopping" && held.state !== "stopped";
+      if (!wake) {
+        return {
+          available: false,
+          effect: "activate" as const,
+          reason: state.connection !== "live"
+            ? "The connection is not live, so nothing can be sent to this execution."
+            : held === undefined
+              ? "No execution is held by this connection."
+              : held.state === "stopped" || held.state === "stopping"
+                ? "A stopped execution needs an explicit resume, not a follow-up."
+                : "This execution has finished; it does not accept follow-ups.",
+        };
+      }
+      // A running execution queues at the next delivery boundary; anything else that
+      // accepts a follow-up is not currently working, so the wake activates it.
+      return { available: true, effect: held.state === "running" ? "queue" as const : "activate" as const };
+    })(),
     // A stated selection is something Escape can clear; the run's default
     // execution is not, because the reader never chose it.
     commands: shellCommands(layout.layout, inputs.overlay, inputs.selectedExecutionId !== undefined && requested !== undefined),

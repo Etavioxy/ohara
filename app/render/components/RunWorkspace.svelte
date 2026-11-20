@@ -13,6 +13,7 @@
   import TrajectoryTimeline from "./TrajectoryTimeline.svelte";
   import ControlBar from "./ControlBar.svelte";
   import ExecutionList from "./ExecutionList.svelte";
+  import RunInputComposer from "./RunInputComposer.svelte";
 
   interface Props {
     session: WorkspaceViewModel["session"];
@@ -34,6 +35,11 @@
      * tab would submit against whichever execution the shell last held.
      */
     controls: WorkspaceViewModel["controls"];
+    /** What a follow-up would do now, and why it is unavailable when it is. */
+    input: WorkspaceViewModel["input"];
+    onSendFollowUp?: (prompt: string) => void;
+    /** True while the last follow-up has no answer yet. */
+    followUpPending?: boolean;
     resumeChoices: WorkspaceViewModel["resumeChoices"];
     executions: WorkspaceViewModel["executions"];
     checkpoints: WorkspaceViewModel["checkpoints"];
@@ -49,8 +55,8 @@
 
   let {
     session, mainDisplay, executionState, stopReason, trajectoryAvailable, trajectory, timeline,
-    controls, resumeChoices, executions, checkpoints, pending, onSelectExecution, onStop, onResume, onFork,
-    onOpenTrajectory, onCloseTrajectory, trajectoryOpen = false,
+    controls, input, resumeChoices, executions, checkpoints, pending, onSelectExecution, onStop, onResume, onFork,
+    onSendFollowUp, followUpPending, onOpenTrajectory, onCloseTrajectory, trajectoryOpen = false,
   }: Props = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
@@ -164,6 +170,18 @@
       <TrajectoryList rows={session} />
     </div>
     <div class="border-t p-2" style="border-color: var(--color-border)">
+      <!--
+        Input sits above the controls: a follow-up is what a reader usually does, and
+        the controls act on the same execution, so the thing that sends work and the
+        things that end it read as one block rather than two panels.
+      -->
+      <RunInputComposer
+        available={input.available}
+        effect={input.effect}
+        reason={input.reason}
+        onSubmit={onSendFollowUp}
+        sending={followUpPending ?? false}
+      />
       <ControlBar {controls} {resumeChoices} {executions} {pending} {onStop} {onResume} {onFork} />
     </div>
   </section>

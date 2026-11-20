@@ -53,7 +53,7 @@ describe("deriveViewModel", () => {
       resumeChoices: [],
       // Nothing is controllable while the connection has not confirmed a live
       // position, so a stop is not offered on a view that cannot submit one.
-      controls: { stop: false, resume: false, fork: false },
+      controls: { stop: false, resume: false, fork: false, wake: false },
       pending: [],
       layout: {
         kind: "tabs", id: "group-1", focused: true, activeViewId: "view-home",
@@ -93,6 +93,13 @@ describe("deriveViewModel", () => {
         ],
         sessions: { kind: "unavailable", reason: "This host does not list past sessions yet; the attached run is reachable from its Run tab." },
         visible: true,
+      },
+      // Nothing has confirmed a live position yet, so no follow-up can be sent; the
+      // reason names that rather than leaving the reader with a disabled button.
+      input: {
+        available: false,
+        effect: "activate",
+        reason: "The connection is not live, so nothing can be sent to this execution.",
       },
     });
   });
@@ -140,7 +147,7 @@ describe("deriveViewModel", () => {
     expect(view.unavailable).toEqual({ code: "forbidden", message: "the run is not observable" });
     // The run is not observable, so no control may be offered for it: a stop
     // submitted here would be a request against a run this principal cannot see.
-    expect(view.controls).toEqual({ stop: false, resume: false, fork: false });
+    expect(view.controls).toEqual({ stop: false, resume: false, fork: false, wake: false });
   });
 
   it("reports a refused request without reporting the run unavailable", () => {
@@ -213,7 +220,7 @@ describe("deriveViewModel", () => {
 
     const view = deriveViewModel(store.state(), viewInputs());
 
-    expect(view.controls).toEqual({ stop: true, resume: true, fork: true });
+    expect(view.controls).toEqual({ stop: true, resume: true, fork: true, wake: true });
     expect(JSON.stringify(view.controls)).not.toContain("kind");
   });
 
@@ -230,7 +237,7 @@ describe("deriveViewModel", () => {
     // The child executed none of the run's checkpoints, so resume and fork are
     // unavailable — and they are unavailable for the execution the stop names,
     // not for whichever one happens to be displayed.
-    expect(view.controls).toEqual({ stop: true, resume: false, fork: false });
+    expect(view.controls).toEqual({ stop: true, resume: false, fork: false, wake: true });
   });
 
   it("offers no control for an execution the run reports as finished", () => {
@@ -247,6 +254,45 @@ describe("deriveViewModel", () => {
     });
 
     expect(deriveViewModel(store.state(), viewInputs()).controls.stop).toBe(false);
+  });
+
+  it("says whether a follow-up would queue or start work, and refuses one to a stopped execution", () => {
+    // `docs/run-lifecycle.md` §Actions: "wake on a running execution queues a
+    // follow-up at the next delivery boundary; on a waiting execution it activates
+    // work… A stopped execution requires explicit resume, not an implicit wake."
+    // The reader has to know which will happen before pressing Send, not after.
+    const running = seeded();
+    running.apply({ type: "connection", state: "live" });
+    expect(deriveViewModel(running.state(), viewInputs()).input).toEqual({ available: true, effect: "queue" });
+
+    const waiting = seeded();
+    waiting.apply({ type: "connection", state: "live" });
+    waiting.apply({
+      type: "event",
+      runId: "execution-1",
+      cursor: "c2",
+      event: {
+        kind: "execution", executionId: "execution-1", revision: 4,
+        execution: { id: "execution-1", role: "main", generation: "1", state: "waiting", revision: 4 },
+      },
+    });
+    expect(deriveViewModel(waiting.state(), viewInputs()).input.effect).toBe("activate");
+
+    const stopped = seeded();
+    stopped.apply({ type: "connection", state: "live" });
+    stopped.apply({
+      type: "event",
+      runId: "execution-1",
+      cursor: "c2",
+      event: {
+        kind: "execution", executionId: "execution-1", revision: 4,
+        execution: { id: "execution-1", role: "main", generation: "1", state: "stopped", revision: 4 },
+      },
+    });
+    const closed = deriveViewModel(stopped.state(), viewInputs());
+    expect(closed.input.available).toBe(false);
+    // The reason names what to do instead of leaving a greyed control unexplained.
+    expect(closed.input.reason).toContain("resume");
   });
 
   it("keeps a child execution out of the session surface", () => {
@@ -430,7 +476,7 @@ describe("deriveViewModel", () => {
     }, { at: "2026-01-02T09:00:00Z", operationId: "open-other" }).snapshot;
     const view = deriveViewModel(store.state(), viewInputs({ workspace }));
     expect(view.activeView).toMatchObject({ viewId: "view-other-run", awaitingRun: true });
-    expect(view.controls).toEqual({ stop: false, resume: false, fork: false });
+    expect(view.controls).toEqual({ stop: false, resume: false, fork: false, wake: false });
   });
 
   it("renders the saved split arrangement with its focused view", () => {
