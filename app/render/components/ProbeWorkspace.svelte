@@ -5,6 +5,7 @@
   import ProbeReport from "./ProbeReport.svelte";
   import ProbeReuseMatrix from "./ProbeReuseMatrix.svelte";
   import TagSelectionControl from "./TagSelection.svelte";
+  import ProbeCardList from "./ProbeCardList.svelte";
 
   interface Props {
     revision?: string;
@@ -53,7 +54,16 @@
   </div>
   <section class="probe-section" aria-label="Probe revisions">
     <h3>{day ? dayLabel.format(new Date(`${day}T00:00:00Z`)) : "Probe revisions"}</h3>
-    <p>The activity feed is unavailable. Search can still find indexed Probe records separately from this calendar.</p>
+    <!--
+      The list reports why it has no rows. This host serves no feed of retained Probes, so the
+      reason names that capability rather than showing an empty list, which would read as a
+      corpus with nothing in it.
+    -->
+    <ProbeCardList
+      rows={undefined}
+      unavailableReason="This host does not list retained Probes yet. Search can still find indexed Probe records separately from this calendar."
+      {tagFilter}
+    />
     <button class="search-probes" type="button" onclick={onSearchProbes}>Search Probes</button>
   </section>
   <details class="probe-section">

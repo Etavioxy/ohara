@@ -57,6 +57,16 @@ export {
   type TagCandidate, type TagSelection,
 } from "./tag-selection.js";
 /**
+ * The Probe card projection.
+ *
+ * Re-exported because the list renders it: a card whose brief could not be read is a shape
+ * the renderer has to distinguish from one that published no summary.
+ */
+export {
+  filterProbeRows, readProbeRow,
+  type ProbeCard, type ProbeRow, type UnavailableProbeCard,
+} from "./probe-card.js";
+/**
  * The guidance capability's shared vocabulary.
  *
  * Re-exported like the configuration panel's: the render layer may import only this
