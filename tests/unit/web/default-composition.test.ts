@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { emptyWorkspace, applyIntent, openView } from "../../../app/link/workspace.js";
-import { deriveViewModel } from "../../../app/link/view-model.js";
+import { deriveViewModel, foldedDocumentsGroup } from "../../../app/link/view-model.js";
 import { viewInputs } from "../../support/view-inputs.js";
 import { regionsOf } from "../../support/layout.js";
 import { InMemoryProjectionStore } from "../../../app/link/projection-store.js";
@@ -91,5 +91,42 @@ describe("the default workspace composition", () => {
     }).snapshot;
 
     expect(regionsOf(closed)).toHaveLength(2);
+  });
+
+  it("names the folded documents column only when it holds a tab", () => {
+    // `docs/app-experience.md` §Shared shell: the Documents control appears when
+    // the folded group contains tabs. An empty folded column has no destination,
+    // so offering the switch would move the reader to a blank region.
+    const empty = deriveViewModel(store().state(), viewInputs({ workspace: emptyWorkspace("profile-1") }));
+    expect(empty.layout.kind).toBe("split");
+    expect(foldedDocumentsGroup(empty.layout)).toBeUndefined();
+
+    const right = regionsOf(emptyWorkspace("profile-1"))[1]!;
+    const context = { at: "2026-01-02T09:00:00.000Z", operationId: "op-layout" };
+    // Two views, so moving one into the folded column leaves the primary column
+    // nonempty and the default split intact; moving the only tab would collapse
+    // the empty branch, which is a different arrangement.
+    const withRun = openView(emptyWorkspace("profile-1"), {
+      kind: "open", viewId: "view-run", placement: "tab",
+      view: { hostId: "host-1", kind: "run", target: { recordRef: "ohara://execution/run-1" }, viewState: {} },
+    }, context).snapshot;
+    const moved = applyIntent(withRun, { kind: "move", viewId: "view-home", destinationId: right.id, index: 0 }, context).snapshot;
+    const derived = deriveViewModel(store().state(), viewInputs({ workspace: moved }));
+    // The moved home tab sits in the folded column, so the control has a target.
+    expect(foldedDocumentsGroup(derived.layout)?.id).toBe(right.id);
+  });
+
+  it("does not treat a reader-created split as the documents column", () => {
+    // A split the reader made is not the default composition's column: folding it
+    // would hide a region they created and offer a switch that rewrites nothing.
+    const context = { at: "2026-01-02T09:00:00.000Z", operationId: "op-split" };
+    const split = openView(emptyWorkspace("profile-1"), {
+      kind: "open", viewId: "search", placement: "split-down",
+      view: { kind: "search", hostId: "host-1", target: {}, viewState: {} },
+    }, context).snapshot;
+    const derived = deriveViewModel(store().state(), viewInputs({ workspace: split }));
+
+    expect(derived.layout.kind).toBe("split");
+    expect(foldedDocumentsGroup(derived.layout)).toBeUndefined();
   });
 });

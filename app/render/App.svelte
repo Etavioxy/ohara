@@ -11,7 +11,7 @@
   // The two arrangement questions the shell asks are answered where the command
   // list asks them too: one walker, so the keys and the enabled state cannot
   // disagree about which region is current.
-  import { focusedRegion as focusedRegionOf, tabRegions as tabRegionsOf } from "../link/view-model.ts";
+  import { focusedRegion as focusedRegionOf, foldedDocumentsGroup, tabRegions as tabRegionsOf } from "../link/view-model.ts";
   import ExecutionList from "./components/ExecutionList.svelte";
   import RunWorkspace from "./components/RunWorkspace.svelte";
   import WorkspaceSidebar from "./components/WorkspaceSidebar.svelte";
@@ -115,6 +115,33 @@
    */
   const SIDEBAR_PANEL_ID = "workspace-sidebar";
   let sessionList = $state<"default" | "archived">("default");
+
+  /**
+   * Which column a narrow window shows.
+   *
+   * Temporary presentation state, so it lives in the shell rather than in the
+   * saved layout: widening the window shows both columns again and no tab moved.
+   */
+  let narrowColumn = $state<"primary" | "documents">("primary");
+  const documentsGroup = $derived(foldedDocumentsGroup(current.layout));
+
+  /**
+   * A successful open makes its destination visible.
+   *
+   * If the destination is a tab in the folded documents column, showing that
+   * column is part of the open: opening something the reader cannot see is an
+   * open that did not happen. The switch is presentation only — no tab moves —
+   * and it is driven here rather than in the layout because only the shell knows
+   * what the open was for.
+   */
+  $effect(() => {
+    const active = current.activeView;
+    if (active === undefined) return;
+    const folded = documentsGroup;
+    if (folded !== undefined && folded.views.some((view) => view.viewId === active.viewId)) {
+      narrowColumn = "documents";
+    }
+  });
 
   /** Opens one sidebar row, which is the same intent a tab does. */
   function openSidebarEntry(view: Omit<ViewDescriptor, "viewId">): void {
@@ -243,6 +270,9 @@
     connection={current.connection}
     {appearance}
     {onAppearance}
+    {narrowColumn}
+    onNarrowColumnChange={(column) => narrowColumn = column}
+    documentsAvailable={documentsGroup !== undefined}
   />
 
   <!--
@@ -334,6 +364,7 @@
         {onMoveTab}
         {onCloseTabs}
         {onReopenTab}
+        {narrowColumn}
       >
         {#snippet content(view)}
           {#if view?.kind === "home"}

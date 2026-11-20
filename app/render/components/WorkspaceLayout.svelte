@@ -23,16 +23,32 @@
     onMoveTab: (viewId: string, groupId: string, index: number) => void;
     onCloseTabs: (groupId: string, mode: "others" | "unpinned", keepViewId?: string) => void;
     onReopenTab: () => void;
+    /**
+     * Which column a narrow window is showing.
+     *
+     * `documents` shows the folded default column in place of the primary one.
+     * It moves no tab: widening the window shows both again with their reading
+     * state intact.
+     */
+    narrowColumn?: "primary" | "documents";
   }
 
   let {
     layout, content, onSelectView, onCloseView, onSplit, onFocusGroup, onNavigateView,
-    onPinTab, onDuplicateTab, onMoveTab, onCloseTabs, onReopenTab,
+    onPinTab, onDuplicateTab, onMoveTab, onCloseTabs, onReopenTab, narrowColumn = "primary",
   }: Props = $props();
 
   const regions = $derived(tabRegions(layout));
+  /**
+   * The groups a narrow window is not currently showing.
+   *
+   * The layout decides which column a narrow window is on, so the hidden set is
+   * read from that one state rather than from a CSS breakpoint: a menu that
+   * offered a hidden column as a destination would move a tab somewhere the
+   * reader cannot see it, and the breakpoint and the switch could disagree.
+   */
   const foldedRegions = $derived(new Set(layout.kind === "split" && layout.foldSecondOnNarrow
-    ? tabRegions(layout.second).map((group) => group.id) : []));
+    ? tabRegions(narrowColumn === "documents" ? layout.first : layout.second).map((group) => group.id) : []));
   type TabRegion = Extract<LayoutViewModel, { kind: "tabs" }>;
   type TabDropPreview = { groupId: string; index: number; anchor?: string; side: "before" | "after" | "end"; label: string };
   let maximizedGroupId = $state<string>();
@@ -118,17 +134,18 @@
 
 {#snippet region(node: LayoutViewModel)}
   {#if node.kind === "split"}
+    {@const folds = node.foldSecondOnNarrow === true}
+    {@const showSecond = folds && narrowColumn === "documents"}
+    {@const showFirst = !folds || narrowColumn === "primary"}
     <div class="flex min-h-0 min-w-0 flex-1 gap-2" class:flex-col={node.axis === "vertical"}>
       <div class="flex min-h-0 min-w-0"
-        class:layout-hidden={hiddenByMaximize(node.first) && !node.foldSecondOnNarrow}
-        class:lg:hidden={hiddenByMaximize(node.first) && node.foldSecondOnNarrow}
+        class:layout-hidden={!showFirst || hiddenByMaximize(node.first)}
         style={`flex:${node.ratio} 1 0`}>
         {@render region(node.first)}
       </div>
       <div
         class="flex min-h-0 min-w-0"
-        class:layout-hidden={hiddenByMaximize(node.second)}
-        class:max-lg:hidden={node.foldSecondOnNarrow}
+        class:layout-hidden={!showSecond || hiddenByMaximize(node.second)}
         style={`flex:${1 - node.ratio} 1 0`}
       >
         {@render region(node.second)}
@@ -255,7 +272,7 @@
             <button type="button" disabled={activeIndex >= node.views.length - 1} onclick={() => void moveTab(activeView.viewId, node.id, activeIndex + 1)}>Move later</button>
             {#each regions as destination, regionIndex (destination.id)}
               {#if destination.id !== node.id}
-                <button type="button" class:max-lg:hidden={foldedRegions.has(destination.id)} onclick={() => void moveTab(activeView.viewId, destination.id, destination.views.length)}>
+                <button type="button" class:layout-hidden={foldedRegions.has(destination.id)} onclick={() => void moveTab(activeView.viewId, destination.id, destination.views.length)}>
                   Move to region {regionIndex + 1}{destination.views.length === 0 ? " (empty)" : ""}
                 </button>
               {/if}

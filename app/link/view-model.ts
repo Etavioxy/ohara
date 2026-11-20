@@ -1022,3 +1022,20 @@ export function focusedRegion(layout: LayoutViewModel): Extract<LayoutViewModel,
   const groups = tabRegions(layout);
   return groups.find((group) => group.focused) ?? groups[0];
 }
+
+/**
+ * The default documents column of a narrow window, when there is one to show.
+ *
+ * `docs/app-experience.md` §Shared shell: in a narrow window the default
+ * documents column folds without rewriting the saved arrangement, and a
+ * **Documents** control shows it in place of the primary group when it holds
+ * tabs. The column is identified by the split the snapshot reserves for the
+ * default composition, so a split the reader created is never treated as it.
+ *
+ * An empty folded column has no destination, so it is not offered: switching to
+ * it would move the reader to a blank region.
+ */
+export function foldedDocumentsGroup(layout: LayoutViewModel): Extract<LayoutViewModel, { kind: "tabs" }> | undefined {
+  if (layout.kind !== "split" || layout.foldSecondOnNarrow !== true) return undefined;
+  return tabRegions(layout.second).find((group) => group.views.length > 0);
+}

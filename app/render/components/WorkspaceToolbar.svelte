@@ -17,10 +17,20 @@
     connection: WorkspaceViewModel["connection"];
     appearance?: Appearance;
     onAppearance?: (next: Appearance) => void;
+    /**
+     * The narrow-window switch between the primary and documents columns.
+     *
+     * `documents` is offered only when the folded column holds tabs, and the
+     * switch is temporary: it moves which column is shown, never a tab.
+     */
+    narrowColumn?: "primary" | "documents";
+    onNarrowColumnChange?: (column: "primary" | "documents") => void;
+    documentsAvailable?: boolean;
   }
 
   let {
     panelId, sidebarVisible, onSidebarVisibilityChange, connection, appearance, onAppearance,
+    narrowColumn = "primary", onNarrowColumnChange, documentsAvailable = false,
   }: Props = $props();
 
   const select = "rounded border px-1 py-0.5 text-[length:var(--text-sm)]";
@@ -55,6 +65,20 @@
       </svg>
       Sidebar
     </button>
+    {#if documentsAvailable}
+      <!--
+        Shown only while the folded documents column holds tabs. The switch is
+        temporary: widening the window shows both columns again, and no tab moves
+        between them.
+      -->
+      <button
+        type="button"
+        class="rounded-md border px-2 py-1 text-[length:var(--text-sm)]"
+        style="border-color: var(--color-border)"
+        aria-pressed={narrowColumn === "documents"}
+        onclick={() => onNarrowColumnChange?.(narrowColumn === "documents" ? "primary" : "documents")}
+      >{narrowColumn === "documents" ? "Back to Primary" : "Documents"}</button>
+    {/if}
     <h1 class="text-[length:var(--text-lg)] font-medium tracking-wide">O'Hara</h1>
   </div>
   <div class="flex items-center gap-2">
