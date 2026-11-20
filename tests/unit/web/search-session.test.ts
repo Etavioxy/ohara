@@ -7,7 +7,7 @@ it("keeps the submitted kind filter on subsequent pages and drops results after 
     requests.push(request);
     return { queryId: request.queryId, snapshotRevision: "1", hits: [], completeness: "partial", state: "partial", nextCursor: "p2" };
   }, () => "id");
-  await search.submit("notes", "memory");
+  await search.submit({ text: "notes", kind: "memory" });
   await search.more();
   expect(requests).toEqual([
     { text: "notes", queryId: "id", kinds: ["memory"] },
@@ -20,7 +20,7 @@ it("keeps the submitted kind filter on subsequent pages and drops results after 
 it("does not publish a pending response after the session is cleared", async () => {
   let respond: (page: SearchPage) => void = () => { throw new Error("no search request"); };
   const search = createSearchSession(() => new Promise((resolve) => { respond = resolve; }), () => "id");
-  const pending = search.submit("previous query");
+  const pending = search.submit({ text: "previous query" });
   search.clear();
   respond({ queryId: "id", snapshotRevision: "1", hits: [], completeness: "complete", state: "ok" });
   await pending;
@@ -30,8 +30,8 @@ it("does not publish a pending response after the session is cleared", async () 
 it("discards superseded queries and never appends a page from another snapshot", async () => {
   const pending = new Map<string, (page: SearchPage) => void>();
   const search = createSearchSession((request) => new Promise((resolve) => pending.set(request.cursor ?? request.text, resolve)), () => "query");
-  const older = search.submit("old");
-  const latest = search.submit("new");
+  const older = search.submit({ text: "old" });
+  const latest = search.submit({ text: "new" });
   const page = { queryId: "query", snapshotRevision: "1", hits: [], completeness: "partial", nextCursor: "page-two", state: "partial" } as const;
   pending.get("new")?.({ ...page, hits: [] });
   await latest;

@@ -349,6 +349,20 @@ export function openView(snapshot: WorkspaceSnapshot, intent: Extract<ViewIntent
   };
 }
 
+/** Whether two filter sets describe the same query. */
+function sameSearchCriteria(left: SearchCriteria, right: SearchCriteria): boolean {
+  // Order-independent for the lists: two selections made in a different order are one query.
+  const normalized = (criteria: SearchCriteria): string => JSON.stringify({
+    text: criteria.text,
+    kind: criteria.kind ?? null,
+    kinds: [...(criteria.kinds ?? [])].sort(),
+    tagKeys: [...(criteria.tagKeys ?? [])].sort(),
+    tagMode: criteria.tagMode ?? "all",
+    date: criteria.date ?? null,
+  });
+  return normalized(left) === normalized(right);
+}
+
 export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent, context: IntentContext): IntentResult {
   switch (intent.kind) {
     case "open":
@@ -396,7 +410,15 @@ export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent
       const criteria = readSearchCriteria({ ...intent.criteria });
       if (view?.kind !== "search" || criteria === undefined) return { snapshot, unsupported: "search_filters" };
       const previous = readSearchCriteria(view.viewState);
-      if (previous?.text === criteria.text && previous.kind === criteria.kind) return { snapshot };
+      /**
+       * Every filter counts as a change, not only the text.
+       *
+       * Comparing text alone would treat a new tag, a flipped mode or a date range as no change,
+       * so the results would stay narrowed by the old filter while the view state claimed the new
+       * one — and the journal would not record a filter change the reader did make.
+       */
+      const unchanged = previous !== undefined && sameSearchCriteria(previous, criteria);
+      if (unchanged) return { snapshot };
       const views = snapshot.views.map((candidate) => candidate === view ? { ...view, viewState: { ...criteria } } : candidate);
       return { snapshot: { ...snapshot, revision: snapshot.revision + 1, views }, operation: operation(context, "filter_change", view.viewId) };
     }

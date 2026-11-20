@@ -22,7 +22,7 @@ import { PendingRequests, type PendingRequestKey } from "./link/pending-requests
 import { isSettled, reconcileOutstanding } from "./link/pending-reconcile.ts";
 
 import { markWorkspaceUnsaved, configurationViewState, publishConfigurationViews, publishSearchViews, searchViewState, publishViewState, viewState, workspaceUnsaved, type ConfigurationPanelState } from "./app-state.svelte.ts";
-import { createSearchSession, readSearchCriteria, SearchRestart, type SearchHit, type SearchPage, type SearchState } from "./link/search-session.ts";
+import { createSearchSession, readSearchCriteria, SearchRestart, type SearchCriteria, type SearchHit, type SearchPage, type SearchState } from "./link/search-session.ts";
 import { openWorkspacePersistence, openWorkspaceSession } from "./link/workspace-persistence.ts";
 import { QueryCache } from "./link/query-cache.ts";
 import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentCommand } from "./link/development.ts";
@@ -168,7 +168,14 @@ function searchStateForView(viewId: string): SearchState | undefined {
   return criteria === undefined ? undefined : { ...criteria, status: "idle" };
 }
 
-async function runSearch(viewId: string, text?: string, kind?: SearchHit["kind"]): Promise<void> {
+/**
+ * Runs one search, or asks for the next page when no criteria were supplied.
+ *
+ * The criteria carry every filter the contract declares — kinds, tags with a mode, and a date
+ * range with its zone — because the host accepts all of them: a client that sent only text would
+ * leave the search engine's filters unreachable from the surface that promises them.
+ */
+async function runSearch(viewId: string, criteria?: SearchCriteria): Promise<void> {
   if (!workspace.views.some((view) => view.viewId === viewId && view.kind === "search" && view.hostId === servingHost())) return;
   let session = searchSessions.get(viewId);
   if (session === undefined) {
@@ -185,10 +192,22 @@ async function runSearch(viewId: string, text?: string, kind?: SearchHit["kind"]
     }, () => crypto.randomUUID());
     searchSessions.set(viewId, session);
   }
-  if (text !== undefined) {
-    void dispatch({ kind: "search_filters", viewId, criteria: { text, ...(kind === undefined ? {} : { kind }) } });
+  if (criteria !== undefined) {
+    // The descriptor records the filters so a restored tab re-runs the same query rather than an
+    // empty one; the session's own state carries them for the pages already shown.
+    void dispatch({
+      kind: "search_filters", viewId,
+      criteria: {
+        text: criteria.text,
+        ...(criteria.kind === undefined ? {} : { kind: criteria.kind }),
+        ...(criteria.kinds === undefined ? {} : { kinds: criteria.kinds }),
+        ...(criteria.tagKeys === undefined ? {} : { tagKeys: criteria.tagKeys }),
+        ...(criteria.tagMode === undefined ? {} : { tagMode: criteria.tagMode }),
+        ...(criteria.date === undefined ? {} : { date: criteria.date }),
+      },
+    });
   }
-  const pending = text === undefined ? session.more() : session.submit(text, kind);
+  const pending = criteria === undefined ? session.more() : session.submit(criteria);
   publishSearch();
   await pending;
   publishSearch();
@@ -1405,7 +1424,7 @@ const app = restoreWorkspace().then(() => mount(App, {
     onOpenToolset: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-toolset",
       view: { kind: "toolset", hostId: servingHost(), target: {}, viewState: { ...initialViewState("toolset") } } }),
     onSearchToolset: () => openScopedSearch("toolset"),
-    onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void runSearch(viewId, text, kind),
+    onSearch: (viewId: string, criteria: SearchCriteria) => void runSearch(viewId, criteria),
     onMoreSearch: (viewId: string) => void runSearch(viewId),
     onOpenAttachedRun: () => {
       const attached = store.state().runId;

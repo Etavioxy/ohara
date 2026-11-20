@@ -21,7 +21,7 @@ import type { ComparisonRefusal, DiffLine } from "./memory-diff.js";
 import { declaresViewState, initialViewState, readViewState } from "./view-state.js";
 export { deriveUsageMeter, readUsageReading, type MeterValue, type UsageMeterViewModel, type UsageReading } from "./usage-meter.js";
 export { hitTestTimeline, layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom } from "./timeline-layout.js";
-export type { SearchHit, SearchState } from "./search-session.js";
+export type { SearchCriteria, SearchHit, SearchState } from "./search-session.js";
 /**
  * The target a sidebar row opens.
  *

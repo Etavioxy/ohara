@@ -6,7 +6,7 @@
    * no projection, no socket and no cursor: everything it shows arrives as a
    * view model, and everything it does is an intent the caller handles.
    */
-  import type { Appearance, GuideView, SearchHit, SearchState, ViewDescriptor, WorkspaceViewModel } from "../link/view-model.ts";
+  import type { Appearance, GuideView, SearchCriteria, SearchHit, SearchState, ViewDescriptor, WorkspaceViewModel } from "../link/view-model.ts";
   import { matchShellCommand, readStorageSection } from "../link/view-model.ts";
   import type { StorageManagementViewModel, StorageSectionId } from "../link/view-model.ts";
   import type { PresentationViewModel } from "../link/view-model.ts";
@@ -167,7 +167,7 @@
     onSearchToolset: () => void;
     onOpenAttachedRun: () => void;
     onOpenInputEditor: (input: "about-me" | "whither") => void;
-    onSearch: (viewId: string, text: string, kind?: SearchHit["kind"]) => void;
+    onSearch: (viewId: string, criteria: SearchCriteria) => void;
     onMoreSearch: (viewId: string) => void;
     onOpenSearchHit: (hit: SearchHit) => void;
     onOpenTrajectory?: () => void;
@@ -575,7 +575,7 @@
           {:else if view?.kind === "search"}
             {#key view.viewId}
               <UnifiedSearch state={searchViewState(view.viewId)} host={searchHost}
-                onSearch={(text, kind) => onSearch(view.viewId, text, kind)} onMore={() => onMoreSearch(view.viewId)}
+                onSubmit={(criteria) => onSearch(view.viewId, criteria)} onMore={() => onMoreSearch(view.viewId)}
                 onOpen={onOpenSearchHit} />
             {/key}
           {:else if view?.kind === "storage"}

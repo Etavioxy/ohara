@@ -252,6 +252,51 @@ describe("workspace navigation", () => {
   });
 });
 
+describe("search filters", () => {
+  const searchView = (criteria: Record<string, unknown>): WorkspaceSnapshot => openView(emptyWorkspace("profile-1"), {
+    kind: "open", viewId: "view-search",
+    view: { hostId: "host-1", kind: "search", target: {}, viewState: criteria },
+    placement: "tab",
+  }, { at: "2026-01-02T09:00:00.000Z", operationId: "op-1" }).snapshot;
+
+  it("records a changed filter even when the text is unchanged", () => {
+    /**
+     * `docs/views/global-search.md` §Page contract declares kinds, tags with a mode and a date
+     * range beside the text. A comparison that looked only at the text would leave the results
+     * narrowed by the old filter while the view state claimed the new one, and the journal would
+     * miss a filter change the reader did make.
+     */
+    const initial = searchView({ text: "parser" });
+    const tagged = applyIntent(initial, {
+      kind: "search_filters", viewId: "view-search",
+      criteria: { text: "parser", tagKeys: ["rewrite"], tagMode: "all" },
+    }, { at: "2026-01-02T09:00:01.000Z", operationId: "op-2" });
+
+    expect(tagged.operation).toMatchObject({ kind: "filter_change", viewId: "view-search" });
+    expect(tagged.snapshot.views.find((view) => view.viewId === "view-search")?.viewState)
+      .toMatchObject({ tagKeys: ["rewrite"], tagMode: "all" });
+
+    // A date range alone is also a change.
+    const dated = applyIntent(initial, {
+      kind: "search_filters", viewId: "view-search",
+      criteria: { text: "parser", date: { from: "2026-01-01", until: "2026-02-01", timeZone: "UTC" } },
+    }, { at: "2026-01-02T09:00:02.000Z", operationId: "op-3" });
+    expect(dated.operation).toMatchObject({ kind: "filter_change" });
+  });
+
+  it("treats an identical filter set as no change, whatever order the list arrived in", () => {
+    const initial = searchView({ text: "parser", kinds: ["run", "memory"], tagKeys: ["a", "b"], tagMode: "any" });
+    const same = applyIntent(initial, {
+      kind: "search_filters", viewId: "view-search",
+      criteria: { text: "parser", kinds: ["memory", "run"], tagKeys: ["b", "a"], tagMode: "any" },
+    }, { at: "2026-01-02T09:00:03.000Z", operationId: "op-4" });
+
+    // Two selections made in a different order are one query, so nothing is recorded.
+    expect(same.operation).toBeUndefined();
+    expect(same.snapshot.revision).toBe(initial.revision);
+  });
+});
+
 describe("session archive", () => {
   const context = { at: "2026-01-02T09:00:00.000Z", operationId: "op-archive" };
   const sessionKey = { hostId: "host-1", executionId: "execution-1" };
