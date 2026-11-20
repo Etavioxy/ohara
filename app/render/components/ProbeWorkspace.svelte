@@ -1,14 +1,25 @@
 <script lang="ts">
   import { currentProbeMonth, shiftProbeMonth, type ProbeCalendarMetric } from "../../link/view-model.ts";
+  import type { TagSelection } from "../../link/view-model.ts";
   import ProbeCalendar from "./ProbeCalendar.svelte";
   import ProbeReport from "./ProbeReport.svelte";
   import ProbeReuseMatrix from "./ProbeReuseMatrix.svelte";
+  import TagSelectionControl from "./TagSelection.svelte";
 
   interface Props {
     revision?: string;
     onSearchProbes: () => void;
+    /**
+     * The live tag filter of this page.
+     *
+     * Passed in because `docs/views/probe-workspace.md` §Tag selection state makes the
+     * component's state part of the page's `viewState` rather than a store of its own: the
+     * page owns it, and a restored page reopens with the same selection.
+     */
+    tagFilter?: TagSelection;
+    onTagFilter?: (next: TagSelection) => void;
   }
-  let { revision, onSearchProbes }: Props = $props();
+  let { revision, onSearchProbes, tagFilter, onTagFilter }: Props = $props();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let month = $state(currentProbeMonth(new Date(), timeZone));
   let metric = $state<ProbeCalendarMetric>("published");
@@ -23,6 +34,16 @@
   </header>
   {#if revision !== undefined}
     <div class="probe-section"><ProbeReport {revision} /></div>
+  {/if}
+  {#if tagFilter && onTagFilter}
+    <!--
+      Above the calendar, because the filter narrows what the calendar and the list count:
+      a reader who filters expects the counts below to follow, and a control placed after
+      them would look like a search over results already shown.
+    -->
+    <div class="probe-section">
+      <TagSelectionControl value={tagFilter} onChange={(next) => onTagFilter(next)} />
+    </div>
   {/if}
   <div class="probe-section">
     <ProbeCalendar {month} {timeZone} {metric} selectedDay={day}

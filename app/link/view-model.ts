@@ -46,6 +46,17 @@ export {
   type PresentationAction, type PresentationEvidence, type PresentationViewModel,
 } from "./presentation-view.js";
 /**
+ * The tag filter's shared vocabulary.
+ *
+ * Re-exported like the other view modules: the render layer imports one module from the
+ * data link, and the selection control needs the selection and candidate shapes.
+ */
+export {
+  DEFAULT_TAG_LENGTH_BOUND, deselectTag, filterTagCandidates, isAcceptableTag, matchesTagSelection,
+  normalizeTag, offeredNewTag, selectTag, setTagMode,
+  type TagCandidate, type TagSelection,
+} from "./tag-selection.js";
+/**
  * The guidance capability's shared vocabulary.
  *
  * Re-exported like the configuration panel's: the render layer may import only this

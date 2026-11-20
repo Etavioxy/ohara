@@ -47,6 +47,7 @@ import {
   type StorageManagementViewModel, type StorageSectionId,
 } from "./link/storage-view.ts";
 import { readPresentation, type PresentationViewModel } from "./link/presentation-view.ts";
+import type { TagSelection } from "./link/tag-selection.ts";
 import "./render/app.css";
 
 const store = new InMemoryProjectionStore();
@@ -704,6 +705,15 @@ const storageSections = new Map<string, StorageSectionId>();
 const storageModel: StorageManagementViewModel = emptyStorageManagement();
 
 /**
+ * The tag filter each Probe tab showed.
+ *
+ * A UI mirror of the recorded descriptor, not a second source: it exists so a render does
+ * not have to re-read the snapshot's `viewState`, and the write below updates both in one
+ * step so they cannot disagree.
+ */
+const probeTagFilters = new Map<string, TagSelection>();
+
+/**
  * The presentations this client read, by view identity.
  *
  * `docs/presentation-harness.md`: a published presentation is a record the recipient reads,
@@ -1335,6 +1345,32 @@ const app = restoreWorkspace().then(() => mount(App, {
       kind: "open", placement: "tab", viewId: `view-source-${recordRef.replace(/[^a-z0-9]+/gi, "-")}`,
       view: { hostId: servingHost(), kind: recordKindOf(recordRef) ?? "memory", target: { recordRef }, viewState: {} },
     }),
+    probeTagFilter: (viewId: string) => {
+      // The page's `viewState` is the recorded selection — `docs/views/probe-workspace.md`
+      // §Page contract puts `filters` there — so a restored page reopens with the same
+      // chips without a second store. `search_filters` is the Search view's intent and
+      // cannot carry this one's keys.
+      const recorded = workspace.views.find((view) => view.viewId === viewId && view.kind === "probe")?.viewState;
+      const tags = (recorded as { tags?: unknown } | undefined)?.tags;
+      if (!Array.isArray(tags)) return { keys: [], mode: "all" };
+      return {
+        keys: tags.filter((tag): tag is string => typeof tag === "string"),
+        mode: (recorded as { tagMode?: unknown }).tagMode === "any" ? "any" : "all",
+      };
+    },
+    onProbeTagFilter: (viewId: string, next: TagSelection) => {
+      // Written into the descriptor rather than a side map, so the committed selection
+      // survives a reload with the rest of the page's reading state.
+      probeTagFilters.set(viewId, next);
+      workspace = {
+        ...workspace,
+        revision: workspace.revision + 1,
+        views: workspace.views.map((view) => view.viewId === viewId && view.kind === "probe"
+          ? { ...view, viewState: { ...view.viewState, tags: next.keys, tagMode: next.mode } }
+          : view),
+      };
+      refresh();
+    },
     configurationViewState: (viewId: string) => configurationViewState(viewId),
     firstUseGuide,
     onGuideSkip: (stepId: string) => {

@@ -10,6 +10,7 @@
   import { matchShellCommand, readStorageSection } from "../link/view-model.ts";
   import type { StorageManagementViewModel, StorageSectionId } from "../link/view-model.ts";
   import type { PresentationViewModel } from "../link/view-model.ts";
+  import type { TagSelection } from "../link/view-model.ts";
   import type { ConfigurationPanelState } from "../app-state.svelte.ts";
   import type { ConfigurationSectionId } from "../link/view-model.ts";
   // The two arrangement questions the shell asks are answered where the command
@@ -108,6 +109,15 @@
     /** Opens one cited source as its own destination. */
     onOpenSource?: (recordRef: string) => void;
     /**
+     * The Probe page's tag filter, by view identity.
+     *
+     * A committed selection is a meaningful filter change, so the page owns it and a
+     * restored page reopens with the same chips; the query text and open state are
+     * transient and stay in the control.
+     */
+    probeTagFilter?: (viewId: string) => TagSelection | undefined;
+    onProbeTagFilter?: (viewId: string, next: TagSelection) => void;
+    /**
      * The first-use path, when this session has one to show.
      *
      * A function rather than a value: the guide is reviewed against facts that change
@@ -168,6 +178,7 @@
     configurationViewState: configurationViewStateOf, onConfigurationSection, onConfigurationEdit, onConfigurationRevert, onConfigurationReload, onConfigurationSave,
     storageViewState, storageSection, onStorageSection,
     presentationViewState, presentationReason, onReadPresentation, onOpenSource,
+    probeTagFilter, onProbeTagFilter,
     firstUseGuide, onGuideSkip, onGuideAcknowledge,
     historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout, draftsCleared,
     onOpenAttachedRun, onOpenInputEditor, onSearch, onMoreSearch, onOpenSearchHit,
@@ -514,7 +525,9 @@
             {/key}
           {:else if view?.kind === "probe"}
             {#key view.viewId}
-              <ProbeWorkspace revision={view.targetRevision} {onSearchProbes} />
+              <ProbeWorkspace revision={view.targetRevision} {onSearchProbes}
+                tagFilter={probeTagFilter?.(view.viewId)}
+                onTagFilter={probeTagFilter ? (next) => onProbeTagFilter?.(view.viewId, next) : undefined} />
             {/key}
           {:else if view?.kind === "memory"}
             {#key view.viewId}
