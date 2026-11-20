@@ -10,6 +10,7 @@
   import { matchShellCommand, readStorageSection } from "../link/view-model.ts";
   import type { StorageManagementViewModel, StorageSectionId } from "../link/view-model.ts";
   import type { PresentationViewModel } from "../link/view-model.ts";
+  import type { MemoryComparisonViewModel } from "../link/view-model.ts";
   import type { TagSelection } from "../link/view-model.ts";
   import type { ConfigurationPanelState } from "../app-state.svelte.ts";
   import type { ConfigurationSectionId } from "../link/view-model.ts";
@@ -128,6 +129,15 @@
     toolsetDetailTab?: (viewId: string) => "description" | "traits" | "binding" | undefined;
     onToolsetDetailTab?: (viewId: string, tab: "description" | "traits" | "binding") => void;
     /**
+     * The revisions a Memory page has picked, and the comparison they produced.
+     *
+     * `docs/views/memory-workspace.md` §Page contract puts the comparison in `viewState` as
+     * `mode` and `diffBase`, so both are read by view identity rather than held in the page.
+     */
+    memorySelection?: (viewId: string) => readonly string[] | undefined;
+    onMemoryToggleRevision?: (viewId: string, revision: string) => void;
+    memoryComparison?: (viewId: string) => MemoryComparisonViewModel | undefined;
+    /**
      * The first-use path, when this session has one to show.
      *
      * A function rather than a value: the guide is reviewed against facts that change
@@ -194,6 +204,7 @@
     presentationViewState, presentationReason, onReadPresentation, onOpenSource,
     probeTagFilter, onProbeTagFilter, probeTagQueryState, onProbeTagQueryState, probeCalendarState,
     toolsetDetailTab, onToolsetDetailTab,
+    memorySelection, onMemoryToggleRevision, memoryComparison,
     firstUseGuide, onGuideSkip, onGuideAcknowledge,
     historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout, draftsCleared,
     customTheme, onApplyTheme, onClearTheme,
@@ -550,7 +561,10 @@
             {/key}
           {:else if view?.kind === "memory"}
             {#key view.viewId}
-              <MemoryWorkspace viewId={view.viewId} reference={view.targetReference} revision={view.targetRevision} {onSearchMemory} />
+              <MemoryWorkspace viewId={view.viewId} reference={view.targetReference} revision={view.targetRevision} {onSearchMemory}
+                selectedRevisions={memorySelection?.(view.viewId)}
+                onToggleRevision={memorySelection ? (next) => onMemoryToggleRevision?.(view.viewId, next) : undefined}
+                comparison={memoryComparison?.(view.viewId)} />
             {/key}
           {:else if view?.kind === "toolset"}
             {#key view.viewId}

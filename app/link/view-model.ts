@@ -17,6 +17,7 @@ import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
 import { deriveUsageMeter, type UsageMeterViewModel, type UsageReading } from "./usage-meter.js";
 import type { TextScalePreference } from "./text-scale.js";
+import type { ComparisonRefusal, DiffLine } from "./memory-diff.js";
 import { declaresViewState, initialViewState, readViewState } from "./view-state.js";
 export { deriveUsageMeter, readUsageReading, type MeterValue, type UsageMeterViewModel, type UsageReading } from "./usage-meter.js";
 export { hitTestTimeline, layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom } from "./timeline-layout.js";
@@ -88,6 +89,16 @@ export {
   filterProbeRows, readProbeRow,
   type ProbeCard, type ProbeRow, type UnavailableProbeCard,
 } from "./probe-card.js";
+/**
+ * Memory's revision comparison.
+ *
+ * Re-exported because the page renders the result: a refusal is a shape the renderer has to
+ * distinguish from an empty diff.
+ */
+export {
+  compareRevisions, isRefusal,
+  type Comparison, type ComparisonRefusal, type ComparisonSide, type DiffLine,
+} from "./memory-diff.js";
 /**
  * The guidance capability's shared vocabulary.
  *
@@ -363,6 +374,18 @@ export interface MemoryDocumentViewModel {
   revisions?: { revision: string; recordedAt: string }[];
   links?: { label: string; direction: "outgoing" | "incoming"; target?: ViewTarget }[];
 }
+
+/**
+ * What a Memory comparison shows.
+ *
+ * `docs/views/memory-workspace.md` §Revisions and diff refuses a pairing across two documents and
+ * reports an unreadable side as unavailable, so a refusal is a rendered state rather than an
+ * absence: `kind` keeps the two apart at the type level, which a `Comparison | undefined` would not.
+ */
+export type MemoryComparisonViewModel =
+  | { kind: "compared"; base: { documentId: string; revision: string };
+      target: { documentId: string; revision: string }; lines: DiffLine[] }
+  | { kind: "refused"; reason: ComparisonRefusal["reason"]; detail: string };
 
 export interface ViewViewModel {
   viewId: string;

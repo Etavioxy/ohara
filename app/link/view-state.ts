@@ -183,6 +183,18 @@ export function readViewState<K extends StatefulViewKind>(
       for (const optional of ["documentId", "revision", "diffBase", "scrollAnchor"]) {
         if (value[optional] !== undefined && typeof value[optional] !== "string") fields.push(optional);
       }
+      /**
+       * A comparison needs both halves.
+       *
+       * `docs/views/memory-workspace.md` §Page contract puts `diffBase` and `revision` in the state
+       * and §Revisions and diff compares those two. `mode: "diff"` with one half missing would
+       * restore a page that claims to be comparing and has nothing to show, so the pair is checked
+       * together rather than each field on its own.
+       */
+      if (value["mode"] === "diff"
+        && (typeof value["diffBase"] !== "string" || typeof value["revision"] !== "string")) {
+        fields.push("diffBase");
+      }
       return fields.length === 0
         ? { kind: "valid", state: value as unknown as DeclaredViewState[K] }
         : invalid(...fields);

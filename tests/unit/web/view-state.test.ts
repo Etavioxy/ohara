@@ -78,4 +78,20 @@ describe("declared view state", () => {
       expect(readViewState(kind, initialViewState(kind, new Date("2026-03-04T05:06:07Z"))), kind).toMatchObject({ kind: "valid" });
     }
   });
+
+  it("refuses a comparison mode whose pair is only half present", () => {
+    /**
+     * `docs/views/memory-workspace.md` §Revisions and diff compares two revisions; a state that
+     * claims the diff mode with one half missing would restore a page that says it is comparing and
+     * has nothing to show. The pair is checked together rather than field by field.
+     */
+    const line = { linkDirection: "outgoing", searchTerms: [], outlineCollapsed: false };
+
+    expect(readViewState("memory", { ...line, mode: "diff", diffBase: "r1" }))
+      .toEqual({ kind: "invalid", fields: ["diffBase"] });
+    expect(readViewState("memory", { ...line, mode: "diff", diffBase: "r1", revision: "r2" }).kind)
+      .toBe("valid");
+    // Reading a single revision is not a comparison, so one revision is enough there.
+    expect(readViewState("memory", { ...line, mode: "read", revision: "r1" }).kind).toBe("valid");
+  });
 });

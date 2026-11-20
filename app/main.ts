@@ -48,6 +48,8 @@ import {
 } from "./link/storage-view.ts";
 import { readPresentation, type PresentationViewModel } from "./link/presentation-view.ts";
 import { declaresViewState, initialViewState } from "./link/view-state.ts";
+import { compareRevisions, isRefusal } from "./link/memory-diff.ts";
+import type { MemoryComparisonViewModel } from "./link/view-model.ts";
 import type { TagSelection } from "./link/tag-selection.ts";
 import "./render/app.css";
 
@@ -200,6 +202,58 @@ function openScopedSearch(kind: SearchHit["kind"]): void {
   if (existing) void dispatch({ kind: "activate", viewId: existing.viewId });
   else void dispatch({ kind: "open", placement: "tab", viewId: id, duplicateView: true,
     view: { kind: "search", hostId, target: {}, viewState: { text: "", kind } } });
+}
+
+/**
+ * The comparison each Memory tab is showing.
+ *
+ * `docs/views/memory-workspace.md` §Revisions and diff makes the pairing a fact the page holds
+ * rather than the component: a comparison is computed from two reads, and a rendering component
+ * that fetched its own bodies would be the second data path the data link rules out.
+ */
+const memoryComparisons = new Map<string, MemoryComparisonViewModel>();
+
+/**
+ * Reads both revisions of a picked pair and compares them.
+ *
+ * The refusal cases are decided by `compareRevisions` rather than here, so the page and this
+ * function cannot disagree about which pairings are legal. A body that does not read leaves its
+ * side absent, which the comparison reports as unavailable — that is the contract's answer for
+ * "a readable revision against an unreadable one", not a silently shorter diff.
+ */
+async function loadMemoryComparison(viewId: string): Promise<void> {
+  const view = workspace.views.find((candidate) => candidate.viewId === viewId && candidate.kind === "memory");
+  const state = view?.viewState as { mode?: unknown; diffBase?: unknown; revision?: unknown; documentId?: unknown } | undefined;
+  const base = typeof state?.diffBase === "string" ? state.diffBase : undefined;
+  const target = typeof state?.revision === "string" ? state.revision : undefined;
+  if (state?.mode !== "diff" || base === undefined || target === undefined) {
+    memoryComparisons.delete(viewId);
+    return;
+  }
+  const documentId = typeof state.documentId === "string" ? state.documentId : undefined;
+  const recordRef = view?.target.recordRef;
+
+  /** One revision's body, or absent when the host would not serve it. */
+  const read = async (revision: string): Promise<string | undefined> => {
+    if (recordRef === undefined) return undefined;
+    try {
+      return await records.read({
+        hostId: servingHost(), recordRef, revision, authorizationRevision: authorizationRevision(),
+      });
+    } catch {
+      return undefined;
+    }
+  };
+
+  const [before, after] = await Promise.all([read(base), read(target)]);
+  const result = compareRevisions(
+    { documentId: documentId ?? "", revision: base, ...(before === undefined ? {} : { markdown: before }) },
+    { documentId: documentId ?? "", revision: target, ...(after === undefined ? {} : { markdown: after }) },
+  );
+  memoryComparisons.set(viewId, isRefusal(result)
+    ? { kind: "refused", reason: result.reason, detail: result.detail }
+    : { kind: "compared", base: result.base, target: result.target, lines: result.lines });
+  refresh();
 }
 
 /**
@@ -1491,6 +1545,51 @@ const app = restoreWorkspace().then(() => mount(App, {
       };
       refresh();
     },
+    memorySelection: (viewId: string) => {
+      const view = workspace.views.find((candidate) => candidate.viewId === viewId && candidate.kind === "memory");
+      const state = view?.viewState as { diffBase?: unknown; revision?: unknown } | undefined;
+      // The committed pair is `diffBase` (the base) and `revision` (the target), which is how the
+      // page contract spells a comparison. Absent `mode: "diff"` there is nothing selected.
+      if ((view?.viewState as { mode?: unknown } | undefined)?.mode !== "diff") return undefined;
+      const base = typeof state?.diffBase === "string" ? state.diffBase : undefined;
+      const target = typeof state?.revision === "string" ? state.revision : undefined;
+      return base === undefined || target === undefined ? undefined : [base, target];
+    },
+    onMemoryToggleRevision: (viewId: string, revision: string) => {
+      /**
+       * Keeps at most two picks, in the order chosen.
+       *
+       * `docs/views/memory-workspace.md` §Revisions and diff: "Selecting two revisions opens a
+       * diff." A third pick replaces the oldest rather than being refused: the reader is narrowing a
+       * comparison, and a control that stops responding after two is worse than one that slides.
+       */
+      const view = workspace.views.find((candidate) => candidate.viewId === viewId && candidate.kind === "memory");
+      if (view === undefined) return;
+      const state = view.viewState as { mode?: "read" | "diff" | "links"; diffBase?: string; revision?: string };
+      const picked = state.mode === "diff"
+        ? [state.diffBase, state.revision].filter((value): value is string => typeof value === "string")
+        : [];
+      const next = picked.includes(revision)
+        ? picked.filter((value) => value !== revision)
+        : [...picked, revision].slice(-2);
+      workspace = {
+        ...workspace,
+        views: workspace.views.map((candidate) => candidate.viewId === viewId && candidate.kind === "memory"
+          ? {
+              ...candidate,
+              viewState: {
+                ...candidate.viewState,
+                mode: next.length === 0 ? "read" : "diff",
+                ...(next[0] === undefined ? { diffBase: undefined } : { diffBase: next[0] }),
+                ...(next[1] === undefined ? { revision: undefined } : { revision: next[1] }),
+              },
+            }
+          : candidate),
+      };
+      refresh();
+      void loadMemoryComparison(viewId);
+    },
+    memoryComparison: (viewId: string) => memoryComparisons.get(viewId),
     configurationViewState: (viewId: string) => configurationViewState(viewId),
     firstUseGuide,
     onGuideSkip: (stepId: string) => {
