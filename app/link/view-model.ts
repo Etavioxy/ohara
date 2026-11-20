@@ -17,7 +17,7 @@ import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
 import { deriveUsageMeter, type UsageMeterViewModel, type UsageReading } from "./usage-meter.js";
 import type { TextScalePreference } from "./text-scale.js";
-import { declaresViewState, readViewState } from "./view-state.js";
+import { declaresViewState, initialViewState, readViewState } from "./view-state.js";
 export { deriveUsageMeter, readUsageReading, type MeterValue, type UsageMeterViewModel, type UsageReading } from "./usage-meter.js";
 export { hitTestTimeline, layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom } from "./timeline-layout.js";
 export type { SearchHit, SearchState } from "./search-session.js";
@@ -449,7 +449,18 @@ export function deriveSidebar(inputs: ViewInputs): WorkspaceShellSidebar {
   const navigation = NAVIGATION_TARGETS.map((target): WorkspaceSidebarEntry => ({
     id: `navigation-${target.id}`,
     label: target.label,
-    view: { hostId: inputs.hostId, kind: target.kind, target: {}, viewState: {} },
+    view: {
+      hostId: inputs.hostId, kind: target.kind, target: {},
+      /**
+       * The state the destination opens with.
+       *
+       * A navigation row is one of the two entry points `docs/app-experience.md` requires for
+       * every view, so it has to open the view the way a tab would: a destination whose kind
+       * declares a `viewState` and opens without one would fail its own restore check and render
+       * as unavailable — a row that looks like a link and produces a broken tab.
+       */
+      viewState: declaresViewState(target.kind) ? { ...initialViewState(target.kind) } : {},
+    },
   }));
   return {
     navigation,

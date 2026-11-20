@@ -85,10 +85,24 @@ describe("deriveViewModel", () => {
       sidebar: {
         navigation: [
           { id: "navigation-search", label: "Search", view: { hostId: "host-test", kind: "search", target: {}, viewState: {} } },
-          { id: "navigation-probe", label: "Probes", view: { hostId: "host-test", kind: "probe", target: {}, viewState: {} } },
-          { id: "navigation-memory", label: "Memory", view: { hostId: "host-test", kind: "memory", target: {}, viewState: {} } },
-          { id: "navigation-toolset", label: "Tools", view: { hostId: "host-test", kind: "toolset", target: {}, viewState: {} } },
-          { id: "navigation-storage", label: "Storage", view: { hostId: "host-test", kind: "storage", target: {}, viewState: {} } },
+          /*
+            A destination whose kind declares a state opens with it, so the row produces a tab
+            that would survive its own restore check. `search` and `configuration` declare none:
+            one is a session and the other a document, both published beside the projection.
+          */
+          { id: "navigation-probe", label: "Probes", view: { hostId: "host-test", kind: "probe", target: {}, viewState: {
+            calendar: { month: expect.any(String), timeZone: "UTC", metric: "published" },
+            filters: { tags: [], tagMode: "all" }, listScrollPx: 0, matrix: { axis: "probe", collapsed: true },
+          } } },
+          { id: "navigation-memory", label: "Memory", view: { hostId: "host-test", kind: "memory", target: {}, viewState: {
+            mode: "read", linkDirection: "outgoing", searchTerms: [], outlineCollapsed: false,
+          } } },
+          { id: "navigation-toolset", label: "Tools", view: { hostId: "host-test", kind: "toolset", target: {}, viewState: {
+            expandedNodeIds: [], searchTerms: [], detailTab: "description", treeScrollPx: 0, detailScrollPx: 0,
+          } } },
+          { id: "navigation-storage", label: "Storage", view: { hostId: "host-test", kind: "storage", target: {}, viewState: {
+            section: "usage", scrollPx: 0,
+          } } },
           { id: "navigation-configuration", label: "Configuration", view: { hostId: "host-test", kind: "configuration", target: {}, viewState: {} } },
         ],
         sessions: { kind: "unavailable", reason: "This host does not list past sessions yet; the attached run is reachable from its Run tab." },
