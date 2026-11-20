@@ -60,6 +60,10 @@
      * Tab preserves context without duplicate implementations." The run page is where a reader
      * first meets the report, so the transfer starts here rather than requiring them to open a
      * presentation page first.
+     *
+     * The revision is passed when the display carries one. A published payload reference does not
+     * name a revision, so most transfers carry only the reference; the tab then reads whatever the
+     * host serves for it rather than pinning a revision that was never stated.
      */
     onOpenReport?: (recordRef: string, revision?: string) => void;
     trajectoryOpen?: boolean;

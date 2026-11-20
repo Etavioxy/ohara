@@ -435,23 +435,36 @@ describe("workspace shell", () => {
 });
 
 describe("opening a report in a tab", () => {
-  it("pins the tab to the revision the reader was pointed at", () => {
+  it("reuses a matching view and separates one revision from another", () => {
     /**
-     * `app/spec.md` §Workspace: "Use shared inspectable content for dialogs and views so Open in
-     * Tab preserves context without duplicate implementations." The run page shows a report as a
-     * reference; transferring it has to carry the revision named there, or the tab opens whatever
-     * revision is newest and the reader's context moves under them.
+     * `docs/app-workspace.md`: a default tab open reuses a matching view for the same host, kind,
+     * reference and revision, while a different revision opens its own view so two can be read
+     * side by side. This is the reducer rule the transfer relies on, checked here rather than in a
+     * component.
      */
-    const snapshot = openView(emptyWorkspace("profile-1"), {
+    const opened = openView(emptyWorkspace("profile-1"), {
       kind: "open", viewId: "view-report-r7",
       view: { hostId: "host-1", kind: "presentation",
         target: { recordRef: "ohara://report/r1", revision: "7" }, viewState: {} },
       placement: "tab",
     }, { at: "2026-01-02T09:00:00.000Z", operationId: "op-1" }).snapshot;
 
-    const view = snapshot.views.find((candidate) => candidate.viewId === "view-report-r7");
-    expect(view?.kind).toBe("presentation");
-    // The revision travels with the target, so the tab names a fixed revision rather than latest.
-    expect(view?.target).toEqual({ recordRef: "ohara://report/r1", revision: "7" });
+    // The same target reuses the view it already has.
+    const again = openView(opened, {
+      kind: "open", viewId: "another-requested-id",
+      view: { hostId: "host-1", kind: "presentation",
+        target: { recordRef: "ohara://report/r1", revision: "7" }, viewState: {} },
+      placement: "tab",
+    }, { at: "2026-01-02T09:00:01.000Z", operationId: "op-2" }).snapshot;
+    expect(again.views.filter((view) => view.target.recordRef === "ohara://report/r1")).toHaveLength(1);
+
+    // A different revision of the same report is a different view, not the same one retargeted.
+    const otherRevision = openView(opened, {
+      kind: "open", viewId: "view-report-r8",
+      view: { hostId: "host-1", kind: "presentation",
+        target: { recordRef: "ohara://report/r1", revision: "8" }, viewState: {} },
+      placement: "tab",
+    }, { at: "2026-01-02T09:00:02.000Z", operationId: "op-3" }).snapshot;
+    expect(otherRevision.views.filter((view) => view.target.recordRef === "ohara://report/r1")).toHaveLength(2);
   });
 });

@@ -1582,17 +1582,30 @@ const app = restoreWorkspace().then(() => mount(App, {
     presentationViewState: (viewId: string) => presentationReads.get(viewId)?.model,
     presentationReason: (viewId: string) => presentationReads.get(viewId)?.reason,
     onReadPresentation: (viewId: string) => void readPresentationFor(viewId),
-    onOpenSource: (recordRef: string, revision?: string) => void dispatch({
-      kind: "open", placement: "tab", viewId: `view-source-${recordRef.replace(/[^a-z0-9]+/gi, "-")}`,
-      view: {
-        hostId: servingHost(), kind: recordKindOf(recordRef) ?? "memory",
-        // `app/spec.md` §Workspace: "Open in Tab preserves context". A report read from the run
-        // page is pinned to the revision named there, so the tab shows the same text the reader
-        // was pointed at rather than whatever the latest revision happens to be.
-        target: revision === undefined ? { recordRef } : { recordRef, revision },
-        viewState: viewStateFor(recordKindOf(recordRef) ?? "memory"),
-      },
-    }),
+    onOpenSource: (recordRef: string, revision?: string) => {
+      /**
+       * Opens a reference in its own tab, preserving what the source could name.
+       *
+       * `docs/app-workspace.md:262`: "Open in Tab transfers its target, revision, selection and
+       * reading position". A source can only hand over what it holds: a presentation reference is
+       * a content-addressed payload path with no revision or reading position of its own, so those
+       * stay absent rather than being invented here.
+       *
+       * The kind is not inferred from the reference when the reference is not an `ohara://` URL.
+       * A published payload names a path like `objects/ab/<hash>`, which `recordKindOf` reads as no
+       * kind at all; defaulting that to `memory` would open a presentation in a document view. Such
+       * a reference opens as a presentation, which is what published payloads belong to.
+       */
+      const kind = recordKindOf(recordRef) ?? "presentation";
+      void dispatch({
+        kind: "open", placement: "tab", viewId: `view-source-${recordRef.replace(/[^a-z0-9]+/gi, "-")}`,
+        view: {
+          hostId: servingHost(), kind,
+          target: revision === undefined ? { recordRef } : { recordRef, revision },
+          viewState: viewStateFor(kind),
+        },
+      });
+    },
     probeTagFilter: (viewId: string) => {
       // The page's `viewState` is the recorded selection — `docs/views/probe-workspace.md`
       // §Page contract puts it at `filters.{tags,tagMode}` — so a restored page reopens with the
