@@ -64,7 +64,7 @@ A literal specifier is resolvable at build time, so `bun build --compile` and `b
     "ohara": "./dist/cli/main.js",
     "_": "./dist/cli/invocation-entry.js"
   },
-  "files": ["dist", "app/dist", "docs", "concepts.md", "spec.md", "README.md", "DEVELOPING.md"],
+  "files": ["dist", "!dist/ohara", "app/dist", "docs", "concepts.md", "spec.md", "README.md", "DEVELOPING.md"],
   "engines": { "node": ">=26.0.0" },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -76,6 +76,8 @@ A literal specifier is resolvable at build time, so `bun build --compile` and `b
 ```
 
 `files` is a whitelist because the alternative publishes whatever the ignore files happen not to exclude: sources, tests, workspace configuration and emitted source maps all ship. A whitelist states the package contents directly.
+
+`!dist/ohara` keeps the binary channel's executable out of the npm tarball. `build:binary` writes it into `dist/`, the same directory `files` names, so a tarball packed after a binary build would carry a 75 MB executable and a package of 25 MB instead of 0.9 MB. The npm package and the standalone binary are separate channels, so each carries only its own artifact.
 
 The engine floor is the one [README §Requirements](../README.md#requirements) states, declared here so an unsupported install fails at install time rather than at the first `node:sqlite` import.
 
@@ -155,7 +157,7 @@ dist/ohara                 one executable, Bun runtime and modules embedded
 app/dist/                  assets the executable serves, resolved beside it
 ```
 
-A compiled archive exposes no real directory, so `import.meta.dirname` resolves inside the archive and points at no filesystem location. The executable therefore locates its assets from `process.execPath`, which is the file's own path both under `bun run` and when compiled.
+A compiled archive exposes no real directory, so `import.meta.dirname` resolves inside the archive and points at no filesystem location. The executable therefore locates its assets from `process.execPath`, which is the file's own path both under `bun run` and when compiled. The CLI resolves the directory before it constructs a host, so both channels serve the workspace from a directory that exists rather than from a path that is assumed.
 
 Assets are not embedded in the executable. Pi's binary channel copies its themes, templates and images beside the binary for the same reason, and the consequence carries over here: the directory and the executable ship together, and an asset directory missing from the distribution is a workspace the host cannot serve.
 

@@ -64,7 +64,7 @@ O'Hara 把同一原理用于更小的面：两个驱动置于单模块内的同�
     "ohara": "./dist/cli/main.js",
     "_": "./dist/cli/invocation-entry.js"
   },
-  "files": ["dist", "app/dist", "docs", "concepts.md", "spec.md", "README.md", "DEVELOPING.md"],
+  "files": ["dist", "!dist/ohara", "app/dist", "docs", "concepts.md", "spec.md", "README.md", "DEVELOPING.md"],
   "engines": { "node": ">=26.0.0" },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -76,6 +76,8 @@ O'Hara 把同一原理用于更小的面：两个驱动置于单模块内的同�
 ```
 
 `files` 是白名单，因为另一种做法会发布忽略文件恰好没排除的一切：源码、测试、工作区配置与生成的 source map 都会进包。白名单直接声明包内容。
+
+`!dist/ohara` 把二进制通道的可执行文件挡在 npm tarball 之外。`build:binary` 把它写进 `dist/`，也就是 `files` 指名的同一目录，因此在其后打包的 tarball 会带上 75 MB 的可执行文件，包从 0.9 MB 变成 25 MB。npm 包与独立二进制是两条通道，各自只携带自己的产物。
 
 引擎下限即 [README §Requirements](../README.zh.md#环境要求) 所述，在此声明使不受支持的安装于安装时失败，而不是在首次 `node:sqlite` 导入时失败。
 
@@ -155,7 +157,7 @@ dist/ohara                 单个可执行文件，内嵌 Bun 运行时与模块
 app/dist/                  可执行文件提供的资源，在其旁解析
 ```
 
-编译归档不暴露真实目录，`import.meta.dirname` 在归档内解析、指向不存在的文件系统位置。可执行文件因此经 `process.execPath` 定位资源；该值在 `bun run` 下与编译后都是文件自身路径。
+编译归档不暴露真实目录，`import.meta.dirname` 在归档内解析、指向不存在的文件系统位置。可执行文件因此经 `process.execPath` 定位资源；该值在 `bun run` 下与编译后都是文件自身路径。CLI 在构造宿主之前解析该目录，两条通道因此都从存在的目录提供工作台，而不是按假定路径提供。
 
 资源不内嵌进可执行文件。Pi 的二进制通道出于同样原因把主题、模板与图片拷贝到二进制旁，由此带来的后果在此同样成立：目录与可执行文件一同分发，分发中缺失资源目录即宿主无法提供的工作台。
 

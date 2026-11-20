@@ -35,17 +35,20 @@ type ViewIntent =
   | { kind: "retarget"; viewId: string; recordRef: string }
   | { kind: "move"; viewId: string; destinationId: string; index: number }
   | { kind: "close"; viewId: string }
+  | { kind: "pin_tab"; viewId: string; pinned: boolean }
+  | { kind: "close_tabs"; groupId: string; mode: "others" | "unpinned"; keepViewId?: string }
   | { kind: "restore_closed" }
   | { kind: "request_submitted"; hostId: string; requestId: string }
   | { kind: "request_settled"; hostId: string; requestId: string }
-  | { kind: "navigate"; viewId: string; direction: "back" | "forward" };
+  | { kind: "navigate"; viewId: string; direction: "back" | "forward" }
+  | { kind: "search_filters"; viewId: string; criteria: SearchCriteria };
 ```
 
 The registry owns identity, labels, capabilities and validation for each view kind. `hostId` pins an enrolled host identity, not an arbitrary URL; only host-independent setup/home views use null. This build has no enrollment record to read, so the client states the origin it was served from and marks the difference: `hostId` is the serving origin until an enrolled identity exists, and this build therefore records the gap rather than presenting the origin as an enrollment. Targets use logical authorized references, never host-private filesystem paths. A domain view declares its own serializable `viewState` and supported intents. Unknown view kinds remain recoverable as unavailable views; they do not execute restored data.
 
 `activate` changes which view of a region is showing without moving it, and `retarget` re-points a view at the record it now reads — a dataset replacement gives the run a new identity, and the views reading it follow while keeping their own identity and reading state. The replaced target's revision and anchor are dropped rather than carried: they name content in the dataset that is gone, while the view's own filters, query text and expanded nodes describe what the reader was looking for and survive it.
 
-Opening an already matching target/view in the current window activates it by default. `duplicateView` creates a new view identity with independent reading state; `current` navigates the current unpinned tab and adds to its history. A pinned tab opens unrelated navigation in a new tab. Reference links, search results and inspectable dialogs share the same open-placement menu and keyboard actions. Back/forward restores a tab's own target and reading position, not every tab in the application — it is a contract this build does not meet: the `navigate` intent exists and the reducer reports it as unsupported rather than pretending it happened, and no control dispatches it.
+Opening an already matching target/view in the current window activates it by default. `duplicateView` creates a new view identity with independent reading state; `current` navigates the current unpinned tab and adds to its history. A pinned tab opens unrelated navigation in a new tab. Reference links, search results and inspectable dialogs share the same open-placement menu and keyboard actions. The `navigate` intent restores the tab's previous or next descriptor, including its host, target and reading position, without changing other tabs. Navigating to a new target in the current tab drops that tab's forward history.
 
 ## Layout model
 
@@ -74,6 +77,11 @@ A view can be dragged out of a window into a new one, moved between existing win
 ## State and meaningful operations
 
 ```typescript
+interface ViewNavigation {
+  viewId: string;
+  back: ViewDescriptor[];
+  forward: ViewDescriptor[];
+}
 interface WorkspaceSnapshot {
   schemaVersion: number;
   revision: number;
@@ -81,6 +89,8 @@ interface WorkspaceSnapshot {
   views: ViewDescriptor[];
   windows: WorkspaceWindow[];
   closedWindows: WorkspaceWindow[];
+  pinnedTabIds?: string[];
+  navigation?: ViewNavigation[];
   pendingRequestRefs: { hostId: string; requestId: string }[];
 }
 interface WorkspaceOperation {
@@ -100,7 +110,7 @@ interface WorkspaceOperation {
 
 Closed views are retained as descriptors rather than bare identities, because an identity alone cannot restore what the view was showing. A closed window retains its own tree so reopening it restores the arrangement it had, not a flattened list of its views.
 
-Each device profile stores snapshots and an ordered interface-operation journal. Navigation, opening/closing, placement, meaningful filters, committed selections and draft saves are recorded; pointer movement and token-by-token display are not separate journal entries. Continuous scrolling, resizing and typing coalesce into their latest recoverable view state. A request reference is recorded before its submission is presented as retained. Durability is the transaction below, and this build has neither: the reference lives in the in-memory snapshot, so a reload loses it, and the contract’s durable store is the persistence work `app/spec.md` names. The journal is not Trajectory and cannot replay external effects.
+Each device profile stores snapshots and an ordered interface-operation journal. Navigation, opening/closing, placement, meaningful filters, committed selections and draft saves are recorded; pointer movement and token-by-token display are not separate journal entries. Continuous scrolling, resizing and typing coalesce into their latest recoverable view state. A request reference is recorded before its submission is presented as retained. The journal is not Trajectory and cannot replay external effects.
 
 Web persistence uses transactional IndexedDB; desktop provides equivalent private local persistence through its narrow bridge. A committed transaction, not a shutdown callback, establishes a successful save. Lifecycle background/close events request an additional flush but are not the only saving mechanism. Draft bodies live in a private revisioned draft store addressed by `draftRef`; shared snapshots and ordinary activity entries do not contain those bodies. Credentials and secret-field input are never placed in either store. Storage failure leaves the current view usable with an explicit unsaved indicator and a safe draft-export action.
 

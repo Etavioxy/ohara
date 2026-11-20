@@ -33,17 +33,20 @@ type ViewIntent =
   | { kind: "retarget"; viewId: string; recordRef: string }
   | { kind: "move"; viewId: string; destinationId: string; index: number }
   | { kind: "close"; viewId: string }
+  | { kind: "pin_tab"; viewId: string; pinned: boolean }
+  | { kind: "close_tabs"; groupId: string; mode: "others" | "unpinned"; keepViewId?: string }
   | { kind: "restore_closed" }
   | { kind: "request_submitted"; hostId: string; requestId: string }
   | { kind: "request_settled"; hostId: string; requestId: string }
-  | { kind: "navigate"; viewId: string; direction: "back" | "forward" };
+  | { kind: "navigate"; viewId: string; direction: "back" | "forward" }
+  | { kind: "search_filters"; viewId: string; criteria: SearchCriteria };
 ```
 
 注册表统一拥有各视图类型的身份、标题、能力与校验。`hostId` 固定已登记的宿主身份，不是任意 URL；只有不依赖宿主的设置起点和首页可以为空。本构建没有可读的登记记录，所以客户端陈述它被服务的来源并标明二者的差别：在登记身份存在之前，`hostId` 就是服务来源；本构建因此记录这一缺口，不把来源说成登记。目标使用经过授权的逻辑引用，不接受宿主私有文件路径。领域视图只声明自己的可序列化 `viewState` 与支持的意图。未知视图类型保留为可恢复的不可用视图，不执行恢复数据。
 
 `activate` 切换某个区域显示哪个视图，不改变它的位置；`retarget` 把视图重新指向它现在读取的记录——数据集替换使运行换了身份，读它的视图跟着换，而视图自身的身份与阅读状态不变。被替换目标的 `revision` 与 `anchor` 一并丢弃，不随视图带过去：它们指向的是那个已经不存在的数据集里的内容；而视图自己的筛选、查询文本与展开状态描述的是读者在找什么，因此保留。
 
-在当前窗口打开已匹配的目标和视图时默认激活已有视图。`duplicateView` 创建阅读状态独立的新视图身份；`current` 在未固定的当前标签页内导航并加入其历史。固定标签页遇到无关导航时改开新标签页。引用链接、搜索结果与可检查对话框共享放置菜单和键盘动作。前进／后退恢复某个标签页自己的目标和阅读位置，不切换整个应用的全部视图——这是本构建尚未满足的契约：`navigate` 意图存在，reducer 如实报告 unsupported 而不假装导航发生，且没有任何控件派发它。
+在当前窗口打开已匹配的目标和视图时默认激活已有视图。`duplicateView` 创建阅读状态独立的新视图身份；`current` 在未固定的当前标签页内导航并加入其历史。固定标签页遇到无关导航时改开新标签页。引用链接、搜索结果与可检查对话框共享放置菜单和键盘动作。`navigate` 意图恢复标签页前一个或后一个描述符，包括宿主、目标与阅读位置，不改变其他标签页。在当前标签页导航到新目标时，清空该标签页的前进历史。
 
 ## 布局模型
 
@@ -72,6 +75,11 @@ interface WorkspaceWindow {
 ## 状态与有意义的操作
 
 ```typescript
+interface ViewNavigation {
+  viewId: string;
+  back: ViewDescriptor[];
+  forward: ViewDescriptor[];
+}
 interface WorkspaceSnapshot {
   schemaVersion: number;
   revision: number;
@@ -79,6 +87,8 @@ interface WorkspaceSnapshot {
   views: ViewDescriptor[];
   windows: WorkspaceWindow[];
   closedWindows: WorkspaceWindow[];
+  pinnedTabIds?: string[];
+  navigation?: ViewNavigation[];
   pendingRequestRefs: { hostId: string; requestId: string }[];
 }
 interface WorkspaceOperation {
@@ -96,7 +106,7 @@ interface WorkspaceOperation {
 }
 ```
 
-每个设备档案保存快照和有序界面操作日志。导航、开关视图、放置、有意义的筛选、确认选择和草稿保存均记录；鼠标移动与逐 token 显示不独立记条目。连续滚动、缩放、调整大小与输入合并为最近可恢复状态。请求引用在提交被呈现为留存之前先被记录。持久性靠下面那个事务，而本构建两者都没有：引用只活在内存快照里，刷新即丢；契约要求的持久存储正是 `app/spec.md` 点明的持久化工作。该日志不是轨迹，不能用于重放外部副作用。
+每个设备档案保存快照和有序界面操作日志。导航、开关视图、放置、有意义的筛选、确认选择和草稿保存均记录；鼠标移动与逐 token 显示不独立记条目。连续滚动、缩放、调整大小与输入合并为最近可恢复状态。请求引用在提交被呈现为留存之前先被记录。该日志不是轨迹，不能用于重放外部副作用。
 
 Web 使用事务化 IndexedDB；桌面通过窄桥接提供等价的私有本地持久化。保存成功以事务提交为准，不依赖退出回调；后台／关闭事件只请求额外刷新，不是唯一保存时机。草稿正文置于由 `draftRef` 定位的私有修订存储中，共享快照和普通操作条目不包含正文。凭据与秘密字段输入不进入这些存储。存储失败时当前视图仍可用，明确显示未保存并提供安全的草稿导出。
 

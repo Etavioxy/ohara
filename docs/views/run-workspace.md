@@ -111,6 +111,7 @@ interface WorkspaceViewModel {
   mainDisplay: MainDisplay;
   trajectoryAvailable: boolean;
   trajectory: TrajectoryRow[];
+  timeline?: TimelineWindow;
   checkpoints: { id: string; executionId: string; resumable: boolean }[];
   resumeChoices: { id: string; executionId: string; resumable: boolean }[];
   controls: { stop: boolean; resume: boolean; fork: boolean };
