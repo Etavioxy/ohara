@@ -199,7 +199,7 @@
           report without one would have nothing to transfer. Today the derived display always sets
           it, so the button shows whenever a report does.
         -->
-        {{#if onOpenReport && mainDisplay.recordRef}}
+        {#if onOpenReport && mainDisplay.recordRef}
           <button type="button" class="mt-1 rounded border px-3 py-1 text-[length:var(--text-sm)]"
             style="border-color: var(--color-border)"
             onclick={() => onOpenReport(mainDisplay.recordRef!, mainDisplay.revision)}>
