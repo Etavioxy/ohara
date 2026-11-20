@@ -60,6 +60,38 @@
   }: Props = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
+  /** The session list's scroll container, so streaming does not move the reader. */
+  let sessionScroller: HTMLElement | undefined = $state();
+
+  /**
+   * Whether the reader is at the newest output.
+   *
+   * Starts true because a fresh view is showing the latest turn. Once the reader
+   * scrolls away it becomes false and stays false until they say otherwise: inferring
+   * it back from position would scroll the view under them the moment a new row grew
+   * it, which is exactly the jump the contract forbids.
+   */
+  let followingLive = $state(true);
+
+  /** How far from the end still counts as reading the newest output. */
+  const LIVE_THRESHOLD_PX = 24;
+
+  function trackReadingPosition(): void {
+    if (sessionScroller === undefined) return;
+    const distance = sessionScroller.scrollHeight - sessionScroller.scrollTop - sessionScroller.clientHeight;
+    followingLive = distance <= LIVE_THRESHOLD_PX;
+  }
+
+  /**
+   * Returns the reader to the newest output, once and on request.
+   *
+   * The scroll happens here rather than in an effect on `session`: an effect would
+   * run on every streaming row and win back the position the reader had just chosen.
+   */
+  function returnToLive(): void {
+    if (sessionScroller !== undefined) sessionScroller.scrollTop = sessionScroller.scrollHeight;
+    followingLive = true;
+  }
   /**
    * The focus return the modal owes the control that opened it.
    *
@@ -71,6 +103,19 @@
 
   $effect(() => {
     syncModal(focus, dialog, { open: trajectoryOpen, hadFocus: focusReturnTarget() });
+  });
+
+  /**
+   * Keeps a reader who is already at the newest output there.
+   *
+   * The turn count is what the effect reads, so it runs when a row arrives — and only
+   * scrolls when `followingLive` says the reader has not moved away. That is the
+   * whole rule: appending follows, reading does not.
+   */
+  $effect(() => {
+    session.length;
+    if (!followingLive || sessionScroller === undefined) return;
+    sessionScroller.scrollTop = sessionScroller.scrollHeight;
   });
 
   /**
@@ -166,9 +211,23 @@
     <div class="border-b p-2" style="border-color: var(--color-border)">
       <ExecutionList {executions} {checkpoints} {onSelectExecution} />
     </div>
-    <div class="min-h-0 flex-1 overflow-auto p-2">
+    <div class="min-h-0 flex-1 overflow-auto p-2" bind:this={sessionScroller} onscroll={trackReadingPosition}>
       <TrajectoryList rows={session} />
     </div>
+    {#if !followingLive}
+      <!--
+        `docs/views/run-workspace.md` §Controls and view forms: "Scrolling upward
+        preserves reading position during streaming; returning to live output is an
+        explicit action." So nothing scrolls the view back on its own: the reader who
+        scrolled up to read a turn stays where they were, and this is the one control
+        that returns them.
+      -->
+      <div class="border-t px-2 py-1" style="border-color: var(--color-border)">
+        <button type="button" class="rounded border px-2 py-1 text-[length:var(--text-sm)]"
+          style="border-color: var(--color-border); color: var(--color-text)"
+          onclick={returnToLive}>Jump to latest</button>
+      </div>
+    {/if}
     <div class="border-t p-2" style="border-color: var(--color-border)">
       <!--
         Input sits above the controls: a follow-up is what a reader usually does, and
