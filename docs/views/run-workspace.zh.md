@@ -133,6 +133,13 @@ interface WorkspaceViewModel {
     visible: boolean;
   };
   input: { available: boolean; effect: "queue" | "activate"; reason?: string };
+  usage: {
+    observed: Record<"inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens",
+      { kind: "known"; value: number } | { kind: "unknown"; reason: string }>;
+    estimated: { currency: string; amount: number; profileId: string }[];
+    billed: { currency: string; amount: number }[];
+    unavailableReason?: string;
+  };
   simulated?: SimulatedSource;
 }
 interface ShellCommand {
@@ -151,6 +158,7 @@ interface ViewInputs {
   simulated: SimulatedSource | undefined;
   pending: { hostId: string; requestId: string; executionId: string; answer: string; answered: boolean }[];
   overlay: "trajectory" | "palette" | undefined;
+  usage: readonly UsageReading[];
 }
 function deriveViewModel(state: ProjectionState, inputs: ViewInputs): WorkspaceViewModel;
 ```

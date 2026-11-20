@@ -104,6 +104,18 @@ export interface ProjectionState {
    * round trip the contract does not require.
    */
   presentationRefs: readonly string[];
+  /**
+   * The usage records the run published, newest last.
+   *
+   * `docs/host-connection-protocol.md` §WorkspaceEvent carries `usage` beside
+   * `checkpoint`, `invocation` and `presentation`: a usage record is a published
+   * reference, not an inline count. Keeping the references is what lets the meter
+   * distinguish "the host reported usage" from "no usage was reported", which the
+   * contract requires — `docs/views/run-workspace.md` §Usage Meter: "Missing usage is
+   * unknown, not zero." An empty list is not a total of zero; it is a run that
+   * published nothing to total.
+   */
+  usageRefs: readonly string[];
   entries: ReadonlyMap<string, NativeEntryRow>;
   deltas: ReadonlyMap<string, string>;
   confirmedRevision: number;
@@ -139,6 +151,7 @@ export function emptyProjectionState(): ProjectionState {
     entries: new Map(),
     deltas: new Map(),
     presentationRefs: [],
+    usageRefs: [],
     confirmedRevision: 0,
   };
 }
@@ -198,6 +211,7 @@ export class InMemoryProjectionStore implements ProjectionStore {
           executions?: (ExecutionRow & { activeEntryRefs?: string[] })[];
           checkpoints?: CheckpointRow[];
           presentationRefs?: string[];
+          usageRefs?: string[];
         }
       | undefined;
     if (state === undefined) return { kind: "ignored", reason: "unknown_run" };
@@ -231,6 +245,7 @@ export class InMemoryProjectionStore implements ProjectionStore {
       entries,
       deltas: new Map(),
       presentationRefs: (state.presentationRefs ?? []).filter((reference) => typeof reference === "string"),
+      usageRefs: (state.usageRefs ?? []).filter((reference) => typeof reference === "string"),
       confirmedRevision: 0,
       // An accepted attachment is the opposite of a refusal: a run that was
       // reported unavailable and now answers is available again, and a refusal
@@ -304,12 +319,23 @@ export class InMemoryProjectionStore implements ProjectionStore {
       ? [...this.#state.presentationRefs, event.recordRef]
       : this.#state.presentationRefs;
 
+    // A usage event names one published usage record. It is collected the same way
+    // and for the same reason: the reference is the fact the client has, and the
+    // numbers inside it are read from the record rather than assumed from the event.
+    // A record announced twice is one record.
+    const usageRefs = event.kind === "usage"
+      && event.recordRef !== undefined
+      && !this.#state.usageRefs.includes(event.recordRef)
+      ? [...this.#state.usageRefs, event.recordRef]
+      : this.#state.usageRefs;
+
     this.#commit({
       ...this.#state,
       ...(typeof frame["cursor"] === "string" ? { cursor: frame["cursor"] } : {}),
       executions,
       entries,
       presentationRefs,
+      usageRefs,
       // An accepted event means the projection moved on, so a refusal reported
       // against an earlier request no longer describes what the reader is shown.
       refusedRequest: undefined,

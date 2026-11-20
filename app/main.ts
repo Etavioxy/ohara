@@ -41,6 +41,7 @@ import {
   EMPTY_GUIDE_FACTS, emptyGuideProgress, recordCompletion, reviewGuide, skipStep,
   type GuideFacts, type GuidePath, type GuideProgress,
 } from "./link/guide-progress.ts";
+import { readUsageReading, type UsageReading } from "./link/usage-meter.ts";
 import "./render/app.css";
 
 const store = new InMemoryProjectionStore();
@@ -199,6 +200,58 @@ function openSearchHit(hit: SearchHit): void {
   } });
 }
 
+/**
+ * The usage records this client read for the attached run.
+ *
+ * `docs/host-connection-protocol.md` makes `usage` a published reference, so the
+ * numbers live in a record rather than in the event. They are read here and kept apart
+ * from the projection: the projection holds which references exist, and this holds what
+ * the ones that were read said. A reference that has not been read is absent, which the
+ * meter reports as unknown rather than as zero.
+ */
+const usageReadings = new Map<string, UsageReading>();
+/** Usage references whose read failed, so the meter can say unread rather than unknown. */
+const unreadUsage = new Set<string>();
+
+/** Reads the usage records the projection names, once each. */
+async function loadUsage(): Promise<void> {
+  for (const reference of store.state().usageRefs) {
+    if (usageReadings.has(reference) || unreadUsage.has(reference)) continue;
+    const revision = revisionOf(reference);
+    if (revision === undefined) continue;
+    try {
+      const reference_id = new URL(reference);
+      const id = decodeURIComponent(reference_id.pathname.slice(1));
+      const response = await fetch(`/api/records/${encodeURIComponent(id)}?revision=${encodeURIComponent(revision)}`, {
+        headers: sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` },
+      });
+      if (!response.ok) throw new Error("usage_unavailable");
+      const payload = (await response.json()) as { body?: unknown };
+      // The body of a record is the published payload; some transports hand it back as
+      // JSON text, so both shapes are accepted rather than assuming one.
+      const body = typeof payload.body === "string" ? JSON.parse(payload.body) as unknown : payload.body;
+      const reading = readUsageReading(store.state().runId ?? "", revision, body);
+      if (reading === undefined) {
+        // A record that is not a usage reading is a fact worth reporting, not a zero.
+        unreadUsage.add(reference);
+        continue;
+      }
+      usageReadings.set(reference, reading);
+    } catch {
+      unreadUsage.add(reference);
+    }
+  }
+  refresh();
+}
+
+/** The readings, in the order the host published them. */
+function usageReadingsInOrder(): UsageReading[] {
+  return store.state().usageRefs.flatMap((reference) => {
+    const reading = usageReadings.get(reference);
+    return reading === undefined ? [] : [reading];
+  });
+}
+
 /** Reads a confirmed record body at a concrete revision. */
 const records = new QueryCache({
   async fetch(key) {
@@ -258,6 +311,7 @@ function viewInputs(): ViewInputs {
     hostId: servingHost(),
     simulated,
     pending: pendingRequests.entries(),
+    usage: usageReadingsInOrder(),
     overlay: paletteOpen ? "palette" : trajectoryOpen ? "trajectory" : undefined,
   };
 }
@@ -478,7 +532,13 @@ void (async () => {
     // Every applied frame publishes a new view model; without this the shell
     // would keep rendering the state it saw at mount.
     refresh();
-    if (frame.type === "snapshot" || frame.type === "event") void loadBodies();
+    if (frame.type === "snapshot" || frame.type === "event") {
+      void loadBodies();
+      // Usage arrives as published references, so it is read on the same frames the
+      // bodies are: a snapshot names the ones the run already produced, and an event
+      // adds one as the run publishes it.
+      void loadUsage();
+    }
   }
 })();
 

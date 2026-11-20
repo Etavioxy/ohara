@@ -101,6 +101,18 @@ describe("deriveViewModel", () => {
         effect: "activate",
         reason: "The connection is not live, so nothing can be sent to this execution.",
       },
+      // No usage record was read, so every quantity is unknown rather than zero.
+      usage: {
+        observed: {
+          inputTokens: { kind: "unknown", reason: "the host published no usage for this run" },
+          outputTokens: { kind: "unknown", reason: "the host published no usage for this run" },
+          cacheReadTokens: { kind: "unknown", reason: "the host published no usage for this run" },
+          cacheWriteTokens: { kind: "unknown", reason: "the host published no usage for this run" },
+        },
+        estimated: [],
+        billed: [],
+        unavailableReason: "No usage has been reported for this run. Unknown is not zero.",
+      },
     });
   });
 

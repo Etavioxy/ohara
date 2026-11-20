@@ -15,6 +15,8 @@ import type { DevelopmentState } from "./development.js";
 import { DEFAULT_DOCUMENTS_SPLIT_ID, executionTargetOf, type LayoutNode, type ViewDescriptor, type ViewTarget, type WorkspaceSnapshot } from "./workspace.js";
 import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
+import { deriveUsageMeter, type UsageMeterViewModel, type UsageReading } from "./usage-meter.js";
+export { deriveUsageMeter, readUsageReading, type MeterValue, type UsageMeterViewModel, type UsageReading } from "./usage-meter.js";
 export { hitTestTimeline, layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom } from "./timeline-layout.js";
 export type { SearchHit, SearchState } from "./search-session.js";
 /**
@@ -218,6 +220,15 @@ export interface WorkspaceViewModel {
     /** Why it is unavailable, when it is. A reader needs the reason, not just a grey button. */
     reason?: string;
   };
+  /**
+   * What the run consumed, as far as this client read it.
+   *
+   * Three separate answers — observed, estimated and billed — that never substitute
+   * for one another. Derived here rather than in the meter component so the rule lives
+   * with the other derivations, and so a reader of the view model cannot get a number
+   * the client did not read.
+   */
+  usage: UsageMeterViewModel;
   /**
    * The simulated source, when the host exposes a development surface.
    *
@@ -473,6 +484,15 @@ export interface ViewInputs {
   pending: PendingRequest[];
   /** The overlay the shell is showing, when it is showing one. */
   overlay: Overlay | undefined;
+  /**
+   * The usage records this client read for this run.
+   *
+   * Passed in rather than derived from the projection because the projection holds the
+   * references and a read holds the numbers: `docs/views/run-workspace.md` §Usage Meter
+   * makes the provider's observed quantities distinct from any client estimate, and a
+   * reference this client has not read is not a reading of zero.
+   */
+  usage: readonly UsageReading[];
 }
 
 /** One of an execution's checkpoints that a control may start from. */
@@ -733,6 +753,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
     ...(state.refusedRequest === undefined ? {} : { refusedRequest: state.refusedRequest }),
     ...layout,
     sidebar: deriveSidebar(inputs),
+    usage: deriveUsageMeter(inputs.usage),
     input: (() => {
       const wake = canControl && held !== undefined && held.state !== "stopping" && held.state !== "stopped";
       if (!wake) {

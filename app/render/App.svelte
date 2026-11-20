@@ -438,6 +438,7 @@
               timeline={current.timeline}
               controls={current.controls}
               input={current.input}
+              usage={current.usage}
               resumeChoices={current.resumeChoices}
               executions={current.executions}
               checkpoints={current.checkpoints}

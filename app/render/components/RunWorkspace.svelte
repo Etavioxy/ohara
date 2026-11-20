@@ -14,6 +14,7 @@
   import ControlBar from "./ControlBar.svelte";
   import ExecutionList from "./ExecutionList.svelte";
   import RunInputComposer from "./RunInputComposer.svelte";
+  import UsageMeter from "./UsageMeter.svelte";
 
   interface Props {
     session: WorkspaceViewModel["session"];
@@ -37,6 +38,8 @@
     controls: WorkspaceViewModel["controls"];
     /** What a follow-up would do now, and why it is unavailable when it is. */
     input: WorkspaceViewModel["input"];
+    /** What the run consumed, as far as this client read it. */
+    usage: WorkspaceViewModel["usage"];
     onSendFollowUp?: (prompt: string) => void;
     /** True while the last follow-up has no answer yet. */
     followUpPending?: boolean;
@@ -55,7 +58,7 @@
 
   let {
     session, mainDisplay, executionState, stopReason, trajectoryAvailable, trajectory, timeline,
-    controls, input, resumeChoices, executions, checkpoints, pending, onSelectExecution, onStop, onResume, onFork,
+    controls, input, usage, resumeChoices, executions, checkpoints, pending, onSelectExecution, onStop, onResume, onFork,
     onSendFollowUp, followUpPending, onOpenTrajectory, onCloseTrajectory, trajectoryOpen = false,
   }: Props = $props();
 
@@ -210,6 +213,14 @@
     -->
     <div class="border-b p-2" style="border-color: var(--color-border)">
       <ExecutionList {executions} {checkpoints} {onSelectExecution} />
+    </div>
+    <!--
+      Usage belongs to this tab, not to a window footer: the numbers describe the
+      execution this tab is reading, and two tabs on different runs would otherwise
+      share one total.
+    -->
+    <div class="border-b p-2" style="border-color: var(--color-border)">
+      <UsageMeter meter={usage} />
     </div>
     <div class="min-h-0 flex-1 overflow-auto p-2" bind:this={sessionScroller} onscroll={trackReadingPosition}>
       <TrajectoryList rows={session} />

@@ -22,6 +22,7 @@ export function viewInputs(overrides: Partial<ViewInputs> = {}): ViewInputs {
     hostId: "host-test",
     simulated: undefined,
     pending: [],
+    usage: [],
     overlay: undefined,
     ...overrides,
   };
