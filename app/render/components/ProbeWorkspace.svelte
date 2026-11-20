@@ -19,8 +19,17 @@
      */
     tagFilter?: TagSelection;
     onTagFilter?: (next: TagSelection) => void;
+    /**
+     * The query text and open state the page saved.
+     *
+     * `docs/views/probe-workspace.md` §Tag selection state makes these part of the page's
+     * `viewState` too, so a restored page reopens with the same query and the same open list —
+     * restoring only the chips would lose half of what the section says is kept.
+     */
+    tagQueryState?: { query: string; open: boolean };
+    onTagQueryState?: (state: { query: string; open: boolean }) => void;
   }
-  let { revision, onSearchProbes, tagFilter, onTagFilter }: Props = $props();
+  let { revision, onSearchProbes, tagFilter, onTagFilter, tagQueryState, onTagQueryState }: Props = $props();
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   let month = $state(currentProbeMonth(new Date(), timeZone));
   let metric = $state<ProbeCalendarMetric>("published");
@@ -43,7 +52,21 @@
       them would look like a search over results already shown.
     -->
     <div class="probe-section">
-      <TagSelectionControl value={tagFilter} onChange={(next) => onTagFilter(next)} />
+      <!--
+        The candidate seam is required by the contract, so it is passed rather than left to a
+        fallback. The host in this build serves no tag query, so the resolver reports that as an
+        empty candidate list — the same answer as "no readable tag carries this text", and the
+        control still lets the reader commit a key they type. A resolver that threw would clear the
+        list on every keystroke instead.
+      -->
+      <TagSelectionControl
+        value={tagFilter}
+        search={() => Promise.resolve([])}
+        onChange={(next) => onTagFilter(next)}
+        initialQuery={tagQueryState?.query ?? ""}
+        initialOpen={tagQueryState?.open ?? false}
+        onQueryState={(state) => onTagQueryState?.(state)}
+      />
     </div>
   {/if}
   <div class="probe-section">

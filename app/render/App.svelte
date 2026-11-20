@@ -117,6 +117,9 @@
      */
     probeTagFilter?: (viewId: string) => TagSelection | undefined;
     onProbeTagFilter?: (viewId: string, next: TagSelection) => void;
+    /** The saved query text and open state of a Probe page's tag control. */
+    probeTagQueryState?: (viewId: string) => { query: string; open: boolean } | undefined;
+    onProbeTagQueryState?: (viewId: string, state: { query: string; open: boolean }) => void;
     /**
      * The first-use path, when this session has one to show.
      *
@@ -182,7 +185,7 @@
     configurationViewState: configurationViewStateOf, onConfigurationSection, onConfigurationEdit, onConfigurationRevert, onConfigurationReload, onConfigurationSave,
     storageViewState, storageSection, onStorageSection,
     presentationViewState, presentationReason, onReadPresentation, onOpenSource,
-    probeTagFilter, onProbeTagFilter,
+    probeTagFilter, onProbeTagFilter, probeTagQueryState, onProbeTagQueryState,
     firstUseGuide, onGuideSkip, onGuideAcknowledge,
     historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout, draftsCleared,
     customTheme, onApplyTheme, onClearTheme,
@@ -532,7 +535,9 @@
             {#key view.viewId}
               <ProbeWorkspace revision={view.targetRevision} {onSearchProbes}
                 tagFilter={probeTagFilter?.(view.viewId)}
-                onTagFilter={probeTagFilter ? (next) => onProbeTagFilter?.(view.viewId, next) : undefined} />
+                onTagFilter={probeTagFilter ? (next) => onProbeTagFilter?.(view.viewId, next) : undefined}
+                tagQueryState={probeTagQueryState?.(view.viewId)}
+                onTagQueryState={probeTagQueryState ? (state) => onProbeTagQueryState?.(view.viewId, state) : undefined} />
             {/key}
           {:else if view?.kind === "memory"}
             {#key view.viewId}

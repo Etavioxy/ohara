@@ -17,43 +17,59 @@
 
   interface Props {
     value: TagSelection;
-    /** Resolves candidates for the current query text; the host authorizes. */
-    search?: (query: string, signal: AbortSignal) => Promise<TagCandidate[]>;
-    /** The candidates the caller already resolved, when it supplies them directly. */
-    candidates?: readonly TagCandidate[];
+    /**
+     * Resolves candidates for the current query text; the host authorizes.
+     *
+     * Required, because `docs/views/probe-workspace.md` §Tag selection makes it a query seam
+     * rather than a preloaded array: "the component asks for candidates as the reader types, so a
+     * large tag set is not loaded into every view." An optional seam with an empty-array fallback
+     * is a component that silently offers no candidates, which is what it would look like if the
+     * reader had no tags.
+     */
+    search: (query: string, signal: AbortSignal) => Promise<TagCandidate[]>;
     onChange: (next: TagSelection, options?: { commit: boolean }) => void;
     /** Offers a new key for a query that matches nothing. */
     allowCreation?: boolean;
     onCreate?: (key: string) => void;
-    /** Restores the query text a page saved. */
+    /** Restores the query text and open state a page saved. */
     initialQuery?: string;
+    /** Restores whether the list was open, so a restored page reopens as it was left. */
+    initialOpen?: boolean;
+    /**
+     * Reports the query and open state this control is showing.
+     *
+     * `docs/views/probe-workspace.md` §Tag selection state makes both part of the page's
+     * `viewState`, so the page has to be able to read them back; without this they would be lost
+     * on the next restore while the selection survived.
+     */
+    onQueryState?: (state: { query: string; open: boolean }) => void;
     disabled?: boolean;
   }
 
   let {
-    value, search, candidates, onChange, allowCreation = false, onCreate, initialQuery, disabled = false,
+    value, search, onChange, allowCreation = false, onCreate, initialQuery, initialOpen = false,
+    onQueryState, disabled = false,
   }: Props = $props();
 
   const listId = `tag-listbox-${Math.random().toString(36).slice(2)}`;
-  // `initialQuery` seeds the field once and is deliberately not tracked afterwards: the
-  // caller restores a saved page by mounting this control, and following the prop later
-  // would overwrite what the reader is typing.
+  // `initialQuery` and `initialOpen` seed the control once and are deliberately not tracked
+  // afterwards: the caller restores a saved page by mounting this control, and following the
+  // props later would overwrite what the reader is typing.
   // svelte-ignore state_referenced_locally
   let query = $state(initialQuery ?? "");
-  let open = $state(false);
+  // svelte-ignore state_referenced_locally
+  let open = $state(initialOpen);
   let activeIndex = $state(0);
   let resolved = $state.raw<TagCandidate[]>([]);
   let field: HTMLInputElement | undefined = $state();
 
-  const rows = $derived(search === undefined
-    ? filterTagCandidates(candidates ?? [], query)
-    : filterTagCandidates(resolved, query));
+  const rows = $derived(filterTagCandidates(resolved, query));
 
   // The query drives one request at a time; a newer keystroke aborts the older ask so its
   // answer cannot overwrite the newer one.
   $effect(() => {
     const text = query;
-    if (search === undefined || !open) return;
+    if (!open) return;
     const controller = new AbortController();
     void search(text, controller.signal).then((next) => {
       if (controller.signal.aborted) return;
@@ -64,6 +80,11 @@
       // or close the field.
     });
     return () => controller.abort();
+  });
+
+  // The page owns this state, so it is reported whenever either half changes.
+  $effect(() => {
+    onQueryState?.({ query, open });
   });
 
   const activeOptionId = $derived(rows.length === 0 ? undefined : `${listId}-${activeIndex}`);

@@ -736,6 +736,14 @@ const storageModel: StorageManagementViewModel = emptyStorageManagement();
 const probeTagFilters = new Map<string, TagSelection>();
 
 /**
+ * The tag query text and open state each Probe tab is showing.
+ *
+ * Mirrors the descriptor the same way `probeTagFilters` does, so a keystroke does not have to
+ * re-read the snapshot to seed the control it came from.
+ */
+const probeTagQueryStates = new Map<string, { query: string; open: boolean }>();
+
+/**
  * The presentations this client read, by view identity.
  *
  * `docs/presentation-harness.md`: a published presentation is a record the recipient reads,
@@ -1401,27 +1409,61 @@ const app = restoreWorkspace().then(() => mount(App, {
     }),
     probeTagFilter: (viewId: string) => {
       // The page's `viewState` is the recorded selection — `docs/views/probe-workspace.md`
-      // §Page contract puts `filters` there — so a restored page reopens with the same
-      // chips without a second store. `search_filters` is the Search view's intent and
-      // cannot carry this one's keys.
+      // §Page contract puts it at `filters.{tags,tagMode}` — so a restored page reopens with the
+      // same chips without a second store. `search_filters` is the Search view's intent and cannot
+      // carry this one's keys.
       const recorded = workspace.views.find((view) => view.viewId === viewId && view.kind === "probe")?.viewState;
-      const tags = (recorded as { tags?: unknown } | undefined)?.tags;
+      const filters = (recorded as { filters?: unknown } | undefined)?.filters;
+      const tags = (filters as { tags?: unknown } | undefined)?.tags;
       if (!Array.isArray(tags)) return { keys: [], mode: "all" };
       return {
         keys: tags.filter((tag): tag is string => typeof tag === "string"),
-        mode: (recorded as { tagMode?: unknown }).tagMode === "any" ? "any" : "all",
+        mode: (filters as { tagMode?: unknown }).tagMode === "any" ? "any" : "all",
       };
     },
+    probeTagQueryState: (viewId: string) => {
+      const recorded = workspace.views.find((view) => view.viewId === viewId && view.kind === "probe")?.viewState;
+      const state = recorded as { query?: unknown; open?: unknown } | undefined;
+      return {
+        query: typeof state?.query === "string" ? state.query : "",
+        open: state?.open === true,
+      };
+    },
+    onProbeTagQueryState: (viewId: string, next: { query: string; open: boolean }) => {
+      /**
+       * `docs/views/probe-workspace.md` §Tag selection state: `query` and `open` are part of the
+       * page's `viewState`, but "transient reading state, coalesced like any other typing; they are
+       * not journal entries." So they go into the descriptor without a revision bump: a keystroke
+       * is not a layout operation, and recording one per character would fill the journal with
+       * typing.
+       */
+      workspace = {
+        ...workspace,
+        views: workspace.views.map((view) => view.viewId === viewId && view.kind === "probe"
+          ? { ...view, viewState: { ...view.viewState, query: next.query, open: next.open } }
+          : view),
+      };
+      probeTagQueryStates.set(viewId, next);
+    },
     onProbeTagFilter: (viewId: string, next: TagSelection) => {
-      // Written into the descriptor rather than a side map, so the committed selection
-      // survives a reload with the rest of the page's reading state.
+      /**
+       * Written into the descriptor rather than a side map, so the committed selection survives a
+       * reload with the rest of the page's reading state. It goes under `filters`, which is where
+       * the page contract puts it and where the default state writes it — a second spelling at the
+       * top level would have read back as an empty selection on the next load.
+       *
+       * The revision bumps because a committed selection is a meaningful filter change, unlike the
+       * query text in `onProbeTagQueryState`.
+       */
       probeTagFilters.set(viewId, next);
       workspace = {
         ...workspace,
         revision: workspace.revision + 1,
-        views: workspace.views.map((view) => view.viewId === viewId && view.kind === "probe"
-          ? { ...view, viewState: { ...view.viewState, tags: next.keys, tagMode: next.mode } }
-          : view),
+        views: workspace.views.map((view) => {
+          if (view.viewId !== viewId || view.kind !== "probe") return view;
+          const recorded = view.viewState as { filters?: Record<string, unknown> };
+          return { ...view, viewState: { ...view.viewState, filters: { ...recorded.filters, tags: next.keys, tagMode: next.mode } } };
+        }),
       };
       refresh();
     },
