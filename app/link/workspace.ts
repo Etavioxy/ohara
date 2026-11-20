@@ -67,6 +67,15 @@ export interface WindowLayout {
   root: LayoutNode;
   focusedGroupId: string;
   bounds?: { x: number; y: number; width: number; height: number };
+  /**
+   * Whether this window shows its navigation sidebar.
+   *
+   * Presentation state of one window, not of the arrangement: hiding the sidebar
+   * gives its width to the tab area without closing a tab, so it never rewrites
+   * the tiling tree. Absent means visible, which is how a snapshot written before
+   * this field existed reads.
+   */
+  sidebarVisible?: boolean;
 }
 
 interface ViewNavigation {
@@ -201,7 +210,16 @@ export type ViewIntent =
 /** A layout intent changes arrangement, not which view is showing. */
 export type LayoutIntent = { kind: "resize"; groupId: string; ratio: number };
 
-export type WorkspaceIntent = ViewIntent | LayoutIntent;
+/**
+ * A shell intent changes how one window presents itself.
+ *
+ * It is separate from `ViewIntent` because it changes no view and no tree: the
+ * sidebar is shell furniture beside the layout, so showing or hiding it leaves
+ * every tab, every group and every target untouched.
+ */
+export type WorkspaceShellIntent = { kind: "set_sidebar_visible"; windowId: string; visible: boolean };
+
+export type WorkspaceIntent = ViewIntent | LayoutIntent | WorkspaceShellIntent;
 
 export type WorkspaceOperationKind =
   | "page_open" | "page_close" | "page_move" | "navigate"
@@ -368,7 +386,36 @@ export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent
     }
     case "session_archive":
       return archiveSession(snapshot, intent, context);
+    case "set_sidebar_visible":
+      return setSidebarVisible(snapshot, intent, context);
   }
+}
+
+/**
+ * Records whether one window shows its sidebar.
+ *
+ * The window named is the one the caller's shell belongs to, so two windows keep
+ * independent choices. The tiling tree is not touched: the sidebar is beside the
+ * layout, and hiding it gives width back to the tabs rather than closing one.
+ */
+function setSidebarVisible(
+  snapshot: WorkspaceSnapshot,
+  intent: WorkspaceShellIntent,
+  context: IntentContext,
+): IntentResult {
+  const window = snapshot.windows.find((candidate) => candidate.windowId === intent.windowId);
+  if (window === undefined) return { snapshot, unsupported: "unknown_window" };
+  const visible = window.sidebarVisible ?? true;
+  if (visible === intent.visible) return { snapshot };
+  const windows = snapshot.windows.map((candidate) => candidate === window
+    ? { ...window, sidebarVisible: intent.visible }
+    : candidate);
+  // A presentation change is still a change a reload has to reproduce, so it is
+  // journalled with the rest of the interface's meaningful operations.
+  return {
+    snapshot: { ...snapshot, revision: snapshot.revision + 1, windows },
+    operation: operation(context, "layout_change"),
+  };
 }
 
 /**

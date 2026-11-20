@@ -293,3 +293,45 @@ describe("session archive", () => {
     expect(again.snapshot).toBe(both);
   });
 });
+
+describe("workspace shell", () => {
+  it("hides the sidebar without closing a tab or rewriting the tree", () => {
+    // [app-experience](../docs/app-experience.md) §Shared shell: hiding the
+    // sidebar gives its width back to the tab area without closing any tabs. It
+    // is presentation state beside the layout, so the tiling tree is identical
+    // before and after.
+    const first = opened();
+    const window = first.windows[0]!;
+    const { snapshot, operation } = applyIntent(
+      first, { kind: "set_sidebar_visible", windowId: window.windowId, visible: false },
+      { at: "2026-01-02T09:06:00.000Z", operationId: "op-sidebar" },
+    );
+
+    expect(snapshot.windows[0]?.sidebarVisible).toBe(false);
+    expect(snapshot.windows[0]?.root).toEqual(window.root);
+    expect(snapshot.views).toEqual(first.views);
+    expect(operation).toMatchObject({ kind: "layout_change" });
+  });
+
+  it("reports an unknown window rather than hiding another window's sidebar", () => {
+    const first = opened();
+    const result = applyIntent(first, { kind: "set_sidebar_visible", windowId: "window-9", visible: false },
+      { at: "2026-01-02T09:06:00.000Z", operationId: "op-sidebar" });
+
+    expect(result.unsupported).toBe("unknown_window");
+    expect(result.snapshot).toBe(first);
+  });
+
+  it("treats a snapshot without the field as visible and records no second operation", () => {
+    // An older snapshot has no `sidebarVisible`. Reading it as hidden would start
+    // the reader in a shell they never chose, and writing the default back would
+    // journal a change nobody asked for.
+    const first = opened();
+    expect(first.windows[0]?.sidebarVisible).toBeUndefined();
+    const shown = applyIntent(first, { kind: "set_sidebar_visible", windowId: "window-1", visible: true },
+      { at: "2026-01-02T09:06:00.000Z", operationId: "op-sidebar" });
+
+    expect(shown.operation).toBeUndefined();
+    expect(shown.snapshot).toBe(first);
+  });
+});

@@ -123,6 +123,15 @@ interface WorkspaceViewModel {
   layout: LayoutViewModel;
   commands: ShellCommand[];
   activeView?: ViewViewModel;
+  sidebar: {
+    navigation: { id: string; label: string; detail?: string; view: Omit<ViewDescriptor, "viewId"> }[];
+    sessions: { kind: "ready"; sessions: {
+        id: string; label: string; detail?: string;
+        sessionKey: { hostId: string; executionId: string }; archived: boolean;
+      }[] }
+      | { kind: "unavailable"; reason: string };
+    visible: boolean;
+  };
   simulated?: SimulatedSource;
 }
 interface ShellCommand {
@@ -137,6 +146,7 @@ interface ViewInputs {
   selectedExecutionId: string | undefined;
   heldExecutionId: string | undefined;
   workspace: WorkspaceSnapshot | undefined;
+  hostId: string;
   simulated: SimulatedSource | undefined;
   pending: { hostId: string; requestId: string; executionId: string; answer: string; answered: boolean }[];
   overlay: "trajectory" | "palette" | undefined;

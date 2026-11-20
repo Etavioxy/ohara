@@ -79,6 +79,21 @@ describe("deriveViewModel", () => {
         { id: "select-tab-9", label: "Select tab 9", shortcut: "Mod+9", enabled: false },
         { id: "dismiss", label: "Dismiss overlay, then clear selection", shortcut: "Escape", enabled: false },
       ],
+      // The navigation surface names the application destinations against the host
+      // this document was served from; the session list is reported unavailable
+      // rather than empty, because no host feed lists past sessions.
+      sidebar: {
+        navigation: [
+          { id: "navigation-search", label: "Search", view: { hostId: "host-test", kind: "search", target: {}, viewState: {} } },
+          { id: "navigation-probe", label: "Probes", view: { hostId: "host-test", kind: "probe", target: {}, viewState: {} } },
+          { id: "navigation-memory", label: "Memory", view: { hostId: "host-test", kind: "memory", target: {}, viewState: {} } },
+          { id: "navigation-toolset", label: "Tools", view: { hostId: "host-test", kind: "toolset", target: {}, viewState: {} } },
+          { id: "navigation-storage", label: "Storage", view: { hostId: "host-test", kind: "storage", target: {}, viewState: {} } },
+          { id: "navigation-configuration", label: "Configuration", view: { hostId: "host-test", kind: "configuration", target: {}, viewState: {} } },
+        ],
+        sessions: { kind: "unavailable", reason: "This host does not list past sessions yet; the attached run is reachable from its Run tab." },
+        visible: true,
+      },
     });
   });
 

@@ -231,6 +231,7 @@ function viewInputs(): ViewInputs {
     workspace,
     selectedExecutionId: readerSelection.selected(),
     heldExecutionId: readerSelection.heldSelection(),
+    hostId: servingHost(),
     simulated,
     pending: pendingRequests.entries(),
     overlay: paletteOpen ? "palette" : trajectoryOpen ? "trajectory" : undefined,
@@ -758,6 +759,29 @@ const app = restoreWorkspace().then(() => mount(App, {
     onOpenInputEditor: (input: "about-me" | "whither") => void dispatch({ kind: "open", placement: "tab", viewId: `editor-${input}`,
       view: { kind: "editor", hostId: servingHost(), target: { recordRef: `ohara://input/${input}` }, viewState: {} } }),
     onOpenSearchHit: openSearchHit,
+    /**
+     * Opens a sidebar row's destination through the same intent a tab uses.
+     *
+     * The row names a target; whether that target already has a tab is the open
+     * intent's reuse rule, so the sidebar cannot open a second tab for a view the
+     * reader already has.
+     */
+    onOpenSidebarEntry: (view) => void dispatch({ kind: "open", placement: "tab", viewId: `view-${view.kind}`, view }),
+    onSidebarVisibilityChange: (visible: boolean) => {
+      const window = workspace.windows[0];
+      if (window === undefined) return;
+      void dispatch({ kind: "set_sidebar_visible", windowId: window.windowId, visible });
+    },
+    /**
+     * Records the sidebar's list choice on the device.
+     *
+     * Archiving is local session organisation, so this writes the snapshot and
+     * sends nothing to the host. The row it names is the host's execution identity,
+     * not the label shown beside it.
+     */
+    onSessionArchiveChange: (sessionKey, archived: boolean) => void dispatch({
+      kind: "session_archive", sessionKey, archived,
+    }),
     onNewTab: () => dispatch({
       kind: "open",
       viewId: `view-home-`,

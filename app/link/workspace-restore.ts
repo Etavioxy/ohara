@@ -71,6 +71,7 @@ export function hasRestorableWorkspace(snapshot: unknown, profileId: WorkspaceSn
   const closed = new Set(snapshot.closedViews.map((view) => view.viewId));
   for (const window of snapshot.windows) {
     if (!isObject(window) || !isIdentifier(window.windowId) || windows.has(window.windowId) || !isIdentifier(window.focusedGroupId)) return false;
+    if (window.sidebarVisible !== undefined && typeof window.sidebarVisible !== "boolean") return false;
     windows.add(window.windowId);
     const ids = new Set<string>();
     const pending: unknown[] = [window.root];

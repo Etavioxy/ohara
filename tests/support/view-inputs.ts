@@ -19,6 +19,7 @@ export function viewInputs(overrides: Partial<ViewInputs> = {}): ViewInputs {
     selectedExecutionId: undefined,
     heldExecutionId: undefined,
     workspace: undefined,
+    hostId: "host-test",
     simulated: undefined,
     pending: [],
     overlay: undefined,

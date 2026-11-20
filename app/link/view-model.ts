@@ -17,6 +17,14 @@ import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
 export { hitTestTimeline, layoutTimeline, moveTimelineMark, recordedTimelineRange, zoomTimelineRange, type TimelineRange, type TimelineZoom } from "./timeline-layout.js";
 export type { SearchHit, SearchState } from "./search-session.js";
+/**
+ * The target a sidebar row opens.
+ *
+ * Re-exported because the render layer may import only this module from the data
+ * link: a component that reached `workspace.ts` for the descriptor type would
+ * take the reducer's whole surface with it.
+ */
+export type { ViewDescriptor, ViewKind, ViewTarget } from "./workspace.js";
 export { catalogMatches, type ToolsetCatalogNode, type ToolsetCatalogViewModel } from "./toolset-view.js";
 export { STORAGE_USAGE_CATEGORIES, type StorageUsageViewModel } from "./storage-view.js";
 export { currentProbeMonth, probeMonthCells, shiftProbeMonth, type ProbeCalendarMetric } from "./probe-calendar.js";
@@ -158,6 +166,14 @@ export interface WorkspaceViewModel {
   /** The view the focused region is showing, when it has one. */
   activeView?: ViewViewModel;
   /**
+   * The window's navigation surface.
+   *
+   * Derived here rather than assembled in the shell, so the labels, the targets
+   * and the sidebar's visibility have one answer. It is not part of `layout`:
+   * the sidebar sits beside the tiling tree and hiding it closes no tab.
+   */
+  sidebar: WorkspaceShellSidebar;
+  /**
    * The simulated source, when the host exposes a development surface.
    *
    * Absent for an ordinary host. It describes where the data came from, so it is
@@ -226,6 +242,95 @@ export interface ViewViewModel {
 
 /** An overlay the shell is showing over the arrangement. */
 export type Overlay = "trajectory" | "palette";
+
+/**
+ * One row of the shell's navigation surface.
+ *
+ * The row carries a label and the target it opens, not a view identity: a
+ * navigation entry is a request to open a destination, and whether that
+ * destination already has a tab is the layout engine's decision.
+ */
+export interface WorkspaceSidebarEntry {
+  id: string;
+  label: string;
+  detail?: string;
+  view: Omit<ViewDescriptor, "viewId">;
+}
+
+/** One session the sidebar lists, keyed by the host that issued it. */
+export interface WorkspaceSessionEntry extends WorkspaceSidebarEntry {
+  sessionKey: { hostId: string; executionId: string };
+  /** Whether this device keeps the session out of the default list. */
+  archived: boolean;
+}
+
+/**
+ * What the sidebar can say about sessions.
+ *
+ * `unavailable` is not an empty list: this build has no host endpoint that lists
+ * past sessions, so it can present the sessions the workspace already knows
+ * about — the attached run's executions — or state that no list is available.
+ * Reporting an empty list instead would read as "you have no sessions", which is
+ * a claim this client cannot make.
+ */
+export type WorkspaceSessionListState =
+  | { kind: "ready"; sessions: WorkspaceSessionEntry[] }
+  | { kind: "unavailable"; reason: string };
+
+/** The navigation entries the shell offers, independent of layout. */
+export interface WorkspaceShellSidebar {
+  navigation: WorkspaceSidebarEntry[];
+  sessions: WorkspaceSessionListState;
+  /** Whether the owning window shows the sidebar; absent means it does. */
+  visible: boolean;
+}
+
+/** The application-level destinations, in the order the shell lists them. */
+const NAVIGATION_TARGETS: readonly { id: string; label: string; kind: ViewDescriptor["kind"] }[] = [
+  { id: "search", label: "Search", kind: "search" },
+  { id: "probe", label: "Probes", kind: "probe" },
+  { id: "memory", label: "Memory", kind: "memory" },
+  { id: "toolset", label: "Tools", kind: "toolset" },
+  { id: "storage", label: "Storage", kind: "storage" },
+  { id: "configuration", label: "Configuration", kind: "configuration" },
+];
+
+/**
+ * The navigation entries and session rows one window's sidebar shows.
+ *
+ * Navigation is host-scoped rather than view-scoped: a destination is opened
+ * against the host this document was served from, and whether a tab already
+ * shows it is decided by the open intent's reuse rule, not here.
+ *
+ * The session list is reported as unavailable rather than empty. There is no
+ * host endpoint that lists past sessions, so the only sessions this client can
+ * name are the executions of the run it is attached to; presenting those as "the
+ * session list" would claim a history the client never read. The attached run's
+ * executions are reachable from the Run view, which is where they belong.
+ */
+export function deriveSidebar(inputs: ViewInputs): WorkspaceShellSidebar {
+  const navigation = NAVIGATION_TARGETS.map((target): WorkspaceSidebarEntry => ({
+    id: `navigation-${target.id}`,
+    label: target.label,
+    view: { hostId: inputs.hostId, kind: target.kind, target: {}, viewState: {} },
+  }));
+  return {
+    navigation,
+    sessions: {
+      kind: "unavailable",
+      reason: "This host does not list past sessions yet; the attached run is reachable from its Run tab.",
+    },
+    visible: sidebarVisibleIn(inputs.workspace),
+  };
+}
+
+/** Whether the window the shell renders shows its sidebar. */
+function sidebarVisibleIn(workspace: WorkspaceSnapshot | undefined): boolean {
+  const window = workspace?.windows[0];
+  // An absent value is a snapshot written before the field existed, which the
+  // contract reads as visible.
+  return window?.sidebarVisible ?? true;
+}
 
 /**
  * One entry in the shell's command list.
@@ -308,6 +413,15 @@ export interface ViewInputs {
   heldExecutionId: string | undefined;
   /** The saved arrangement; without it the shell renders a single home region. */
   workspace: WorkspaceSnapshot | undefined;
+  /**
+   * The host this document was served from.
+   *
+   * Needed to pair a session's execution identity with the host that issued it:
+   * an execution id alone is not a session key, because two hosts may issue the
+   * same one. The caller states it rather than this module reading an origin, so
+   * the derivation stays free of the browser's location.
+   */
+  hostId: string;
   /** The development surface's state, when the host exposes one. */
   simulated: SimulatedSource | undefined;
   /** Actions that have been sent and have not been reported finished. */
@@ -568,6 +682,7 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
     pending: inputs.pending,
     ...(state.refusedRequest === undefined ? {} : { refusedRequest: state.refusedRequest }),
     ...layout,
+    sidebar: deriveSidebar(inputs),
     // A stated selection is something Escape can clear; the run's default
     // execution is not, because the reader never chose it.
     commands: shellCommands(layout.layout, inputs.overlay, inputs.selectedExecutionId !== undefined && requested !== undefined),

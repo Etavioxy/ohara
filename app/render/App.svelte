@@ -6,7 +6,7 @@
    * no projection, no socket and no cursor: everything it shows arrives as a
    * view model, and everything it does is an intent the caller handles.
    */
-  import type { Appearance, SearchHit, SearchState, WorkspaceViewModel } from "../link/view-model.ts";
+  import type { Appearance, SearchHit, SearchState, ViewDescriptor, WorkspaceViewModel } from "../link/view-model.ts";
   import { matchShellCommand } from "../link/view-model.ts";
   // The two arrangement questions the shell asks are answered where the command
   // list asks them too: one walker, so the keys and the enabled state cannot
@@ -14,7 +14,8 @@
   import { focusedRegion as focusedRegionOf, tabRegions as tabRegionsOf } from "../link/view-model.ts";
   import ExecutionList from "./components/ExecutionList.svelte";
   import RunWorkspace from "./components/RunWorkspace.svelte";
-  import ConnectionBadge from "./components/ConnectionBadge.svelte";
+  import WorkspaceSidebar from "./components/WorkspaceSidebar.svelte";
+  import WorkspaceToolbar from "./components/WorkspaceToolbar.svelte";
   import ControlBar from "./components/ControlBar.svelte";
   import WorkspaceLayout from "./components/WorkspaceLayout.svelte";
   import SimulatedSourceBar from "./components/SimulatedSourceBar.svelte";
@@ -49,6 +50,12 @@
     onMoveTab: (viewId: string, groupId: string, index: number) => void;
     onCloseTabs: (groupId: string, mode: "others" | "unpinned", keepViewId?: string) => void;
     onReopenTab: () => void;
+    /** Shows or hides this window's sidebar; it closes no tab. */
+    onSidebarVisibilityChange?: (visible: boolean) => void;
+    /** Organises one session in or out of the default list; writes nothing to the host. */
+    onSessionArchiveChange?: (sessionKey: { hostId: string; executionId: string }, archived: boolean) => void;
+    /** Opens a sidebar row's destination through the shared open intent. */
+    onOpenSidebarEntry?: (view: Omit<ViewDescriptor, "viewId">) => void;
     onSelectExecution?: (executionId: string) => void;
     searchHost: string;
     searchViewState: (viewId: string) => SearchState | undefined;
@@ -86,6 +93,7 @@
     view, onStop, onResume, onFork,
     onSelectView, onCloseView, onNavigateView, onSplit, onFocusGroup, onSelectExecution, onNewTab,
     onPinTab, onDuplicateTab, onMoveTab, onCloseTabs, onReopenTab,
+    onSidebarVisibilityChange, onSessionArchiveChange, onOpenSidebarEntry,
     onOpenTrajectory, onCloseTrajectory, trajectoryOpen,
     onOpenPalette, onClosePalette, paletteOpen, onClearSelection,
     onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
@@ -96,6 +104,22 @@
   const current = $derived(view());
   /** The execution the workspace is showing, which the display describes. */
   const selectedExecution = $derived(current.executions.find((execution) => execution.selected));
+
+  /**
+   * The sidebar's panel identity and the list it is showing.
+   *
+   * The ID is fixed rather than generated: the toggle names it with `aria-controls`
+   * before the panel exists, and a generated id would be a different string on each
+   * mount. The list is shell state, because it decides which saved rows the panel
+   * renders and belongs to no view.
+   */
+  const SIDEBAR_PANEL_ID = "workspace-sidebar";
+  let sessionList = $state<"default" | "archived">("default");
+
+  /** Opens one sidebar row, which is the same intent a tab does. */
+  function openSidebarEntry(view: Omit<ViewDescriptor, "viewId">): void {
+    onOpenSidebarEntry?.(view);
+  }
 
   /**
    * What a screen reader is told when the connection or the execution changes.
@@ -212,51 +236,14 @@
 </script>
 
 <div class="flex flex-col" style="block-size: var(--viewport-block); background: var(--color-canvas); color: var(--color-text)">
-  <header
-    class="flex items-center justify-between border-b px-4 py-2"
-    style="border-color: var(--color-border)"
-  >
-    <h1 class="text-[length:var(--text-lg)] font-medium tracking-wide">O'Hara</h1>
-    <div class="flex items-center gap-2">
-      <!--
-        Theme and density are device-local preferences. The control is here
-        because the stylesheet declares the selectors; without a setter they
-        would be unreachable.
-      -->
-      <label class="flex items-center gap-1 text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
-        Theme
-        <select
-          class="rounded border px-1 py-0.5 text-[length:var(--text-sm)]"
-          style="border-color: var(--color-border); background: var(--color-surface); color: var(--color-text)"
-          value={appearance?.theme ?? "system"}
-          onchange={(event) => onAppearance?.({
-            theme: (event.currentTarget as HTMLSelectElement).value as Appearance["theme"],
-            density: appearance?.density ?? "comfortable",
-          })}
-        >
-          <option value="system">System</option>
-          <option value="warm-paper">Warm paper</option>
-          <option value="deep-charcoal">Deep charcoal</option>
-        </select>
-      </label>
-      <label class="flex items-center gap-1 text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">
-        Density
-        <select
-          class="rounded border px-1 py-0.5 text-[length:var(--text-sm)]"
-          style="border-color: var(--color-border); background: var(--color-surface); color: var(--color-text)"
-          value={appearance?.density ?? "comfortable"}
-          onchange={(event) => onAppearance?.({
-            theme: appearance?.theme ?? "system",
-            density: (event.currentTarget as HTMLSelectElement).value as Appearance["density"],
-          })}
-        >
-          <option value="comfortable">Comfortable</option>
-          <option value="compact">Compact</option>
-        </select>
-      </label>
-      <ConnectionBadge connection={current.connection} />
-    </div>
-  </header>
+  <WorkspaceToolbar
+    panelId={SIDEBAR_PANEL_ID}
+    sidebarVisible={current.sidebar.visible}
+    onSidebarVisibilityChange={(visible) => onSidebarVisibilityChange?.(visible)}
+    connection={current.connection}
+    {appearance}
+    {onAppearance}
+  />
 
   <!--
     Connection and execution changes are announced politely. The region is
@@ -325,32 +312,15 @@
   {/if}
 
   <div class="flex min-h-0 flex-1 gap-2 p-2">
-    <aside
-      class="shrink-0 overflow-auto rounded-md border p-3"
-      style="inline-size: var(--measure-rail); border-color: var(--color-border); background: var(--color-surface)"
-    >
-      <nav aria-label="Workspace navigation" class="mb-2">
-        <button type="button" class="rounded-md border px-3 py-1" style="border-color: var(--color-border)"
-          onclick={onOpenSearch}>Search</button>
-        <button type="button" class="rounded-md border px-3 py-1" style="border-color: var(--color-border)"
-          onclick={onOpenProbes}>Probes</button>
-        <button type="button" class="rounded-md border px-3 py-1" style="border-color: var(--color-border)"
-          onclick={onOpenMemory}>Memory</button>
-        <button type="button" class="rounded-md border px-3 py-1" style="border-color: var(--color-border)"
-          onclick={onOpenToolset}>Toolset</button>
-        <div class="mt-2 flex flex-wrap gap-1" role="group" aria-label="Run inputs">
-          <button type="button" class="rounded-md border border-[var(--color-border)] px-3 py-1"
-            onclick={() => onOpenInputEditor("about-me")}>About Me</button>
-          <button type="button" class="rounded-md border border-[var(--color-border)] px-3 py-1"
-            onclick={() => onOpenInputEditor("whither")}>Whither</button>
-        </div>
-      </nav>
-      <ExecutionList
-        executions={current.executions}
-        checkpoints={current.checkpoints}
-        {onSelectExecution}
-      />
-    </aside>
+    <WorkspaceSidebar
+      panelId={SIDEBAR_PANEL_ID}
+      visible={current.sidebar.visible}
+      sidebar={current.sidebar}
+      sessionList={sessionList}
+      onSessionListChange={(list) => sessionList = list}
+      onSessionArchiveChange={(sessionKey, archived) => onSessionArchiveChange?.(sessionKey, archived)}
+      onOpen={openSidebarEntry}
+    />
     <div class="flex min-h-0 min-w-0 flex-1">
       <WorkspaceLayout
         layout={current.layout}
