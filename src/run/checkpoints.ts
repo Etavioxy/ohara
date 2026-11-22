@@ -27,6 +27,22 @@ function revisionOfReference(reference: string): string | undefined {
   }
 }
 
+/**
+ * What a refused action already changed, when it changed something.
+ *
+ * One definition, here, because the fact crosses layers: the checkpoint service observes it,
+ * the control service records an execution state from it, and the durable refusal carries it.
+ * Two copies of the shape drifted apart once already — the checkpoint service set the flag
+ * and the translation layer dropped it — so the shape lives at the lower layer and the upper
+ * one imports it.
+ */
+export interface RefusalEffect {
+  /** The superseded generation was brought to rest; the stop was observed. */
+  supersededGenerationStopped: boolean;
+  /** The session was detached but its writer was never confirmed idle. */
+  supersededGenerationDetached?: boolean;
+}
+
 export interface SessionPosition {
   executionId: string;
   sessionId: string;
@@ -190,13 +206,9 @@ export class CheckpointError extends Error {
    * would misstate the execution's state — and a stop that was never acknowledged is not a
    * stop, so it says which of the two happened.
    */
-  readonly effect?: { supersededGenerationStopped: boolean; supersededGenerationDetached?: boolean };
+  readonly effect?: RefusalEffect;
 
-  constructor(
-    message: string,
-    code = "checkpoint_unusable",
-    effect?: { supersededGenerationStopped: boolean; supersededGenerationDetached?: boolean },
-  ) {
+  constructor(message: string, code = "checkpoint_unusable", effect?: RefusalEffect) {
     super(message);
     this.name = "CheckpointError";
     this.code = code;

@@ -9,6 +9,13 @@
 
 import { randomUUID } from "node:crypto";
 
+// A type-only import: the shape is defined where the fact is observed, and this module
+// consumes it. Nothing is loaded from `checkpoints.js` at runtime, so the injection that
+// keeps these two independent stays as it was.
+import type { RefusalEffect } from "./checkpoints.js";
+
+export type { RefusalEffect };
+
 export type ExecutionState =
   | "ready"
   | "running"
@@ -79,14 +86,6 @@ export type ControlFailureCode =
  * "failed outcome, with safe error". The code and message are the refusal the first caller
  * received, so a retry learns the same thing the original submit did.
  */
-/** What a refused action is recorded as having already changed. */
-export interface RefusalEffect {
-  /** The superseded generation was brought to rest; the stop was observed. */
-  supersededGenerationStopped: boolean;
-  /** The session was detached but its writer was never confirmed idle. */
-  supersededGenerationDetached?: boolean;
-}
-
 /**
  * A refusal that changed something before it failed.
  *
