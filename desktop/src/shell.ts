@@ -15,7 +15,7 @@
  */
 
 import { buildBridge } from "./bridge.js";
-import { discoverHost, type DiscoveryDependencies } from "./host-discovery.js";
+import { discoverHost, type DiscoveryDependencies, type HostHello } from "./host-discovery.js";
 import { registerBridgeChannels } from "./ipc-main.js";
 import { windowOptionsFor, type MainWindowOptions, type WindowBounds } from "./main-window.js";
 import type { NotificationRequest } from "./notifications.js";
@@ -38,9 +38,11 @@ export interface ElectronShell {
 
 /** What the shell can read and do outside Electron. */
 export interface ShellRuntime {
-  readPublished(): Promise<{ origin: string; instanceId: string; hostId: string } | undefined>;
+  readPublished(): Promise<{ origin: string; instanceId: string; pid?: number } | undefined>;
   leaseIsLive(): Promise<boolean>;
-  hello(origin: string): Promise<{ instanceId: string; hostId: string; protocol: number } | undefined>;
+  hello(origin: string): Promise<HostHello | undefined>;
+  /** The bearer a hello must carry; `/api/host` is behind the host's API auth. */
+  helloToken(): string | undefined;
   startHost(): Promise<{ origin: string; instanceId: string }>;
   viewState: { read(scope: string): Promise<unknown>; write(scope: string, value: unknown): Promise<void> };
   focusWindow(windowId: string): Promise<void>;

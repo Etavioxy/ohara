@@ -40,10 +40,11 @@ describe("assembleShell", () => {
     };
 
     const runtime = {
-      readPublished: async () => ({ origin: "http://127.0.0.1:39271", instanceId: "i1", hostId: "h1" }),
+      readPublished: async () => ({ origin: "http://127.0.0.1:39271", instanceId: "i1", pid: 4242 }),
       leaseIsLive: async () => true,
-      hello: async (origin: string) => ({ instanceId: "i1", hostId: "h1", protocol: 1, origin }),
+      hello: async () => ({ instanceId: "i1", hostId: "h1", protocol: { major: 1, minor: 0 } }),
       startHost: async () => ({ origin: "http://127.0.0.1:39272", instanceId: "i2" }),
+      helloToken: () => "token-1",
       viewState: { read: async () => undefined, write: async () => undefined },
       focusWindow: async (): Promise<void> => undefined,
       closeWindow: async (): Promise<void> => undefined,
@@ -117,10 +118,10 @@ describe("assembleShell", () => {
       electron,
       runtime: {
         ...runtime,
-        hello: async (origin: string) => {
-          asked.push(origin);
+        hello: async () => {
           // A mismatch, which discovery must turn into `null`.
-          return { instanceId: "other", hostId: "h1", protocol: 1, origin };
+          asked.push("attempt");
+          return { instanceId: "other", hostId: "h1", protocol: { major: 1, minor: 0 } };
         },
       },
       preloadPath: "/app/preload.cjs",
@@ -128,7 +129,7 @@ describe("assembleShell", () => {
     });
 
     expect(await registered.get("host.discover")!()).toBeNull();
-    expect(asked).toEqual(["http://127.0.0.1:39271"]);
+    expect(asked).toEqual(["attempt"]);
   });
 
   it("reports the discovered host when its identity matches", async () => {

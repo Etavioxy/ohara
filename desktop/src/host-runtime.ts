@@ -20,6 +20,8 @@ import type { ShellRuntime } from "./shell.js";
 import type { Display, Rectangle } from "./window-bounds.js";
 
 export interface HostRuntimeInput {
+  /** The bearer a hello must carry. `/api/host` is behind the host's API auth. */
+  helloToken?: string;
   /** Clamps restored bounds onto an attached display. */
   clampBounds(bounds: Rectangle, input: { displays: readonly Display[]; primaryDisplayId: string }): Rectangle;
   /** The displays attached now. */
@@ -42,7 +44,9 @@ export interface HostRuntimeInput {
 async function readPublishedFrom(directory: string): Promise<PublishedEndpoint | undefined> {
   let text: string;
   try {
-    text = await readFile(join(directory, "host.json"), "utf8");
+    // `src/host/endpoint.ts` writes `endpoint.json`. Reading `host.json` — a name this module
+    // invented — meant discovery found nothing on any real host while every stub agreed.
+    text = await readFile(join(directory, "endpoint.json"), "utf8");
   } catch {
     return undefined;
   }
@@ -50,27 +54,57 @@ async function readPublishedFrom(directory: string): Promise<PublishedEndpoint |
     const parsed = JSON.parse(text) as Record<string, unknown>;
     const origin = parsed["origin"];
     const instanceId = parsed["instanceId"];
-    const hostId = parsed["hostId"];
-    if (typeof origin !== "string" || typeof instanceId !== "string" || typeof hostId !== "string") return undefined;
-    return { origin, instanceId, hostId };
+    const pid = parsed["pid"];
+    if (typeof origin !== "string" || typeof instanceId !== "string") return undefined;
+    // The stable `hostId` is not in the publication; the hello carries it.
+    return { origin, instanceId, ...(typeof pid === "number" ? { pid } : {}) };
   } catch {
     return undefined;
   }
 }
 
+/** Whether a process with this pid exists. `EPERM` means it exists and belongs to someone else. */
+function processIsAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
 /** Asks a live host who it is, with a bounded wait so a hung port cannot block startup. */
-async function helloAt(origin: string): Promise<HostHello | undefined> {
+async function helloAt(origin: string, token: string | undefined): Promise<HostHello | undefined> {
   try {
     const response = await fetch(new URL("/api/host", origin), {
+      // `src/host/server.ts` answers 401 to every `/api/*` request without a bearer, and
+      // `/api/host` is under `/api/*`. Calling it anonymously made discovery fail on every real
+      // host while the unit stubs, which took no token, passed.
+      headers: token === undefined ? {} : { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(2_000),
     });
     if (!response.ok) return undefined;
     const body = (await response.json()) as Record<string, unknown>;
     const instanceId = body["instanceId"];
     const hostId = body["hostId"];
-    const protocol = body["protocol"];
-    if (typeof instanceId !== "string" || typeof hostId !== "string" || typeof protocol !== "number") return undefined;
-    return { instanceId, hostId, protocol };
+    // §Negotiation: `protocol` is `{ major, minor }`. The host serves that shape
+    // (`src/host/server.ts` `#handleHostHello`), and this parser used to require a number — so
+    // every real host was rejected while the unit tests, whose stubs agreed with the parser,
+    // passed.
+    const protocol = body["protocol"] as Record<string, unknown> | undefined;
+    const major = protocol?.["major"];
+    const minor = protocol?.["minor"];
+    if (typeof instanceId !== "string" || typeof hostId !== "string") return undefined;
+    if (typeof major !== "number" || typeof minor !== "number") return undefined;
+    const capabilities = Array.isArray(body["capabilities"])
+      ? body["capabilities"].filter((entry): entry is string => typeof entry === "string")
+      : undefined;
+    return {
+      instanceId,
+      hostId,
+      protocol: { major, minor },
+      ...(capabilities === undefined ? {} : { capabilities }),
+    };
   } catch {
     return undefined;
   }
@@ -86,6 +120,7 @@ async function helloAt(origin: string): Promise<HostHello | undefined> {
  */
 export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellRuntime> {
   const directory = input.runtimeDirectory ?? defaultRuntimeDirectory();
+  const helloToken = input.helloToken;
 
   const restored = input.restoredBounds;
   const clamped =
@@ -96,13 +131,16 @@ export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellR
   return {
     readPublished: () => readPublishedFrom(directory),
     leaseIsLive: async () => {
-      // The host rewrites `host.json` on every start, so a file that parses is a file a live
-      // process wrote. A lease that outlives its process is caught by the hello below, which is
-      // the check that can actually see it.
+      // A publication outlives the process that wrote it, so "the file parses" is not liveness —
+      // `docs/desktop-app.md` says discovery "never starts a second host while a live lease
+      // exists", and a stale file would have made that sentence mean "never start one at all".
+      // The record carries the pid, so the check is whether that process is still there.
       const published = await readPublishedFrom(directory);
-      return published !== undefined;
+      if (published?.pid === undefined) return published !== undefined;
+      return processIsAlive(published.pid);
     },
-    hello: (origin) => helloAt(origin),
+    hello: (origin) => helloAt(origin, helloToken),
+    helloToken: () => helloToken,
     startHost: async () => {
       // Starting a host is an explicit action the application performs by launching the CLI; this
       // module does not spawn a process, so a caller that has not wired one gets a clear failure

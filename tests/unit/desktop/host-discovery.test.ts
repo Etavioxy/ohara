@@ -6,35 +6,38 @@ import { discoverHost } from "../../../desktop/src/host-discovery.js";
  * directory and returns the published origin; it never assumes `4511` and never starts a second
  * host while a live lease exists."
  *
- * and `docs/host-connection-protocol.md` §Publication: "Certificate failure, origin mismatch and
- * host-identity change block connection rather than offering silent downgrade."
+ * `docs/host-connection-protocol.md` §Discovery: "An unavailable endpoint requires lease/liveness
+ * reconciliation before another host is started." §Negotiation: a host reports a protocol version
+ * and capabilities, and a major mismatch blocks.
  *
- * The second sentence is the one that was missing. A published endpoint with a live lease is a
- * *candidate*, not a host this application may attach to: the runtime directory records the
- * `instanceId` the last process wrote, and a process that reused the directory after a restart
- * has a different one. Returning it would attach the window to a host whose identity the shell
- * never verified — the silent downgrade the protocol forbids.
+ * The fixtures below are the host's **real** shapes, taken from `src/host/endpoint.ts` and
+ * `src/host/server.ts` `#handleHostHello`. Earlier versions of this file used a `host.json` with a
+ * `hostId` in it and a numeric `protocol`, which matched the parser and no host: every unit test
+ * passed while discovery could not have found anything.
  */
 describe("discoverHost", () => {
-  const endpoint = {
-    origin: "http://127.0.0.1:39271",
+  /** `src/host/endpoint.ts` writes this, under the name `endpoint.json`. */
+  const published = { origin: "http://127.0.0.1:39271", instanceId: "instance-a", pid: 4242 };
+  /** `src/host/server.ts` `#handleHostHello` answers this. */
+  const hello = {
     instanceId: "instance-a",
     hostId: "host-1",
+    protocol: { major: 1, minor: 0 },
+    capabilities: ["run_control", "observe"],
   };
 
   const deps = {
-    readPublished: async () => ({ ...endpoint }),
+    readPublished: async () => ({ ...published }),
     leaseIsLive: async () => true,
-    /** The hello a live host answers, which is what makes the endpoint a host. */
-    hello: async () => ({ instanceId: "instance-a", hostId: "host-1", protocol: 1 }),
+    hello: async () => ({ ...hello }),
   };
 
-  it("returns the published origin rather than a default port", async () => {
-    const found = await discoverHost(deps);
-
-    expect(found).toEqual({
+  it("returns the published origin and the identity the hello reports", async () => {
+    // `hostId` comes from the hello: the publication does not carry one.
+    expect(await discoverHost(deps)).toEqual({
       origin: "http://127.0.0.1:39271",
       instanceId: "instance-a",
+      pid: 4242,
       hostId: "host-1",
       ownership: "attached",
     });
@@ -45,42 +48,44 @@ describe("discoverHost", () => {
   });
 
   it("reports nothing when the lease is not live", async () => {
-    // A published file outlives a crashed process, and its origin attaches the window to a port
+    // A publication outlives a crashed process, and its origin attaches the window to a port
     // nothing serves.
     expect(await discoverHost({ ...deps, leaseIsLive: async () => false })).toBeUndefined();
   });
 
   it("reports nothing when the host answers with a different instance", async () => {
-    // "host-identity change block connection rather than offering silent downgrade": the file
-    // names an instance, the live host reports another, so the file is stale and the endpoint is
-    // not the host the directory described.
+    // The file names an instance, the live host reports another: the file is stale.
     const found = await discoverHost({
       ...deps,
-      hello: async () => ({ instanceId: "instance-b", hostId: "host-1", protocol: 1 }),
-    });
-
-    expect(found).toBeUndefined();
-  });
-
-  it("reports nothing when the host answers with a different identity", async () => {
-    // The `hostId` is stable across restarts; a different one is a different host, and attaching
-    // would show one host's work under another's name.
-    const found = await discoverHost({
-      ...deps,
-      hello: async () => ({ instanceId: "instance-a", hostId: "host-2", protocol: 1 }),
+      hello: async () => ({ ...hello, instanceId: "instance-b" }),
     });
 
     expect(found).toBeUndefined();
   });
 
   it("reports nothing when the host does not answer at all", async () => {
-    // A live lease with an unreachable endpoint is the case a lease check alone cannot see.
+    // A live lease with an unreachable endpoint is what a lease check alone cannot see.
+    expect(await discoverHost({ ...deps, hello: async () => undefined })).toBeUndefined();
+  });
+
+  it("reports nothing when the host speaks a different protocol major", async () => {
+    // §Negotiation: a different major version is a different conversation, not a subset. A minor
+    // difference is added behaviour and does not block.
     const found = await discoverHost({
       ...deps,
-      hello: async () => undefined,
+      hello: async () => ({ ...hello, protocol: { major: 2, minor: 0 } }),
     });
 
     expect(found).toBeUndefined();
+  });
+
+  it("accepts a higher minor version of the same major", async () => {
+    const found = await discoverHost({
+      ...deps,
+      hello: async () => ({ ...hello, protocol: { major: 1, minor: 7 } }),
+    });
+
+    expect(found?.ownership).toBe("attached");
   });
 
   it("calls the found host attached, so closing the window leaves it running", async () => {
