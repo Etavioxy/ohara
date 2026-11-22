@@ -65,7 +65,7 @@ function electronShell(): ElectronShell {
         ipcMain.handle(channel, (_event: unknown, ...args: unknown[]) => handler(...args)),
     },
     createWindow: (options) => {
-      const window = new BrowserWindow(options as ConstructorParameters<typeof BrowserWindow>[0]);
+      const window = new BrowserWindow(options);
       return {
         load: async (url) => window.loadURL(url),
         show: () => window.show(),
