@@ -1779,6 +1779,16 @@ const dependencies: CliDependencies = {
           activeGeneration: generation,
           state,
           revision,
+        }, {
+          // A state transition is a change, and a change is announced: `store.recordExecution`
+          // writes the event a viewer's `execution` frame is built from, and a row written
+          // without this metadata is setup that must not be announced. Omitting it here left
+          // every transition — including `stopping` and `stopped` — invisible on the
+          // observation socket, so a client could read the state only by polling the HTTP
+          // endpoint. `docs/host-connection-protocol.md` §Observation delivers changes to an
+          // attached connection; a stop that only the next poll reveals is not delivered.
+          policyRef: ensureExecutionPolicy(policies, executionId),
+          recordedAt: new Date().toISOString(),
         });
       },
       // An accepted start is what makes the execution run; without this the
