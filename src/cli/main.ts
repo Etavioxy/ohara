@@ -938,7 +938,7 @@ const dependencies: CliDependencies = {
       // evidence it happened. `docs/storage.md` §Diagnostic records: `source: "host"` covers
       // "errors, failed reads, rejected writes and unexpected states", and a missed
       // checkpoint is one of them.
-      recordFailure: ({ code, operation, executionId, generation, detail }) => {
+      recordFailure: ({ code, operation, executionId, generation }) => {
         // One failure is one operation: a trace that collected every failure of a run would
         // report the first one's outcome for all of them, and `ended_at` would stop meaning
         // anything. The entry id is the store's own identity generator for the same reason.
@@ -957,7 +957,6 @@ const dependencies: CliDependencies = {
           traceId,
         });
         diagnostics.end(traceId, "failed", new Date().toISOString());
-        void detail;
       },
       // The recorder writes on the SDK's own boundary — `message_end`, `entry_appended`,
       // `settled` — because those are the only events that are themselves a persistence

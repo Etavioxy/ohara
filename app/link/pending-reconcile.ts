@@ -29,6 +29,25 @@ export interface SettledSubmission {
 }
 
 /**
+ * The reason a settled refusal has to show, or `undefined` when nothing was refused.
+ *
+ * `docs/presentation-harness.md` §Controls: "A refusal ends pending and displays the reason."
+ * The reason has to survive the sweep: a reconciled refusal whose text is dropped settles the
+ * row and tells the reader nothing, which is worse than the pending state it replaced — that
+ * at least said something was still in flight.
+ *
+ * Named here rather than read inline by the caller because this is the rule, and a rule the
+ * caller applies by hand is one the next caller can omit.
+ */
+export function refusalReasonOf(settled: readonly SettledSubmission[]): string | undefined {
+  for (const entry of settled) {
+    if (entry.outcome.state !== "failed") continue;
+    if (entry.outcome.detail !== undefined && entry.outcome.detail.length > 0) return entry.outcome.detail;
+  }
+  return undefined;
+}
+
+/**
  * Whether an answer ends the action it reports on.
  *
  * The host's word is compared against the same terminal set the run uses, so an

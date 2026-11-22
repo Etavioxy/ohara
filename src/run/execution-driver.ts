@@ -55,7 +55,6 @@ export interface ExecutionDriverOptions {
     operation: string;
     executionId: string;
     generation: string;
-    detail?: string;
   }): void;
   /**
    * Called when a turn settles, before the execution's own state moves.
@@ -222,13 +221,23 @@ export class ExecutionDriver {
       // claimed and the code never did — a swallowed failure is the case `docs/storage.md`
       // §Diagnostic records exists for, and without it the only evidence a checkpoint was
       // missed is the absence of one.
-      this.#options.recordFailure?.({
-        code: "checkpoint_capture_failed",
-        operation: "checkpoint.capture",
-        executionId,
-        generation: session.generation,
-        ...(error instanceof Error ? { detail: error.message } : {}),
-      });
+      //
+      // Best effort, and guarded: recording is a diagnostic, not a step of the stop. A
+      // recorder that threw — a full disk, a closed store — would otherwise leave this
+      // function before `session.abort()` and `settleStop`, so the session the caller asked
+      // to cancel would keep running and the execution would stay `stopping` forever. That
+      // is the failure this whole catch exists to prevent, arriving through the code that
+      // reports it.
+      try {
+        this.#options.recordFailure?.({
+          code: "checkpoint_capture_failed",
+          operation: "checkpoint.capture",
+          executionId,
+          generation: session.generation,
+        });
+      } catch {
+        // Nothing to report it to: the recorder is where host-side failures go.
+      }
     }
     await session.abort();
     this.#sessions.delete(executionId);

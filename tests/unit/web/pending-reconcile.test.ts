@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { reconcileOutstanding, isSettled } from "../../../app/link/pending-reconcile.js";
+import { reconcileOutstanding, isSettled, refusalReasonOf } from "../../../app/link/pending-reconcile.js";
 import { ControlRefusal } from "../../../app/link/control.js";
 import { PendingRequests } from "../../../app/link/pending-requests.js";
 
@@ -86,6 +86,26 @@ describe("reconciling what the host has not answered", () => {
     });
 
     expect(settled).toEqual([]);
+  });
+
+  it("hands the reader the reason a reconciled refusal gave", async () => {
+    // `docs/presentation-harness.md` §Controls: "A refusal ends pending and displays the
+    // reason." Settling alone is half the rule: a row that disappears without a word leaves
+    // the reader worse off than the pending state it replaced.
+    const requests = pending();
+    const settled = await reconcileOutstanding(requests, "host-a", async () => {
+      throw new ControlRefusal("rejected_action", "the superseded session would not stop");
+    });
+
+    expect(refusalReasonOf(settled)).toBe("the superseded session would not stop");
+  });
+
+  it("has no reason to show when the answer was not a refusal", async () => {
+    // The other half: an ordinary settlement must not put a stale message on screen.
+    const requests = pending();
+    const settled = await reconcileOutstanding(requests, "host-a", async () => ({ requestId: "request-1", state: "stopped" }));
+
+    expect(refusalReasonOf(settled)).toBeUndefined();
   });
 
   it("asks about nothing when nothing is pending", () => {

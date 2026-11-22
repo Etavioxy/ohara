@@ -19,7 +19,7 @@ import {
 } from "./link/observation-interests.ts";
 import { controlledExecutionId, deriveViewModel, executionCheckpoints, type ViewInputs } from "./link/view-model.ts";
 import { PendingRequests, type PendingRequestKey } from "./link/pending-requests.ts";
-import { isSettled, reconcileOutstanding } from "./link/pending-reconcile.ts";
+import { isSettled, reconcileOutstanding, refusalReasonOf } from "./link/pending-reconcile.ts";
 
 import { markWorkspaceUnsaved, configurationViewState, publishConfigurationViews, publishSearchViews, searchViewState, publishViewState, viewState, workspaceUnsaved, type ConfigurationPanelState } from "./app-state.svelte.ts";
 import { createSearchSession, readSearchCriteria, SearchRestart, type SearchCriteria, type SearchHit, type SearchPage, type SearchState } from "./link/search-session.ts";
@@ -1406,6 +1406,12 @@ async function readOutstandingAnswers(): Promise<void> {
     (requestId) => controls.reconcile(requestId),
   );
   for (const entry of settled) applyAnswer(entry.key, entry.outcome.state);
+  // `docs/presentation-harness.md` §Controls: "A refusal ends pending and displays the
+  // reason." The direct-submit path already surfaces this text; reconciliation is the same
+  // answer arriving by the other route, and a refusal whose reason is dropped settles the row
+  // while telling the reader nothing.
+  const refusal = refusalReasonOf(settled);
+  if (refusal !== undefined) scenarioError = refusal;
   refresh();
 }
 

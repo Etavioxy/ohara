@@ -175,6 +175,39 @@ describe("ExecutionDriver", () => {
     ]);
   });
 
+  it("stops and settles even when the diagnostic recorder itself fails", async () => {
+    // The recording is a diagnostic, not a step of the stop. A recorder that threw — a full
+    // disk, a closed store — would otherwise leave `stop` before `abort()` and `settleStop`,
+    // so the session the caller asked to cancel would keep running and the execution would
+    // stay `stopping` forever. That is the failure the surrounding catch exists to prevent,
+    // arriving through the code that reports it: `docs/run-lifecycle.md` §Stopping has a stop
+    // "request cancellation of active owned calls and Pi work", and a diagnostic that can
+    // prevent cancellation breaks that.
+    const session = new FakeSession();
+    const control = new ControlService({ readInput: () => "input" });
+    const started = await control.submit({
+      requestId: "r1",
+      actor: { principalId: "user-1" },
+      action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
+    });
+    const executionId = started.executionId!;
+    const driver = new ExecutionDriver({
+      host: new SessionHost({ async open() { return session; } }),
+      control: () => control,
+      captureCheckpoint: async () => { throw new Error("nothing to resume from"); },
+      recordFailure: () => {
+        throw new Error("the diagnostic store is unavailable");
+      },
+    });
+    await driver.start({ ...launch, executionId }, "do the thing");
+    await control.submit({ requestId: "r2", actor: { principalId: "user-1" }, action: { kind: "stop", executionId } });
+
+    await expect(driver.stop(executionId)).resolves.toBeUndefined();
+
+    expect(session.aborted, "a failed recorder left the session running").toBe(true);
+    expect(control.stateOf(executionId)).toBe("stopped");
+  });
+
   it("settles the turn before the execution's own state moves", async () => {
     // `docs/rlm-runtime.md` §Goal Harness: "`assess` stages the agent's goal
     // judgment for settlement at the end of the turn." The end of the turn is the
