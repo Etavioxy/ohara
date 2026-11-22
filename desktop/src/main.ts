@@ -12,11 +12,12 @@
  * HTTP and WebSocket contracts as the web build and never loads a remote document.
  */
 
-import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Notification, screen, shell } from "electron";
 import { join } from "node:path";
 
 import { assembleShell, type ElectronShell, type ShellRuntime } from "./shell.js";
 import { activationOf } from "./notification-activation.js";
+import { notificationBody } from "./notifications.js";
 import { clampBounds } from "./window-bounds.js";
 import { discoverHost } from "./host-discovery.js";
 import { createHostRuntime } from "./host-runtime.js";
@@ -84,7 +85,15 @@ function electronShell(): ElectronShell {
     },
     notification: {
       show: async (request) => {
-        const shown = new Notification({ title: request.title, body: request.body });
+        // The body is built here from the vocabulary, not taken from the caller. §Notifications:
+        // a notification is "visible on a lock screen and in a notification centre, so it is
+        // treated as public", and its body carries "the session name and the outcome, never the
+        // content of a message, a report or a draft". A renderer that supplied its own body could
+        // put a draft there, and the renderer is the untrusted side of this boundary.
+        const shown = new Notification({
+          title: request.title,
+          body: notificationBody(request.kind, request.title),
+        });
         // §Notifications: "Activating a notification focuses the window and opens the session it
         // names." The handler is not registered here as a listener on the shell object — it is
         // attached per notification, because the session it names is per notification.
@@ -120,8 +129,12 @@ async function start(): Promise<void> {
     clampBounds,
     displays: () =>
       // Electron's `screen` is only readable after `whenReady`, which is why this is a function
-      // rather than a value captured at module load.
-      [],
+      // rather than a value captured at module load. It was `[]`, which made `clampBounds` return
+      // the saved bounds unchanged for every window: the rule was implemented and never in force.
+      screen.getAllDisplays().map((display) => ({
+        id: String(display.id),
+        workArea: display.workArea,
+      })),
     discoverHost,
   });
 

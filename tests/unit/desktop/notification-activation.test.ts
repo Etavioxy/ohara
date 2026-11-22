@@ -22,20 +22,25 @@ describe("activationOf", () => {
     });
   });
 
-  it("opens a session that has since been archived", () => {
+  it("opens a session by identity, so one that was archived still opens", () => {
     // "A notification whose session has since been archived still opens it": the open goes to the
-    // host by id, not to a list that the archive step removed it from.
-    const opened: string[] = [];
+    // host by id, never through the active list — a list is exactly what an archive removes the
+    // session from. Modelled here as two separate lookups, because a callback that accepted every
+    // id would prove forwarding and nothing about the case the contract names.
+    const activeList = new Set<string>(); // the session has left it
+    const record = new Map([["session-7", { sessionId: "session-7" }]]); // the record remains
+    const lookedUp: string[] = [];
     const activation = activationOf(request, {
       openSession: (sessionId) => {
-        // An archived session still resolves by identity; it is the *list* it left, not the record.
-        opened.push(sessionId);
-        return true;
+        lookedUp.push(sessionId);
+        // Resolved by identity against the record, not against the list.
+        if (activeList.has(sessionId)) return true;
+        return record.has(sessionId);
       },
     });
 
     expect(activation.open).toEqual({ sessionId: "session-7" });
-    expect(opened).toEqual(["session-7"]);
+    expect(lookedUp).toEqual(["session-7"]);
   });
 
   it("carries the identity, not the notification's copy of the state", () => {

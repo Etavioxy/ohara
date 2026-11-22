@@ -76,6 +76,18 @@ declare module "electron" {
 
   export const contextBridge: ContextBridge;
   export const ipcRenderer: IpcRenderer;
+  export interface Display {
+    id: number;
+    bounds: { x: number; y: number; width: number; height: number };
+    workArea: { x: number; y: number; width: number; height: number };
+  }
+
+  export interface Screen {
+    getAllDisplays(): Display[];
+    getPrimaryDisplay(): Display;
+  }
+
+  export const screen: Screen;
   export const app: { whenReady(): Promise<void> };
   export const ipcMain: IpcMain;
   export const shell: { openExternal(url: string): Promise<void> };

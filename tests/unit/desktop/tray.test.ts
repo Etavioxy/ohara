@@ -124,12 +124,16 @@ describe("attentionOf", () => {
   });
 
   it("names one session rather than counting several", () => {
+    // Naming the first one, not summarising both: a count says something happened without saying
+    // which thing, which is the failure the contract's "names the session rather than counting"
+    // rules out.
     const attention = attentionOf([
       { sessionId: "a", title: "A", state: "waiting" },
       { sessionId: "b", title: "B", state: "waiting" },
     ]);
 
-    expect(attention).toBeDefined();
-    expect(JSON.stringify(attention)).not.toMatch(/\b2\b/);
+    expect(attention).toEqual({ sessionId: "a", title: "A", reason: "waiting" });
+    // No number anywhere, in any form — a count is as easy to write as `"2"` as it is as `2`.
+    expect(JSON.stringify(attention)).not.toMatch(/\d/);
   });
 });

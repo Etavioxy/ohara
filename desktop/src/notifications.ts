@@ -55,6 +55,19 @@ const OUTCOMES: Readonly<Record<NotificationKind, string>> = {
  * `undefined` is not a failure: a focused window already shows what the notification would say,
  * and a kind the user turned off is a preference rather than an error.
  */
+/**
+ * The body for a kind, built from the vocabulary and nothing else.
+ *
+ * Exported because the shell raises notifications through this function rather than through
+ * `notificationFor`: `notificationFor` also decides *whether* to raise one, which needs the window's
+ * focus, and the main process knows the focus at the moment of the call. What must not be
+ * duplicated is the vocabulary — a shell that built its own body would be a second place for a
+ * message, a report or a draft to reach a lock screen.
+ */
+export function notificationBody(kind: NotificationKind, title: string): string {
+  return `${title} ${OUTCOMES[kind]}`;
+}
+
 export function notificationFor(
   subject: NotificationSubject,
   context: NotificationContext,
@@ -72,6 +85,6 @@ export function notificationFor(
     // one archived since: "the notification is a pointer to a session, not a copy of its state."
     sessionId: subject.sessionId,
     title: subject.title,
-    body: `${subject.title} ${OUTCOMES[subject.kind]}`,
+    body: notificationBody(subject.kind, subject.title),
   };
 }
