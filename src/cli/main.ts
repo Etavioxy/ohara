@@ -934,6 +934,31 @@ const dependencies: CliDependencies = {
     const driver = new ExecutionDriver({
       host: sessions,
       control: () => control,
+      // A failure a stop survives is invisible to the caller, so the record is the only
+      // evidence it happened. `docs/storage.md` §Diagnostic records: `source: "host"` covers
+      // "errors, failed reads, rejected writes and unexpected states", and a missed
+      // checkpoint is one of them.
+      recordFailure: ({ code, operation, executionId, generation, detail }) => {
+        // One failure is one operation: a trace that collected every failure of a run would
+        // report the first one's outcome for all of them, and `ended_at` would stop meaning
+        // anything. The entry id is the store's own identity generator for the same reason.
+        const traceId = `driver:${executionId}:${generation}:${operation}:${randomUUID()}`;
+        diagnostics.begin(traceId, operation, new Date().toISOString());
+        diagnostics.record({
+          entryId: diagnostics.nextEntryId(),
+          at: new Date().toISOString(),
+          source: "host",
+          level: "error",
+          code,
+          message: "A checkpoint could not be captured before the execution stopped.",
+          // Identifiers only: `docs/storage.md` makes a content-bearing field a defect in the
+          // call site, and the error's own text can quote what failed.
+          context: { executionId, generation },
+          traceId,
+        });
+        diagnostics.end(traceId, "failed", new Date().toISOString());
+        void detail;
+      },
       // The recorder writes on the SDK's own boundary — `message_end`, `entry_appended`,
       // `settled` — because those are the only events that are themselves a persistence
       // boundary.

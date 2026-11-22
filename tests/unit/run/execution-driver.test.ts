@@ -143,6 +143,38 @@ describe("ExecutionDriver", () => {
     expect(control.stateOf(executionId)).toBe("stopped");
   });
 
+  it("records the checkpoint a stop could not capture", async () => {
+    // `docs/storage.md` §Diagnostic records: `source: "host"` covers the host's own runtime —
+    // "errors, failed reads, rejected writes and unexpected states". A capture that fails
+    // during a stop is one of those, and nothing the caller sees reports it: the stop
+    // succeeds, the execution settles, and the only evidence is the checkpoint that is not
+    // there. The comment beside that catch said "Recorded, not thrown" while nothing recorded
+    // it, which is how the omission survived.
+    const session = new FakeSession();
+    const control = new ControlService({ readInput: () => "input" });
+    const started = await control.submit({
+      requestId: "r1",
+      actor: { principalId: "user-1" },
+      action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
+    });
+    const executionId = started.executionId!;
+    const failures: { code: string; operation: string; executionId: string }[] = [];
+    const driver = new ExecutionDriver({
+      host: new SessionHost({ async open() { return session; } }),
+      control: () => control,
+      captureCheckpoint: async () => { throw new Error("the session has no entry to resume from"); },
+      recordFailure: ({ code, operation, executionId }) => failures.push({ code, operation, executionId }),
+    });
+    await driver.start({ ...launch, executionId }, "do the thing");
+    await control.submit({ requestId: "r2", actor: { principalId: "user-1" }, action: { kind: "stop", executionId } });
+
+    await driver.stop(executionId);
+
+    expect(failures).toEqual([
+      { code: "checkpoint_capture_failed", operation: "checkpoint.capture", executionId },
+    ]);
+  });
+
   it("settles the turn before the execution's own state moves", async () => {
     // `docs/rlm-runtime.md` §Goal Harness: "`assess` stages the agent's goal
     // judgment for settlement at the end of the turn." The end of the turn is the

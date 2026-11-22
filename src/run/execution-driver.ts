@@ -42,6 +42,22 @@ export interface ExecutionDriverOptions {
    */
   captureCheckpoint?(executionId: string, generation: string, session: LaunchedSession): Promise<void>;
   /**
+   * Records a host-side failure that the run recovers from.
+   *
+   * `docs/storage.md` §Diagnostic records: `source: "host"` covers the host's own runtime —
+   * "errors, failed reads, rejected writes and unexpected states". A failure a stop survives
+   * is exactly that: nothing the caller sees reports it, and the comment beside the catch
+   * said "recorded" while nothing recorded it. The entry carries identifiers and a stable
+   * code, never the error's own text, because that text can quote what failed.
+   */
+  recordFailure?(failure: {
+    code: string;
+    operation: string;
+    executionId: string;
+    generation: string;
+    detail?: string;
+  }): void;
+  /**
    * Called when a turn settles, before the execution's own state moves.
    *
    * The Goal Harness stages an assessment during the turn and settles it at the
@@ -200,9 +216,19 @@ export class ExecutionDriver {
     }
     try {
       await this.#options.captureCheckpoint?.(executionId, session.generation, session);
-    } catch {
-      // Recorded, not thrown: the stop proceeds and the missed checkpoint is the
-      // thing that did not happen, not the cancellation.
+    } catch (error) {
+      // Recorded, not thrown: the stop proceeds and the missed checkpoint is the thing that
+      // did not happen, not the cancellation. The recording is what this comment always
+      // claimed and the code never did — a swallowed failure is the case `docs/storage.md`
+      // §Diagnostic records exists for, and without it the only evidence a checkpoint was
+      // missed is the absence of one.
+      this.#options.recordFailure?.({
+        code: "checkpoint_capture_failed",
+        operation: "checkpoint.capture",
+        executionId,
+        generation: session.generation,
+        ...(error instanceof Error ? { detail: error.message } : {}),
+      });
     }
     await session.abort();
     this.#sessions.delete(executionId);
