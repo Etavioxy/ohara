@@ -100,7 +100,7 @@ type WorkspaceShellIntent =
 
 比例必须有限且严格处于零和一之间，渲染时按可访问的最小内容尺寸夹取。同一视图身份在已保存窗口集合中只出现一次；同目标的复制视图使用不同视图身份。分屏保留原标签组，并在指定方向加入选中视图。关闭最后一个标签页时折叠空分支；关闭窗口内最后一个视图时窗口变空而不被销毁，关闭最后一个窗口后保留首页。区域最大化是可逆的呈现状态，不销毁其他视图。
 
-标签页支持重排、固定／取消固定、复制视图、关闭、关闭其他、关闭未固定页与重新打开已关闭页。拖动提交前显示目标位置与方向；键盘提供不依赖拖动的等价操作。切换激活标签页保留其余视图状态。窄窗口收起默认构成里的文档列，并保留已保存的平铺布局，不将其覆写为单栏；收起的是哪个区域归 [app-experience](app-experience.zh.md#默认构成)。
+标签页支持重排、固定／取消固定、复制视图、关闭、关闭其他、关闭未固定页与重新打开已关闭页。拖动预览随候选落点更新，显示目标位置与方向，源标签页留在原处。放置成功后标签页移至已确认的目的地；取消或被拒时撤下预览，标签页留在源位置。减少动态效果时按上述状态直接更新，不做位移过渡，仍显示目标、焦点及等待或失败反馈。键盘提供不依赖拖动的等价操作。切换激活标签页保留其余视图状态。窄窗口收起默认构成里的文档列，并保留已保存的平铺布局，不将其覆写为单栏；收起的是哪个区域归 [app-experience](app-experience.zh.md#默认构成)。
 
 视图可以从窗口拖出成为新窗口、在已有窗口之间移动，或在显示器之间移动。跨窗口移动使用一个传递身份，目的窗口确认取得视图所有权前源窗口保留视图；创建失败时视图留在原处，重试确认不产生重复标签页。原生与浏览器窗口能力遵循 [desktop-app](desktop-app.zh.md)；浏览器阻止弹窗时显示放置失败，视图留在原处，不静默丢视图。
 
@@ -127,15 +127,35 @@ interface WorkspaceSessionKey {
 interface WorkspaceSessionEntry extends WorkspaceSidebarEntry {
   sessionKey: WorkspaceSessionKey;
 }
+type WorkspaceSessionGroup = {
+  id: string;
+  source: WorkspaceSessionEntry | { label: string };
+  forks: readonly WorkspaceSessionEntry[];
+  expanded: boolean;
+};
+interface WorkspaceSessionFilter {
+  text: string;
+  kind: "any" | "run" | "fork" | "chat";
+  startDateRange?: { firstDay: string; lastDay: string }; // inclusive local YYYY-MM-DD
+}
 interface WorkspaceSidebarProps {
   panelId: string;
   visible: boolean;
   navigation: readonly WorkspaceSidebarEntry[];
-  sessions: readonly WorkspaceSessionEntry[];
-  sessionState: "loading" | "ready" | "unavailable";
+  mode: "index" | "session-search" | "recent";
+  sessions: readonly (WorkspaceSessionEntry | WorkspaceSessionGroup)[];
+  recent: readonly WorkspaceSidebarEntry[];
+  sessionState: "loading" | "ready" | "partial" | "unavailable";
+  earlier: "available" | "loading" | "failed" | "exhausted";
   sessionList: "default" | "archived";
+  sessionFilter: WorkspaceSessionFilter;
+  onSessionFilterChange(filter: WorkspaceSessionFilter): void;
+  onModeChange(mode: "index" | "session-search" | "recent"): void;
+  onGroupExpansionChange(groupId: string, expanded: boolean): void;
+  onShowEarlier(): void;
   onSessionListChange(list: "default" | "archived"): void;
   onSessionArchiveChange(sessionKey: WorkspaceSessionKey, archived: boolean): void;
+  onNewRun(): void;
   onOpen(intent: WorkspaceOpenIntent): void;
 }
 interface WorkspaceSidebarToggleProps {
@@ -145,7 +165,9 @@ interface WorkspaceSidebarToggleProps {
 }
 ```
 
-开关使用按钮，`aria-controls` 指向 `panelId`，`aria-expanded` 对应 `visible`；按下时请求相反的值。侧栏使用对应的 ID，关闭时从键盘导航和辅助技术中隐藏。外壳用本窗口的 `windowId` 将回调转换成 `WorkspaceShellIntent`。会话列表处于 `ready` 且无条目时显示空态，与加载中或不可用区分；三种状态下导航仍可使用。归档回调携带会话所属的已登记宿主和执行身份，不使用显示行 ID 或标签。组合根按该键更新设备本地工作台状态中的 `sessionArchive`，不发宿主请求。
+开关使用按钮，`aria-controls` 指向 `panelId`，`aria-expanded` 对应 `visible`；按下时请求相反的值。侧栏使用对应的 ID，关闭时从键盘导航和辅助技术中隐藏。外壳用本窗口的 `windowId` 将回调转换成 `WorkspaceShellIntent`。会话列表处于 `ready` 且无条目时显示空态，与加载中、部分覆盖和不可用区分；每种状态下导航仍可使用。归档回调携带会话所属的已登记宿主和执行身份，不使用显示行 ID 或标签。组合根按该键更新设备本地工作台状态中的 `sessionArchive`，不发宿主请求。
+
+组合根按配置的侧栏范围提供获准分组、分页状态和打开意图。所选侧栏面板和会话筛选归各窗口所有。索引与搜会话分别保留分页和分组展开状态。搜索词、类型或日期变化只重查搜会话；归档模式或宿主范围变化使两个列表都失效。答复只应用于发出请求的面板及条件，不复用已替换查询的游标。渲染层发出筛选变化，组合根按配置时区把选中的一天或含首末日的日期范围解析为半开时间区间。最近访问归设备档案，以 `(hostId, kind, logical target)` 为键记录上次显式打开的位置，不保存记录正文或片段。展示或打开条目前按当前权限复查；撤权时清除受影响的标签和目标。恢复布局不新增最近访问条目。
 
 ### 窗口控件与布局组件
 
@@ -225,7 +247,7 @@ Web 使用事务化 IndexedDB；桌面通过窄桥接提供等价的私有本地
 
 | 入口 | 删除 | 不删除 |
 | --- | --- | --- |
-| 清除历史 | 界面操作日志、已关闭视图、窗口历史、导航记录 | 草稿、宿主记录 |
+| 清除历史 | 界面操作日志、已关闭视图、窗口历史、导航记录、最近访问及搜索历史 | 草稿、命名视图、宿主记录 |
 | 清除草稿 | 本设备上所有未保存的编辑草稿 | 已保存修订、界面历史 |
 | 恢复默认布局 | 把窗口与平铺重置为默认组合，保留视图及其阅读状态，除非用户同时选择关闭 | 用户保留的视图、宿主记录 |
 

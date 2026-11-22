@@ -102,7 +102,7 @@ Each tab places one view. A group's `viewIds` record those placements in display
 
 Ratios are finite and strictly between zero and one; rendering clamps them against accessible minimum content sizes. A view identity occurs once across the saved window set. A duplicate view has a different view identity even when its target matches. Split operations retain the existing group and add the selected view on the requested side. Closing the last tab collapses its empty split branch; closing the last view of a window leaves that window empty rather than destroying it, and closing the last window leaves the home view. Maximize-group is reversible presentation state, not destruction of neighboring views.
 
-Tabs support reorder, pin/unpin, duplicate view, close, close others, close unpinned and reopen closed. Drag previews identify the destination and side before committing. Keyboard actions provide equivalent placement without dragging. Changing the active tab preserves all other view states. A narrow viewport folds the default composition's documents column away and keeps the saved tiled layout rather than rewriting it to a single column; which region that is belongs to [app-experience](app-experience.md#default-composition).
+Tabs support reorder, pin/unpin, duplicate view, close, close others, close unpinned and reopen closed. Drag previews identify the destination and side before committing. The preview follows the proposed drop position while the source tab stays in place. Successful placement moves the tab to the confirmed destination; cancellation or refusal removes the preview and leaves the source in place. With reduced motion these changes update without spatial movement; destination, focus and progress or failure feedback remain visible. Keyboard actions provide equivalent placement without dragging. Changing the active tab preserves all other view states. A narrow viewport folds the default composition's documents column away and keeps the saved tiled layout rather than rewriting it to a single column; which region that is belongs to [app-experience](app-experience.md#default-composition).
 
 A view can be dragged out of a window into a new one, moved between existing windows, or moved between displays. A cross-window move uses one transfer identity. The source retains its view until the destination acknowledges ownership; a failed creation leaves it at the source. Retried acknowledgments cannot create duplicate tabs. Native and browser window capabilities follow [desktop-app](desktop-app.md); a blocked browser popup is a visible failed placement, not a silently lost view, and the view stays where it was.
 
@@ -129,15 +129,35 @@ interface WorkspaceSessionKey {
 interface WorkspaceSessionEntry extends WorkspaceSidebarEntry {
   sessionKey: WorkspaceSessionKey;
 }
+type WorkspaceSessionGroup = {
+  id: string;
+  source: WorkspaceSessionEntry | { label: string };
+  forks: readonly WorkspaceSessionEntry[];
+  expanded: boolean;
+};
+interface WorkspaceSessionFilter {
+  text: string;
+  kind: "any" | "run" | "fork" | "chat";
+  startDateRange?: { firstDay: string; lastDay: string }; // inclusive local YYYY-MM-DD
+}
 interface WorkspaceSidebarProps {
   panelId: string;
   visible: boolean;
   navigation: readonly WorkspaceSidebarEntry[];
-  sessions: readonly WorkspaceSessionEntry[];
-  sessionState: "loading" | "ready" | "unavailable";
+  mode: "index" | "session-search" | "recent";
+  sessions: readonly (WorkspaceSessionEntry | WorkspaceSessionGroup)[];
+  recent: readonly WorkspaceSidebarEntry[];
+  sessionState: "loading" | "ready" | "partial" | "unavailable";
+  earlier: "available" | "loading" | "failed" | "exhausted";
   sessionList: "default" | "archived";
+  sessionFilter: WorkspaceSessionFilter;
+  onSessionFilterChange(filter: WorkspaceSessionFilter): void;
+  onModeChange(mode: "index" | "session-search" | "recent"): void;
+  onGroupExpansionChange(groupId: string, expanded: boolean): void;
+  onShowEarlier(): void;
   onSessionListChange(list: "default" | "archived"): void;
   onSessionArchiveChange(sessionKey: WorkspaceSessionKey, archived: boolean): void;
+  onNewRun(): void;
   onOpen(intent: WorkspaceOpenIntent): void;
 }
 interface WorkspaceSidebarToggleProps {
@@ -147,7 +167,9 @@ interface WorkspaceSidebarToggleProps {
 }
 ```
 
-The toggle is a button with `aria-controls` set to `panelId` and `aria-expanded` set to `visible`; it requests the opposite value. The panel carries the matching ID and is hidden from keyboard navigation and assistive technology when closed. The shell adapts the callback to `WorkspaceShellIntent` with its own `windowId`. A `ready` session list with no rows shows an empty state, distinct from loading or unavailable; navigation remains usable in all three states. Archive callbacks carry the session's enrolled host and execution identity, not the display row ID or label. The composition root updates `sessionArchive` under that key in device-local workspace state; no host request is sent.
+The toggle is a button with `aria-controls` set to `panelId` and `aria-expanded` set to `visible`; it requests the opposite value. The panel carries the matching ID and is hidden from keyboard navigation and assistive technology when closed. The shell adapts the callback to `WorkspaceShellIntent` with its own `windowId`. A `ready` session list with no rows shows an empty state, distinct from loading, partial and unavailable; navigation remains usable in each state. Archive callbacks carry the session's enrolled host and execution identity, not the display row ID or label. The composition root updates `sessionArchive` under that key in device-local workspace state; no host request is sent.
+
+The composition root applies the configured sidebar scope and supplies authorized groups, pagination state and open intents. Each window owns the selected sidebar panel and its session filter. Index and Find a session keep separate pagination and group expansion. Changing search text, type or date restarts only Find a session; changing archive mode or host scope invalidates both lists. Apply each response only to the panel and criteria that requested it; do not reuse a cursor from a superseded query. The renderer emits filter changes; the composition root resolves the selected day or inclusive day range to a half-open interval in the configured time zone. Recent belongs to the device profile, keyed by `(hostId, kind, logical target)` with the last explicit open location; it holds no record bodies or excerpts. Revalidate entries against current access before exposing or opening them; remove affected labels and targets on revocation. Layout restoration does not create a Recent entry.
 
 ### Window controls and layout components
 
@@ -229,7 +251,7 @@ Three entries are independent and each names its own scope:
 
 | Entry | Removes | Does not remove |
 | --- | --- | --- |
-| Clear history | interface-operation journal, closed views, window history, navigation records | drafts, host records |
+| Clear history | operation journal, closed views, window history, navigation, Recent and search history | drafts, Saved Views, host records |
 | Clear drafts | every unsaved editing draft on this device | saved revisions, interface history |
 | Restore default layout | resets windows and tiling to the default composition, keeping views and their reading state unless the user also chooses to close them | views the user keeps, host records |
 

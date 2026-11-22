@@ -62,7 +62,7 @@ A recorded window replayed through `layoutTimeline` twice yields equal results, 
 
 Lane: recorded publication, read and adoption events.
 
-A recorded event set bucketed in two time zones yields different day assignments for the same events and the same total. A day with reads and no adoptions shows zero adoptions. An unauthorized Probe is absent from cells, totals and tag counts. A tag edit with a stale expected revision returns a conflict and leaves the published revision unchanged. Two tags differing only in case or whitespace collapse to one filter entry. Selecting a matrix cell shows the same adoption identifiers the calendar counted for that day.
+A day with reads and no adoptions shows zero adoptions. An unauthorized Probe is absent from cells, totals and tag counts. A tag edit with a stale expected revision returns a conflict and leaves the published revision unchanged. Two tags differing only in case or whitespace collapse to one filter entry. The calendar and matrix use the distinct counting units defined in [probe-workspace §Verification](../views/probe-workspace.md#verification).
 
 ## Memory workspace
 

@@ -13,7 +13,7 @@
 
 ```typescript
 interface ExecutionInspectorViewState {
-  zoom: { unit: "day" | "hour" | "minute"; anchor: string };
+  zoom: { unit: "day" | "hour" | "minute" };
   scroll: { leftMs: number; topPx: number };
   selectedMarkId?: string;
   expandedExecutionIds: string[];
@@ -23,7 +23,7 @@ interface ExecutionInspectorViewState {
 }
 ```
 
-`anchor` 是视口左边缘所持的时刻。恢复视图恢复该状态并重新读取记录，绝不重放控制动作。
+`scroll.leftMs` 记录恢复时使用的视口左缘，不是缩放焦点。恢复视图恢复该状态并重新读取记录，不重放控制动作。
 
 ## 时间线模型
 
@@ -158,9 +158,11 @@ function layoutTimeline(input: TimelineLayoutInput): TimelineLayoutResult;
 
 ## 交互
 
-缩放改变 `unit` 并固定 `anchor`，读者关注的时刻不漂移。滚动只更新 `leftMs` 与 `topPx`。
+缩放改变 `unit` 并更新 `leftMs`，让焦点时刻保持同一横向位置。指针在时间轴上发起缩放时用指针所指时刻；其余入口使用可见所选标记的已记录时刻，没有这样的时刻则用视口中心。滚动改变阅读位置，不改变选择。
 
-选择是单个标记或泳道。键盘导航在泳道内按时间顺序移动标记，用纵向键跨泳道移动，用激活键打开所选记录，用取消键清除选择。指针与键盘产生相同选择状态；新窗口中消失的选择被清除，不指向过期标识。
+选择是单个标记或泳道。键盘导航在泳道内按时间顺序移动标记，用纵向键跨泳道移动，用激活键打开所选记录，用取消键清除选择。指针与键盘产生相同选择。筛选、折叠或读取不完整可以使选择暂时不可见；标明其不在可见范围并保留身份。确认记录不存在时清除选择。权限撤销时清除选择及详情，并丢弃仍会暴露该记录的画面。
+
+续读截断窗口将获准记录补入原窗口，不跳动视口或更改选择。从文本或 Probe 证据定位时，读取目标窗口并显露同一稳定标记；需要解除筛选时说明原因。目标不可用时报告状态，不跳到附近事件。
 
 打开标记记录是转发给视图层的意图，不是检查器自己执行的导航。检查器不开 socket、不取记录、不推进任何游标。
 
@@ -176,7 +178,7 @@ function layoutTimeline(input: TimelineLayoutInput): TimelineLayoutResult;
 | 执行等待中 | 泳道显示等待原因与已持续时长 |
 | 执行受限 | 泳道显示未解决工作与使其停止的限制 |
 
-读取失败绝不清空上一帧，截断窗口绝不呈现为完整范围。
+读取失败时仅保留仍获准的上一帧。截断窗口不呈现为完整范围。
 
 ## 文本回退
 

@@ -161,6 +161,10 @@ The authority section shows effective grants, inheritance, resource classes and 
 
 Client preferences live in the same TOML document but in device-local sections: appearance, shortcuts, notifications, language, time zone and default view placement. They do not rewrite host model settings. Theme values and visual tokens are owned by [app-design-system](../app-design-system.md); view/layout restoration is owned by [app-workspace](../app-workspace.md). Connecting two devices to one host does not make their text size or layout overwrite each other.
 
+The device's connection preferences select a default registered host and a sidebar scope. Scope defaults to that one host; the user can enable a mixed index of explicitly selected registered hosts. A mixed index labels each session and Recent entry by host and shows partial coverage if a selected host cannot answer. Changing scope refreshes the sidebar but does not change open views, drafts, authorization or the selected control target. The sidebar and main panel do not provide a host switcher for these preferences.
+
+The default host is also the target of **New Run**; the mixed scope does not select a launch host. Changing the default affects subsequent starts, not submitted requests or existing Runs.
+
 The panel separates clear navigation/history, discard local drafts and reset layout from any host-data operation. Clearing a client profile does not delete Memory, Probe or execution records. Secret storage cannot fall back silently to plaintext when secure facilities are unavailable.
 
 ## Failure and observable behavior

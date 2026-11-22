@@ -132,7 +132,7 @@ A setup step that writes content completes only after durable acknowledgment. Se
 
 A scenario can be advanced to a known call, gate or report immediately. A real Run shows progress from its host without requiring a predicted completion time. Waiting, interrupted, failed and limited work remain distinct from completed work. The first result links back to its source, related Probe and timeline event using ordinary page placement.
 
-Once the first result exists, the interface states which execution produced it, where in the timeline it can be inspected, and from which checkpoint an independent route can branch. These entries point at real objects, not demonstration data.
+The first result is the first authorized, readable result published by the execution followed in the chosen route. Progress, a gate or a terminal status alone is not a result. In exploration, use the isolated scenario's published record and keep the simulated label on its links. In the real route, use the confirmed Run's published record and never substitute a sample. Link to the producing execution and the exact trajectory event; offer a fork only when an eligible checkpoint is recorded.
 
 ## Contextual help
 

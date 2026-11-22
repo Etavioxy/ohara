@@ -1,7 +1,7 @@
 # Probe Workspace
 
 > - **Document scope** — Defines how a reader browses, filters and relates retained Probes; publication, retrieval ranking and adoption events belong to [probe-retrieval](../probe-retrieval.md), and page placement belongs to [app-workspace](../app-workspace.md).
-> - **Counts are events** — A calendar cell counts distinct adoption events on the day they occurred, not publications, reads or search appearances.
+> - **Breadth and frequency** — Calendar cells count distinct revisions for the selected metric; the reuse matrix exposes individual adoption events.
 > - **Authorization precedes aggregation** — Rows, columns, totals and labels are built only from records the reader may read.
 > - **Use is not quality** — Frequency shows that a Probe was adopted, never that its analysis is correct.
 
@@ -202,4 +202,4 @@ A page that restores a selection re-runs `search` for the restored query rather 
 
 ## Verification
 
-Verification uses recorded adoption, read and publication events. A recorded event set bucketed in two time zones yields different day assignments for the same events and the same total. A day with reads and no adoptions shows zero adoptions. An unauthorized Probe is absent from cells, totals and tag counts. A tag edit with a stale expected revision returns a conflict and leaves the published revision unchanged. Two tags differing only in case or whitespace collapse to one filter entry. Selecting a matrix cell shows the same adoption identifiers that the calendar counted for that day.
+Verification uses recorded adoption, read and publication events. Changing time zone reassigns the same recorded events to days before per-day revision deduplication; daily counts and their sum may change. A day with reads and no adoptions shows zero adoptions. An unauthorized Probe is absent from cells, totals and tag counts. A tag edit with a stale expected revision returns a conflict and leaves the published revision unchanged. Two tags differing only in case or whitespace collapse to one filter entry. If one revision is adopted twice on the same day, the `adopted` calendar cell counts it once. The relevant matrix cells expose both event identities and link to the revision listed for that day.

@@ -42,6 +42,16 @@ interface UnifiedSearchResult {
 
 The index includes run/fork titles and authorized visible entries, published Probe inquiry/brief/tags/report, current Memory titles/body, published presentation text and registered CLI names/descriptions. Native sessions are referenced, not duplicated as authoritative records. Private drafts, credentials, hidden model reasoning, raw backups and inaccessible records are excluded. Historical revisions are opened by explicit revision references; ordinary search uses each object's current published/searchable revision.
 
+Session Archive, the sidebar's loaded pages and Recent do not restrict indexing or queries. A retained Run can be found when its authorized projection is indexed and matches the submitted criteria.
+
+[Find a session](../app-experience.md#find-a-session) is a separate sidebar panel, not another entry into this view. It can use the same host search service with a session-metadata-only request; enforce field, scope and authorization restrictions before ranking or paging, not by dropping full-text hits in the sidebar.
+
+## Search history
+
+When the search field is empty, show recently submitted searches from this device profile. An entry keeps only the submitted text, filters and host scope, ordered by submission time; matching canonical criteria reuse the same entry and move it to the top. Do not record typing, restoration, pagination or empty default browsing. Entries contain no hits, snippets, counts or cursors and are not written to the host or synchronized across devices.
+
+Selecting an entry restores its criteria and submits a fresh query under current authorization. If the original host scope is unavailable, explain that and let the user choose what to do, rather than querying another host silently. Offer removal of an individual entry and **Clear Search History**; neither action removes a named Saved View or changes an active query. Saved Views and workspace-wide clearing follow [app-workspace](../app-workspace.md).
+
 ## Ngram storage
 
 SQLite remains the only search store. FTS5's built-in `trigram` tokenizer supports three-Unicode-character substrings, not configurable arbitrary ngrams. `MATCH` cannot find substrings shorter than three Unicode characters. A short `LIKE` pattern can scan correctly but does not provide indexed short-word performance. These are [SQLite's documented constraints](https://www.sqlite.org/fts5.html#the_trigram_tokenizer), not reasons to return an empty result for a Chinese two-character word.
@@ -56,7 +66,7 @@ Tags remain structured revision-bound relations under [probe-retrieval](../probe
 
 Rank verified hits by exact normalized title equality, then title-prefix match, title-substring match, then body-only match; within each category use distinct matched terms, occurrence count, recorded time descending and stable kind/reference identity. Structured filters apply before ranking. Do not compare uncalibrated BM25 values from unrelated indexes. Search does not judge whether a Probe conclusion is reusable.
 
-A cursor binds canonical request, host, principal, policy revision and source-index snapshot. Changes to a filter start a new query. Expired or invalidated snapshots request a visible restart; an old page never silently mixes revisions. The client discards a slower response for a superseded query ID. Incomplete indexing displays an indexing/partial state, not a complete empty state. Revocation invalidates results, snippets, facets and cached pages.
+A cursor binds canonical request, host, principal, policy revision and source-index snapshot. Committing terms or changing a filter starts a new query, clears the previous result list and continuation, and shows loading. Loading another page of the same query leaves its confirmed hits visible. Only the active query's hits can be opened. Expired or invalidated snapshots request a visible restart; an old page never silently mixes revisions. The client discards a slower response for a superseded query ID. Incomplete indexing displays an indexing/partial state, not a complete empty state. Revocation invalidates results, snippets, facets and cached pages.
 
 ## Lifecycle and navigation
 

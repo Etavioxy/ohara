@@ -71,11 +71,33 @@ Workspace window
 
 The left sidebar is outside the tab layout. An always-visible toggle in the window toolbar shows or hides it. Hiding the sidebar gives its width back to the tab area without closing any tabs; reopening it restores the sidebar, not a different tab. The toggle is operable by keyboard and exposes its expanded state. If the sidebar closes while focus is inside it, focus returns to the toggle; opening it from the toggle leaves focus there so the next Tab key enters the sidebar. Each window remembers its own choice. Sidebar visibility is independent of the document column folding in a narrow window.
 
-Selecting a Run or Fork in the session list opens or activates its tab without changing the observed child execution in another tab. The connection indicator describes the host, not whether an execution is running. The command palette is a window-level overlay: layout commands use the focused group, and commands that act on a view use that view's context rather than the last Run the user visited.
+The connection indicator describes the host, not whether an execution is running. The command palette is a window-level overlay: layout commands use the focused group, and commands that act on a view use that view's context rather than the last Run the user visited.
+
+### Sidebar navigation
+
+The sidebar is for navigation, not work overview. Its header has one group of three mutually exclusive icon buttons: **Index**, **Find a session**, and **Recent**. Each button has an accessible name and a tooltip; the selected button is visibly distinct. **Index** is the initial panel. A button replaces only the sidebar panel, keeping the other panels' state; it does not open a dialog or change the active tab. Open [global-search](views/global-search.md) separately from the command palette. When hidden, the sidebar leaves no icon rail. Selecting an openable row opens or activates its target without changing another tab's observation or control target.
+
+**Index** starts with a page of recent unarchived sessions. **Show earlier** appends an older page in place, preserving visible rows, expansion, focus and the active tab. Keep existing rows on a continuation failure and offer retry; distinguish partial coverage from a complete empty list. Sort sessions by start time descending with stable identity as the tie-breaker. Execution state is a row label, not a sort key. Forks and Chats nest under their actual source Run. If the source is readable but outside the current list, show a non-opening source heading without restoring a closed or archived session; if the source is unreadable, show the authorized Fork or Chat independently without disclosing the source. A newly displayed group is placed by the source Run's start time if the Run has its own row, and otherwise by the newest included session. If a continuation adds the original Run row to an existing source-only group, keep that group's position for the current list. Expanding or collapsing a group does not open a session.
+
+#### Find a session
+
+**Find a session** has a search field, a session-type selector and its own results list. The date control is always visible at the top of this panel and defaults to **Any date**. Choose a day or range in the configured time zone; match each session's own start time, not its source Run's start time. Text matches name, title or stored summary, not message body or tool output. Text, date and type filters combine; choose **Chat only** or browse by date without entering text. The current or archived list and the configured host scope still apply.
+
+The query covers eligible sessions beyond the pages loaded in Index. Results use the same source Run grouping, with groups containing matching Forks or Chats initially expanded for this query. Clearing filters resets this panel's results without switching to Index or changing its expansion. Search here does not open a tab or record an entry in global search history.
+
+#### Recent
+
+**Recent** is a flat list of actively opened sessions and readable Probe, Memory and report objects. It is ordered by the user's last explicit successful open, not host activity. Reopening the same logical object moves its existing row to the top and updates its opening target. Restores and background updates do not count; Home, Configuration and Search are not Recent objects. Archived sessions are omitted from the default Recent list. This list is distinct from Home's recent work and from search history.
+
+### New Run
+
+**New Run** in Home and in the sidebar opens the same dialog. The dialog shows the configured launch host, its resolved model profile and the About Me and Whither input references; an opening prompt is optional. The host is not selectable in the dialog. A link opens [app-configuration](views/app-configuration.md#client-preferences) and preserves the unsubmitted prompt. If the configured host changes, display the new target and recheck readiness before enabling **Start Run**. Missing or unreachable host, denied start, unresolved profile, missing credentials and unreadable inputs show their own reasons and next steps; never switch hosts automatically or request provider secrets. Readable but empty inputs show a warning without blocking.
+
+**Start Run** journals the request before sending and prevents duplicate submission while unsettled. A confirmed start in the originating dialog opens the exact Run returned by the host in a new tab. Refusal preserves the prompt. If the reply is lost, show an unknown outcome and look up the original request on the original host, regardless of later preference changes. Recovery that happens after leaving the dialog offers the confirmed Run as a link instead of moving focus.
 
 ### Session archive
 
-The session list offers **Archive** on a session and an **Archived Sessions** entry for finding and restoring archived items. The default list and Home's recent session list omit archived entries; search can still find them. Archiving an open session leaves its tabs open. **Restore to Session List** makes the entry visible in the default list again without opening a tab. Session Archive is local session organization, distinct from reopening a closed tab or restoring a storage backup.
+The session list offers **Archive** on a session and an **Archived Sessions** entry for finding and restoring archived items. The default list and Home's recent session list omit archived entries; [global-search](views/global-search.md) defines how retained sessions can be found. Archiving an open session leaves its tabs open. **Restore to Session List** makes the entry visible in the default list again without opening a tab. Session Archive is local session organization, distinct from reopening a closed tab or restoring a storage backup.
 
 ### Tiled workspace
 

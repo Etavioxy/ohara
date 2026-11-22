@@ -87,6 +87,8 @@ The server authenticates the recipient, resolves the registered action, checks c
 
 `inspect` resolves authorized source material without mutating execution. `prompt` submits explicit user input to the selected execution through [run-lifecycle](run-lifecycle.md). `control` invokes that document's revision-checked control action after displaying its implications and receiving user confirmation. Neither renderer nor action carries credentials or grants new execution scope. A Fork report cannot implicitly target its source run.
 
+Before dispatching a `prompt` or `control` action, the workspace records the host/request reference and its originating report revision and action. The originating control remains pending and cannot send that action again while the request is unresolved. A lost response is reconciled by the workspace's existing request lookup, not by replaying the action; show the outcome at the originating control if still present, or in workspace recovery without redirecting it to a newer revision. A refusal ends pending and displays the reason. `inspect` does not enter this mutation lifecycle.
+
 Client-only sorting, filtering and selection operate on already authorized payload data and do not count as Agent actions. Invalid selections are cleared when their item IDs disappear in a new revision. Empty data renders an empty state; partial data carries visible missing-source annotations instead of fabricated values.
 
 ## Reuse Heatmap

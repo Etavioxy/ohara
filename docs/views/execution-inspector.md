@@ -13,7 +13,7 @@ The inspector is the `run` and `fork` view kind. The interface below is the `vie
 
 ```typescript
 interface ExecutionInspectorViewState {
-  zoom: { unit: "day" | "hour" | "minute"; anchor: string };
+  zoom: { unit: "day" | "hour" | "minute" };
   scroll: { leftMs: number; topPx: number };
   selectedMarkId?: string;
   expandedExecutionIds: string[];
@@ -23,7 +23,7 @@ interface ExecutionInspectorViewState {
 }
 ```
 
-`anchor` is the instant held at the viewport's left edge. Restoring a page restores this state and re-reads records; it never replays a control action.
+`scroll.leftMs` records the viewport's left edge for restoration; it is not the zoom focus. Restoring a page restores this state and re-reads records; it never replays a control action.
 
 ## Timeline model
 
@@ -158,9 +158,11 @@ function layoutTimeline(input: TimelineLayoutInput): TimelineLayoutResult;
 
 ## Interaction
 
-Zoom changes `unit` and keeps `anchor` fixed, so the instant under the reader's attention does not drift. Scroll updates `leftMs` and `topPx` only.
+Zoom changes `unit` and updates `leftMs` to keep the focus instant at the same horizontal position. Pointer zoom uses the instant under the pointer on the time axis; otherwise use the selected visible mark's recorded instant, or the viewport center when no such instant exists. Scroll changes reading position without changing selection.
 
-Selection is a single mark or lane. Keyboard navigation moves between marks in time order within a lane, moves between lanes with the vertical keys, opens the selected record with the activation key and clears selection with the cancel key. Pointer and keyboard produce the same selection state; a selection that disappears from a new window is cleared rather than pointing at a stale identifier.
+Selection is a single mark or lane. Keyboard navigation moves between marks in time order within a lane, moves between lanes with the vertical keys, opens the selected record with the activation key and clears selection with the cancel key. Pointer and keyboard produce the same selection. A filter, collapsed lane or incomplete window can hide the selection without invalidating it; indicate that it is outside the visible set and retain its identity. If the record is confirmed absent, clear the selection. If access is revoked, clear the selection and its detail and discard any frame that still exposes it.
+
+Continuing a truncated window adds authorized records to that window without jumping the viewport or changing selection. A lookup from text or Probe evidence loads the target window and reveals the stable mark, explaining if a filter must be cleared. An unavailable target reports its state rather than jumping to a nearby event.
 
 Opening a mark's record is an intent forwarded to the page layer, not a navigation the inspector performs itself. The inspector does not open sockets, fetch records or advance any cursor.
 
@@ -176,7 +178,7 @@ Opening a mark's record is an intent forwarded to the page layer, not a navigati
 | Execution waiting | Lane shows the wait reason and elapsed duration |
 | Execution limited | Lane shows unresolved work and the limit that stopped it |
 
-A failed read never clears the last good frame, and a truncated window is never presented as the whole range.
+A failed read retains the last good frame only while that frame remains authorized. A truncated window is not presented as the whole range.
 
 ## Text fallback
 
