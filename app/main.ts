@@ -434,6 +434,17 @@ function viewInputs(): ViewInputs {
     bodies,
     unreadable,
     workspace,
+    // The sidebar's session list is built from the executions the connection has projected.
+    // `undefined` rather than `[]` before a snapshot arrives: "no sessions" and "nothing received
+    // yet" read differently to a user, and only the second is true at startup.
+    executions:
+      store.state().executions.size === 0
+        ? undefined
+        : [...store.state().executions.values()].map((row) => ({
+            id: row.id,
+            role: row.role,
+            state: row.state,
+          })),
     selectedExecutionId: readerSelection.selected(),
     heldExecutionId: readerSelection.heldSelection(),
     hostId: servingHost(),

@@ -105,7 +105,7 @@ describe("deriveViewModel", () => {
           } } },
           { id: "navigation-configuration", label: "Configuration", view: { hostId: "host-test", kind: "configuration", target: {}, viewState: {} } },
         ],
-        sessions: { kind: "unavailable", reason: "This host does not list past sessions yet; the attached run is reachable from its Run tab." },
+        sessions: { kind: "unavailable", reason: "No session has been projected yet; the attached run is reachable from its Run tab." },
         visible: true,
       },
       // Nothing has confirmed a live position yet, so no follow-up can be sent; the

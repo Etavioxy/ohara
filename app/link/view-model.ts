@@ -10,6 +10,7 @@
  */
 
 import { TERMINAL_EXECUTION_STATES } from "./projection-store.js";
+import { sessionListOf, type ListedExecution } from "./session-list.js";
 import type { ExecutionRole, ExecutionRow, ExecutionState, ProjectionState } from "./projection-store.js";
 import type { DevelopmentState } from "./development.js";
 import { DEFAULT_DOCUMENTS_SPLIT_ID, executionTargetOf, type LayoutNode, type ViewDescriptor, type ViewTarget, type WorkspaceSnapshot } from "./workspace.js";
@@ -487,11 +488,51 @@ export function deriveSidebar(inputs: ViewInputs): WorkspaceShellSidebar {
   }));
   return {
     navigation,
-    sessions: {
-      kind: "unavailable",
-      reason: "This host does not list past sessions yet; the attached run is reachable from its Run tab.",
-    },
+    sessions: sessionsOf(inputs),
     visible: sidebarVisibleIn(inputs.workspace),
+  };
+}
+
+/**
+ * The sidebar's sessions, or the reason this client cannot state them.
+ *
+ * `docs/app-experience.md` §Navigation asks for a default list and an Archived Sessions entry, and
+ * `docs/run-lifecycle.md` §Session naming and archive says archiving writes "no host record" — so
+ * the sessions come from the execution projection the connection carries and the archive flag from
+ * the device's own workspace state.
+ *
+ * `unavailable` rather than an empty list when nothing is projecting yet. Those are different
+ * claims: an empty list says the user has no sessions, and a client that has not received a
+ * snapshot cannot say that.
+ */
+function sessionsOf(inputs: ViewInputs): WorkspaceSessionListState {
+  const executions = inputs.executions;
+  if (executions === undefined || executions.length === 0) {
+    return {
+      kind: "unavailable",
+      reason: "No session has been projected yet; the attached run is reachable from its Run tab.",
+    };
+  }
+  const list = sessionListOf({
+    hostId: inputs.hostId,
+    executions,
+    archive: inputs.workspace?.sessionArchive ?? [],
+  });
+  const archivedIds = new Set(list.archived.map((row) => row.executionId));
+  return {
+    kind: "ready",
+    sessions: [...list.default, ...list.archived].map((row) => ({
+      id: `session-${row.executionId}`,
+      label: row.name,
+      sessionKey: { hostId: row.hostId, executionId: row.executionId },
+      archived: archivedIds.has(row.executionId),
+      view: {
+        hostId: row.hostId,
+        kind: "run" as const,
+        target: { recordRef: `ohara://execution/${encodeURIComponent(row.executionId)}` },
+        viewState: {},
+      },
+    })),
   };
 }
 
@@ -566,6 +607,13 @@ const STATE_CARRIER: Readonly<Record<ExecutionState, { token: string; label: str
  * field turns that into a compile error at the one place that derives.
  */
 export interface ViewInputs {
+  /**
+   * The executions the connection has projected, when anything has been.
+   *
+   * The sidebar's session list is built from these; `undefined` is "no snapshot yet", which is not
+   * the same as "no sessions", and the two read differently to a user.
+   */
+  executions: readonly ListedExecution[] | undefined;
   /** Confirmed bodies by entry reference; an absent entry is unread, not empty. */
   bodies: ReadonlyMap<string, string>;
   /** Entries whose read failed, which is not the same as not yet read. */
