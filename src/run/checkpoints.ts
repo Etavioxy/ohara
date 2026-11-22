@@ -91,8 +91,17 @@ export interface CheckpointServiceOptions {
   resolveReference?(reference: string): string | undefined;
   /** Reports whether every pending external effect has a reconciled disposition. */
   pendingEffectsReconciled?(references: readonly string[]): boolean;
-  /** Materializes a new native session file; undefined means construction failed. */
-  constructBranch?(sessionId: string, resumeEntryId: string): string | undefined;
+  /**
+   * Materializes a new native session file; undefined means construction failed.
+   *
+   * Given the whole position rather than two loose strings, because
+   * `docs/run-lifecycle.md` §Session-branch construction does not only say which entry to
+   * cut at: it says construction "materializes that exact prefix", and the prefix is what
+   * `snapshotRef` describes — its byte length and hash. A constructor that received only
+   * `(sessionId, resumeEntryId)` could not check the file it is about to read is the file
+   * the checkpoint recorded.
+   */
+  constructBranch?(position: SessionPosition): string | undefined | Promise<string | undefined>;
 }
 
 export interface ResumeRequest {
@@ -328,6 +337,14 @@ export class CheckpointService {
     for (const reference of references) {
       if (resolveReference(reference) === undefined) return false;
     }
+    // Each position's `snapshotRef` is a reference too, and `docs/run-lifecycle.md`
+    // §Checkpoints makes it "an immutable descriptor of the source session, complete-entry
+    // byte length and prefix hash". It was the one reference the resumability check skipped,
+    // so a checkpoint could report itself resumable while the prefix it names had never been
+    // published — and the resume would then branch from whatever the live file held.
+    for (const position of input.sessionPositions) {
+      if (resolveReference(position.snapshotRef) === undefined) return false;
+    }
     return pendingEffectsReconciled(input.pendingActionRefs);
   }
 
@@ -518,7 +535,7 @@ export class CheckpointService {
     // branch is cut from that file. A stop that only asked for cancellation would leave the
     // writer live at the instant of construction.
     await request.stopGeneration();
-    const branchSessionPath = this.#options.constructBranch(position.sessionId, position.resumeEntryId);
+    const branchSessionPath = await this.#options.constructBranch(position);
     if (branchSessionPath === undefined) {
       throw new CheckpointError("session-branch construction failed; no active generation was published");
     }
@@ -536,7 +553,7 @@ export class CheckpointService {
   }
 
   /** Starts an independent inquiry from a checkpoint without touching the source. */
-  fork(request: ForkRequest): ForkResult {
+  async fork(request: ForkRequest): Promise<ForkResult> {
     const checkpoint = this.resolve(request.checkpointId, () => request.authorize());
     // "explicit `release_task` is allowed only at an initial checkpoint": release omits
     // the source task and its continuation, and a continuation checkpoint exists
@@ -575,7 +592,7 @@ export class CheckpointService {
     if (this.#options.constructBranch === undefined) {
       throw new CheckpointError("no session-branch constructor is configured; fork cannot start");
     }
-    const branchSessionPath = this.#options.constructBranch(position.sessionId, position.resumeEntryId);
+    const branchSessionPath = await this.#options.constructBranch(position);
     if (branchSessionPath === undefined) {
       throw new CheckpointError("session-branch construction failed; no fork was started", "fork_branch_unavailable");
     }

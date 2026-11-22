@@ -119,10 +119,10 @@ describe("CheckpointService over a real SessionManager", () => {
     const checkpoints = new CheckpointService({
       resolveReference: (reference) => reference,
       pendingEffectsReconciled: () => true,
-      constructBranch: (sessionId, resumeEntryId) => {
-        const manager = managers.get(sessionId);
+      constructBranch: (position) => {
+        const manager = managers.get(position.sessionId);
         if (manager === undefined) return undefined;
-        return manager.createBranchedSession(resumeEntryId);
+        return manager.createBranchedSession(position.resumeEntryId);
       },
     });
 

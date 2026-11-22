@@ -27,7 +27,7 @@ import type { RecordService } from "../storage/records.js";
 import { CheckpointService } from "../run/checkpoints.js";
 import { ensureExecutionPolicy } from "./execution-policy.js";
 import { buildPrefixVerifier } from "./native-prefix.js";
-import { buildSessionBranchConstructor } from "./session-branch.js";
+import { buildPrefixDescriptorReader, buildSessionBranchConstructor } from "./session-branch.js";
 import { buildLeafChecker } from "./resumable-leaf.js";
 import { parseReference } from "../storage/reference.js";
 import type { NativePrefixDescriptor } from "../run/checkpoint-capture.js";
@@ -81,7 +81,22 @@ export function buildCheckpointService(dependencies: CheckpointServiceDependenci
     // `docs/run-lifecycle.md` §Checkpoints: resume "resolves the retained native snapshot
     // and uses its SessionManager's `createBranchedSession(resumeEntryId)` to create a new
     // native session file and identity."
-    constructBranch: buildSessionBranchConstructor(store),
+    constructBranch: buildSessionBranchConstructor(
+      store,
+      // The descriptor is read with the same authority `resolveReference` uses above, and
+      // for the same reason: resumability is decided by whether the reference resolves, and
+      // the host is the one asking. A stricter check here would make a checkpoint that
+      // `#isResumable` accepted fail at construction, which reports the same checkpoint as
+      // both resumable and unresumable depending on which step asked.
+      buildPrefixDescriptorReader(store, records, { authorizes: () => true }, "host-user", (reference) => {
+        try {
+          const parsed = parseReference(reference);
+          return { id: parsed.id, revision: parsed.revision };
+        } catch {
+          return undefined;
+        }
+      }),
+    ),
     // `docs/run-lifecycle.md` §Checkpoints: "An entry with a tool call still awaiting a
     // result is not a resumable model-context leaf." Without a value here the service
     // compares `isResumableLeaf !== undefined` and skips, so a checkpoint taken mid-call was

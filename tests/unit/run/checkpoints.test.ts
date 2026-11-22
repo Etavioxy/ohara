@@ -225,14 +225,14 @@ describe("CheckpointService", () => {
     const constructed: string[] = [];
     const checkpoints = new CheckpointService({
       ...resumable,
-      constructBranch: (sessionId, resumeEntryId) => {
-        constructed.push(`${sessionId}:${resumeEntryId}`);
+      constructBranch: (position) => {
+        constructed.push(`${position.sessionId}:${position.resumeEntryId}`);
         return `/tmp/branch-${constructed.length}.jsonl`;
       },
     });
     const checkpoint = checkpoints.capture(base);
 
-    const fork = checkpoints.fork({
+    const fork = await checkpoints.fork({
       authorize: () => true,
       checkpointId: checkpoint.checkpointId,
       question: "how would relocation affect my responsibilities?",
@@ -250,10 +250,10 @@ describe("CheckpointService", () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
 
-    const first = checkpoints.fork({
+    const first = await checkpoints.fork({
       authorize: () => true,
       checkpointId: checkpoint.checkpointId, question: "a" });
-    const second = checkpoints.fork({
+    const second = await checkpoints.fork({
       authorize: () => true,
       checkpointId: checkpoint.checkpointId, question: "b" });
 

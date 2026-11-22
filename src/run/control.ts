@@ -152,7 +152,9 @@ export interface ControlServiceOptions {
     checkpointId: string,
     actor: ControlActor,
     request: { question: string; direction?: "retain_task" | "release_task" },
-  ): { executionId: string; direction: "retain_task" | "release_task"; branchSessionPath?: string };
+  ):
+    | { executionId: string; direction: "retain_task" | "release_task"; branchSessionPath?: string }
+    | Promise<{ executionId: string; direction: "retain_task" | "release_task"; branchSessionPath?: string }>;
   /**
    * Starts the Fork's session.
    *
@@ -308,7 +310,25 @@ export class ControlService {
       actorId: request.actor.principalId,
       payloadHash,
     });
-    const outcome = await this.#apply(request);
+    // The claim is durable and precedes the effect, so an action that fails after claiming
+    // must say what became of it. Without this the row stayed `claimed` forever and every
+    // retry was answered `unresolved_request`: a refused resume left a request nobody could
+    // resolve and an execution whose state no longer matched its request. `#apply` can now
+    // throw after the claim — a resume awaits the superseded writer — so the disposition is
+    // written on this path rather than assumed away.
+    let outcome: ControlOutcome;
+    try {
+      outcome = await this.#apply(request);
+    } catch (error) {
+      // `failed` rather than `claimed`: nothing took effect, because `#apply` either did not
+      // reach the effect or threw before publishing it. The error itself is the caller's
+      // answer; the row records that this request will not be resolved by retrying.
+      this.#options.requests?.complete(request.requestId, {
+        state: "failed",
+        resultRef: JSON.stringify({ requestId: request.requestId, accepted: false }),
+      });
+      throw error;
+    }
     this.#requests.set(request.requestId, { payloadHash, outcome });
     this.#options.requests?.complete(request.requestId, {
       state: outcome.state,
@@ -432,7 +452,7 @@ export class ControlService {
         return this.#outcome(request, execution);
       }
       case "fork": {
-        const forked = this.#forkExecution(execution.id, action, request.actor);
+        const forked = await this.#forkExecution(execution.id, action, request.actor);
         // The Fork is an independently identified execution: its own session, control
         // revision and state, and no parent-result slot. Registering it here is what
         // makes its later stop/resume ordinary.
@@ -495,11 +515,11 @@ export class ControlService {
   }
 
   /** Runs the checkpoint service's fork, reporting a refusal as a refused action. */
-  #forkExecution(
+  async #forkExecution(
     executionId: string,
     action: { checkpointId: string; question: string; direction?: "retain_task" | "release_task" },
     actor: ControlActor,
-  ): { executionId: string; direction: "retain_task" | "release_task"; branchSessionPath?: string } {
+  ): Promise<{ executionId: string; direction: "retain_task" | "release_task"; branchSessionPath?: string }> {
     const fork = this.#options.forkCheckpoint;
     if (fork === undefined) {
       // No checkpoint service: nothing can say whether this is an initial checkpoint or
@@ -507,7 +527,7 @@ export class ControlService {
       throw new ControlError("rejected_action", "no checkpoint service is configured; the fork cannot start");
     }
     try {
-      return fork(executionId, action.checkpointId, actor, {
+      return await fork(executionId, action.checkpointId, actor, {
         question: action.question,
         ...(action.direction === undefined ? {} : { direction: action.direction }),
       });

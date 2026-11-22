@@ -1958,8 +1958,8 @@ const dependencies: CliDependencies = {
       // session-branch construction, a fork from an initial one constructs a fresh
       // session from its context manifest — and `release_task` is allowed only at an
       // initial checkpoint. All three live in the service, so the service runs.
-      forkCheckpoint: (executionId, checkpointId, actor, request) => {
-        const forked = checkpoints.fork({
+      forkCheckpoint: async (executionId, checkpointId, actor, request) => {
+        const forked = await checkpoints.fork({
           checkpointId,
           question: request.question,
           ...(request.direction === undefined ? {} : { direction: request.direction }),

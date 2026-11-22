@@ -33,7 +33,7 @@ const resumable = {
  * capture that invented one would record a position the session never reached.
  */
 describe("initial checkpoints", () => {
-  it("captures with no session positions rather than inventing one", () => {
+  it("captures with no session positions rather than inventing one", async () => {
     const checkpoints = new CheckpointService(resumable);
 
     const checkpoint = checkpoints.capture(initial);
@@ -45,7 +45,7 @@ describe("initial checkpoints", () => {
     expect(checkpoint.initialContextRef).toBe("ohara://context/initial");
   });
 
-  it("is not resumable, whatever its references say", () => {
+  it("is not resumable, whatever its references say", async () => {
     const checkpoints = new CheckpointService(resumable);
     const checkpoint = checkpoints.capture(initial);
 
@@ -80,17 +80,17 @@ describe("initial checkpoints", () => {
     expect(failure?.code).toBe("initial_not_resumable");
   });
 
-  it("is a fork source, so a fork from it is accepted", () => {
+  it("is a fork source, so a fork from it is accepted", async () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(initial);
 
-    const forked = checkpoints.fork({ checkpointId: checkpoint.checkpointId, authorize: () => true, question: "why?" });
+    const forked = await checkpoints.fork({ checkpointId: checkpoint.checkpointId, authorize: () => true, question: "why?" });
 
     expect(forked.role).toBe("fork");
     expect(forked.sourceExecutionId).toBe("execution-1");
   });
 
-  it("records a continuation checkpoint with its session position", () => {
+  it("records a continuation checkpoint with its session position", async () => {
     const checkpoints = new CheckpointService(resumable);
 
     const checkpoint = checkpoints.capture({
@@ -125,20 +125,20 @@ describe("initial checkpoints", () => {
  * there would produce a Fork that silently discarded the thing it was forked from.
  */
 describe("fork direction", () => {
-  it("defaults to retain_task", () => {
+  it("defaults to retain_task", async () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(initial);
 
-    const forked = checkpoints.fork({ checkpointId: checkpoint.checkpointId, authorize: () => true, question: "why?" });
+    const forked = await checkpoints.fork({ checkpointId: checkpoint.checkpointId, authorize: () => true, question: "why?" });
 
     expect(forked.direction).toBe("retain_task");
   });
 
-  it("releases the source task only from an initial checkpoint", () => {
+  it("releases the source task only from an initial checkpoint", async () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(initial);
 
-    const released = checkpoints.fork({
+    const released = await checkpoints.fork({
       checkpointId: checkpoint.checkpointId,
       authorize: () => true,
       question: "why?",
@@ -148,7 +148,7 @@ describe("fork direction", () => {
     expect(released.direction).toBe("release_task");
   });
 
-  it("refuses a released fork from a continuation checkpoint", () => {
+  it("refuses a released fork from a continuation checkpoint", async () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture({
       kind: "continuation",
@@ -167,9 +167,9 @@ describe("fork direction", () => {
 
     // "explicit `release_task` is allowed only at an initial checkpoint" — so this is a
     // refusal with a code a caller can act on, not a silent downgrade.
-    const failure = (() => {
+    const failure = await (async () => {
       try {
-        checkpoints.fork({ checkpointId: checkpoint.checkpointId, authorize: () => true, question: "q", direction: "release_task" });
+        await checkpoints.fork({ checkpointId: checkpoint.checkpointId, authorize: () => true, question: "q", direction: "release_task" });
         return undefined;
       } catch (error) {
         return error as CheckpointError;
@@ -191,7 +191,7 @@ describe("fork direction", () => {
  * the caller waits for an execution that will never do anything.
  */
 describe("a fork starts the session it names", () => {
-  it("reports the branch a continuation fork was constructed from", () => {
+  it("reports the branch a continuation fork was constructed from", async () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture({
       kind: "continuation",
@@ -208,7 +208,7 @@ describe("a fork starts the session it names", () => {
       pendingActionRefs: [],
     });
 
-    const forked = checkpoints.fork({ checkpointId: checkpoint.checkpointId, authorize: () => true, question: "q" });
+    const forked = await checkpoints.fork({ checkpointId: checkpoint.checkpointId, authorize: () => true, question: "q" });
 
     // The branch is what the new generation's session is. Returning only an execution id
     // would leave the host unable to open a session on it without constructing a second
@@ -216,11 +216,11 @@ describe("a fork starts the session it names", () => {
     expect(forked.branchSessionPath).toBe("/tmp/branch.jsonl");
   });
 
-  it("reports no branch for an initial fork, which starts a fresh session", () => {
+  it("reports no branch for an initial fork, which starts a fresh session", async () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(initial);
 
-    const forked = checkpoints.fork({ checkpointId: checkpoint.checkpointId, authorize: () => true, question: "q" });
+    const forked = await checkpoints.fork({ checkpointId: checkpoint.checkpointId, authorize: () => true, question: "q" });
 
     // "not `createBranchedSession` with a fabricated empty leaf": there is nothing to
     // branch from, so the absence is the correct answer and a fresh session is started.

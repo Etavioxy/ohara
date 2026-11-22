@@ -140,10 +140,86 @@ describe("ControlService", () => {
       action: { kind: "start" as const, aboutMeRef: "a", whitherRef: "w" },
     };
 
-    const first = control.submit(action);
-    const second = control.submit(action);
+    const first = await control.submit(action);
+    const second = await control.submit(action);
 
+    // Both awaited: comparing the returned promises would compare two distinct objects and
+    // the assertion would pass whatever the service did. `docs/run-lifecycle.md` §Control
+    // actions: "A repeated request ID with the same payload returns the recorded outcome."
     expect(second).toEqual(first);
+    expect(second.executionId).toBe(first.executionId);
+  });
+
+  it("claims the identity before the first suspension, so a concurrent retry cannot run twice", async () => {
+    // `submit` became asynchronous when a resume gained something real to await. The claim
+    // is written first, before that suspension, which is what keeps the property the
+    // synchronous version had by construction: two callers racing on one request ID find the
+    // identity already claimed. `docs/run-lifecycle.md` §Control actions: "A repeated request
+    // ID with the same payload returns the recorded outcome; reuse with a different payload
+    // fails."
+    const entries = new Map<string, { payloadHash: string; resultRef: string }>();
+    const requests = memoryRequests(entries);
+    let applied = 0;
+    const control = service({
+      requests,
+      resumeCheckpoint: async () => {
+        applied += 1;
+        // Yields mid-action, which is the window the claim has to cover.
+        await Promise.resolve();
+        return { branchSessionPath: "/tmp/branch.jsonl", continuationRef: "ohara://context/c?revision=1" };
+      },
+    });
+    const started = await control.submit({
+      requestId: "start-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+    const resume = {
+      requestId: "resume-1",
+      actor,
+      action: { kind: "resume" as const, executionId: started.executionId!, checkpointId: "checkpoint-1" },
+    };
+
+    const results = await Promise.allSettled([control.submit(resume), control.submit(resume)]);
+
+    // One of them produced the effect; the other was answered from the claim rather than
+    // running a second resume.
+    expect(applied).toBe(1);
+    expect(results.some((result) => result.status === "fulfilled")).toBe(true);
+  });
+
+  it("records a refused action as failed rather than leaving the claim open", async () => {
+    // The claim is durable and written before the effect, so an action that throws after
+    // claiming has to say what became of it. Left `claimed`, every retry would be answered
+    // `unresolved_request` — a request nobody could ever resolve. A resume awaits the
+    // superseded writer and can now throw at exactly that point.
+    const entries = new Map<string, { payloadHash: string; resultRef: string }>();
+    const requests = memoryRequests(entries);
+    const control = service({
+      requests,
+      resumeCheckpoint: () => {
+        throw Object.assign(new Error("the superseded session would not stop"), { code: "checkpoint_unusable" });
+      },
+    });
+    const started = await control.submit({
+      requestId: "start-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+
+    await expect(
+      control.submit({
+        requestId: "resume-1",
+        actor,
+        action: { kind: "resume", executionId: started.executionId!, checkpointId: "checkpoint-1" },
+      }),
+    ).rejects.toThrow(/would not stop/);
+
+    expect(entries.get("resume-1")?.resultRef).toBe(JSON.stringify({ requestId: "resume-1", accepted: false }));
+    // And the answer is a recorded refusal, not an open claim: a replay reports what this
+    // request came to instead of `unresolved_request`.
+    const stored = JSON.parse(entries.get("resume-1")!.resultRef) as { accepted: boolean };
+    expect(stored.accepted).toBe(false);
   });
 
   it("fails a repeated request ID with a different payload", async () => {

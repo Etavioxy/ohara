@@ -45,6 +45,46 @@ async function publishReferenced(
   store.recordConfiguration({ id: "runtime", revision: "1", kind: "runtime", payloadRef: "ohara://configuration/runtime?revision=1" });
 }
 
+/** The descriptor of the whole file, which is what a leaf checkpoint records. */
+async function describePrefix(
+  file: string,
+  entryId: string,
+  sessionId: string,
+): Promise<{ sessionId: string; entryId: string; bytes: number; sha256: string }> {
+  const { createHash } = await import("node:crypto");
+  const { readFile } = await import("node:fs/promises");
+  const contents = await readFile(file);
+  return { sessionId, entryId, bytes: contents.byteLength, sha256: createHash("sha256").update(contents).digest("hex") };
+}
+
+/**
+ * Publishes a native prefix descriptor and answers with the reference that names it.
+ *
+ * The id is `sessionId/entryId` because that is what `buildSnapshotPublisher` writes and what
+ * the resolver reads back; a fixture that chose another id would publish a descriptor the
+ * checkpoint then fails to resolve.
+ */
+async function publishSnapshotDescriptor(
+  store: ExecutionStore,
+  records: RecordService,
+  descriptor: { sessionId: string; entryId: string; bytes: number; sha256: string },
+): Promise<string> {
+  const id = `${descriptor.sessionId}/${descriptor.entryId}`;
+  await records.publish(
+    {
+      id,
+      revision: "1",
+      kind: "session_entry",
+      content: JSON.stringify(descriptor),
+      policyRef: "checkpoint-policy",
+      recordedAt: "2026-01-02T09:00:00.000Z",
+    },
+    () => true,
+  );
+  void store;
+  return `ohara://session_entry/${id}?revision=1`;
+}
+
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
@@ -81,6 +121,12 @@ describe("the host's checkpoint composition", () => {
     // resolve only when the store holds a record of that kind: publishing them is the
     // honest way to build the fixture, rather than a resolver that answers yes.
     await publishReferenced(store, records);
+    // The position's `snapshotRef` is one of those references, and it describes the prefix a
+    // resume materializes: `docs/run-lifecycle.md` §Checkpoints makes it "an immutable
+    // descriptor of the source session, complete-entry byte length and prefix hash". It is
+    // published from the file so the composition can verify it rather than trust it.
+    const descriptor = await describePrefix(file, leafId, sessionId);
+    const snapshotRef = await publishSnapshotDescriptor(store, records, descriptor);
     const checkpoints = buildCheckpointService({
       store,
       records,
@@ -97,7 +143,7 @@ describe("the host's checkpoint composition", () => {
         sessionId,
         observedEntryId: leafId,
         resumeEntryId: leafId,
-        snapshotRef: "ohara://session_entry/session-1/entry-2?revision=1",
+        snapshotRef,
       }],
       // A reference without its revision does not parse, and an unparseable reference is
       // unresolved: the checkpoint is then honestly non-resumable.
