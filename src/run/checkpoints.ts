@@ -187,11 +187,16 @@ export class CheckpointError extends Error {
    *
    * `docs/run-lifecycle.md` §Checkpoints orders resume as stop-then-create, so a failure
    * after the stop is a partial effect. A caller that recorded "nothing happened" for it
-   * would misstate the execution's state.
+   * would misstate the execution's state — and a stop that was never acknowledged is not a
+   * stop, so it says which of the two happened.
    */
-  readonly effect?: { supersededGenerationStopped: boolean };
+  readonly effect?: { supersededGenerationStopped: boolean; supersededGenerationDetached?: boolean };
 
-  constructor(message: string, code = "checkpoint_unusable", effect?: { supersededGenerationStopped: boolean }) {
+  constructor(
+    message: string,
+    code = "checkpoint_unusable",
+    effect?: { supersededGenerationStopped: boolean; supersededGenerationDetached?: boolean },
+  ) {
     super(message);
     this.name = "CheckpointError";
     this.code = code;
@@ -545,7 +550,24 @@ export class CheckpointService {
     // holds that "Only one live session writer may own a native session file", and the
     // branch is cut from that file. A stop that only asked for cancellation would leave the
     // writer live at the instant of construction.
-    await request.stopGeneration();
+    //
+    // A stop that fails is not "nothing happened": the session may already be detached while
+    // its writer was never confirmed idle. The error carries which of the two it was, because
+    // the caller records execution state from it and `docs/run-lifecycle.md` §Execution states
+    // keeps an unacknowledged stop at `stopping` rather than settling it.
+    try {
+      await request.stopGeneration();
+    } catch (error) {
+      const effect = (error as { effect?: { supersededGenerationStopped?: unknown; supersededGenerationDetached?: unknown } }).effect;
+      throw new CheckpointError(
+        error instanceof Error ? error.message : String(error),
+        "checkpoint_unusable",
+        {
+          supersededGenerationStopped: effect?.supersededGenerationStopped === true,
+          ...(effect?.supersededGenerationDetached === true ? { supersededGenerationDetached: true } : {}),
+        },
+      );
+    }
     // A refusal from here on is a *partial* effect: the source generation is already stopped
     // and no new one was published. `docs/run-lifecycle.md` §Checkpoints: "Failed
     // construction does not publish an active generation" — it does not say the source keeps

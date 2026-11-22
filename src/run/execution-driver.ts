@@ -229,11 +229,18 @@ export class ExecutionDriver {
     const session = this.#sessions.get(executionId);
     if (session === undefined) return;
     this.#sessions.delete(executionId);
-    // Not caught: a resume that cannot bring the superseded writer to rest must not
-    // construct a branch from a file that writer may still be appending to. The caller
-    // refuses the resume, which is the honest outcome rather than a branch cut from a
-    // moving file.
-    await session.abort();
+    try {
+      await session.abort();
+    } catch (error) {
+      // The session is detached but its writer was never confirmed idle. That is not the
+      // same fact as "the generation stopped", and `docs/run-lifecycle.md` §Execution states
+      // keeps an unconfirmed stop inspectable rather than settled: "a stop that cannot be
+      // acknowledged leaves the execution `stopping`". Reporting it as stopped would name a
+      // termination nobody observed, so the error carries exactly that much and no more.
+      throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
+        effect: { supersededGenerationStopped: false, supersededGenerationDetached: true },
+      });
+    }
   }
 
 

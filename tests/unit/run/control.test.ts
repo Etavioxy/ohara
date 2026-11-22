@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ControlService, ControlError, type ControlServiceOptions } from "../../../src/run/control.js";
+import { CheckpointService } from "../../../src/run/checkpoints.js";
 
 const actor = { principalId: "user-1" };
 
@@ -264,17 +265,51 @@ describe("ControlService", () => {
   });
 
   it("moves the execution to stopped when a resume stopped it and construction failed", async () => {
-    // The request row and the execution row describe the same execution, so a refusal that
-    // stopped the superseded generation cannot leave the execution saying `running`: that
-    // state names work nobody is doing, and `docs/run-lifecycle.md` §Execution states gives
-    // `running → stopping → stopped` for exactly this.
-    const control = service({
-      resumeCheckpoint: () => {
-        throw Object.assign(new Error("construction failed after the stop"), {
-          code: "checkpoint_unusable",
-          effect: { supersededGenerationStopped: true },
-        });
+    // Driven through the real checkpoint service with only branch construction substituted,
+    // because that is the path a host takes: the effect travels from `CheckpointService`
+    // through `ControlError` to the execution row. An injected failure that already carried
+    // `effect` would test the catch block against a shape it never actually receives — which
+    // is exactly how the flag went missing through `#resumeBranch` in the first place.
+    //
+    // The state matters: the request row and the execution row describe the same execution.
+    // A refusal that stopped the superseded generation cannot leave the execution saying
+    // `running`, which would name work nobody is doing.
+    const checkpoints = new CheckpointService({
+      resolveReference: (reference) => reference,
+      pendingEffectsReconciled: () => true,
+      constructBranch: () => {
+        throw new Error("the SDK refused the file");
       },
+    });
+    const checkpoint = checkpoints.capture({
+      kind: "continuation",
+      runId: "run-1",
+      generation: "1",
+      sessionPositions: [{
+        executionId: "run-1",
+        sessionId: "session-1",
+        observedEntryId: "entry-2",
+        resumeEntryId: "entry-2",
+        snapshotRef: "ohara://session_entry/session-1/entry-2?revision=1",
+      }],
+      continuationRef: "ohara://context/run?revision=1",
+      memoryVersionRef: "ohara://memory_revision/current?revision=1",
+      configurationRef: "ohara://configuration/runtime?revision=1",
+      pendingActionRefs: [],
+    });
+    let stopped = false;
+    const control = service({
+      resumeCheckpoint: (executionId, checkpointId, actor, currentRevision) =>
+        checkpoints.resume({
+          checkpointId,
+          expectedRevision: 1,
+          currentRevision,
+          authorize: () => true,
+          stopGeneration: () => {
+            stopped = true;
+          },
+          startGeneration: () => {},
+        }),
     });
     const started = await control.submit({
       requestId: "start-1",
@@ -286,14 +321,73 @@ describe("ControlService", () => {
       control.submit({
         requestId: "resume-1",
         actor,
-        action: { kind: "resume", executionId: started.executionId!, checkpointId: "checkpoint-1" },
+        action: { kind: "resume", executionId: started.executionId!, checkpointId: checkpoint.checkpointId },
       }),
-    ).rejects.toThrow(/construction failed after the stop/);
+    ).rejects.toThrow(/construction failed/);
 
+    expect(stopped, "the resume never reached the stop this test is about").toBe(true);
     expect(control.stateOf(started.executionId!)).toBe("stopped");
     // The revision advanced, because a state change is a transition and a reader decides
     // what it has not seen from the revision.
     expect(control.revisionOf(started.executionId!)).toBeGreaterThan(started.revision ?? 0);
+  });
+
+  it("records stopping, not stopped, when a resume detached the session without confirming the stop", async () => {
+    // `docs/run-lifecycle.md` §Execution states keeps an unacknowledged stop at `stopping`
+    // rather than settling it. The session left the driver map, but its writer was never
+    // confirmed idle — so the execution is not stopped, and recording it as stopped would
+    // name a termination nobody observed.
+    const checkpoints = new CheckpointService({
+      resolveReference: (reference) => reference,
+      pendingEffectsReconciled: () => true,
+      constructBranch: () => "/tmp/branch.jsonl",
+    });
+    const checkpoint = checkpoints.capture({
+      kind: "continuation",
+      runId: "run-1",
+      generation: "1",
+      sessionPositions: [{
+        executionId: "run-1",
+        sessionId: "session-1",
+        observedEntryId: "entry-2",
+        resumeEntryId: "entry-2",
+        snapshotRef: "ohara://session_entry/session-1/entry-2?revision=1",
+      }],
+      continuationRef: "ohara://context/run?revision=1",
+      memoryVersionRef: "ohara://memory_revision/current?revision=1",
+      configurationRef: "ohara://configuration/runtime?revision=1",
+      pendingActionRefs: [],
+    });
+    const control = service({
+      resumeCheckpoint: (executionId, checkpointId, actor, currentRevision) =>
+        checkpoints.resume({
+          checkpointId,
+          expectedRevision: 1,
+          currentRevision,
+          authorize: () => true,
+          stopGeneration: () => {
+            throw Object.assign(new Error("the provider connection would not close"), {
+              effect: { supersededGenerationStopped: false, supersededGenerationDetached: true },
+            });
+          },
+          startGeneration: () => {},
+        }),
+    });
+    const started = await control.submit({
+      requestId: "start-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+
+    await expect(
+      control.submit({
+        requestId: "resume-1",
+        actor,
+        action: { kind: "resume", executionId: started.executionId!, checkpointId: checkpoint.checkpointId },
+      }),
+    ).rejects.toThrow(/would not close/);
+
+    expect(control.stateOf(started.executionId!)).toBe("stopping");
   });
 
   it("fails a repeated request ID with a different payload", async () => {

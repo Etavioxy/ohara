@@ -79,23 +79,44 @@ export type ControlFailureCode =
  * "failed outcome, with safe error". The code and message are the refusal the first caller
  * received, so a retry learns the same thing the original submit did.
  */
+/** What a refused action is recorded as having already changed. */
+export interface RefusalEffect {
+  /** The superseded generation was brought to rest; the stop was observed. */
+  supersededGenerationStopped: boolean;
+  /** The session was detached but its writer was never confirmed idle. */
+  supersededGenerationDetached?: boolean;
+}
+
+/**
+ * A refusal that changed something before it failed.
+ *
+ * `docs/run-lifecycle.md` §Checkpoints orders resume as stop-then-create, so a construction
+ * failure happens after the source generation was addressed: recording "accepted: false"
+ * alone would tell a reader the execution is where it was.
+ */
 function refusalOf(
   requestId: string,
   error: unknown,
-): { requestId: string; accepted: false; code: string; message: string; effect?: { supersededGenerationStopped: boolean } } {
+): { requestId: string; accepted: false; code: string; message: string; effect?: RefusalEffect } {
   const code = typeof (error as { code?: unknown }).code === "string"
     ? (error as { code: string }).code
     : "internal_error";
   const message = error instanceof Error ? error.message : String(error);
-  // A refusal can have changed something before it failed. `docs/run-lifecycle.md`
-  // §Checkpoints orders resume as stop-then-create, so a construction failure happens after
-  // the source generation was stopped: recording "accepted: false" alone would tell a reader
-  // the execution is where it was, when its generation is gone.
-  const effect = (error as { effect?: { supersededGenerationStopped?: unknown } }).effect;
-  const stopped = effect?.supersededGenerationStopped === true;
-  return stopped
-    ? { requestId, accepted: false, code, message, effect: { supersededGenerationStopped: true } }
-    : { requestId, accepted: false, code, message };
+  // The effect is passed through rather than reduced to one boolean: "the stop was observed"
+  // and "the session was detached but not confirmed idle" are different facts, and the caller
+  // records a different execution state for each.
+  const effect = (error as { effect?: Partial<RefusalEffect> }).effect;
+  if (effect === undefined) return { requestId, accepted: false, code, message };
+  return {
+    requestId,
+    accepted: false,
+    code,
+    message,
+    effect: {
+      supersededGenerationStopped: effect.supersededGenerationStopped === true,
+      ...(effect.supersededGenerationDetached === true ? { supersededGenerationDetached: true } : {}),
+    },
+  };
 }
 
 export class ControlError extends Error {
@@ -108,9 +129,9 @@ export class ControlError extends Error {
    * observed: a resume that stopped the superseded generation and then failed did stop it,
    * and the caller records execution state from this flag.
    */
-  readonly effect?: { supersededGenerationStopped: boolean };
+  readonly effect?: RefusalEffect;
 
-  constructor(code: ControlFailureCode, message: string, effect?: { supersededGenerationStopped: boolean }) {
+  constructor(code: ControlFailureCode, message: string, effect?: RefusalEffect) {
     super(message);
     this.name = "ControlError";
     this.code = code;
@@ -370,14 +391,22 @@ export class ControlService {
       // A refusal can still have moved the execution. A resume stops the superseded
       // generation before it constructs the branch, so a construction failure leaves an
       // execution whose session is gone while its row still says `running` — a state that
-      // names work which is not happening. The row follows the effect: the generation was
-      // stopped, so the execution is `stopped`, and its revision advances like any other
-      // transition. Writing the refusal without this left the request row and the execution
-      // row telling different stories about the same execution.
-      if (refusal.effect?.supersededGenerationStopped === true && request.action.kind === "resume") {
-        const stopped = this.#executions.get(request.action.executionId);
-        if (stopped !== undefined && !TERMINAL.has(stopped.state)) {
-          this.#moveTo(stopped, "stopped");
+      // names work which is not happening.
+      //
+      // Which state it lands in follows what was actually established. A confirmed stop is
+      // `stopped`; `docs/run-lifecycle.md` §Execution states keeps an *unacknowledged* stop
+      // at `stopping`, so a session that was detached while its writer was never confirmed
+      // idle is recorded there rather than settled. Both advance the revision, because a
+      // state change is a transition and a reader decides what it has not seen from it.
+      if (request.action.kind === "resume") {
+        const current = this.#executions.get(request.action.executionId);
+        if (current !== undefined && !TERMINAL.has(current.state) && current.state !== "stopping") {
+          const effect = refusal.effect;
+          const stopped = effect?.supersededGenerationStopped === true;
+          const detached = (effect as { supersededGenerationDetached?: boolean } | undefined)
+            ?.supersededGenerationDetached === true;
+          if (stopped) this.#moveTo(current, "stopped");
+          else if (detached) this.#moveTo(current, "stopping");
         }
       }
       this.#options.requests?.complete(request.requestId, {
@@ -577,7 +606,7 @@ export class ControlService {
       // the caller's record of what changed. Dropping it here is why a construction failure
       // left the execution `running` after its session was stopped — the flag the checkpoint
       // service set never reached the code that records state.
-      const effect = (error as { effect?: { supersededGenerationStopped: boolean } }).effect;
+      const effect = (error as { effect?: RefusalEffect }).effect;
       throw new ControlError("rejected_action", message, effect);
     }
   }

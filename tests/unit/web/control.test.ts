@@ -113,4 +113,26 @@ describe("control client", () => {
     expect(outcome).toEqual({ requestId: "r1", state: "stopped", revision: 5 });
     expect(wire.sent[0]!.path).toBe("/api/requests/r1");
   });
+
+  it("reconciles a refused submission as a refusal, not a malformed answer", async () => {
+    // `docs/host-connection-protocol.md` §Request lookup: lookup "returns pending, completed
+    // or failed outcome, with safe error and resulting references". A refused request never
+    // produced an execution, so its answer has no revision — and a client that demanded one
+    // would report `control_response_malformed` and leave the submission pending forever,
+    // which is the outcome reconcile exists to prevent.
+    const wire = transport([{
+      status: 200,
+      body: {
+        requestId: "r1",
+        state: "failed",
+        error: { code: "rejected_action", message: "the superseded session would not stop" },
+      },
+    }]);
+    const client = new ControlClient(wire);
+
+    await expect(client.reconcile("r1")).rejects.toMatchObject({
+      name: "ControlRefusal",
+      message: "the superseded session would not stop",
+    });
+  });
 });

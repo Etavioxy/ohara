@@ -124,9 +124,19 @@ export class ControlClient {
  * carried by nobody, and a message composed from one could not be shown.
  */
 export class ControlRefusal extends Error {
-  constructor(code: string) {
-    super(code);
+  /**
+   * The refusal's own words, when the host recorded any.
+   *
+   * `docs/host-connection-protocol.md` §Request lookup calls the recorded text the "safe
+   * error": it is the host's account of why the action did not happen, and it is what makes a
+   * refusal answerable to a reader rather than a bare code.
+   */
+  readonly detail?: string;
+
+  constructor(code: string, detail?: string) {
+    super(detail ?? code);
     this.name = "ControlRefusal";
+    this.detail = detail;
   }
 }
 
@@ -142,8 +152,25 @@ function outcomeOf(response: { status: number; body: unknown }): ControlOutcome 
   const requestId = body["requestId"];
   const state = body["state"];
   const revision = body["revision"];
-  if (typeof requestId !== "string" || typeof state !== "string" || typeof revision !== "number") {
+  if (typeof requestId !== "string" || typeof state !== "string") {
     throw new Error("control_response_malformed");
   }
+  // A refused request has no execution, so it has no revision and its answer carries the
+  // refusal instead. `docs/host-connection-protocol.md` §Request lookup: lookup "returns
+  // pending, completed or failed outcome, with safe error and resulting references" — a
+  // client that demanded a revision here could read a refusal as a malformed answer and
+  // leave the submission pending forever, which is the one thing reconcile exists to
+  // prevent.
+  if (state === "failed") {
+    const error = body["error"];
+    const code = typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code: unknown }).code)
+      : "rejected_action";
+    const message = typeof error === "object" && error !== null && "message" in error
+      ? String((error as { message: unknown }).message)
+      : undefined;
+    throw new ControlRefusal(code, message);
+  }
+  if (typeof revision !== "number") throw new Error("control_response_malformed");
   return { requestId, state, revision };
 }
