@@ -19,6 +19,8 @@ import { assembleShell, type ElectronShell, type ShellRuntime } from "./shell.js
 import { activationOf } from "./notification-activation.js";
 import { notificationBody } from "./notifications.js";
 import { planTray } from "./tray-surface.js";
+import { sessionTokenFrom } from "./session-credential.js";
+import type { SessionBroker } from "./session-credential.js";
 import { attentionOf } from "./tray.js";
 import { clampBounds } from "./window-bounds.js";
 import { discoverHost } from "./host-discovery.js";
@@ -127,8 +129,14 @@ function electronShell(): ElectronShell {
 async function start(): Promise<void> {
   await app.whenReady();
 
+  // §Pairing: the desktop keeps the session bearer in a native broker, not in page storage. This
+  // shell has no broker yet — the wiring below is the seam, and a build without one reports no
+  // host rather than presenting a credential it does not have.
+  const broker: SessionBroker = { read: async () => undefined };
+
   const runtime: ShellRuntime = await createHostRuntime({
     clampBounds,
+    sessionToken: async (origin) => sessionTokenFrom({ origin, broker }),
     displays: () =>
       // Electron's `screen` is only readable after `whenReady`, which is why this is a function
       // rather than a value captured at module load. It was `[]`, which made `clampBounds` return

@@ -20,8 +20,13 @@ import type { ShellRuntime } from "./shell.js";
 import type { Display, Rectangle } from "./window-bounds.js";
 
 export interface HostRuntimeInput {
-  /** The bearer a hello must carry. `/api/host` is behind the host's API auth. */
-  helloToken?: string;
+  /**
+   * Reads the bearer a hello must carry, for the origin being asked.
+   *
+   * A function of the origin rather than a value: the token is issued per origin, and reading it
+   * once at startup would present a credential to whichever host discovery happened to find.
+   */
+  sessionToken?(origin: string): Promise<string | undefined>;
   /** Clamps restored bounds onto an attached display. */
   clampBounds(bounds: Rectangle, input: { displays: readonly Display[]; primaryDisplayId: string }): Rectangle;
   /** The displays attached now. */
@@ -120,7 +125,7 @@ async function helloAt(origin: string, token: string | undefined): Promise<HostH
  */
 export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellRuntime> {
   const directory = input.runtimeDirectory ?? defaultRuntimeDirectory();
-  const helloToken = input.helloToken;
+  const sessionToken = input.sessionToken;
 
   const restored = input.restoredBounds;
   const clamped =
@@ -139,8 +144,7 @@ export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellR
       if (published?.pid === undefined) return published !== undefined;
       return processIsAlive(published.pid);
     },
-    hello: (origin) => helloAt(origin, helloToken),
-    helloToken: () => helloToken,
+    hello: async (origin) => helloAt(origin, await sessionToken?.(origin)),
     startHost: async () => {
       // Starting a host is an explicit action the application performs by launching the CLI; this
       // module does not spawn a process, so a caller that has not wired one gets a clear failure

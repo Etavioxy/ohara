@@ -44,7 +44,6 @@ describe("assembleShell", () => {
       leaseIsLive: async () => true,
       hello: async () => ({ instanceId: "i1", hostId: "h1", protocol: { major: 1, minor: 0 } }),
       startHost: async () => ({ origin: "http://127.0.0.1:39272", instanceId: "i2" }),
-      helloToken: () => "token-1",
       viewState: { read: async () => undefined, write: async () => undefined },
       focusWindow: async (): Promise<void> => undefined,
       closeWindow: async (): Promise<void> => undefined,

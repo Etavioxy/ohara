@@ -41,8 +41,7 @@ export interface ShellRuntime {
   readPublished(): Promise<{ origin: string; instanceId: string; pid?: number } | undefined>;
   leaseIsLive(): Promise<boolean>;
   hello(origin: string): Promise<HostHello | undefined>;
-  /** The bearer a hello must carry; `/api/host` is behind the host's API auth. */
-  helloToken(): string | undefined;
+
   startHost(): Promise<{ origin: string; instanceId: string }>;
   viewState: { read(scope: string): Promise<unknown>; write(scope: string, value: unknown): Promise<void> };
   focusWindow(windowId: string): Promise<void>;
