@@ -1,0 +1,66 @@
+/**
+ * The parts of Electron this package uses, declared rather than installed.
+ *
+ * `desktop/package.json` lists `electron` as a dev dependency, but it is not installed here: a
+ * binary that large is a decision to make deliberately, not a side effect of typechecking. The
+ * declarations below are the narrow surface `main.ts` touches, so the entry point is still
+ * checked — a module that imported an undeclared `electron` would otherwise be the one file in the
+ * package no compiler looks at, which is how a misplaced constructor argument survives review.
+ *
+ * They are not a substitute for `@types/electron` when it is installed: TypeScript prefers the
+ * real declarations when the module resolves, and these are only reached when it does not.
+ */
+
+declare module "electron" {
+  export interface WebPreferences {
+    preload?: string;
+    sandbox?: boolean;
+    contextIsolation?: boolean;
+    nodeIntegration?: boolean;
+  }
+
+  export interface BrowserWindowOptions {
+    width?: number;
+    height?: number;
+    x?: number;
+    y?: number;
+    show?: boolean;
+    webPreferences?: WebPreferences;
+  }
+
+  export class BrowserWindow {
+    constructor(options?: BrowserWindowOptions);
+    loadURL(url: string): Promise<void>;
+    show(): void;
+    isFocused(): boolean;
+  }
+
+  export interface IpcMain {
+    handle(channel: string, listener: (event: unknown, ...args: unknown[]) => unknown): void;
+  }
+
+  export interface NotificationOptions {
+    title: string;
+    body: string;
+  }
+
+  export class Notification {
+    constructor(options: NotificationOptions);
+    show(): void;
+  }
+
+  export interface OpenDialogOptions {
+    properties?: string[];
+    filters?: { name: string; extensions: string[] }[];
+  }
+
+  export interface OpenDialogResult {
+    canceled: boolean;
+    filePaths: string[];
+  }
+
+  export const app: { whenReady(): Promise<void> };
+  export const ipcMain: IpcMain;
+  export const shell: { openExternal(url: string): Promise<void> };
+  export const dialog: { showOpenDialog(options: OpenDialogOptions): Promise<OpenDialogResult> };
+}

@@ -1,0 +1,15 @@
+{
+  "name": "ohara-desktop",
+  "private": true,
+  "version": "0.0.0",
+  "description": "The Electron shell for O'Hara. Loads the same workspace as the web build; only native capabilities differ.",
+  "type": "module",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "electron dist/main.js"
+  },
+  "devDependencies": {
+    "electron": "^45.4.1"
+  }
+}
