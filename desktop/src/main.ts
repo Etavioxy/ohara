@@ -21,6 +21,7 @@ import { notificationBody } from "./notifications.js";
 import { planTray } from "./tray-surface.js";
 import { sessionTokenFrom } from "./session-credential.js";
 import type { SessionBroker } from "./session-credential.js";
+import { openViewStateStore } from "./view-state-store.js";
 import { attentionOf } from "./tray.js";
 import { clampBounds } from "./window-bounds.js";
 import { discoverHost } from "./host-discovery.js";
@@ -134,8 +135,13 @@ async function start(): Promise<void> {
   // host rather than presenting a credential it does not have.
   const broker: SessionBroker = { read: async () => undefined };
 
+  // §Windows and layout: "each restores its own tab groups, view state and sidebar visibility".
+  // The store lives beside the host's runtime files, under the application's own data directory.
+  const viewStateStore = await openViewStateStore(join(app.getPath("userData"), "view-state"));
+
   const runtime: ShellRuntime = await createHostRuntime({
     clampBounds,
+    viewStateStore,
     sessionToken: async (origin) => sessionTokenFrom({ origin, broker }),
     displays: () =>
       // Electron's `screen` is only readable after `whenReady`, which is why this is a function

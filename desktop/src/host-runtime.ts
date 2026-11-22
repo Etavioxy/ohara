@@ -37,6 +37,10 @@ export interface HostRuntimeInput {
   runtimeDirectory?: string;
   /** Restored window bounds, read from the persisted layout. */
   restoredBounds?: Rectangle;
+  /** The layout store behind `viewState.read` and `viewState.write`. */
+  viewStateStore?: { read(scope: string): Promise<unknown>; write(scope: string, value: unknown): Promise<void> };
+  /** Brings a window forward, for a notification activation. */
+  focusWindow?(windowId: string): Promise<void>;
 }
 
 /**
@@ -151,11 +155,14 @@ export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellR
       // rather than a silent second host.
       throw new Error("startHost: this build starts no host; launch the CLI and let discovery find it");
     },
+    // §Windows and layout: a restored window brings back "its own tab groups, view state and
+    // sidebar visibility". These were no-ops, so every layout was lost on the next launch while
+    // the sentence read as satisfied.
     viewState: {
-      read: async () => undefined,
-      write: async () => undefined,
+      read: async (scope) => (await input.viewStateStore?.read(scope)) ?? undefined,
+      write: async (scope, value) => input.viewStateStore?.write(scope, value),
     },
-    focusWindow: async () => undefined,
+    focusWindow: async (windowId) => input.focusWindow?.(windowId),
     closeWindow: async () => undefined,
     ...(clamped === undefined ? {} : { restoredBounds: () => clamped }),
   };

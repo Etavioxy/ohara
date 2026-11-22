@@ -88,7 +88,7 @@ declare module "electron" {
   }
 
   export const screen: Screen;
-  export const app: { whenReady(): Promise<void> };
+  export const app: { whenReady(): Promise<void>; getPath(name: "userData" | "temp" | "home"): string };
   export const ipcMain: IpcMain;
   export const shell: { openExternal(url: string): Promise<void> };
   export const dialog: { showOpenDialog(options: OpenDialogOptions): Promise<OpenDialogResult> };
