@@ -38,6 +38,7 @@ import {
 import { resolveDataRoot } from "../storage/layout.js";
 import { formatReference, parseReference } from "../storage/reference.js";
 import { partitionContextManifest } from "../run/continuation-state.js";
+import { composeResumeInput, type ContinuationState } from "../run/resume-input.js";
 import { CredentialStore } from "../storage/credentials.js";
 import { publishStoredEvents } from "../host/observation-events.js";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -696,6 +697,37 @@ const dependencies: CliDependencies = {
         () => true,
       );
       return formatReference({ kind: "context", id, revision: generation });
+    };
+    /**
+     * The prompt a resumed generation is started with.
+     *
+     * `docs/run-lifecycle.md` §Checkpoints: the host "supplies the context manifest and
+     * persisted child outcomes as ordinary input". The facts are the ones the checkpoint's
+     * `continuationRef` resolves, so they are read back through the record service — which
+     * is also where the policy check happens — and composed into prose by `composeResumeInput`.
+     *
+     * A reference that does not resolve, or a record this principal may not read, is not a
+     * reason to start the generation with nothing: the resume was already accepted, and a
+     * branch that is never prompted holds forever. The fallback says only that the session
+     * continues, which is true of every resume.
+     */
+    const resumeInputFor = async (executionId: string, continuationRef: string | undefined): Promise<string> => {
+      const fallBack = "Continue the work this session was doing. Do not repeat work already done.\n";
+      if (continuationRef === undefined) return fallBack;
+      try {
+        const reference = parseReference(continuationRef);
+        const payload = await records.read(reference.id, reference.revision, (policyRef) =>
+          policies.authorizes(policyRef, "host-user", executionId, "read"),
+        );
+        if (payload === undefined) return fallBack;
+        return composeResumeInput(JSON.parse(payload.toString("utf8")) as ContinuationState);
+      } catch (error) {
+        // Reported rather than swallowed: the generation starts either way, but a resume
+        // that could not read its own continuation is a fact an operator needs.
+        const message = error instanceof Error ? error.message : String(error);
+        process.stderr.write(`the resumed continuation could not be read: ${message}\n`);
+        return fallBack;
+      }
     };
     /**
      * Publishes the Memory revision a checkpoint's `memoryVersionRef` names.
@@ -1706,7 +1738,12 @@ const dependencies: CliDependencies = {
           // `publishGeneration` once the number exists.
           startGeneration: () => undefined,
         });
-        return { branchSessionPath: resumed.branchSessionPath };
+        // `docs/run-lifecycle.md` §Checkpoints: resume "supplies the context manifest and
+        // persisted child outcomes as ordinary input". The checkpoint's `continuationRef`
+        // names the record those facts were published into, so the reference travels back
+        // with the branch rather than being looked up again by the call site that opens the
+        // session.
+        return { branchSessionPath: resumed.branchSessionPath, continuationRef: resumed.continuationRef };
       },
       publishGeneration: (executionId, generation, branch) => {
         // The row and the file have to agree: an event names its generation, and a
@@ -1728,8 +1765,12 @@ const dependencies: CliDependencies = {
         // resolved scope/profile/resources, and installs its observation before
         // activation." A row without a session is a `running` execution nothing will ever
         // prompt or settle: the resume would be accepted and then hold forever.
-        void driver
-          .start(
+        void (async () => {
+          // The task the source generation was working on. Repeating the original prompt
+          // would re-deliver a task the branch already contains, and the session would
+          // answer it a second time.
+          const prompt = await resumeInputFor(executionId, branch.continuationRef);
+          await driver.start(
             {
               executionId,
               generation,
@@ -1743,16 +1784,13 @@ const dependencies: CliDependencies = {
               // conversation rather than starting a second, unrelated one.
               sourceSessionId: branch.branchSessionPath,
             },
-            // The task the source generation was working on. Repeating the original
-            // prompt would re-deliver a task the branch already contains, and the session
-            // would answer it a second time.
-            "Continue from the resumed position. Do not repeat work already done.",
-          )
-          .catch((error: unknown) => {
-            const message = error instanceof Error ? error.message : String(error);
-            process.stderr.write(`the resumed generation could not start: ${message}\n`);
-            control.recordFailure(executionId);
-          });
+            prompt,
+          );
+        })().catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error);
+          process.stderr.write(`the resumed generation could not start: ${message}\n`);
+          control.recordFailure(executionId);
+        });
       },
       // `docs/run-lifecycle.md` §Fork: a fork from a continuation checkpoint uses the
       // session-branch construction, a fork from an initial one constructs a fresh

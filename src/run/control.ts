@@ -184,13 +184,19 @@ export interface ControlServiceOptions {
    *
    * Throws a `CheckpointError`-shaped failure, which the caller maps to a refused
    * action.
+   *
+   * `continuationRef` travels with the branch because the new generation is started with
+   * the facts that reference resolves — `docs/run-lifecycle.md` §Checkpoints: "The host
+   * restarts from the safe anchor and supplies the context manifest and persisted child
+   * outcomes as ordinary input." A resume that reported only the file would leave the
+   * opening call site with nothing to prompt the model and a fixed sentence in its place.
    */
   resumeCheckpoint?(
     executionId: string,
     checkpointId: string,
     actor: ControlActor,
     currentRevision: number,
-  ): { branchSessionPath: string };
+  ): { branchSessionPath: string; continuationRef?: string };
   /**
    * Publishes the generation the branch belongs to.
    *
@@ -201,7 +207,7 @@ export interface ControlServiceOptions {
   publishGeneration?(
     executionId: string,
     generation: string,
-    branch: { branchSessionPath: string },
+    branch: { branchSessionPath: string; continuationRef?: string },
   ): void;
   /**
    * Durable request log.
@@ -460,7 +466,7 @@ export class ControlService {
     checkpointId: string,
     actor: ControlActor,
     currentRevision: number,
-  ): { branchSessionPath: string } {
+  ): { branchSessionPath: string; continuationRef?: string } {
     const resume = this.#options.resumeCheckpoint;
     if (resume === undefined) {
       // No checkpoint service is composed, so nothing can say whether this checkpoint

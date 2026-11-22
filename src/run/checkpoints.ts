@@ -459,7 +459,12 @@ export class CheckpointService {
    * Preflight runs before the active generation is disturbed, so a failed
    * preflight leaves it running.
    */
-  resume(request: ResumeRequest): { generation: string; branchSessionPath: string } {
+  resume(request: ResumeRequest): {
+    generation: string;
+    branchSessionPath: string;
+    /** The continuation the new generation is started with, as the checkpoint recorded it. */
+    continuationRef: string;
+  } {
     // `resolve` runs the authority check, so a checkpoint the caller may not read
     // is refused here, before the revision comparison and before the active
     // generation is disturbed.
@@ -503,6 +508,10 @@ export class CheckpointService {
     return {
       generation: String(Number(checkpoint.generation) + 1),
       branchSessionPath,
+      // The new generation is started with what this reference resolves, so the service
+      // reports it beside the branch: a caller that had to look the checkpoint up again
+      // would be re-deriving which checkpoint it just resumed.
+      continuationRef: checkpoint.continuationRef,
     };
   }
 

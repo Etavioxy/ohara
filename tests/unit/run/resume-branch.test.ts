@@ -214,7 +214,7 @@ describe("an accepted resume starts the new generation", () => {
   it("reports the branch the generation row was written for", () => {
     const published: { generation: string; branchSessionPath: string }[] = [];
     const control = service({
-      resumeCheckpoint: () => ({ branchSessionPath: "/tmp/branch.jsonl" }),
+      resumeCheckpoint: () => ({ branchSessionPath: "/tmp/branch.jsonl", continuationRef: "ohara://context/run-1?revision=1" }),
       publishGeneration: (_executionId, generation, branch) => {
         published.push({ generation, branchSessionPath: branch.branchSessionPath });
       },
@@ -235,6 +235,38 @@ describe("an accepted resume starts the new generation", () => {
     // received only the number would have nothing to open.
     expect(published).toEqual([{ generation: "2", branchSessionPath: "/tmp/branch.jsonl" }]);
     expect(control.generationOf(parent.executionId!)).toBe("2");
+  });
+
+  it("carries the continuation the resumed session has to read", () => {
+    // `docs/run-lifecycle.md` §Checkpoints: the resumed generation is started with "the
+    // context manifest and persisted child outcomes as ordinary input". Those facts live in
+    // the record the checkpoint's `continuationRef` names, so the reference has to reach the
+    // composition root that opens the session. A start that received only the branch would
+    // prompt the model with whatever fixed sentence it was given, and the recorded work
+    // would never reach it.
+    const published: { continuationRef?: string }[] = [];
+    const control = service({
+      resumeCheckpoint: () => ({
+        branchSessionPath: "/tmp/branch.jsonl",
+        continuationRef: "ohara://context/run-1?revision=2",
+      }),
+      publishGeneration: (_executionId, _generation, branch) => {
+        published.push({ continuationRef: branch.continuationRef });
+      },
+    });
+    const parent = control.submit({
+      requestId: "request-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+
+    control.submit({
+      requestId: "request-2",
+      actor,
+      action: { kind: "resume", executionId: parent.executionId!, checkpointId: "checkpoint-1" },
+    });
+
+    expect(published).toEqual([{ continuationRef: "ohara://context/run-1?revision=2" }]);
   });
 });
 
