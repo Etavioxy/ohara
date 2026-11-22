@@ -80,6 +80,21 @@ describe("openViewStateStore", () => {
     expect(await viewState.read("window-1")).toBeUndefined();
   });
 
+  it("carries the shell's surface entries to the window", async () => {
+    // §System tray: when no tray exists the entries "remain reachable in the main window". The
+    // shell writes them into a scope the renderer reads; writing them to stdout satisfied nothing,
+    // because no surface held them and nothing could read them back.
+    const root = await mkdtemp(join(tmpdir(), "ohara-viewstate-"));
+    roots.push(root);
+    const viewState = await openViewStateStore(root);
+    const entries = [{ kind: "open" }, { kind: "new-run" }];
+    await viewState.write("shell-surfaces", { trayFallback: entries });
+
+    // Read through a fresh store, which is what the renderer does on the next launch.
+    const reopened = await openViewStateStore(root);
+    expect(await reopened.read("shell-surfaces")).toEqual({ trayFallback: entries });
+  });
+
   it("refuses a scope name that would escape the store", async () => {
     // The scope arrives from the renderer. A name with a path separator would let it read or write
     // outside the store, which is the filesystem access the preload's narrow bridge exists to deny.

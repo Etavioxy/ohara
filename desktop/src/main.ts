@@ -1,11 +1,16 @@
 /**
  * The Electron entry point: the only file in this package that imports `electron`.
  *
- * Everything it does is construct Electron's objects, hand them to `assembleShell`, and let the
- * assembly decide. That division is deliberate and is the reason the rest of the directory is
- * testable: an entry point that also made decisions would put those decisions where no test can
- * reach them, which is what `docs/testing/AGENTS.md` §Assert the contract not the implementation
- * is warning about in the other direction.
+ * It constructs Electron's objects, hands them to `assembleShell`, and lets the assembly decide
+ * which window options and channels apply. That division is why the rest of the directory is
+ * testable.
+ *
+ * It is **not** free of decisions, and the ones it makes are listed here because no test reaches
+ * them: which credential broker exists (none), whether a tray can be created (no), which window a
+ * notification activation focuses, and that `startHost` refuses. Each is a stub recorded in
+ * `plans/build-agent-management-app-phases/06-electron-and-remote-host-findings.md`; a reader who
+ * takes "it only constructs objects" at face value would be looking for behaviour that is not
+ * there.
  *
  * `docs/desktop-app.md` §Process boundaries: the window is created with `sandbox: true`,
  * `contextIsolation: true` and `nodeIntegration: false`; the renderer reads data over the same
@@ -34,6 +39,14 @@ const WORKSPACE_URL = "app://ohara/index.html";
 // the window pointed at a file that never existed and the renderer got no bridge at all — the one
 // failure a unit test of the bridge object cannot see.
 const preloadPath = join(import.meta.dirname, "preload.js");
+
+/**
+ * The view-state scope the shell writes surfaces into, for the renderer to read.
+ *
+ * One scope for everything the shell offers that a window has to draw: the tray's fallback entries
+ * now, and whatever else a missing native surface leaves for the window.
+ */
+const SHELL_SURFACE_SCOPE = "shell-surfaces";
 
 /** The window a notification activation brings forward; set once it exists. */
 let mainWindow: { show(): void; isFocused(): boolean } | undefined;
@@ -154,10 +167,6 @@ async function start(): Promise<void> {
     discoverHost,
   });
 
-  mainWindow = {
-    show: () => undefined,
-    isFocused: () => false,
-  };
 
   const hostOrigin = (await runtime.readPublished())?.origin;
 
@@ -168,19 +177,24 @@ async function start(): Promise<void> {
     workspaceUrl: WORKSPACE_URL,
   });
 
+  // The window the shell returned is the one a notification activation brings forward. It was a
+  // no-op placeholder created before the window existed, so a click focused nothing.
+  mainWindow = shell.window;
   shell.window.show();
 
   // §System tray: "When the tray is unavailable, the same entries remain reachable in the main
-  // window, so a missing tray removes no capability." This build creates no `Tray`, so the plan
-  // comes back as a window fallback — which is the sentence's requirement, not an omission: the
-  // entries exist and the window holds them.
+  // window, so a missing tray removes no capability." This build creates no `Tray`.
+  //
+  // The plan is written to the view state rather than printed: the window is a renderer, and the
+  // only way it learns what the shell offers is a scope it reads. Writing it to stdout satisfied
+  // nothing — the entries existed and no surface held them.
   const trayPlan = planTray({
     connection: { origin: hostOrigin ?? "", state: hostOrigin === undefined ? "disconnected" : "connected" },
     attention: attentionOf([]),
     recent: [],
     trayAvailable: false,
   });
-  process.stdout.write(`tray: ${String(trayPlan.windowFallback.length)} entries in the window\n`);
+  await viewStateStore.write(SHELL_SURFACE_SCOPE, { trayFallback: trayPlan.windowFallback });
 }
 
 void start();

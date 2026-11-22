@@ -19,36 +19,36 @@ import { sessionTokenFrom } from "../../../desktop/src/session-credential.js";
  * takes it from the broker and hands it to the host runtime.
  */
 describe("sessionTokenFrom", () => {
-  it("returns the bearer the broker holds", () => {
+  it("returns the bearer the broker holds", async () => {
     const broker = { read: async () => ({ token: "bearer-1", origin: "http://127.0.0.1:39271" }) };
 
-    expect(sessionTokenFrom({ origin: "http://127.0.0.1:39271", broker })).resolves.toBe("bearer-1");
+    await expect(sessionTokenFrom({ origin: "http://127.0.0.1:39271", broker })).resolves.toBe("bearer-1");
   });
 
-  it("returns nothing when the broker holds no session", () => {
+  it("returns nothing when the broker holds no session", async () => {
     // No session is not an error: the shell starts before any host has been paired, and discovery
     // has to answer "nothing found" rather than fail.
     const broker = { read: async () => undefined };
 
-    expect(sessionTokenFrom({ origin: "http://127.0.0.1:39271", broker })).resolves.toBeUndefined();
+    await expect(sessionTokenFrom({ origin: "http://127.0.0.1:39271", broker })).resolves.toBeUndefined();
   });
 
-  it("refuses a bearer issued for a different origin", () => {
+  it("refuses a bearer issued for a different origin", async () => {
     // The protocol binds a session to a host, an origin and an instance. A token minted for one
     // origin must not be presented to another, or a compromised local origin could be reached with
     // a credential the user issued to a different host.
     const broker = { read: async () => ({ token: "bearer-1", origin: "http://127.0.0.1:1111" }) };
 
-    expect(sessionTokenFrom({ origin: "http://127.0.0.1:39271", broker })).resolves.toBeUndefined();
+    await expect(sessionTokenFrom({ origin: "http://127.0.0.1:39271", broker })).resolves.toBeUndefined();
   });
 
-  it("never returns a pairing token", () => {
+  it("never returns a pairing token", async () => {
     // The broker separates the two; a store that offered the pairing token here would present a
     // spent credential, and the failure would look like a rejected password.
     const broker = {
       read: async () => ({ token: "bearer-1", origin: "http://127.0.0.1:39271", pairingToken: "pair-1" }),
     };
 
-    expect(sessionTokenFrom({ origin: "http://127.0.0.1:39271", broker })).resolves.toBe("bearer-1");
+    await expect(sessionTokenFrom({ origin: "http://127.0.0.1:39271", broker })).resolves.toBe("bearer-1");
   });
 });
