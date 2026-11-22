@@ -193,20 +193,24 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
 /**
  * Waits for an execution to report a state.
  *
- * A poll, and the one place in this suite where `docs/testing/AGENTS.md` §No sleeps, no
- * polling cannot be satisfied — recorded here rather than hidden:
+ * A poll, and the one place in this suite that does not satisfy
+ * `docs/testing/AGENTS.md` §No sleeps, no polling — recorded here rather than hidden:
  *
- * The two sources of truth disagree in a scenario host. `GET /api/executions/:id` answers from
- * the control service's in-memory state (`server.ts` `#handleExecution`), which is what a
- * scripted settlement moves; the observation socket's snapshot answers from the stored row,
- * which a scenario host never writes for a control transition. So the state this asserts is
- * visible through the endpoint and invisible over the socket, and gating on the socket would
- * wait forever for a frame that is never appended.
+ * The awaiting seam exists but is not reachable from a second process.
+ * `ScenarioHost.settled(executionId)` returns the promise the settleStop hook records, and its
+ * comment says it exists so a caller can await rather than poll. It is in-process only, and
+ * exposing it over HTTP would add a sixth command to the closed set
+ * `docs/testing/agent-scenario-generator.md:93` lists as five.
  *
- * The awaiting seam exists — `ScenarioHost.settled(executionId)` returns the promise the
- * settleStop hook records — but it is reachable only inside the host process, and exposing it
- * would add a sixth command to the closed set `docs/testing/agent-scenario-generator.md` lists
- * as five. Until that is decided, this waits the only way a second process can.
+ * A socket gate cannot replace it either. `settleStops` moves the control service in memory,
+ * then `#drain()` writes that state back to the stored row — with announcement metadata, so the
+ * transition does eventually reach an attached observer. But the frame arrives only after the
+ * abort completes, which is exactly the wait this needs; and `#handleExecution` answers from the
+ * control state, so the two surfaces would disagree only during that window. A test that
+ * attached and waited would be waiting on the drain it is trying to observe.
+ *
+ * So this waits the only way a second process can, and the seam that would remove the poll is a
+ * product decision about the development protocol rather than a test change.
  *
  * The timeout is a failure bound: a scenario that cannot observe the state it needs should
  * fail fast rather than consume the round.

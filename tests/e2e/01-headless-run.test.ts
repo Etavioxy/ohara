@@ -1,10 +1,13 @@
 /**
- * Scenario 01: a headless run reaches a terminal state and its trajectory reads
- * back.
+ * Scenario 01: a headless run reaches a terminal state.
  *
- * The scenario starts a real host, submits a start, waits for the execution to
- * settle, and reads the native history and the event sequence back. The model
- * provider is scripted; everything else is real.
+ * The scenario starts a real host, submits a start, and waits for the execution to settle on
+ * the host's own observation of its state. The model provider is scripted; everything else is
+ * real.
+ *
+ * It does not read the trajectory back. This build serves no endpoint that exposes an
+ * execution's event sequence, so a title promising one would describe a check that does not
+ * exist — and a reader would take the promise for the evidence.
  */
 
 import { afterAll, describe, expect, it } from "vitest";
@@ -79,7 +82,7 @@ async function waitForTerminal(host: HostProcess, executionId: string): Promise<
   });
 }
 
-describe("old set 01: a headless run observes its trajectory", () => {
+describe("old set 01: a headless run reaches a terminal state", () => {
   it("publishes the port it bound and accepts a start", async () => {
     const stub = stubProvider();
     const host = await startHost({ env: stub.environment() });
@@ -106,7 +109,10 @@ describe("old set 01: a headless run observes its trajectory", () => {
     // Acceptance is not completion, and the title claims the run reaches a terminal state.
     // A host that accepted the request and then did nothing would satisfy every assertion
     // above — which is exactly what this check used to do.
-    const settled = await waitForTerminal(host, outcome.executionId!);
-    expect(["stopped", "completed", "failed", "interrupted"]).toContain(settled.state);
+    //
+    // No assertion follows: `waitForTerminal` resolves only from a terminal state and names
+    // what it saw when it gives up, so a separate membership check would restate the gate's own
+    // condition and could never fail on its own.
+    await waitForTerminal(host, outcome.executionId!);
   }, 60_000);
 });
