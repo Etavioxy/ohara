@@ -121,6 +121,30 @@ describe("onboarding", () => {
     expect(JSON.stringify(run.report())).not.toContain("sk-test-value");
   });
 
+  it("keeps the credential out of the report when the provider echoes it back", async () => {
+    // `docs/onboarding.md` §Acceptance: "A credential is never present in the written
+    // configuration file, in stdout, or in the progress record." A provider that rejects a
+    // request often quotes it in full, and a bearer token in that quote would reach the
+    // terminal and any transcript of the session — so the report is the last place it can be
+    // caught.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    const result = await service(dataRoot, {
+      verify: async () => {
+        throw new Error(`401 unauthorized: authorization=Bearer ${answers.credential}`);
+      },
+    }).complete(answers);
+
+    const report = JSON.stringify(result);
+    expect(report).not.toContain(answers.credential);
+    // The diagnosis survives: the user still learns what the provider said, which is the
+    // reason the text was kept rather than dropped.
+    expect(report).toContain("401 unauthorized");
+    expect(report).toContain("[redacted]");
+    expect(result.nextCommand).toContain("--verify-only");
+  });
+
   it("reports the retry command when verification failed, without re-asking", async () => {
     const dataRoot = await root();
     seedConfiguration(dataRoot);

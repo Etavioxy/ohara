@@ -278,9 +278,15 @@ export class OnboardingService {
     try {
       await this.#options.verify(profile);
     } catch (error) {
-      // The provider's own error, verbatim: a paraphrase would send the user looking
-      // in the wrong place.
-      const message = error instanceof Error ? error.message : String(error);
+      // The provider's own error, with the credential removed.
+      //
+      // Verbatim is right for the diagnosis — a paraphrase sends the user looking in the
+      // wrong place — but `docs/onboarding.md` §Acceptance: "A credential is never present in
+      // the written configuration file, in stdout, or in the progress record." A provider that
+      // echoes the request it rejected (a header, a body, a bearer token) would put the
+      // credential in a report this method returns and the CLI prints. Both requirements hold
+      // at once only if the text survives and the secret does not.
+      const message = redactCredential(error instanceof Error ? error.message : String(error), profile.credential);
       const [code, ...rest] = message.split(":");
       this.#lastReport = {
         profileId: PROFILE_ID,
@@ -354,6 +360,26 @@ export class OnboardingService {
   #now(): string {
     return this.#options.now?.() ?? new Date().toISOString();
   }
+}
+
+/**
+ * The text with the credential replaced.
+ *
+ * `docs/onboarding.md` §Acceptance: "A credential is never present in the written
+ * configuration file, in stdout, or in the progress record." Provider errors are the one
+ * place an outside system can hand the credential back: a request that was rejected is often
+ * quoted in full, and a bearer token in that quote would reach the terminal, a scrollback
+ * buffer and any transcript of the session.
+ *
+ * A replacement rather than a refusal: the rest of the message is what tells the user which
+ * endpoint rejected them and why, and dropping all of it to protect one substring would trade
+ * one bad outcome for another.
+ */
+export function redactCredential(text: string, credential: string): string {
+  // An empty credential would match everywhere and replace the whole message with the
+  // marker, which is worse than showing it.
+  if (credential.length === 0) return text;
+  return text.split(credential).join("[redacted]");
 }
 
 /** The `[profiles.default]` values, or `undefined` when the section is absent. */
