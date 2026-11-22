@@ -135,7 +135,7 @@ describe("CheckpointService resume preflight", () => {
     const captured = service.capture(input);
     resolvable = false;
 
-    expect(() =>
+    await expect(
       service.resume({
         checkpointId: captured.checkpointId,
         expectedRevision: 1,
@@ -144,7 +144,7 @@ describe("CheckpointService resume preflight", () => {
         stopGeneration: () => {},
         startGeneration: () => {},
       }),
-    ).toThrow(/not resumable/);
+    ).rejects.toThrow(/not resumable/);
 
     await store.close();
   });
@@ -158,7 +158,7 @@ describe("CheckpointService resume preflight", () => {
     const captured = service.capture({ ...input, pendingActionRefs: ["ohara://invocation/inv-1?revision=1"] });
     reconciled = false;
 
-    expect(() =>
+    await expect(
       service.resume({
         checkpointId: captured.checkpointId,
         expectedRevision: 1,
@@ -167,7 +167,7 @@ describe("CheckpointService resume preflight", () => {
         stopGeneration: () => {},
         startGeneration: () => {},
       }),
-    ).toThrow(/not resumable/);
+    ).rejects.toThrow(/not resumable/);
 
     await store.close();
   });
@@ -177,7 +177,7 @@ describe("CheckpointService resume preflight", () => {
     const captured = service.capture(input);
     let stopped = false;
 
-    expect(() =>
+    await expect(
       service.resume({
         checkpointId: captured.checkpointId,
         expectedRevision: 1,
@@ -188,7 +188,7 @@ describe("CheckpointService resume preflight", () => {
         },
         startGeneration: () => {},
       }),
-    ).toThrow(/expected revision/);
+    ).rejects.toThrow(/expected revision/);
     expect(stopped).toBe(false);
 
     await store.close();

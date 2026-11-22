@@ -26,7 +26,7 @@ function memoryRequests(entries: Map<string, { payloadHash: string; resultRef: s
 }
 
 describe("ControlService", () => {
-  it("does not overwrite a live identity through host registration", () => {
+  it("does not overwrite a live identity through host registration", async () => {
     const control = service();
     control.registerHostedExecution({ executionId: "child-1", generation: "original", state: "waiting", revision: 3 });
     expect(() => control.registerHostedExecution({ executionId: "child-1", generation: "replacement", state: "running", revision: 1 }))
@@ -36,7 +36,7 @@ describe("ControlService", () => {
     expect(control.revisionOf("child-1")).toBe(3);
   });
 
-  it("tracks an internally registered child without starting or resuming work", () => {
+  it("tracks an internally registered child without starting or resuming work", async () => {
     const control = service();
     control.registerHostedExecution({ executionId: "child-1", generation: "opaque-generation", state: "running", revision: 7 });
 
@@ -49,10 +49,10 @@ describe("ControlService", () => {
     expect(control.revisionOf("child-1")).toBe(8);
   });
 
-  it("accepts a start action and allocates a new main execution identity", () => {
+  it("accepts a start action and allocates a new main execution identity", async () => {
     const control = service();
 
-    const result = control.submit({
+    const result = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "ohara://material/about-me?revision=1", whitherRef: "ohara://material/whither?revision=1" },
@@ -63,14 +63,14 @@ describe("ControlService", () => {
     expect(result.executionId).toBeDefined();
   });
 
-  it("starts the work an accepted start describes, with the resolved inputs", () => {
+  it("starts the work an accepted start describes, with the resolved inputs", async () => {
     const started: { executionId: string; aboutMe: string; whither: string; prompt: string }[] = [];
     const control = new ControlService({
       readInput: (reference) => (reference.includes("about-me") ? "about me body" : "whither body"),
       startExecution: (request) => started.push(request),
     });
 
-    const result = control.submit({
+    const result = await control.submit({
       requestId: "request-1",
       actor,
       action: {
@@ -95,7 +95,7 @@ describe("ControlService", () => {
     });
   });
 
-  it("starts the work only once, so a replayed request does not start it again", () => {
+  it("starts the work only once, so a replayed request does not start it again", async () => {
     let count = 0;
     const control = new ControlService({
       readInput: () => "input",
@@ -104,7 +104,7 @@ describe("ControlService", () => {
       },
     });
 
-    const result = control.submit({
+    const result = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
@@ -115,7 +115,7 @@ describe("ControlService", () => {
     expect(count).toBe(1);
   });
 
-  it("does not start work when an input is unreadable", () => {
+  it("does not start work when an input is unreadable", async () => {
     let started = false;
     const control = new ControlService({
       readInput: () => undefined,
@@ -124,17 +124,15 @@ describe("ControlService", () => {
       },
     });
 
-    expect(() =>
-      control.submit({
+    await expect(control.submit({
         requestId: "request-1",
         actor,
         action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
-      }),
-    ).toThrow(/not readable/);
+      }),).rejects.toThrow(/not readable/);
     expect(started).toBe(false);
   });
 
-  it("returns the recorded outcome for a repeated request with the same payload", () => {
+  it("returns the recorded outcome for a repeated request with the same payload", async () => {
     const control = service();
     const action = {
       requestId: "request-1",
@@ -148,45 +146,41 @@ describe("ControlService", () => {
     expect(second).toEqual(first);
   });
 
-  it("fails a repeated request ID with a different payload", () => {
+  it("fails a repeated request ID with a different payload", async () => {
     const control = service();
-    control.submit({
+    await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    expect(() =>
-      control.submit({
+    await expect(control.submit({
         requestId: "request-1",
         actor,
         action: { kind: "start", aboutMeRef: "other", whitherRef: "w" },
-      }),
-    ).toThrow(ControlError);
+      }),).rejects.toThrow(ControlError);
   });
 
-  it("rejects a stale expected revision without changing the execution", () => {
+  it("rejects a stale expected revision without changing the execution", async () => {
     const control = service();
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    expect(() =>
-      control.submit({
+    await expect(control.submit({
         requestId: "request-2",
         actor,
         action: { kind: "stop", executionId: started.executionId! },
         expectedRevision: 99,
-      }),
-    ).toThrow(ControlError);
+      }),).rejects.toThrow(ControlError);
     expect(control.stateOf(started.executionId!)).toBe("running");
   });
 
-  it("advances the control revision on accepted controls but not on progress", () => {
+  it("advances the control revision on accepted controls but not on progress", async () => {
     const control = service();
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
@@ -198,15 +192,15 @@ describe("ControlService", () => {
     expect(control.revisionOf(started.executionId!)).toBe(before);
   });
 
-  it("moves a stopped execution to stopping and then stopped", () => {
+  it("moves a stopped execution to stopping and then stopped", async () => {
     const control = service();
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    control.submit({
+    await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "stop", executionId: started.executionId! },
@@ -217,59 +211,53 @@ describe("ControlService", () => {
     expect(control.stateOf(started.executionId!)).toBe("stopped");
   });
 
-  it("rejects wake on a terminal execution", () => {
+  it("rejects wake on a terminal execution", async () => {
     const control = service();
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
     control.settleExecution(started.executionId!, "completed");
 
-    expect(() =>
-      control.submit({
+    await expect(control.submit({
         requestId: "request-2",
         actor,
         action: { kind: "wake", executionId: started.executionId!, prompt: "again" },
-      }),
-    ).toThrow(ControlError);
+      }),).rejects.toThrow(ControlError);
   });
 
-  it("requires an explicit resume for a stopped execution rather than an implicit wake", () => {
+  it("requires an explicit resume for a stopped execution rather than an implicit wake", async () => {
     const control = service();
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
     control.settleExecution(started.executionId!, "stopped");
 
-    expect(() =>
-      control.submit({
+    await expect(control.submit({
         requestId: "request-2",
         actor,
         action: { kind: "wake", executionId: started.executionId!, prompt: "again" },
-      }),
-    ).toThrow(ControlError);
+      }),).rejects.toThrow(ControlError);
   });
 
-  it("blocks activation when About Me or Whither is unreadable", () => {
+  it("blocks activation when About Me or Whither is unreadable", async () => {
     const control = new ControlService({
       readInput: (ref) => (ref.includes("about-me") ? "about me" : undefined),
     });
 
-    expect(() =>
-      control.submit({
+    await expect(control.submit({
         requestId: "request-1",
         actor,
         action: { kind: "start", aboutMeRef: "ohara://material/about-me?revision=1", whitherRef: "ohara://material/whither?revision=1" },
-      }),
-    ).toThrow(ControlError);
+      }),).rejects.toThrow(ControlError);
   });
 
-  it("reports a host loss as interrupted rather than completed", () => {
+  it("reports a host loss as interrupted rather than completed", async () => {
     const control = service();
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
@@ -280,9 +268,9 @@ describe("ControlService", () => {
     expect(control.stateOf(started.executionId!)).toBe("interrupted");
   });
 
-  it("reports a failure without a reconciled completion record as failed", () => {
+  it("reports a failure without a reconciled completion record as failed", async () => {
     const control = service();
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
@@ -295,7 +283,7 @@ describe("ControlService", () => {
 });
 
 describe("ControlService settlement", () => {
-  it("reports an unknown execution instead of silently dropping a settlement", () => {
+  it("reports an unknown execution instead of silently dropping a settlement", async () => {
     const control = service();
 
     expect(() => control.settleExecution("absent", "failed")).toThrow(ControlError);
@@ -304,14 +292,14 @@ describe("ControlService settlement", () => {
     expect(() => control.recordProgress("absent", "message_end")).toThrow(ControlError);
   });
 
-  it("does not leave a stopped execution reported as stopping when settlement is lost", () => {
+  it("does not leave a stopped execution reported as stopping when settlement is lost", async () => {
     const control = service();
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
-    control.submit({
+    await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "stop", executionId: started.executionId! },
@@ -324,42 +312,40 @@ describe("ControlService settlement", () => {
 });
 
 describe("ControlService landing points", () => {
-  it("rejects wake while an execution is stopping", () => {
+  it("rejects wake while an execution is stopping", async () => {
     const control = service();
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
-    control.submit({
+    await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "stop", executionId: started.executionId! },
     });
 
-    expect(() =>
-      control.submit({
+    await expect(control.submit({
         requestId: "request-3",
         actor,
         action: { kind: "wake", executionId: started.executionId!, prompt: "again" },
-      }),
-    ).toThrow(ControlError);
+      }),).rejects.toThrow(ControlError);
     expect(control.stateOf(started.executionId!)).toBe("stopping");
   });
 
-  it("invalidates deliveries and cancels owned work before settling a stop", () => {
+  it("invalidates deliveries and cancels owned work before settling a stop", async () => {
     const order: string[] = [];
     const control = service({
       invalidateDeliveries: () => order.push("invalidate"),
       cancelOwnedWork: () => order.push("cancel"),
     });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    control.submit({
+    await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "stop", executionId: started.executionId! },
@@ -368,7 +354,7 @@ describe("ControlService landing points", () => {
     expect(order).toEqual(["invalidate", "cancel"]);
   });
 
-  it("preflights a resume and a fork before changing anything", () => {
+  it("preflights a resume and a fork before changing anything", async () => {
     const preflights: string[] = [];
     const control = service({
       preflightResume: (_executionId, checkpointId) => preflights.push(`resume:${checkpointId}`),
@@ -381,18 +367,18 @@ describe("ControlService landing points", () => {
       // preflights, and the branch is the minimum a resume needs to be accepted.
       resumeCheckpoint: () => ({ branchSessionPath: "/tmp/branch.jsonl" }),
     });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    control.submit({
+    await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "resume", executionId: started.executionId!, checkpointId: "checkpoint-1" },
     });
-    control.submit({
+    await control.submit({
       requestId: "request-3",
       actor,
       action: { kind: "fork", executionId: started.executionId!, checkpointId: "checkpoint-2", question: "q" },
@@ -401,30 +387,28 @@ describe("ControlService landing points", () => {
     expect(preflights).toEqual(["resume:checkpoint-1", "fork:checkpoint-2"]);
   });
 
-  it("does not activate when the preflight rejects", () => {
+  it("does not activate when the preflight rejects", async () => {
     const control = service({
       preflightResume: () => {
         throw new ControlError("rejected_action", "the checkpoint is not resumable");
       },
     });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
     const before = control.revisionOf(started.executionId!);
 
-    expect(() =>
-      control.submit({
+    await expect(control.submit({
         requestId: "request-2",
         actor,
         action: { kind: "resume", executionId: started.executionId!, checkpointId: "c" },
-      }),
-    ).toThrow(ControlError);
+      }),).rejects.toThrow(ControlError);
     expect(control.revisionOf(started.executionId!)).toBe(before);
   });
 
-  it("passes the authenticated principal to input resolution", () => {
+  it("passes the authenticated principal to input resolution", async () => {
     const seen: string[] = [];
     const control = new ControlService({
       readInput: (_reference, principalId) => {
@@ -433,7 +417,7 @@ describe("ControlService landing points", () => {
       },
     });
 
-    control.submit({
+    await control.submit({
       requestId: "request-1",
       actor: { principalId: "user-7" },
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
@@ -444,9 +428,9 @@ describe("ControlService landing points", () => {
 });
 
 describe("ControlService lifecycle transitions", () => {
-  it("reaches waiting from running and returns to running on wake", () => {
+  it("reaches waiting from running and returns to running on wake", async () => {
     const control = service();
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
@@ -455,7 +439,7 @@ describe("ControlService lifecycle transitions", () => {
     control.recordWaiting(started.executionId!);
     expect(control.stateOf(started.executionId!)).toBe("waiting");
 
-    control.submit({
+    await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "wake", executionId: started.executionId!, prompt: "go on" },
@@ -463,14 +447,14 @@ describe("ControlService lifecycle transitions", () => {
     expect(control.stateOf(started.executionId!)).toBe("running");
   });
 
-  it("does not move a stopping execution to waiting", () => {
+  it("does not move a stopping execution to waiting", async () => {
     const control = service();
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
-    control.submit({
+    await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "stop", executionId: started.executionId! },
@@ -481,19 +465,19 @@ describe("ControlService lifecycle transitions", () => {
     expect(control.stateOf(started.executionId!)).toBe("stopping");
   });
 
-  it("invalidates the superseded generation's deliveries on resume", () => {
+  it("invalidates the superseded generation's deliveries on resume", async () => {
     const invalidated: string[] = [];
     const control = service({
       invalidateDeliveries: (executionId, generation) => invalidated.push(`${executionId}:${generation}`),
       resumeCheckpoint: () => ({ branchSessionPath: "/tmp/branch.jsonl" }),
     });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    control.submit({
+    await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "resume", executionId: started.executionId!, checkpointId: "c" },
@@ -505,7 +489,7 @@ describe("ControlService lifecycle transitions", () => {
 });
 
 describe("ControlService durable request log", () => {
-  it("returns the recorded outcome after a restart instead of creating a second execution", () => {
+  it("returns the recorded outcome after a restart instead of creating a second execution", async () => {
     const entries = new Map<string, { payloadHash: string; resultRef: string }>();
     const requests = memoryRequests(entries);
     const first = service({ requests });
@@ -514,32 +498,32 @@ describe("ControlService durable request log", () => {
       actor,
       action: { kind: "start" as const, aboutMeRef: "a", whitherRef: "w" },
     };
-    const outcome = first.submit(action);
+    const outcome = await first.submit(action);
 
     // A fresh service stands in for a restarted host.
     const second = service({ requests });
-    const replayed = second.submit(action);
+    const replayed = await second.submit(action);
 
     expect(replayed).toEqual(outcome);
     expect(second.stateOf(outcome.executionId!)).toBeUndefined();
   });
 
-  it("rejects a replayed request whose payload changed", () => {
+  it("rejects a replayed request whose payload changed", async () => {
     const entries = new Map<string, { payloadHash: string; resultRef: string }>();
     const requests = memoryRequests(entries);
-    service({ requests }).submit({
+    await service({ requests }).submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    expect(() =>
+    await expect(
       service({ requests }).submit({
         requestId: "request-1",
         actor,
         action: { kind: "start", aboutMeRef: "other", whitherRef: "w" },
       }),
-    ).toThrow(ControlError);
+    ).rejects.toThrow(ControlError);
   });
 });
 
@@ -553,7 +537,7 @@ describe("ControlService durable request log", () => {
  * registration would replace an identity whose events are already being attributed to it.
  */
 describe("registering a host-created execution", () => {
-  it("does not start or resume anything", () => {
+  it("does not start or resume anything", async () => {
     const started: unknown[] = [];
     const control = new ControlService({
       readInput: () => "input",
@@ -571,7 +555,7 @@ describe("registering a host-created execution", () => {
 });
 
 describe("ControlService durable state", () => {
-  it("reports every transition so a restart reads the state that was reached", () => {
+  it("reports every transition so a restart reads the state that was reached", async () => {
     // `docs/storage.md` §Durability makes the execution's state authoritative: a host that
     // restarts reads the row, not the process it lost. A transition that only moved the
     // in-memory object left the row saying `running`, so a stopped execution came back
@@ -592,7 +576,7 @@ describe("ControlService durable state", () => {
     expect(control.stateOf("child-1")).toBe("completed");
   });
 
-  it("reports the new generation a resume moved the execution onto", () => {
+  it("reports the new generation a resume moved the execution onto", async () => {
     // The row records which generation the state belongs to; writing the previous one would
     // name a branch the row does not hold.
     const written: { state: string; generation: string }[] = [];
@@ -604,7 +588,7 @@ describe("ControlService durable state", () => {
     });
     control.registerHostedExecution({ executionId: "child-1", generation: "1", state: "stopped", revision: 1 });
 
-    const outcome = control.submit({
+    const outcome = await control.submit({
       requestId: "resume-1",
       actor,
       action: { kind: "resume", executionId: "child-1", checkpointId: "checkpoint-1" },

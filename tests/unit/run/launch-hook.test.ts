@@ -35,7 +35,7 @@ describe("the launch hook", () => {
   it("runs before the first prompt, with the session the driver will drive", async () => {
     const session = new FakeSession();
     const control = new ControlService({ readInput: () => "input" });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1", actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });

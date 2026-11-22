@@ -26,7 +26,7 @@ describe("cancelling a designed sequence", () => {
       const runId = kernel.runId;
       const revision = kernel.control.revisionOf(runId)!;
 
-      const outcome = kernel.control.submit({
+      const outcome = await kernel.control.submit({
         requestId: "cancel-1",
         actor: { principalId: "host-user" },
         action: { kind: "stop", executionId: runId },
@@ -49,12 +49,12 @@ describe("cancelling a designed sequence", () => {
 
       // The failure is asserted by its code, not by its message: a caller
       // distinguishes a stale revision from any other refusal by the code.
-      expect(() => kernel.control.submit({
+      await expect(kernel.control.submit({
         requestId: "cancel-stale",
         actor: { principalId: "host-user" },
         action: { kind: "stop", executionId: runId },
         expectedRevision: 0,
-      })).toThrow(expect.objectContaining({ code: "revision_conflict" }));
+      })).rejects.toThrow(expect.objectContaining({ code: "revision_conflict" }));
       // A refused action changes nothing.
       expect(kernel.control.stateOf(runId)).not.toBe("stopping");
     } finally {
@@ -74,8 +74,8 @@ describe("cancelling a designed sequence", () => {
         expectedRevision: kernel.control.revisionOf(runId)!,
       };
 
-      const first = kernel.control.submit(request);
-      const second = kernel.control.submit(request);
+      const first = await kernel.control.submit(request);
+      const second = await kernel.control.submit(request);
 
       expect(second).toEqual(first);
     } finally {
@@ -93,7 +93,7 @@ describe("a cancelled sequence stops advancing", () => {
     try {
       await kernel.runUntil("inspect-waiting");
       const runId = kernel.runId;
-      kernel.control.submit({
+      await kernel.control.submit({
         requestId: "cancel-then-step",
         actor: { principalId: "host-user" },
         action: { kind: "stop", executionId: runId },
@@ -119,7 +119,7 @@ describe("a stop settles", () => {
     try {
       await kernel.runUntil("inspect-waiting");
       const runId = kernel.runId;
-      kernel.control.submit({
+      await kernel.control.submit({
         requestId: "cancel-settle",
         actor: { principalId: "host-user" },
         action: { kind: "stop", executionId: runId },
@@ -140,7 +140,7 @@ describe("a stop settles", () => {
     try {
       await kernel.runUntil("inspect-waiting");
       const runId = kernel.runId;
-      kernel.control.submit({
+      await kernel.control.submit({
         requestId: "cancel-abort",
         actor: { principalId: "host-user" },
         action: { kind: "stop", executionId: runId },

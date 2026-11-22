@@ -35,11 +35,11 @@ describe("stop outcome", () => {
   it("ends stopped when the user stopped it", async () => {
     const session = new FakeSession();
     const control = new ControlService({ readInput: () => "i" });
-    const started = control.submit({ requestId: "r1", actor: { principalId: "u" }, action: { kind: "start", aboutMeRef: "a", whitherRef: "w" } });
+    const started = await control.submit({ requestId: "r1", actor: { principalId: "u" }, action: { kind: "start", aboutMeRef: "a", whitherRef: "w" } });
     const id = started.executionId!;
     const driver = new ExecutionDriver({ host: new SessionHost({ async open() { return session; } }), control: () => control, recordEvent: (i, g, e) => console.log("EV", (e as {kind:string}).kind, control.stateOf(i)) });
     await driver.start({ ...launch, executionId: id }, "go");
-    control.submit({ requestId: "r2", actor: { principalId: "u" }, action: { kind: "stop", executionId: id } });
+    await control.submit({ requestId: "r2", actor: { principalId: "u" }, action: { kind: "stop", executionId: id } });
     expect(control.stateOf(id)).toBe("stopping");
     await driver.stop(id);
     expect(control.stateOf(id)).toBe("stopped");
@@ -60,14 +60,14 @@ describe("a stop with nothing running", () => {
       readInput: () => "i",
       cancelOwnedWork: (executionId) => control.settleStop(executionId),
     });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "u" },
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
     const id = started.executionId!;
 
-    control.submit({ requestId: "r2", actor: { principalId: "u" }, action: { kind: "stop", executionId: id } });
+    await control.submit({ requestId: "r2", actor: { principalId: "u" }, action: { kind: "stop", executionId: id } });
 
     // Not `stopping`: a settlement that arrived during the cancellation has already
     // been accepted, so the state after the action is terminal.

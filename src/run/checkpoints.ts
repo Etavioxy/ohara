@@ -111,7 +111,7 @@ export interface ResumeRequest {
    * observable requirement is that the superseded session takes no further work, not that
    * its abort promise has settled.
    */
-  stopGeneration(): void;
+  stopGeneration(): void | Promise<void>;
   startGeneration(branchSessionPath: string): void;
 }
 
@@ -470,12 +470,12 @@ export class CheckpointService {
    * Preflight runs before the active generation is disturbed, so a failed
    * preflight leaves it running.
    */
-  resume(request: ResumeRequest): {
+  async resume(request: ResumeRequest): Promise<{
     generation: string;
     branchSessionPath: string;
     /** The continuation the new generation is started with, as the checkpoint recorded it. */
     continuationRef: string;
-  } {
+  }> {
     // `resolve` runs the authority check, so a checkpoint the caller may not read
     // is refused here, before the revision comparison and before the active
     // generation is disturbed.
@@ -513,7 +513,11 @@ export class CheckpointService {
     // construction is itself creation — `SessionManager.createBranchedSession` produces a
     // new native file and identity. Stopping afterwards would let the source write while
     // the branch snapshots it.
-    request.stopGeneration();
+    // Awaited, because the wait is the point: `docs/pi-integration.md` §Session ownership
+    // holds that "Only one live session writer may own a native session file", and the
+    // branch is cut from that file. A stop that only asked for cancellation would leave the
+    // writer live at the instant of construction.
+    await request.stopGeneration();
     const branchSessionPath = this.#options.constructBranch(position.sessionId, position.resumeEntryId);
     if (branchSessionPath === undefined) {
       throw new CheckpointError("session-branch construction failed; no active generation was published");

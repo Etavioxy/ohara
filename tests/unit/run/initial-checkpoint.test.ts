@@ -55,13 +55,13 @@ describe("initial checkpoints", () => {
     expect(checkpoints.isResumable(checkpoint.checkpointId)).toBe(false);
   });
 
-  it("refuses an ordinary resume with initial_not_resumable", () => {
+  it("refuses an ordinary resume with initial_not_resumable", async () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(initial);
 
-    const failure = (() => {
+    const failure = await (async () => {
       try {
-        checkpoints.resume({
+        await checkpoints.resume({
           checkpointId: checkpoint.checkpointId,
           expectedRevision: 1,
           currentRevision: 1,

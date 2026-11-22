@@ -676,7 +676,7 @@ export class HostServer {
     // number.
     const traceId = this.#beginTrace(`control.${parsed.kind}`);
     try {
-      const outcome = this.#options.control.submit({
+      const outcome = await this.#options.control.submit({
         requestId,
         actor: { principalId: "host-user" },
         action: parsed,

@@ -50,7 +50,7 @@ describe("ExecutionDriver", () => {
   it("settles an execution as completed when the session reports it settled", async () => {
     const session = new FakeSession();
     const control = new ControlService({ readInput: () => "input" });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
@@ -75,7 +75,7 @@ describe("ExecutionDriver", () => {
   it("settles an aborted session as failed rather than completed", async () => {
     const session = new FakeSession();
     const control = new ControlService({ readInput: () => "input" });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
@@ -95,7 +95,7 @@ describe("ExecutionDriver", () => {
   it("cancels the session and settles the stop", async () => {
     const session = new FakeSession();
     const control = new ControlService({ readInput: () => "input" });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
@@ -107,7 +107,7 @@ describe("ExecutionDriver", () => {
     });
 
     await driver.start({ ...launch, executionId }, "do the thing");
-    control.submit({ requestId: "r2", actor: { principalId: "user-1" }, action: { kind: "stop", executionId } });
+    await control.submit({ requestId: "r2", actor: { principalId: "user-1" }, action: { kind: "stop", executionId } });
     await driver.stop(executionId);
 
     expect(session.aborted).toBe(true);
@@ -123,7 +123,7 @@ describe("ExecutionDriver", () => {
     // it got to, not a precondition for stopping.
     const session = new FakeSession();
     const control = new ControlService({ readInput: () => "input" });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
@@ -136,7 +136,7 @@ describe("ExecutionDriver", () => {
     });
 
     await driver.start({ ...launch, executionId }, "do the thing");
-    control.submit({ requestId: "r2", actor: { principalId: "user-1" }, action: { kind: "stop", executionId } });
+    await control.submit({ requestId: "r2", actor: { principalId: "user-1" }, action: { kind: "stop", executionId } });
 
     await expect(driver.stop(executionId)).resolves.toBeUndefined();
     expect(session.aborted).toBe(true);
@@ -150,7 +150,7 @@ describe("ExecutionDriver", () => {
     // transition so a continuation is decided against the turn that just ended.
     const session = new FakeSession();
     const control = new ControlService({ readInput: () => "input" });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
@@ -178,7 +178,7 @@ describe("ExecutionDriver", () => {
   it("does not settle a turn on an event that is not terminal", async () => {
     const session = new FakeSession();
     const control = new ControlService({ readInput: () => "input" });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
@@ -210,7 +210,7 @@ describe("ExecutionDriver", () => {
     // synchronously is that the old session takes no further work.
     const session = new FakeSession();
     const control = new ControlService({ readInput: () => "input" });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
@@ -236,7 +236,37 @@ describe("ExecutionDriver", () => {
     expect(session.aborted).toBe(true);
   });
 
-  it("detaches nothing when the execution has no live session", () => {
+  it("refuses to abandon quietly when the abort fails", async () => {
+    // `docs/run-lifecycle.md:160`: "failures must not partially activate a generation." An
+    // abort that threw means the superseded writer was not brought to rest, and
+    // `docs/pi-integration.md` §Session ownership only lets one live writer own the native
+    // file the branch is cut from — so the rejection has to reach the resume rather than be
+    // logged and forgiven.
+    const session = new FakeSession();
+    session.abort = async () => {
+      throw new Error("the provider connection would not close");
+    };
+    const control = new ControlService({ readInput: () => "input" });
+    const started = await control.submit({
+      requestId: "r1",
+      actor: { principalId: "user-1" },
+      action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
+    });
+    const executionId = started.executionId!;
+    const driver = new ExecutionDriver({
+      host: new SessionHost({ async open() { return session; } }),
+      control: () => control,
+    });
+    await driver.start({ ...launch, executionId }, "do the thing");
+
+    await expect(driver.abandon(executionId)).rejects.toThrow(/would not close/);
+    // Still out of the driver's hands: the refusal is about the writer not being confirmed
+    // idle, not about the session becoming reachable again.
+    expect(driver.isRunning(executionId)).toBe(false);
+  });
+
+
+  it("detaches nothing when the execution has no live session", async () => {
     // A resume whose source generation already ended: the detach is not an error, because
     // there is nothing left to take work away from.
     const driver = new ExecutionDriver({
@@ -254,7 +284,7 @@ describe("ExecutionDriver", () => {
     // unfulfilled, and the round it spent would buy nothing.
     const session = new FakeSession();
     const control = new ControlService({ readInput: () => "input" });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
@@ -278,7 +308,7 @@ describe("ExecutionDriver", () => {
   it("settles when no continuation is pending", async () => {
     const session = new FakeSession();
     const control = new ControlService({ readInput: () => "input" });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
@@ -310,7 +340,7 @@ describe("ExecutionDriver", () => {
       await gate;
     };
     const control = new ControlService({ readInput: () => "input" });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
@@ -347,7 +377,7 @@ describe("ExecutionDriver", () => {
     // the goal harness's continuation is not followed.
     const session = new FakeSession();
     const control = new ControlService({ readInput: () => "input" });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
@@ -363,7 +393,7 @@ describe("ExecutionDriver", () => {
     // The stop is accepted through the control first: `stopping` is what the
     // driver's own stop settles, and it is the state a later settled turn must
     // not schedule a round from.
-    control.submit({ requestId: "r2", actor: { principalId: "user-1" }, action: { kind: "stop", executionId } });
+    await control.submit({ requestId: "r2", actor: { principalId: "user-1" }, action: { kind: "stop", executionId } });
     await driver.stop(executionId);
     session.emit({ type: "agent_settled", aborted: false });
     await Promise.resolve();
@@ -379,7 +409,7 @@ describe("ExecutionDriver", () => {
       throw new Error("the session is gone");
     };
     const control = new ControlService({ readInput: () => "input" });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },

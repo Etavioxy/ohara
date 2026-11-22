@@ -58,7 +58,7 @@ describe("a control action's durable identity", () => {
       },
     });
 
-    const outcome = control.submit({
+    const outcome = await control.submit({
       requestId: "request-1",
       actor: { principalId: "host-user" },
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
@@ -96,13 +96,13 @@ describe("a control action's durable identity", () => {
     // effect and its native result is preserved as an unresolved action, not inferred
     // success" (`docs/storage.md`). Running it again would be the duplicate the identity
     // exists to prevent.
-    expect(() =>
+    await expect(
       control.submit({
         requestId: "request-crashed",
         actor: { principalId: "host-user" },
         action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
       }),
-    ).toThrow(/unresolved/);
+    ).rejects.toThrow(/unresolved/);
     expect(applied).toBe(0);
     await store.close();
   });

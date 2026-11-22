@@ -109,7 +109,7 @@ describe("the host's checkpoint composition", () => {
 
     // A real branch file, not a fabricated path: the resume reaches the SDK rather than
     // the guard that says no constructor is configured.
-    const resumed = checkpoints.resume({
+    const resumed = await checkpoints.resume({
       checkpointId: captured.checkpointId,
       expectedRevision: 1,
       currentRevision: 1,
@@ -165,16 +165,14 @@ describe("the host's checkpoint composition", () => {
     // never published is not resumable, and saying otherwise would start a generation from
     // state that does not exist.
     expect(captured.resumable).toBe(false);
-    expect(() =>
-      checkpoints.resume({
+    await expect(checkpoints.resume({
         checkpointId: captured.checkpointId,
         expectedRevision: 1,
         currentRevision: 1,
         authorize: () => true,
         stopGeneration: () => undefined,
         startGeneration: () => undefined,
-      }),
-    ).toThrow();
+      }),).rejects.toThrow();
     await store.close();
   });
 });

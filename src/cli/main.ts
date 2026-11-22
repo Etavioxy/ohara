@@ -671,6 +671,26 @@ const dependencies: CliDependencies = {
       );
     };
 
+    /**
+     * The result a stored invocation row names, or a thrown refusal.
+     *
+     * Unlike `readResultOf`, a missing payload here is not "no result": the row says the
+     * invocation settled with one, so a reference that does not resolve, does not parse or
+     * names a different invocation is corrupt state. Reconciliation that adopted it anyway
+     * would report a delivery the caller never received.
+     */
+    const resultOfRow = (invocationId: string, resultRef: string) => {
+      const result = readResultOf(resultRef);
+      if (result === undefined) {
+        throw new Error(`the stored invocation result does not resolve or is not readable: ${resultRef}`);
+      }
+      if (result.invocationId !== invocationId) {
+        throw new Error(
+          `the stored invocation result names ${result.invocationId}, not ${invocationId}: ${resultRef}`,
+        );
+      }
+      return result;
+    };
     const publishContinuationState = async (executionId: string, generation: string): Promise<string> => {
       const { formatReference } = await import("../storage/reference.js");
       const invocations = store.readInvocationsOf(executionId);
@@ -1101,7 +1121,14 @@ const dependencies: CliDependencies = {
           // the reconstructed caller as ordinary follow-up input." A row adopted
           // without its payload would be delivered as an empty completion, which
           // reports a result the caller never received.
-          ...(row.resultRef === undefined ? {} : { result: readResultOf(row.resultRef) }),
+          //
+          // The payload must be *this* row's result. A reference that does not resolve,
+          // does not parse or names another invocation is corrupt stored state, and
+          // adopting the row without it would let reconciliation report a delivery that
+          // never happened. `docs/storage.md` §Identities and content makes references and
+          // their revisions validated values, so a broken one is refused rather than read as
+          // an ordinary absence — the resume path already treats it the same way.
+          ...(row.resultRef === undefined ? {} : { result: resultOfRow(row.invocationId, row.resultRef) }),
         };
       },
       launchChild: async (request) => {
@@ -1845,10 +1872,10 @@ const dependencies: CliDependencies = {
       // effects reconciled), refuses `initial` with `initial_not_resumable`, and
       // builds the native branch through `createBranchedSession`. Running anything
       // less here would be a second, weaker copy of that rule.
-      resumeCheckpoint: (executionId, checkpointId, actor, currentRevision) => {
+      resumeCheckpoint: async (executionId, checkpointId, actor, currentRevision) => {
         // `resume` runs the authority check itself, so the resolve that used to sit here
         // existed only to throw first — the same refusal, twice.
-        const resumed = checkpoints.resume({
+        const resumed = await checkpoints.resume({
           checkpointId,
           expectedRevision: currentRevision,
           currentRevision,
@@ -1879,6 +1906,8 @@ const dependencies: CliDependencies = {
         return { branchSessionPath: resumed.branchSessionPath, continuationRef: resumed.continuationRef };
       },
       publishGeneration: (executionId, generation, branch) => {
+        // The branch arrives only after the superseded writer was awaited to a stop, so what
+        // runs here is the new generation's own setup.
         // The row and the file have to agree: an event names its generation, and a
         // generation row that pointed at a session the branch did not produce would
         // make every later observation disagree with the file on disk.

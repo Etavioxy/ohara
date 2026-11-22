@@ -196,7 +196,7 @@ export interface ControlServiceOptions {
     checkpointId: string,
     actor: ControlActor,
     currentRevision: number,
-  ): { branchSessionPath: string; continuationRef?: string };
+  ): { branchSessionPath: string; continuationRef?: string } | Promise<{ branchSessionPath: string; continuationRef?: string }>;
   /**
    * Publishes the generation the branch belongs to.
    *
@@ -278,8 +278,17 @@ export class ControlService {
     return this.#executions.get(executionId)?.generation;
   }
 
-  /** Records an accepted control action and returns its outcome. */
-  submit(request: ControlRequest): ControlOutcome {
+  /**
+   * Records an accepted control action and returns its outcome.
+   *
+   * Asynchronous because a resume stops the generation it supersedes before it creates the
+   * new one, and `docs/run-lifecycle.md` §Checkpoints makes that a real stop: "It then stops
+   * that generation and creates a new one", with `:160` adding that "failures must not
+   * partially activate a generation". A synchronous signature could only *request* the stop,
+   * and a stop that was requested but had not settled would let the branch be constructed
+   * while the source session was still writing the same native prefix.
+   */
+  async submit(request: ControlRequest): Promise<ControlOutcome> {
     const payloadHash = JSON.stringify({ actor: request.actor, action: request.action });
     const recorded = this.#requests.get(request.requestId) ?? this.#durableRequest(request.requestId);
     if (recorded !== undefined) {
@@ -299,7 +308,7 @@ export class ControlService {
       actorId: request.actor.principalId,
       payloadHash,
     });
-    const outcome = this.#apply(request);
+    const outcome = await this.#apply(request);
     this.#requests.set(request.requestId, { payloadHash, outcome });
     this.#options.requests?.complete(request.requestId, {
       state: outcome.state,
@@ -325,7 +334,7 @@ export class ControlService {
     return { payloadHash: stored.payloadHash, outcome: JSON.parse(stored.resultRef) as ControlOutcome };
   }
 
-  #apply(request: ControlRequest): ControlOutcome {
+  async #apply(request: ControlRequest): Promise<ControlOutcome> {
     const { action } = request;
 
     if (action.kind === "start") {
@@ -410,7 +419,7 @@ export class ControlService {
         // SessionManager's `createBranchedSession(resumeEntryId)`." A resume with no
         // branch is not a resume, so it is refused here rather than after the
         // revision has already advanced.
-        const branch = this.#resumeBranch(execution.id, action.checkpointId, request.actor, execution.revision);
+        const branch = await this.#resumeBranch(execution.id, action.checkpointId, request.actor, execution.revision);
         // The superseded generation's pending deliveries are invalidated, not
         // deleted: they stay inspectable but can no longer be delivered.
         this.#options.invalidateDeliveries?.(execution.id, execution.generation);
@@ -461,12 +470,12 @@ export class ControlService {
    * `rejected_action`. Crossing that boundary without translating would report a
    * refused resume as an internal failure and a caller would retry it.
    */
-  #resumeBranch(
+  async #resumeBranch(
     executionId: string,
     checkpointId: string,
     actor: ControlActor,
     currentRevision: number,
-  ): { branchSessionPath: string; continuationRef?: string } {
+  ): Promise<{ branchSessionPath: string; continuationRef?: string }> {
     const resume = this.#options.resumeCheckpoint;
     if (resume === undefined) {
       // No checkpoint service is composed, so nothing can say whether this checkpoint
@@ -474,7 +483,7 @@ export class ControlService {
       throw new ControlError("rejected_action", "no checkpoint service is configured; the resume cannot start");
     }
     try {
-      return resume(executionId, checkpointId, actor, currentRevision);
+      return await resume(executionId, checkpointId, actor, currentRevision);
     } catch (error) {
       const code = (error as { code?: string }).code;
       const message = error instanceof Error ? error.message : String(error);

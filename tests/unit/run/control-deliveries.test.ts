@@ -14,10 +14,10 @@ function serviceWith(orchestration: OrchestrationService): ControlService {
 }
 
 describe("ControlService delivery invalidation", () => {
-  it("invalidates the superseded generation's pending deliveries on stop", () => {
+  it("invalidates the superseded generation's pending deliveries on stop", async () => {
     const orchestration = new OrchestrationService();
     const control = serviceWith(orchestration);
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
@@ -31,16 +31,16 @@ describe("ControlService delivery invalidation", () => {
       expectedRevision: 1,
     });
 
-    control.submit({ requestId: "r2", actor: { principalId: "user-1" }, action: { kind: "stop", executionId } });
+    await control.submit({ requestId: "r2", actor: { principalId: "user-1" }, action: { kind: "stop", executionId } });
 
     expect(orchestration.pendingFor(executionId)).toHaveLength(0);
     expect(orchestration.allFor(executionId)[0]?.state).toBe("invalidated");
   });
 
-  it("invalidates the superseded generation's pending deliveries on resume", () => {
+  it("invalidates the superseded generation's pending deliveries on resume", async () => {
     const orchestration = new OrchestrationService();
     const control = serviceWith(orchestration);
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
@@ -54,7 +54,7 @@ describe("ControlService delivery invalidation", () => {
       expectedRevision: 1,
     });
 
-    control.submit({
+    await control.submit({
       requestId: "r2",
       actor: { principalId: "user-1" },
       action: { kind: "resume", executionId, checkpointId: "checkpoint-1" },
@@ -64,16 +64,16 @@ describe("ControlService delivery invalidation", () => {
     expect(control.generationOf(executionId)).toBe("2");
   });
 
-  it("invalidates the running generation's pending deliveries on stop", () => {
+  it("invalidates the running generation's pending deliveries on stop", async () => {
     const orchestration = new OrchestrationService();
     const control = serviceWith(orchestration);
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "r1",
       actor: { principalId: "user-1" },
       action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
     });
     const executionId = started.executionId!;
-    control.submit({
+    await control.submit({
       requestId: "r2",
       actor: { principalId: "user-1" },
       action: { kind: "resume", executionId, checkpointId: "checkpoint-1" },
@@ -86,7 +86,7 @@ describe("ControlService delivery invalidation", () => {
       expectedRevision: 2,
     });
 
-    control.submit({ requestId: "r3", actor: { principalId: "user-1" }, action: { kind: "stop", executionId } });
+    await control.submit({ requestId: "r3", actor: { principalId: "user-1" }, action: { kind: "stop", executionId } });
 
     // Stop invalidates the generation that was running, which is generation 2.
     expect(orchestration.allFor(executionId).map((record) => record.state)).toEqual(["invalidated"]);

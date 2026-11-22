@@ -88,7 +88,7 @@ describe("session-branch construction", () => {
     });
     let started = false;
 
-    expect(() =>
+    await expect(
       checkpoints.resume({
         checkpointId: checkpoint.checkpointId,
         expectedRevision: 1,
@@ -99,7 +99,7 @@ describe("session-branch construction", () => {
           started = true;
         },
       }),
-    ).toThrow(/construction failed/);
+    ).rejects.toThrow(/construction failed/);
     expect(started).toBe(false);
   });
 });
@@ -146,7 +146,7 @@ describe("CheckpointService over a real SessionManager", () => {
     });
 
     let startedWith = "";
-    const resumed = checkpoints.resume({
+    const resumed = await checkpoints.resume({
       checkpointId: checkpoint.checkpointId,
       expectedRevision: 1,
       currentRevision: 1,

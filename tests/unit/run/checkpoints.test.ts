@@ -33,7 +33,7 @@ const base = {
 };
 
 describe("CheckpointService", () => {
-  it("captures a checkpoint with every position and reference", () => {
+  it("captures a checkpoint with every position and reference", async () => {
     const checkpoints = new CheckpointService();
 
     const checkpoint = checkpoints.capture(base);
@@ -43,7 +43,7 @@ describe("CheckpointService", () => {
     expect(checkpoint.memoryVersionRef).toBe("ohara://memory_revision/memory-1?revision=abc123");
   });
 
-  it("records the observed hook position separately from the resume position", () => {
+  it("records the observed hook position separately from the resume position", async () => {
     const checkpoints = new CheckpointService();
 
     const checkpoint = checkpoints.capture(base);
@@ -51,7 +51,7 @@ describe("CheckpointService", () => {
     expect(checkpoint.sessionPositions[0]?.observedEntryId).not.toBe(checkpoint.sessionPositions[0]?.resumeEntryId);
   });
 
-  it("refuses to publish a checkpoint whose native prefix hash does not verify", () => {
+  it("refuses to publish a checkpoint whose native prefix hash does not verify", async () => {
     const checkpoints = new CheckpointService({
       verifyPrefix: () => false,
     });
@@ -59,7 +59,7 @@ describe("CheckpointService", () => {
     expect(() => checkpoints.capture(base)).toThrow(CheckpointError);
   });
 
-  it("refuses a resume position that is a tool call still awaiting its result", () => {
+  it("refuses a resume position that is a tool call still awaiting its result", async () => {
     const checkpoints = new CheckpointService({
       isResumableLeaf: () => false,
     });
@@ -67,7 +67,7 @@ describe("CheckpointService", () => {
     expect(() => checkpoints.capture(base)).toThrow(/resumable/);
   });
 
-  it("does not make a checkpoint resumable while a reference is unresolved", () => {
+  it("does not make a checkpoint resumable while a reference is unresolved", async () => {
     const checkpoints = new CheckpointService({
       resolveReference: (ref) => (ref.includes("continuation") ? undefined : ref),
     });
@@ -77,7 +77,7 @@ describe("CheckpointService", () => {
     expect(checkpoint.resumable).toBe(false);
   });
 
-  it("makes a checkpoint resumable once references resolve and effects are reconciled", () => {
+  it("makes a checkpoint resumable once references resolve and effects are reconciled", async () => {
     const checkpoints = new CheckpointService({
       resolveReference: (ref) => ref,
       pendingEffectsReconciled: () => true,
@@ -90,7 +90,7 @@ describe("CheckpointService", () => {
     expect(checkpoint.resumable).toBe(true);
   });
 
-  it("does not make a checkpoint resumable while an external effect is unreconciled", () => {
+  it("does not make a checkpoint resumable while an external effect is unreconciled", async () => {
     const checkpoints = new CheckpointService({
       resolveReference: (ref) => ref,
       isResumableLeaf: () => true,
@@ -103,7 +103,7 @@ describe("CheckpointService", () => {
     expect(checkpoint.resumable).toBe(false);
   });
 
-  it("resolves a checkpoint by identity and rejects an unknown one", () => {
+  it("resolves a checkpoint by identity and rejects an unknown one", async () => {
     const checkpoints = new CheckpointService();
     const checkpoint = checkpoints.capture(base);
 
@@ -111,12 +111,12 @@ describe("CheckpointService", () => {
     expect(() => checkpoints.resolve("absent", () => true)).toThrow(CheckpointError);
   });
 
-  it("preflights authority and revision before disturbing the active generation", () => {
+  it("preflights authority and revision before disturbing the active generation", async () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
     const order: string[] = [];
 
-    checkpoints.resume({
+    await checkpoints.resume({
       checkpointId: checkpoint.checkpointId,
       expectedRevision: 1,
       currentRevision: 1,
@@ -124,14 +124,14 @@ describe("CheckpointService", () => {
         order.push("authorize");
         return true;
       },
-      stopGeneration: () => order.push("stop"),
+      stopGeneration: () => { order.push("stop"); },
       startGeneration: () => order.push("start"),
     });
 
     expect(order).toEqual(["authorize", "stop", "start"]);
   });
 
-  it("stops the superseded generation before it constructs the branch", () => {
+  it("stops the superseded generation before it constructs the branch", async () => {
     // `docs/run-lifecycle.md` §Checkpoints: "It then stops that generation and creates a
     // new one." Branch construction *is* creation — `SessionManager.createBranchedSession`
     // produces a new native file and identity — so a stop placed after it would let the
@@ -146,19 +146,19 @@ describe("CheckpointService", () => {
     });
     const checkpoint = checkpoints.capture(base);
 
-    checkpoints.resume({
+    await checkpoints.resume({
       checkpointId: checkpoint.checkpointId,
       expectedRevision: 1,
       currentRevision: 1,
       authorize: () => true,
-      stopGeneration: () => order.push("stop"),
+      stopGeneration: () => { order.push("stop"); },
       startGeneration: () => order.push("start"),
     });
 
     expect(order).toEqual(["stop", "construct", "start"]);
   });
 
-  it("refuses the resume when the stop itself fails, publishing no generation", () => {
+  it("refuses the resume when the stop itself fails, publishing no generation", async () => {
     // `docs/run-lifecycle.md:160`: "failures must not partially activate a generation." A
     // stop that threw is exactly that failure: the source was not brought to a standstill,
     // so starting the branch beside it would give one execution two live generations.
@@ -166,48 +166,50 @@ describe("CheckpointService", () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
 
-    expect(() =>
+    await expect(
       checkpoints.resume({
-        checkpointId: checkpoint.checkpointId,
-        expectedRevision: 1,
-        currentRevision: 1,
-        authorize: () => true,
-        stopGeneration: () => {
-          throw new CheckpointError("the session could not be stopped");
-        },
-        startGeneration: () => {
-          started = true;
-        },
+      checkpointId: checkpoint.checkpointId,
+      expectedRevision: 1,
+      currentRevision: 1,
+      authorize: () => true,
+      stopGeneration: () => {
+      throw new CheckpointError("the session could not be stopped");
+      },
+      startGeneration: () => {
+      started = true;
+      },
       }),
-    ).toThrow(/could not be stopped/);
+    ).rejects.toThrow(/could not be stopped/);
     expect(started).toBe(false);
   });
 
-  it("does not disturb the active generation when the preflight fails", () => {
+  it("does not disturb the active generation when the preflight fails", async () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
     let stopped = false;
 
-    expect(() =>
+    await expect(
       checkpoints.resume({
-        checkpointId: checkpoint.checkpointId,
-        expectedRevision: 99,
-        currentRevision: 1,
-        authorize: () => true,
-        stopGeneration: () => {
-          stopped = true;
-        },
-        startGeneration: () => {},
+      checkpointId: checkpoint.checkpointId,
+      expectedRevision: 99,
+      currentRevision: 1,
+      authorize: () => true,
+      stopGeneration: () => {
+      stopped = true;
+      },
+      startGeneration: () => {},
       }),
-    ).toThrow(CheckpointError);
+    ).rejects.toThrow(CheckpointError);
     expect(stopped).toBe(false);
   });
 
-  it("revalidates scope against present authority rather than historical configuration", () => {
+  it("revalidates scope against present authority rather than historical configuration", async () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
 
-    expect(() =>
+    // Denial and absence are reported the same way, so a caller cannot use a resume attempt
+    // to learn that a checkpoint it may not read exists.
+    await expect(
       checkpoints.resume({
         checkpointId: checkpoint.checkpointId,
         expectedRevision: 1,
@@ -216,12 +218,10 @@ describe("CheckpointService", () => {
         stopGeneration: () => {},
         startGeneration: () => {},
       }),
-      // Denial and absence are reported the same way, so a caller cannot use a
-      // resume attempt to learn that a checkpoint it may not read exists.
-    ).toThrow(/unknown checkpoint/);
+    ).rejects.toThrow(/unknown checkpoint/);
   });
 
-  it("constructs a fork without stopping or changing the source execution", () => {
+  it("constructs a fork without stopping or changing the source execution", async () => {
     const constructed: string[] = [];
     const checkpoints = new CheckpointService({
       ...resumable,
@@ -246,7 +246,7 @@ describe("CheckpointService", () => {
     expect(fork.parentResultSlot).toBeUndefined();
   });
 
-  it("gives each fork an independent identity and control revision", () => {
+  it("gives each fork an independent identity and control revision", async () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);
 
@@ -262,23 +262,23 @@ describe("CheckpointService", () => {
     expect(second.revision).toBe(1);
   });
 
-  it("does not publish an active generation when branch construction fails", () => {
+  it("does not publish an active generation when branch construction fails", async () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => undefined });
     const checkpoint = checkpoints.capture(base);
     let started = false;
 
-    expect(() =>
+    await expect(
       checkpoints.resume({
-        checkpointId: checkpoint.checkpointId,
-        expectedRevision: 1,
-        currentRevision: 1,
-        authorize: () => true,
-        stopGeneration: () => {},
-        startGeneration: () => {
-          started = true;
-        },
+      checkpointId: checkpoint.checkpointId,
+      expectedRevision: 1,
+      currentRevision: 1,
+      authorize: () => true,
+      stopGeneration: () => {},
+      startGeneration: () => {
+      started = true;
+      },
       }),
-    ).toThrow(CheckpointError);
+    ).rejects.toThrow(CheckpointError);
     expect(started).toBe(false);
   });
 });

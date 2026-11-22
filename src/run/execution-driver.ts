@@ -210,33 +210,32 @@ export class ExecutionDriver {
   }
 
   /**
-   * Detaches a session from the driver without settling the execution as stopped.
+   * Stops a session that a resume is about to supersede.
    *
-   * Resume needs this and `stop` is the wrong tool: `stop` captures a checkpoint and calls
-   * `settleStop`, which moves the execution to `stopped` and advances its revision exactly
-   * when the resume is about to move it to `running`. What resume has to guarantee is that
-   * the superseded session accepts no further work and is not reachable by a later
-   * `deliver`, and that is what detaching states.
+   * Not `stop`: that captures a checkpoint and calls `settleStop`, moving the execution to
+   * `stopped` and advancing the revision the resume is about to set to `running`. What a
+   * resume needs is narrower and has to be *awaited* — `docs/run-lifecycle.md` §Checkpoints
+   * has resume stop that generation before it creates a new one, and `:160` adds that
+   * "failures must not partially activate a generation". `docs/pi-integration.md` §Session
+   * ownership supplies the reason the wait is not a formality: "Only one live session
+   * writer may own a native session file", and branch construction reads that file.
    *
-   * The abort is not awaited, because the caller is a synchronous control action and cannot
-   * await. Cancelling a session is not the same as waiting for the model to stop speaking:
-   * the requirement `docs/run-lifecycle.md` §Checkpoints states is that the old generation
-   * no longer receives input after the new one exists, and the detach establishes that
-   * before the first line of the abort runs.
+   * The session leaves the driver map before the abort settles, so no `deliver` can reach it
+   * from the moment this is called; the await is what puts the writer to rest. `abort()`
+   * "abort[s] current operation and wait for agent to become idle" in the SDK, so awaiting
+   * it is the estimate the SDK itself offers.
    */
-  abandon(executionId: string): void {
+  async abandon(executionId: string): Promise<void> {
     const session = this.#sessions.get(executionId);
     if (session === undefined) return;
     this.#sessions.delete(executionId);
-    void session.abort().catch((error: unknown) => {
-      // Reported rather than thrown: the session is already unreachable through this
-      // driver, and an abort that failed is a fact about the provider connection rather
-      // than a reason to fail a resume that has already been decided.
-      process.stderr.write(`the abandoned generation could not be aborted: ${
-        error instanceof Error ? error.message : String(error)
-      }\n`);
-    });
+    // Not caught: a resume that cannot bring the superseded writer to rest must not
+    // construct a branch from a file that writer may still be appending to. The caller
+    // refuses the resume, which is the honest outcome rather than a branch cut from a
+    // moving file.
+    await session.abort();
   }
+
 
   /** Reports whether an execution has a live session. */
   isRunning(executionId: string): boolean {

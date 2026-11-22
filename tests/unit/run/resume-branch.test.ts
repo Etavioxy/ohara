@@ -19,7 +19,7 @@ function service(options: Partial<ConstructorParameters<typeof ControlService>[0
  * leaves the execution claiming a generation whose session file does not exist.
  */
 describe("resume publishes a generation only after the branch exists", () => {
-  it("gives the branch constructor the checkpoint's position and publishes what it returns", () => {
+  it("gives the branch constructor the checkpoint's position and publishes what it returns", async () => {
     const built: string[] = [];
     const published: string[] = [];
     const control = service({
@@ -31,13 +31,13 @@ describe("resume publishes a generation only after the branch exists", () => {
       publishGeneration: (_executionId, generation) =>
         published.push(generation),
     });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    control.submit({
+    await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "resume", executionId: started.executionId!, checkpointId: "checkpoint-1" },
@@ -47,14 +47,14 @@ describe("resume publishes a generation only after the branch exists", () => {
     expect(published).toEqual(["2"]);
   });
 
-  it("refuses the resume and leaves the revision alone when no branch can be constructed", () => {
+  it("refuses the resume and leaves the revision alone when no branch can be constructed", async () => {
     const control = service({
       preflightResume: () => undefined,
       resumeCheckpoint: () => {
         throw Object.assign(new Error("checkpoint is not resumable"), { code: "checkpoint_unusable" });
       },
     });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
@@ -69,7 +69,7 @@ describe("resume publishes a generation only after the branch exists", () => {
     // asserts the specific failure: its code, its state, and what did not happen."
     let failure: unknown;
     try {
-      control.submit({
+      await control.submit({
         requestId: "request-2",
         actor,
         action: { kind: "resume", executionId: started.executionId!, checkpointId: "checkpoint-1" },
@@ -83,7 +83,7 @@ describe("resume publishes a generation only after the branch exists", () => {
     expect(control.generationOf(started.executionId!)).toBe(generationBefore);
   });
 
-  it("does not publish a generation when the caller may not read the checkpoint", () => {
+  it("does not publish a generation when the caller may not read the checkpoint", async () => {
     const published: string[] = [];
     const control = service({
       preflightResume: () => {
@@ -92,19 +92,17 @@ describe("resume publishes a generation only after the branch exists", () => {
       resumeCheckpoint: () => ({ branchSessionPath: "/tmp/branch.jsonl" }),
       publishGeneration: (_e, generation) => published.push(generation),
     });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    expect(() =>
-      control.submit({
+    await expect(control.submit({
         requestId: "request-2",
         actor,
         action: { kind: "resume", executionId: started.executionId!, checkpointId: "checkpoint-1" },
-      }),
-    ).toThrow(ControlError);
+      }),).rejects.toThrow(ControlError);
     // The authority check runs before the branch is built, because building one for
     // a caller who may not read the checkpoint is work done on their behalf anyway.
     expect(published).toEqual([]);
@@ -118,7 +116,7 @@ describe("resume publishes a generation only after the branch exists", () => {
  * settle — the same defect the start path had before `startExecution`.
  */
 describe("an accepted fork starts its session", () => {
-  it("hands the Fork's branch and direction to the starter", () => {
+  it("hands the Fork's branch and direction to the starter", async () => {
     const started: unknown[] = [];
     const control = service({
       forkCheckpoint: () => ({
@@ -128,13 +126,13 @@ describe("an accepted fork starts its session", () => {
       }),
       startForked: (request) => started.push(request),
     });
-    const parent = control.submit({
+    const parent = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    control.submit({
+    await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "fork", executionId: parent.executionId!, checkpointId: "c", question: "why?" },
@@ -150,19 +148,19 @@ describe("an accepted fork starts its session", () => {
     }]);
   });
 
-  it("starts an initial fork with no branch, which is a fresh session", () => {
+  it("starts an initial fork with no branch, which is a fresh session", async () => {
     const started: { branchSessionPath?: string }[] = [];
     const control = service({
       forkCheckpoint: () => ({ executionId: "fork-1", direction: "release_task" }),
       startForked: (request) => started.push(request),
     });
-    const parent = control.submit({
+    const parent = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    control.submit({
+    await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "fork", executionId: parent.executionId!, checkpointId: "c", question: "why?" },
@@ -173,7 +171,7 @@ describe("an accepted fork starts its session", () => {
     expect(started[0]?.branchSessionPath).toBeUndefined();
   });
 
-  it("does not start a session when the fork is refused", () => {
+  it("does not start a session when the fork is refused", async () => {
     const started: unknown[] = [];
     const control = service({
       forkCheckpoint: () => {
@@ -181,19 +179,17 @@ describe("an accepted fork starts its session", () => {
       },
       startForked: (request) => started.push(request),
     });
-    const parent = control.submit({
+    const parent = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    expect(() =>
-      control.submit({
+    await expect(control.submit({
         requestId: "request-2",
         actor,
         action: { kind: "fork", executionId: parent.executionId!, checkpointId: "c", question: "q", direction: "release_task" },
-      }),
-    ).toThrow(ControlError);
+      }),).rejects.toThrow(ControlError);
     // A refused fork that had already opened a session would leave a live session behind
     // an execution the caller was told did not exist.
     expect(started).toEqual([]);
@@ -211,7 +207,7 @@ describe("an accepted fork starts its session", () => {
  * before `startExecution` existed, one branch over.
  */
 describe("an accepted resume starts the new generation", () => {
-  it("reports the branch the generation row was written for", () => {
+  it("reports the branch the generation row was written for", async () => {
     const published: { generation: string; branchSessionPath: string }[] = [];
     const control = service({
       resumeCheckpoint: () => ({ branchSessionPath: "/tmp/branch.jsonl", continuationRef: "ohara://context/run-1?revision=1" }),
@@ -219,13 +215,13 @@ describe("an accepted resume starts the new generation", () => {
         published.push({ generation, branchSessionPath: branch.branchSessionPath });
       },
     });
-    const parent = control.submit({
+    const parent = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    control.submit({
+    await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "resume", executionId: parent.executionId!, checkpointId: "checkpoint-1" },
@@ -237,7 +233,7 @@ describe("an accepted resume starts the new generation", () => {
     expect(control.generationOf(parent.executionId!)).toBe("2");
   });
 
-  it("carries the continuation the resumed session has to read", () => {
+  it("carries the continuation the resumed session has to read", async () => {
     // `docs/run-lifecycle.md` §Checkpoints: the resumed generation is started with "the
     // context manifest and persisted child outcomes as ordinary input". Those facts live in
     // the record the checkpoint's `continuationRef` names, so the reference has to reach the
@@ -254,13 +250,13 @@ describe("an accepted resume starts the new generation", () => {
         published.push({ continuationRef: branch.continuationRef });
       },
     });
-    const parent = control.submit({
+    const parent = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    control.submit({
+    await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "resume", executionId: parent.executionId!, checkpointId: "checkpoint-1" },
@@ -278,16 +274,16 @@ describe("an accepted resume starts the new generation", () => {
  * nothing: the caller was told the run had been woken and the work never saw the text.
  */
 describe("a wake delivers its prompt", () => {
-  it("hands the text to the live session and reports that it landed", () => {
+  it("hands the text to the live session and reports that it landed", async () => {
     const delivered: { prompt: string; mode: string }[] = [];
     const control = service({ deliver: (_executionId, prompt, mode) => { delivered.push({ prompt, mode }); return true; } });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    const outcome = control.submit({
+    const outcome = await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "wake", executionId: started.executionId!, prompt: "keep going" },
@@ -297,15 +293,15 @@ describe("a wake delivers its prompt", () => {
     expect(outcome.delivered).toBe(true);
   });
 
-  it("reports a wake that found no session rather than claiming delivery", () => {
+  it("reports a wake that found no session rather than claiming delivery", async () => {
     const control = service({ deliver: () => false });
-    const started = control.submit({
+    const started = await control.submit({
       requestId: "request-1",
       actor,
       action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
     });
 
-    const outcome = control.submit({
+    const outcome = await control.submit({
       requestId: "request-2",
       actor,
       action: { kind: "wake", executionId: started.executionId!, prompt: "keep going" },
