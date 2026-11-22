@@ -97,7 +97,12 @@ describe("reconciling what the host has not answered", () => {
       throw new ControlRefusal("rejected_action", "the superseded session would not stop");
     });
 
-    expect(refusalReasonOf(settled)).toBe("the superseded session would not stop");
+    // The identity travels with the reason: an alert naming neither would leave the reader
+    // unable to tell which action it was about.
+    expect(refusalReasonOf(settled)).toEqual({
+      requestId: "request-1",
+      message: "the superseded session would not stop",
+    });
   });
 
   it("has no reason to show when the answer was not a refusal", async () => {

@@ -1411,7 +1411,11 @@ async function readOutstandingAnswers(): Promise<void> {
   // answer arriving by the other route, and a refusal whose reason is dropped settles the row
   // while telling the reader nothing.
   const refusal = refusalReasonOf(settled);
-  if (refusal !== undefined) scenarioError = refusal;
+  // The identity travels with the reason: an alert that says only what went wrong leaves the
+  // reader unable to tell which action it was about. `refusedRequest` belongs to the
+  // observation projection, which learns a refusal from its own frame, so this path reports
+  // through the alert the shell already renders.
+  if (refusal !== undefined) scenarioError = `Request ${refusal.requestId} was refused: ${refusal.message}`;
   refresh();
 }
 

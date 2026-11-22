@@ -39,10 +39,16 @@ export interface SettledSubmission {
  * Named here rather than read inline by the caller because this is the rule, and a rule the
  * caller applies by hand is one the next caller can omit.
  */
-export function refusalReasonOf(settled: readonly SettledSubmission[]): string | undefined {
+export function refusalReasonOf(
+  settled: readonly SettledSubmission[],
+): { requestId: string; message: string } | undefined {
   for (const entry of settled) {
     if (entry.outcome.state !== "failed") continue;
-    if (entry.outcome.detail !== undefined && entry.outcome.detail.length > 0) return entry.outcome.detail;
+    if (entry.outcome.detail === undefined || entry.outcome.detail.length === 0) continue;
+    // The request identity travels with the reason: an alert that says only what went wrong
+    // leaves the reader unable to tell which action it was about, and the refusal banner the
+    // direct-submit path already uses names both.
+    return { requestId: entry.outcome.requestId, message: entry.outcome.detail };
   }
   return undefined;
 }
