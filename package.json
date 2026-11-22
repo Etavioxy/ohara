@@ -16,7 +16,8 @@
     "build:desktop": "tsc -p desktop/tsconfig.build.json",
     "build:app": "pnpm --filter @ohara/app build",
     "build:binary": "pnpm run build && pnpm run build:app && bun build --compile ./dist/cli/main.js --outfile dist/ohara",
-    "prepack": "pnpm run build && pnpm run build:app"
+    "prepack": "pnpm run build && pnpm run build:app",
+    "pretest:e2e": "pnpm run build:app"
   },
   "dependencies": {
     "@earendil-works/pi-agent-core": "1.5.2",
