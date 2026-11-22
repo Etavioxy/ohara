@@ -95,6 +95,36 @@ describe("openViewStateStore", () => {
     expect(await reopened.read("shell-surfaces")).toEqual({ trayFallback: entries });
   });
 
+  it("refuses a value carrying a credential or secret field", async () => {
+    // `docs/app-workspace.md` §Restore and concurrent windows: "Credentials and secret-field input
+    // are never placed in either store." The renderer writes through `viewState.write`, so this is
+    // the last place that can refuse — and the only place that sees every scope.
+    const viewState = await store();
+
+    await expect(viewState.write("window-1", { token: "bearer-1" })).rejects.toThrow(/secret|credential/);
+    await expect(viewState.write("window-1", { tabs: [{ credential: "x" }] })).rejects.toThrow();
+    await expect(viewState.write("window-1", { nested: { password: "x" } })).rejects.toThrow();
+  });
+
+  it("refuses a secret even when it is buried in an array", async () => {
+    // A check that only looked at top-level keys would pass a layout whose tab list carried one.
+    const viewState = await store();
+
+    await expect(viewState.write("window-1", { tabs: [{ id: "a" }, { apiKey: "sk-1" }] })).rejects.toThrow();
+  });
+
+  it("stores an ordinary layout without complaint", async () => {
+    // The refusal must not be so broad that a normal layout cannot be saved.
+    const viewState = await store();
+    await viewState.write("window-1", { tabs: [{ viewId: "run-1" }], sidebar: true, scroll: 40 });
+
+    expect(await viewState.read("window-1")).toEqual({
+      tabs: [{ viewId: "run-1" }],
+      sidebar: true,
+      scroll: 40,
+    });
+  });
+
   it("refuses a scope name that would escape the store", async () => {
     // The scope arrives from the renderer. A name with a path separator would let it read or write
     // outside the store, which is the filesystem access the preload's narrow bridge exists to deny.

@@ -37,6 +37,39 @@ function assertScope(scope: string): void {
 }
 
 /**
+ * Field names that never enter the store.
+ *
+ * `docs/app-workspace.md` §Restore and concurrent windows: "Credentials and secret-field input are
+ * never placed in either store." The renderer writes through `viewState.write`, so the shell is
+ * the last place that can refuse a value carrying one — and it is the only place that sees every
+ * scope rather than the one a module happens to own.
+ */
+const SECRET_FIELDS: ReadonlySet<string> = new Set([
+  "credential",
+  "credentials",
+  "token",
+  "secret",
+  "password",
+  "apiKey",
+  "pairing",
+  "sessionToken",
+]);
+
+/**
+ * Whether a value carries a secret field anywhere in it.
+ *
+ * Key-based rather than value-based: a token is recognisable by the name it is stored under, and a
+ * value-based check would either miss a well-formed token or reject an innocent string.
+ */
+function carriesSecret(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(carriesSecret);
+  if (value === null || typeof value !== "object") return false;
+  return Object.entries(value as Record<string, unknown>).some(
+    ([key, entry]) => SECRET_FIELDS.has(key) || carriesSecret(entry),
+  );
+}
+
+/**
  * Opens the store rooted at `directory`.
  *
  * `read` answers `undefined` for an absent scope and for one that does not parse: a first launch
@@ -57,6 +90,12 @@ export async function openViewStateStore(directory: string): Promise<ViewStateSt
     },
     async write(scope, value) {
       assertScope(scope);
+      // Refused rather than stripped: a caller that sent a credential is doing something the
+      // contract forbids, and silently dropping the field would leave it believing the value was
+      // stored.
+      if (carriesSecret(value)) {
+        throw new Error("viewState: a credential or secret field may not be stored");
+      }
       // The snapshot replaces the previous one: layout state is a value, and keeping a history of
       // values would be a second source of truth the renderer never asked for.
       await writeFile(join(directory, `${scope}.json`), JSON.stringify(value), "utf8");
