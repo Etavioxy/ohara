@@ -133,15 +133,16 @@ describe("old set 07: the workspace attaches and replays", () => {
     // say nothing fell between the snapshot and the subscription.
     // A run that finishes before the second attach has nothing to replay, which is why
     // the first case could not observe the replay at all.
-    // A long answer paced slowly: the first attach reads its snapshot while the run is
-    // still streaming, so the frames written after it are the missed ones a reattach has
-    // to replay. A run that finishes before the second attach has nothing to carry.
     // Two messages rather than one long one: the recorder writes a native entry when a
-    // message ends, so the frame after the snapshot exists only if a second message
-    // follows the first. One long message streams for seconds and still records nothing
-    // in between, which is why a paced single answer never produced a replay.
+    // message ends, so the frame after the snapshot exists only if a second message follows
+    // the first. One long message streams and still records nothing in between.
+    //
+    // No pacing: the sequencing here is the run's own progress, not a duration. The first
+    // attach is gated on having seen an event, and the reattach is gated on `caught_up`, so
+    // slowing the provider down would only make the check slower — and a check that leans on
+    // a duration is one `docs/testing/AGENTS.md` §No sleeps, no polling exists to prevent.
+    // Removing the pacing left it green across repeated runs.
     const stub = stubProvider({
-      tokensPerSecond: 1,
       responses: [
         fauxAssistantMessage([fauxText("first ".repeat(4))]),
         fauxAssistantMessage([fauxText("second ".repeat(4))]),
