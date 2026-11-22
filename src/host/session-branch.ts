@@ -47,7 +47,7 @@ export interface PrefixDescriptorReader {
 }
 
 /**
- * The reference the descriptor is named by, resolved to a record the store holds.
+ * The record a `snapshotRef` names, resolved to its payload.
  *
  * The reader takes one collaborator rather than the four things resolving needs: parsing a
  * reference, reading a record, checking its kind and reading its payload are one question —
@@ -56,19 +56,25 @@ export interface PrefixDescriptorReader {
  */
 export interface PrefixDescriptorSource {
   /**
-   * Reads the record a reference names, or `undefined` when it names nothing this host has.
+   * Reads the session-entry payload a reference names, or `undefined` when it names nothing
+   * this host holds under that kind.
+   *
+   * Named for the kind rather than taking it as an argument: a snapshot descriptor is a
+   * `session_entry` and nothing else, so which kind to demand is this reader's policy, not a
+   * choice each caller makes. `buildPrefixVerifier` and `buildLeafChecker` bind their source
+   * the same way — the domain input is the only parameter.
    *
    * Authorization belongs here rather than to the reader: the caller that resolved the
    * checkpoint's references already decided what this reader may see, and a second decision
    * with a different policy would let a checkpoint pass `#isResumable` and fail construction.
    */
-  read(reference: string, expectedKind: string): Promise<string | undefined>;
+  readSessionEntry(reference: string): Promise<string | undefined>;
 }
 
 export function buildPrefixDescriptorReader(source: PrefixDescriptorSource): PrefixDescriptorReader {
   return {
     read: async (snapshotRef) => {
-      const contents = await source.read(snapshotRef, "session_entry");
+      const contents = await source.readSessionEntry(snapshotRef);
       if (contents === undefined) return undefined;
       try {
         const payload = JSON.parse(contents) as Partial<NativePrefixDescriptor>;
@@ -113,7 +119,7 @@ export function buildSessionBranchConstructor(
   descriptors: PrefixDescriptorReader,
 ): SessionBranchConstructor {
   return async (position) => {
-    const { sessionId, resumeEntryId, snapshotRef } = position;
+    const { sessionId, observedEntryId, resumeEntryId, snapshotRef } = position;
     const entry = store.readNativeEntries(sessionId).find((candidate) => candidate.entryId === resumeEntryId);
     if (entry === undefined) return undefined;
     if (!existsSync(entry.sessionLocator)) return undefined;
@@ -121,10 +127,16 @@ export function buildSessionBranchConstructor(
     // The prefix the checkpoint recorded, and the file that has to still hold it.
     const descriptor = await descriptors.read(snapshotRef);
     if (descriptor === undefined) return undefined;
-    // The descriptor names which session and which entry it describes. A reference that
-    // resolved to another position's snapshot would otherwise verify one prefix and branch
-    // another.
-    if (descriptor.sessionId !== sessionId || descriptor.entryId !== resumeEntryId) return undefined;
+    // The descriptor describes the *hook* position, which is `observedEntryId`:
+    // `docs/run-lifecycle.md` §Checkpoints says "`observedEntryId` is the actual hook
+    // position; `resumeEntryId` is that entry or a preceding native entry with coherent
+    // tool-use/result history". Comparing it to `resumeEntryId` instead would reject every
+    // checkpoint whose safe anchor precedes the hook, which the contract explicitly allows.
+    //
+    // Naming the pair it must match still does the job the equality was there for: a
+    // reference that resolved to another position's snapshot would verify one prefix and
+    // branch another.
+    if (descriptor.sessionId !== sessionId || descriptor.entryId !== observedEntryId) return undefined;
     if (!prefixMatches(entry.sessionLocator, descriptor)) return undefined;
 
     try {

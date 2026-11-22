@@ -88,12 +88,14 @@ export function buildCheckpointService(dependencies: CheckpointServiceDependenci
       // cannot then fail at construction: resumability and construction are asking one
       // question, and a second answer would report the checkpoint as both.
       buildPrefixDescriptorReader({
-        read: async (reference, expectedKind) => {
+        readSessionEntry: async (reference) => {
           try {
             const parsed = parseReference(reference);
-            if (parsed.kind !== expectedKind) return undefined;
+            // Named here rather than passed in: a snapshot descriptor is a `session_entry`,
+            // so the kind is this reader's policy.
+            if (parsed.kind !== "session_entry") return undefined;
             const record = store.readRecord(parsed.id, parsed.revision, () => true);
-            if (record === undefined || record.kind !== expectedKind) return undefined;
+            if (record === undefined || record.kind !== "session_entry") return undefined;
             // Read through the record service rather than the locator: the locator is
             // relative to the data root, and the payload is content-addressed, so opening it
             // directly would bypass both the root resolution and the digest check.

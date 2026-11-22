@@ -185,16 +185,27 @@ describe("ControlService", () => {
 
     const results = await Promise.allSettled([control.submit(resume), control.submit(resume)]);
 
-    // One of them produced the effect; the other was answered from the claim rather than
-    // running a second resume. Both settled answers have to be the *same recorded outcome*,
-    // because `docs/run-lifecycle.md` §Control actions promises "a repeated request ID with
-    // the same payload returns the recorded outcome" — a test that only counted fulfilments
-    // would pass even if the second caller got an unrelated refusal.
+    // The two contracts are different and this is the case that separates them.
+    //
+    // A *concurrent* retry meets `state: "claimed"` — an outcome that has not been recorded
+    // yet — and `docs/storage.md`: "A crash between an external effect and its native result
+    // is preserved as an unresolved action, not inferred success." So it is refused as
+    // unresolved rather than answered, and the effect runs once.
     expect(applied).toBe(1);
     const fulfilled = results.filter((result) => result.status === "fulfilled");
+    const rejected = results.filter((result) => result.status === "rejected");
     expect(fulfilled).toHaveLength(1);
-    expect(results.filter((result) => result.status === "rejected")[0]).toBeDefined();
-    expect(fulfilled[0]!.status === "fulfilled" && fulfilled[0]!.value.requestId).toBe("resume-1");
+    expect(rejected).toHaveLength(1);
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({ code: "unresolved_request" });
+
+    // The *sequential* retry, after the outcome landed, gets the recorded outcome itself:
+    // "a repeated request ID with the same payload returns the recorded outcome"
+    // (`docs/run-lifecycle.md` §Control actions). Asserting only that something fulfilled
+    // would pass even if this returned a different action's result.
+    const replayed = await control.submit(resume);
+    expect(replayed).toEqual(fulfilled[0]!.status === "fulfilled" ? fulfilled[0]!.value : undefined);
+    expect(replayed.requestId).toBe("resume-1");
+    expect(applied, "the replay must not run the effect again").toBe(1);
   });
 
   it("records a refused action as failed rather than leaving the claim open", async () => {
@@ -250,6 +261,39 @@ describe("ControlService", () => {
         action: { kind: "resume", executionId: started.executionId!, checkpointId: "checkpoint-1" },
       }),
     ).rejects.toThrow(/would not stop/);
+  });
+
+  it("moves the execution to stopped when a resume stopped it and construction failed", async () => {
+    // The request row and the execution row describe the same execution, so a refusal that
+    // stopped the superseded generation cannot leave the execution saying `running`: that
+    // state names work nobody is doing, and `docs/run-lifecycle.md` §Execution states gives
+    // `running → stopping → stopped` for exactly this.
+    const control = service({
+      resumeCheckpoint: () => {
+        throw Object.assign(new Error("construction failed after the stop"), {
+          code: "checkpoint_unusable",
+          effect: { supersededGenerationStopped: true },
+        });
+      },
+    });
+    const started = await control.submit({
+      requestId: "start-1",
+      actor,
+      action: { kind: "start", aboutMeRef: "a", whitherRef: "w" },
+    });
+
+    await expect(
+      control.submit({
+        requestId: "resume-1",
+        actor,
+        action: { kind: "resume", executionId: started.executionId!, checkpointId: "checkpoint-1" },
+      }),
+    ).rejects.toThrow(/construction failed after the stop/);
+
+    expect(control.stateOf(started.executionId!)).toBe("stopped");
+    // The revision advanced, because a state change is a transition and a reader decides
+    // what it has not seen from the revision.
+    expect(control.revisionOf(started.executionId!)).toBeGreaterThan(started.revision ?? 0);
   });
 
   it("fails a repeated request ID with a different payload", async () => {

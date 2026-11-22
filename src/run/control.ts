@@ -101,10 +101,20 @@ function refusalOf(
 export class ControlError extends Error {
   readonly code: ControlFailureCode;
 
-  constructor(code: ControlFailureCode, message: string) {
+  /**
+   * What the refused action already changed, when it changed something.
+   *
+   * A refusal reported at the control level still has to carry the effect the layer below
+   * observed: a resume that stopped the superseded generation and then failed did stop it,
+   * and the caller records execution state from this flag.
+   */
+  readonly effect?: { supersededGenerationStopped: boolean };
+
+  constructor(code: ControlFailureCode, message: string, effect?: { supersededGenerationStopped: boolean }) {
     super(message);
     this.name = "ControlError";
     this.code = code;
+    if (effect !== undefined) this.effect = effect;
   }
 }
 
@@ -356,9 +366,23 @@ export class ControlService {
       // recorded outcome — so the recorded outcome has to be the refusal the first caller
       // saw. A shell naming neither would answer a retry with a success-shaped object and
       // leave the reason nowhere.
+      const refusal = refusalOf(request.requestId, error);
+      // A refusal can still have moved the execution. A resume stops the superseded
+      // generation before it constructs the branch, so a construction failure leaves an
+      // execution whose session is gone while its row still says `running` — a state that
+      // names work which is not happening. The row follows the effect: the generation was
+      // stopped, so the execution is `stopped`, and its revision advances like any other
+      // transition. Writing the refusal without this left the request row and the execution
+      // row telling different stories about the same execution.
+      if (refusal.effect?.supersededGenerationStopped === true && request.action.kind === "resume") {
+        const stopped = this.#executions.get(request.action.executionId);
+        if (stopped !== undefined && !TERMINAL.has(stopped.state)) {
+          this.#moveTo(stopped, "stopped");
+        }
+      }
       this.#options.requests?.complete(request.requestId, {
         state: "failed",
-        resultRef: JSON.stringify(refusalOf(request.requestId, error)),
+        resultRef: JSON.stringify(refusal),
       });
       throw error;
     }
@@ -394,16 +418,6 @@ export class ControlService {
       throw new ControlError("rejected_action", `request ${requestId} was refused and its reason was not recorded`);
     }
     return { payloadHash: stored.payloadHash, outcome: JSON.parse(stored.resultRef) as ControlOutcome };
-  }
-
-  /**
-   * The refusal a failed request leaves behind.
-   *
-   * A `ControlError` carries the contract's own code; anything else is an internal failure
-   * and is recorded as such rather than dressed in a control code it did not earn.
-   */
-  #refusalOf(requestId: string, error: unknown): { requestId: string; accepted: false; code: string; message: string } {
-    return refusalOf(requestId, error);
   }
 
   async #apply(request: ControlRequest): Promise<ControlOutcome> {
@@ -557,12 +571,14 @@ export class ControlService {
     try {
       return await resume(executionId, checkpointId, actor, currentRevision);
     } catch (error) {
-      const code = (error as { code?: string }).code;
       const message = error instanceof Error ? error.message : String(error);
-      if (code === "initial_not_resumable") {
-        throw new ControlError("rejected_action", message);
-      }
-      throw new ControlError("rejected_action", message);
+      // The refusal is re-reported at the control level, but what it already did has to
+      // survive the translation: `ControlError` is the caller's vocabulary, and the effect is
+      // the caller's record of what changed. Dropping it here is why a construction failure
+      // left the execution `running` after its session was stopped — the flag the checkpoint
+      // service set never reached the code that records state.
+      const effect = (error as { effect?: { supersededGenerationStopped: boolean } }).effect;
+      throw new ControlError("rejected_action", message, effect);
     }
   }
 

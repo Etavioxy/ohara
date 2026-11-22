@@ -820,12 +820,37 @@ export class HostServer {
     // says where that execution is now, which is what a caller reconciles on.
     const executionId = store.readRequestExecution(id);
     const state = executionId === undefined ? undefined : this.#options.control.stateOf(executionId);
+    // `docs/host-connection-protocol.md` §Request lookup: "Request lookup returns pending,
+    // completed or failed outcome, with safe error and resulting references." So the recorded
+    // disposition is reported, not just the request's identity: a request that was refused
+    // never produced an execution, and answering with only its id leaves the caller with no
+    // way to learn what happened. A failed row's payload is the refusal the submitter saw;
+    // its `code` and `message` are the safe error the contract names.
     this.#json(response, 200, {
       requestId: id,
+      state: recorded.state,
       ...(executionId === undefined ? {} : { executionId }),
-      ...(state === undefined ? {} : { state }),
+      ...(state === undefined ? {} : { liveState: state }),
       ...(executionId === undefined ? {} : { revision: this.#options.control.revisionOf(executionId) }),
+      ...this.#failureOf(recorded),
     });
+  }
+
+  /**
+   * The safe error a failed request recorded, or nothing for a request that did not fail.
+   *
+   * Only the refusal's own `code` and `message` are surfaced. The rest of the payload is an
+   * internal record and is not part of the lookup contract.
+   */
+  #failureOf(recorded: { state: string; resultRef: string }): { error?: { code: string; message: string } } {
+    if (recorded.state !== "failed") return {};
+    try {
+      const payload = JSON.parse(recorded.resultRef) as { code?: unknown; message?: unknown };
+      if (typeof payload.code !== "string" || typeof payload.message !== "string") return {};
+      return { error: { code: payload.code, message: payload.message } };
+    } catch {
+      return {};
+    }
   }
 
   #handleExecution(executionId: string, response: ServerResponse): void {
