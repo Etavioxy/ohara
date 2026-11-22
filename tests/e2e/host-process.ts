@@ -119,8 +119,20 @@ export async function startHost(options: StartHostOptions = {}): Promise<HostPro
     },
   );
 
-  const published = await waitForEndpoint(child, options.timeoutMs ?? 5_000);
-  const credential = await readCredential(dataRoot);
+  // A fixture owns what it created even when it fails: `docs/testing/AGENTS.md` §Fixtures own
+  // their resources. Startup can fail after the child is spawned and the temporary root is on
+  // disk — the host never publishes, or the credential file is unreadable — and the caller
+  // has no handle to clean up with, so the process and the root leaked into the next case.
+  let published: PublishedEndpoint;
+  let credential: string;
+  try {
+    published = await waitForEndpoint(child, options.timeoutMs ?? 5_000);
+    credential = await readCredential(dataRoot);
+  } catch (error) {
+    child.kill("SIGKILL");
+    if (options.dataRoot === undefined) await rm(dataRoot, { recursive: true, force: true });
+    throw error;
+  }
 
   return {
     dataRoot,
