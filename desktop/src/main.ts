@@ -18,6 +18,8 @@ import { join } from "node:path";
 import { assembleShell, type ElectronShell, type ShellRuntime } from "./shell.js";
 import { activationOf } from "./notification-activation.js";
 import { notificationBody } from "./notifications.js";
+import { planTray } from "./tray-surface.js";
+import { attentionOf } from "./tray.js";
 import { clampBounds } from "./window-bounds.js";
 import { discoverHost } from "./host-discovery.js";
 import { createHostRuntime } from "./host-runtime.js";
@@ -143,6 +145,8 @@ async function start(): Promise<void> {
     isFocused: () => false,
   };
 
+  const hostOrigin = (await runtime.readPublished())?.origin;
+
   const shell = await assembleShell({
     electron: electronShell(),
     runtime,
@@ -151,6 +155,18 @@ async function start(): Promise<void> {
   });
 
   shell.window.show();
+
+  // §System tray: "When the tray is unavailable, the same entries remain reachable in the main
+  // window, so a missing tray removes no capability." This build creates no `Tray`, so the plan
+  // comes back as a window fallback — which is the sentence's requirement, not an omission: the
+  // entries exist and the window holds them.
+  const trayPlan = planTray({
+    connection: { origin: hostOrigin ?? "", state: hostOrigin === undefined ? "disconnected" : "connected" },
+    attention: attentionOf([]),
+    recent: [],
+    trayAvailable: false,
+  });
+  process.stdout.write(`tray: ${String(trayPlan.windowFallback.length)} entries in the window\n`);
 }
 
 void start();

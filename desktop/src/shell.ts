@@ -19,6 +19,7 @@ import { discoverHost, type DiscoveryDependencies } from "./host-discovery.js";
 import { registerBridgeChannels } from "./ipc-main.js";
 import { windowOptionsFor, type MainWindowOptions, type WindowBounds } from "./main-window.js";
 import type { NotificationRequest } from "./notifications.js";
+import { capabilitiesFor, trustedOriginFor } from "./remote-isolation.js";
 
 /** The part of Electron this assembly uses. */
 export interface ElectronShell {
@@ -51,6 +52,14 @@ export interface ShellRuntime {
 export interface AssembleInput {
   electron: ElectronShell;
   runtime: ShellRuntime & Pick<DiscoveryDependencies, "readPublished" | "leaseIsLive" | "hello">;
+  /**
+   * The origin a page is actually served from, when it is not the shell's own.
+   *
+   * A remote host is a data connection, never a document (§Remote hosts), so anything other than
+   * the workspace origin gets no native capabilities. Passing it explicitly makes the question
+   * — which origin is this page under — impossible to skip.
+   */
+  pageOrigin?: string;
   
   preloadPath: string;
   /** The packaged application's own origin, which is the only one that loads as a document. */
@@ -61,6 +70,8 @@ export interface AssembledShell {
   /** The window the shell created, so a caller can show it or check what it loads. */
   window: ReturnType<ElectronShell["createWindow"]>;
   bridge: ReturnType<typeof buildBridge>;
+  /** What the page under `pageOrigin` may reach: `full` only for the workspace origin. */
+  capabilities: "full" | "none";
 }
 
 /**
@@ -77,6 +88,14 @@ export interface AssembledShell {
  */
 export async function assembleShell(input: AssembleInput): Promise<AssembledShell> {
   const { electron, runtime } = input;
+
+  // §Remote hosts: "does not grant a remote origin desktop capabilities". The decision is made
+  // before the bridge is built, and before any handler is registered, so a page under a remote
+  // origin has nothing to reach even if it guesses a channel name.
+  const pageOrigin = input.pageOrigin ?? input.workspaceUrl;
+  const trusted = trustedOriginFor({ shellOrigin: input.workspaceUrl, declaredByPage: input.pageOrigin });
+  const capabilities =
+    trusted === undefined ? "none" : capabilitiesFor({ pageOrigin, localOrigin: trusted });
 
   const bridge = buildBridge({
     shell: electron.shell,
@@ -131,7 +150,9 @@ export async function assembleShell(input: AssembleInput): Promise<AssembledShel
       handlers[`${namespace}.${operation}`] = member as (...args: unknown[]) => unknown;
     }
   }
-  registerBridgeChannels(electron.ipcMain, handlers);
+  // A page with no capabilities gets no channels registered against it. Registering them anyway
+  // and relying on the preload not to call them would be the check this line replaces.
+  if (capabilities === "full") registerBridgeChannels(electron.ipcMain, handlers);
 
-  return { window, bridge };
+  return { window, bridge, capabilities };
 }

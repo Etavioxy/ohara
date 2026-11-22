@@ -141,6 +141,51 @@ describe("assembleShell", () => {
     });
   });
 
+  it("registers no channel for a page under a remote origin", async () => {
+    // §Remote hosts: the shell "does not grant a remote origin desktop capabilities". This is the
+    // enforcement of that sentence: not a preference the renderer is expected to honour, but an
+    // absence of handlers. A remote page that guessed `external.open` would find nothing behind it.
+    const { electron, runtime, registered } = harness();
+    const assembled = await assembleShell({
+      electron,
+      runtime,
+      preloadPath: "/app/preload.cjs",
+      workspaceUrl: "app://ohara",
+      pageOrigin: "https://remote.test",
+    });
+
+    expect(assembled.capabilities).toBe("none");
+    expect([...registered.keys()]).toEqual([]);
+  });
+
+  it("registers the channels for the workspace origin", async () => {
+    const { electron, runtime, registered } = harness();
+    const assembled = await assembleShell({
+      electron,
+      runtime,
+      preloadPath: "/app/preload.cjs",
+      workspaceUrl: "app://ohara",
+    });
+
+    expect(assembled.capabilities).toBe("full");
+    expect(registered.size).toBeGreaterThan(0);
+  });
+
+  it("treats a lookalike origin as remote", async () => {
+    // Whole-origin comparison: a prefix check would grant `app://ohara.evil.test` everything.
+    const { electron, runtime, registered } = harness();
+    const assembled = await assembleShell({
+      electron,
+      runtime,
+      preloadPath: "/app/preload.cjs",
+      workspaceUrl: "app://ohara",
+      pageOrigin: "app://ohara.evil.test",
+    });
+
+    expect(assembled.capabilities).toBe("none");
+    expect(registered.size).toBe(0);
+  });
+
   it("routes external opening through the checked path", async () => {
     const { electron, runtime, registered } = harness();
     const opened: string[] = [];
