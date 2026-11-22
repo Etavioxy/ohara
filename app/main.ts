@@ -444,6 +444,11 @@ function viewInputs(): ViewInputs {
             id: row.id,
             role: row.role,
             state: row.state,
+            // What an unnamed session is displayed by. The projection carries them because the
+            // store does: a row the host keeps and this drops would leave the list unable to name
+            // a session except by its identity.
+            ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
+            ...(row.firstTaskSummary === undefined ? {} : { firstTaskSummary: row.firstTaskSummary }),
           })),
     selectedExecutionId: readerSelection.selected(),
     heldExecutionId: readerSelection.heldSelection(),

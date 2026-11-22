@@ -66,6 +66,11 @@ export class RunObservationReader {
         id: row.id, role: row.role,
         ...(row.parentId === undefined ? {} : { parentId: row.parentId }),
         generation: row.activeGeneration, state: row.state as ExecutionState, revision: row.revision,
+        // The snapshot is a third place a row becomes what a client sees, beside the single read
+        // and the run listing. A field carried by two of the three would reach a viewer only when
+        // it happened to arrive by the right path.
+        ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
+        ...(row.firstTaskSummary === undefined ? {} : { firstTaskSummary: row.firstTaskSummary }),
         activeEntryRefs: active.flatMap((entryId) => {
           const reference = references.get(entryId);
           return reference === undefined ? [] : [reference];

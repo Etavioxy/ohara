@@ -70,3 +70,66 @@ describe("execution fact events", () => {
     await store.close();
   });
 });
+
+/**
+ * `docs/storage.md` §Database relations: an unnamed session "is displayed by its start time and
+ * first task summary", and `docs/app-experience.md` §Navigation sorts sessions by that start time.
+ * Neither can be derived from the identity, so they are storage facts and are checked here.
+ */
+describe("the execution's start and opening task", () => {
+  it("round-trips the start time and the opening task", async () => {
+    const store = await ExecutionStore.open(await root());
+    store.recordExecution({ ...row, startedAt: "2026-01-02T09:00:00.000Z", firstTaskSummary: "Name the parser" });
+
+    const read = store.readExecution("execution-1");
+    expect(read?.startedAt).toBe("2026-01-02T09:00:00.000Z");
+    expect(read?.firstTaskSummary).toBe("Name the parser");
+    await store.close();
+  });
+
+  it("keeps the first start time when the same row is recorded again", async () => {
+    // `on conflict do update` moves the state and nothing else. A later state transition is not
+    // the execution starting, and rewriting the column would move the session in every list that
+    // sorts by it — the row would drift toward the top on each update.
+    const store = await ExecutionStore.open(await root());
+    store.recordExecution({ ...row, startedAt: "2026-01-02T09:00:00.000Z" });
+    store.recordExecution({
+      ...row, state: "waiting", revision: 2, startedAt: "2026-01-03T10:00:00.000Z",
+    });
+
+    const read = store.readExecution("execution-1");
+    expect(read?.state).toBe("waiting");
+    expect(read?.startedAt).toBe("2026-01-02T09:00:00.000Z");
+    await store.close();
+  });
+
+  it("reports no start time for a row written without one", async () => {
+    // A row from an earlier build has no start time, and `undefined` is the honest answer. An
+    // empty string would sort as the epoch, putting an unknown session before every known one.
+    const store = await ExecutionStore.open(await root());
+    store.recordExecution(row);
+
+    expect(store.readExecution("execution-1")?.startedAt).toBeUndefined();
+    expect(store.readExecution("execution-1")?.firstTaskSummary).toBeUndefined();
+    await store.close();
+  });
+
+  it("adds the columns to a store an earlier build created", async () => {
+    // `create table if not exists` leaves an existing table alone, so without the migration every
+    // persistent installation would fail to write these fields. The old table is built here by
+    // hand, with exactly the columns the earlier schema had.
+    const dir = await root();
+    const built = await ExecutionStore.open(dir);
+    await built.close();
+    const { DatabaseSync } = await import("node:sqlite");
+    const legacy = new DatabaseSync(join(dir, "state.sqlite"));
+    legacy.exec("alter table executions drop column started_at");
+    legacy.exec("alter table executions drop column first_task_summary");
+    legacy.close();
+
+    const reopened = await ExecutionStore.open(dir);
+    reopened.recordExecution({ ...row, startedAt: "2026-01-02T09:00:00.000Z" });
+    expect(reopened.readExecution("execution-1")?.startedAt).toBe("2026-01-02T09:00:00.000Z");
+    await reopened.close();
+  });
+});

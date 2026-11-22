@@ -40,6 +40,15 @@ export interface ExecutionFact {
   generation: string;
   state: string;
   revision: number;
+  /**
+   * What an unnamed session is displayed by.
+   *
+   * `docs/storage.md` §Database relations holds these as storage facts, but a client never reads
+   * the store: it reads the frames this function builds. A field the store keeps and this omits
+   * would be a fact no viewer can see.
+   */
+  startedAt?: string;
+  firstTaskSummary?: string;
 }
 
 export type WorkspaceEvent =
@@ -96,6 +105,8 @@ export function executionFactOf(row: ExecutionRow): ExecutionFact {
     generation: row.activeGeneration,
     state: row.state,
     revision: row.revision,
+    ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
+    ...(row.firstTaskSummary === undefined ? {} : { firstTaskSummary: row.firstTaskSummary }),
   };
 }
 

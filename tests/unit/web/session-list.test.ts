@@ -91,7 +91,7 @@ describe("sessionListOf", () => {
     expect(list.default.map((entry) => entry.executionId)).toEqual(["exec-a", "exec-b"]);
   });
 
-  it("uses the name the user gave, falling back to something readable", () => {
+  it("uses the name the user gave", () => {
     const list = sessionListOf({
       hostId: host,
       executions,
@@ -99,7 +99,46 @@ describe("sessionListOf", () => {
     });
 
     expect(list.archived[0]?.name).toBe("Refactor the parser");
-    expect(list.default[0]?.name.length).toBeGreaterThan(0);
+  });
+
+  it("names an unnamed session by its start time and opening task", () => {
+    // `docs/run-lifecycle.md` §Session naming and archive: "An unnamed session is displayed by its
+    // start time and first task summary." Both, in that order: several runs can open with the same
+    // task and several can start in the same minute.
+    const list = sessionListOf({
+      hostId: host,
+      executions: [
+        { id: "exec-a", role: "main", state: "running", startedAt: "2026-01-02T09:00:00.000Z", firstTaskSummary: "Name the parser" },
+      ],
+      archive: [],
+    });
+
+    expect(list.default[0]?.name).toBe("2026-01-02T09:00:00.000Z · Name the parser");
+  });
+
+  it("never shows the identity, which changes on every run", () => {
+    // The identity is an opaque UUID. Showing it made the row unreadable and the screen unstable:
+    // two runs of one scenario produced different text, so no baseline could compare them.
+    const list = sessionListOf({
+      hostId: host,
+      executions: [{ id: "a616ef13-a6be-4263-ae2a-26460522eabc", role: "main", state: "running" }],
+      archive: [],
+    });
+
+    expect(list.default[0]?.name).not.toContain("a616ef13");
+    expect(list.default[0]?.name).toBe("Unnamed session");
+  });
+
+  it("shows the start alone when there is no opening task", () => {
+    // A run started without a prompt still has a time, and inventing a task for it would be a
+    // claim about what the user asked for.
+    const list = sessionListOf({
+      hostId: host,
+      executions: [{ id: "exec-a", role: "main", state: "running", startedAt: "2026-01-02T09:00:00.000Z" }],
+      archive: [],
+    });
+
+    expect(list.default[0]?.name).toBe("2026-01-02T09:00:00.000Z");
   });
 
   it("carries each session's state, so the list can show what a row is doing", () => {

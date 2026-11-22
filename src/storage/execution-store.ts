@@ -22,6 +22,16 @@ export interface ExecutionRow {
   activeGeneration: string;
   state: string;
   revision: number;
+  /**
+   * When the execution was accepted, and the task it opened with.
+   *
+   * `docs/storage.md` §Database relations: an unnamed session "is displayed by its start time and
+   * first task summary", and neither can be derived from the identity. Optional because a row
+   * written by an earlier build has neither, and an absent value must read as unknown rather than
+   * as the epoch.
+   */
+  startedAt?: string;
+  firstTaskSummary?: string;
 }
 
 export interface GenerationRow {
@@ -221,6 +231,12 @@ export interface OrchestrationRow {
 const ADDED_COLUMNS: ReadonlyArray<{ table: string; column: string; definition: string }> = [
   { table: "invocations", column: "payload_hash", definition: "text" },
   { table: "inbox", column: "derived_from_json", definition: "text not null default '[]'" },
+  // `docs/storage.md` §Database relations: `started_at` and `first_task_summary` are what an
+  // unnamed session is displayed by, and they cannot be derived from the identity. A row written
+  // by an older build has neither, so both are nullable and an absent value reads as unknown
+  // rather than as the epoch.
+  { table: "executions", column: "started_at", definition: "text" },
+  { table: "executions", column: "first_task_summary", definition: "text" },
 ];
 
 function migrateSchema(database: DriverDatabase): void {
@@ -239,7 +255,9 @@ create table if not exists executions (
   parent_id text references executions(id),
   active_generation text not null,
   state text not null,
-  revision integer not null
+  revision integer not null,
+  started_at text,
+  first_task_summary text
 );
 
 create table if not exists execution_generations (
@@ -597,12 +615,20 @@ export class ExecutionStore {
   recordExecution(row: ExecutionRow, announce?: { policyRef: string; recordedAt: string }): void {
     this.#database
       .prepare(
-        `insert into executions (id, root_run_id, role, parent_id, active_generation, state, revision)
-         values (?, ?, ?, ?, ?, ?, ?)
+        `insert into executions (id, root_run_id, role, parent_id, active_generation, state, revision, started_at, first_task_summary)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?)
          on conflict(id) do update set active_generation = excluded.active_generation,
            state = excluded.state, revision = excluded.revision`,
       )
-      .run(row.id, row.rootRunId, row.role, row.parentId ?? null, row.activeGeneration, row.state, row.revision);
+      .run(
+        row.id, row.rootRunId, row.role, row.parentId ?? null, row.activeGeneration, row.state, row.revision,
+        // `started_at` is set on insert and never updated: a later state transition is not the
+        // execution starting, and overwriting it would move the session in every list that sorts
+        // by start time. The same holds for the opening task's summary, which describes the task
+        // the run began with rather than the one it is on now.
+        row.startedAt ?? null,
+        row.firstTaskSummary ?? null,
+      );
     if (announce === undefined) return;
     this.appendEvent({
       rootRunId: row.rootRunId,
@@ -630,6 +656,10 @@ export class ExecutionStore {
       activeGeneration: String(row["active_generation"]),
       state: String(row["state"]),
       revision: Number(row["revision"]),
+      // Absent rather than empty: a row from an earlier build has no start time, and reporting
+      // `""` would sort it as the epoch instead of as unknown.
+      ...(row["started_at"] == null ? {} : { startedAt: String(row["started_at"]) }),
+      ...(row["first_task_summary"] == null ? {} : { firstTaskSummary: String(row["first_task_summary"]) }),
     };
   }
 
@@ -642,6 +672,8 @@ export class ExecutionStore {
       role: String(row["role"]) as ExecutionRole,
       ...(row["parent_id"] === null ? {} : { parentId: String(row["parent_id"]) }),
       activeGeneration: String(row["active_generation"]), state: String(row["state"]), revision: Number(row["revision"]),
+      ...(row["started_at"] == null ? {} : { startedAt: String(row["started_at"]) }),
+      ...(row["first_task_summary"] == null ? {} : { firstTaskSummary: String(row["first_task_summary"]) }),
     }));
   }
 

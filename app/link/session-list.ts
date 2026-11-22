@@ -21,6 +21,10 @@ export interface ListedExecution {
   id: string;
   role: string;
   state: string;
+  /** When the host accepted the execution; what an unnamed session is sorted and shown by. */
+  startedAt?: string;
+  /** The task the run opened with, shown beside the start for an unnamed session. */
+  firstTaskSummary?: string;
 }
 
 /** The part of an archive row the list needs. */
@@ -78,7 +82,7 @@ export function sessionListOf(input: SessionListInput): SessionList {
   const rows = input.executions.map((execution) => ({
     hostId: input.hostId,
     executionId: execution.id,
-    name: names.get(execution.id) ?? execution.id,
+    name: names.get(execution.id) ?? unnamedSessionLabel(execution),
     state: execution.state,
     role: execution.role,
   }));
@@ -87,4 +91,26 @@ export function sessionListOf(input: SessionListInput): SessionList {
     default: rows.filter((row) => !archivedKeys.has(row.executionId)),
     archived: rows.filter((row) => archivedKeys.has(row.executionId)),
   };
+}
+
+/**
+ * What an unnamed session is called.
+ *
+ * `docs/run-lifecycle.md` §Session naming and archive: "An unnamed session is displayed by its
+ * start time and first task summary." Both, in that order, because either alone is ambiguous —
+ * several runs can open with the same task, and several can start in the same minute.
+ *
+ * The identity is not a fallback. It is an opaque UUID that changes every run, so a list showing
+ * it is both unreadable and unstable: two runs of the same scenario produce different rows.
+ *
+ * A row written before the columns existed has neither fact. The label says so rather than
+ * inventing one, and the identity stays on the row for the reader who needs to identify it.
+ */
+function unnamedSessionLabel(execution: ListedExecution): string {
+  const when = execution.startedAt;
+  const task = execution.firstTaskSummary?.trim();
+  if (when === undefined && task === undefined) return "Unnamed session";
+  if (task === undefined) return when!;
+  if (when === undefined) return task;
+  return `${when} · ${task}`;
 }

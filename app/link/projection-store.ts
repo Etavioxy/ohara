@@ -51,6 +51,15 @@ export interface ExecutionRow {
   state: ExecutionState;
   revision: number;
   stopReason?: string;
+  /**
+   * What an unnamed session is displayed by, when the host reported it.
+   *
+   * `docs/storage.md` §Database relations holds these as storage facts and
+   * `docs/run-lifecycle.md` §Session naming and archive displays sessions by them. They arrive on
+   * the execution frame, so a row projected from a host that predates the columns has neither.
+   */
+  startedAt?: string;
+  firstTaskSummary?: string;
 }
 
 export interface CheckpointRow {

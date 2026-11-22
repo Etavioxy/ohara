@@ -763,6 +763,12 @@ export class HostServer {
         activeGeneration: generation,
         state: outcome.state,
         revision: outcome.revision ?? 1,
+        // `docs/storage.md` §Database relations: an unnamed session is displayed by its start
+        // time and first task summary. The start is when the host accepted the action — not when
+        // the row happened to be written — and the summary is the task the run opened with, so a
+        // run started without a prompt stays unnamed rather than borrowing a later one.
+        startedAt: new Date().toISOString(),
+        ...(action.prompt === undefined ? {} : { firstTaskSummary: action.prompt }),
       });
       // An event row references its generation, so the generation row has to
       // exist before the session writes anything.
@@ -787,6 +793,10 @@ export class HostServer {
         activeGeneration: this.#options.control.generationOf(outcome.executionId) ?? "1",
         state: outcome.state,
         revision: outcome.revision ?? 1,
+        // A Fork is a session too: it appears in the same lists and sorts against the same key,
+        // so a row without a start time would be misplaced rather than merely unnamed. It has no
+        // opening task of its own — it continues the source's — so that column stays absent.
+        startedAt: new Date().toISOString(),
       });
     }
   }
