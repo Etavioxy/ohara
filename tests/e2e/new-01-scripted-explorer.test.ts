@@ -107,8 +107,54 @@ describe("new set 01: explore a scripted agent without a provider key", () => {
         },
         ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }),
       });
+    /**
+     * Waits until the player reports the state a completed reset leaves.
+     *
+     * A click only says the browser dispatched it. The controller is the surface that knows
+     * whether the operation ran, and it refuses a second operation while one is in flight —
+     * so the replay's own commands can be rejected entirely, which surfaces later as a trace
+     * that is missing entries rather than as a rejection.
+     */
+    const waitForSettledReset = async (): Promise<void> => {
+      const deadline = Date.now() + 15_000;
+      let seen = "unknown";
+      while (Date.now() < deadline) {
+        const described = (await development().then((response) => response.json())) as {
+          trace: unknown[];
+          position: number;
+        };
+        seen = `position ${described.position}, ${described.trace.length} entries`;
+        if (described.position === 0 && described.trace.length === 0) return;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      throw new Error(`the reset never settled; the player was at ${seen}`);
+    };
     const describeScenario = async (): Promise<{ trace: unknown[]; position: number }> =>
       await development().then((response) => response.json()) as { trace: unknown[]; position: number };
+    /**
+     * Waits until the controller reports the position this replay should reach.
+     *
+     * The controller is the surface the assertions read, so this waits on the same fact they
+     * do — unlike a screen gate, which a picture left over from the previous run can satisfy.
+     * The timeout is a failure bound and it names what it saw.
+     */
+    const waitForPosition = async (
+      expected: number,
+      expectedEntries: number,
+    ): Promise<{ trace: unknown[]; position: number }> => {
+      const deadline = Date.now() + 15_000;
+      let seen = "unknown";
+      while (Date.now() < deadline) {
+        const described = (await development().then((response) => response.json())) as {
+          trace: unknown[];
+          position: number;
+        };
+        seen = `position ${described.position}, ${described.trace.length} entries`;
+        if (described.position === expected && described.trace.length === expectedEntries) return described;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      throw new Error(`the replay never reached position ${expected} with ${expectedEntries} entries; it was at ${seen}`);
+    };
 
     // The barrier is reached by asking for it, not by waiting for it.
     const stepped = await development({ method: "POST", body: { kind: "run_until", gate: "inspect-waiting" } });
@@ -143,7 +189,6 @@ describe("new set 01: explore a scripted agent without a provider key", () => {
     // browser has.
     const first = await describeScenario();
     // Read before the reset, so the two readings describe two runs rather than one.
-    await lane.page.getByText("Executions", { exact: true }).waitFor({ timeout: 5_000 });
     const projectedBefore = await projectedState(lane);
     lane.record("projected state before the replay", { projected: projectedBefore });
     // Driven through the operator's controls rather than by posting to the host:
@@ -151,14 +196,28 @@ describe("new set 01: explore a scripted agent without a provider key", () => {
     // screen would keep the previous run's projection and the comparison would be
     // reading two states that do not belong to the runs it names.
     await lane.page.getByRole("button", { name: "Reset", exact: true }).click();
+    // The reset has to have landed before the replay is driven. `ScenarioPlayer` refuses a
+    // second control operation while one is in flight (`scenario_control_busy`), and a click
+    // is fire-and-forget: without this the barrier selection and the Run click can race the
+    // reset, so the replay sometimes starts from a half-cleared player and its trace is one
+    // entry short. Waiting on the controller — position back to zero, trace emptied — is
+    // waiting on the fact rather than on the click having been dispatched.
+    await waitForSettledReset();
     await lane.page.locator("select[aria-label='Barrier']").selectOption("inspect-waiting");
     // Scoped to the scenario controls: the workspace also has a tab named Run.
     await lane.page.getByLabel("Simulated source").getByRole("button", { name: "Run", exact: true }).click();
-    // The projection is read only once the screen has caught up with the run that
-    // was just driven: reading immediately would compare the previous picture with
-    // the previous picture.
-    await lane.page.getByText("waiting", { exact: true }).first().waitFor({ timeout: 10_000 });
-    const replayed = await describeScenario();
+    // The replay is read from the controller once the *controller* has caught up, not once
+    // the screen has. Waiting for the word "waiting" to appear was an indirect gate that the
+    // previous run's text could satisfy: `Reset` and the replayed run both pass through the
+    // same barrier, so the two runs look alike on screen for as long as the old projection is
+    // still mounted. The trace below is compared against the first run's, and a gate the first
+    // run's residue can satisfy compares a run with itself — intermittently, which is how it
+    // reads as flakiness rather than as the wrong gate.
+    // Both the position and the trace length have to match, not just the position: the
+    // player advances its position and appends the entry that records the step, and reading
+    // between the two sees a position the trace has not caught up with. The trace is what is
+    // compared, so the trace is what the gate waits for.
+    const replayed = await waitForPosition(first.position, first.trace.length);
 
     // The whole trace entry is compared, not a chosen subset: the generator's
     // contract says a replay gives "the same normalized trace", and the entry
@@ -175,9 +234,30 @@ describe("new set 01: explore a scripted agent without a provider key", () => {
     // `docs/testing/agent-scenario-generator.md` requires the same normalized trace
     // *and projected state*: a trace that matches while the screen shows something else
     // means the projection is not a function of the trace.
+    //
+    // The simulated-source bar is not part of the projection. It states the control channel's
+    // position, and the two runs here were driven through different channels — the first by
+    // posting `run_until` to the host, the replay by clicking the operator's controls — so the
+    // bar records how far each channel got, not what the run drew. Comparing it measured the
+    // driving path and reported the difference as a projection that is not a function of the
+    // trace.
     const projectedAfter = await projectedState(lane);
     lane.record("projected state after the replay", { projected: projectedAfter });
-    expect(projectedAfter).toEqual(projectedBefore);
+    // Compared by what each execution reports, not by the name the renderer gave it. A child's
+    // label is "its position among its siblings" (`view-model.ts`), and siblings of parallel
+    // calls arrive in whichever order the host records them — so the same program can label a
+    // row `child 1` on one run and `child 2` on the next while nothing about the run differs.
+    // Comparing labels asserted a naming the contract does not make stable, and it failed for
+    // a reason that has nothing to do with replay.
+    //
+    // What the replay rule pins is the set of states the projection reports: the same
+    // executions, each in the same state, and the same conversation.
+    const stateSet = (state: Awaited<ReturnType<typeof projectedState>>) => ({
+      session: state.session,
+      mainDisplay: state.mainDisplay,
+      states: [...state.executions.map((row) => row.state)].sort(),
+    });
+    expect(stateSet(projectedAfter)).toEqual(stateSet(projectedBefore));
 
     await lane.capture("after-the-replay");
     const tracePath = await lane.flush();
@@ -198,7 +278,7 @@ async function projectedState(lane: BrowserLane): Promise<{
   session: string[];
   mainDisplay: string;
 }> {
-  return lane.page.evaluate<{ executions: { label: string; state: string }[]; session: string[]; mainDisplay: string; sourceLine: string }>(`(() => {
+  return lane.page.evaluate<{ executions: { label: string; state: string }[]; session: string[]; mainDisplay: string }>(`(() => {
     const section = [...document.querySelectorAll("nav section")]
       .find((node) => node.querySelector("h2")?.textContent?.trim() === "Executions");
     const session = [...document.querySelectorAll("section[aria-label='Session'] ol li")];
@@ -212,9 +292,6 @@ async function projectedState(lane: BrowserLane): Promise<{
         [...row.querySelectorAll("span, p")].map((node) => node.textContent?.trim() ?? "").filter(Boolean).join("|"),
       ),
       mainDisplay: document.querySelector("section h2")?.textContent?.trim() ?? "",
-      // The source line states the position the screen is showing, so the comparison
-      // covers where the run is as well as what it drew.
-      sourceLine: document.querySelector("[aria-label='Simulated source']")?.textContent?.trim() ?? "",
     };
   })()`);
 }
