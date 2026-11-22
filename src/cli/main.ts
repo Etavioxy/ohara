@@ -38,7 +38,12 @@ import {
 import { resolveDataRoot } from "../storage/layout.js";
 import { formatReference, parseReference } from "../storage/reference.js";
 import { partitionContextManifest } from "../run/continuation-state.js";
-import { composeResumeInput, type ContinuationState } from "../run/resume-input.js";
+import {
+  composeResumeInput,
+  readContinuationState,
+  type ContinuationState,
+  type ResolvedChildResult,
+} from "../run/resume-input.js";
 import { CredentialStore } from "../storage/credentials.js";
 import { publishStoredEvents } from "../host/observation-events.js";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
@@ -647,20 +652,38 @@ const dependencies: CliDependencies = {
       const orchestration = store.readOrchestrationOf(executionId);
       // Read once: the inbox and the manifest are both views of the same rows.
       const inbox = store.readInbox(executionId);
-      const state = {
+      // Annotated with the reader's type, not alongside it: the composer needs every field
+      // this object writes, and two manually synchronized shapes would let a field the
+      // reader requires go missing from the producer without the compiler saying so.
+      const state: ContinuationState = {
         executionId,
         generation,
         // The call graph and the results still owed: an invocation the host started but
         // never settled is a child this continuation has to reconcile rather than re-run.
-        calls: invocations.map((row) => ({
-          invocationId: row.invocationId,
-          childExecutionId: row.childExecutionId,
-          depth: row.depth,
-          state: row.state,
-          parentToolCallId: row.parentToolCallId,
-          ...(row.resultRef === undefined ? {} : { resultRef: row.resultRef }),
-        })),
+        //
+        // A row with no `childExecutionId` is a call whose child never launched, which the
+        // store keeps so a restart can reconcile the reservation instead of starting a
+        // second child. It has no child execution to name, so it is carried by
+        // `unresolved` rather than given an invented identity here.
+        calls: invocations.flatMap((row) =>
+          row.childExecutionId === undefined
+            ? []
+            : [{
+              invocationId: row.invocationId,
+              childExecutionId: row.childExecutionId,
+              depth: row.depth,
+              state: row.state,
+              parentToolCallId: row.parentToolCallId,
+              ...(row.resultRef === undefined ? {} : { resultRef: row.resultRef }),
+            }],
+        ),
         unresolved: invocations.filter((row) => row.state !== "settled").map((row) => row.invocationId),
+        // Invocations whose child never launched: the composer names these so a resumed
+        // generation knows work was reserved and never began, rather than reading the
+        // absence as no work at all.
+        unlaunched: invocations
+          .filter((row) => row.childExecutionId === undefined)
+          .map((row) => ({ invocationId: row.invocationId, requestId: row.requestId, state: row.state })),
         goal: goal === undefined ? undefined : { roundsConsumed: goal.roundsConsumed, roundCeiling: goal.roundCeiling },
         orchestration: orchestration.map((row) => ({ id: row.id, conditionJson: row.conditionJson, state: row.state })),
         // The inbox is the durable one: `docs/run-lifecycle.md:140` lists "inbox and
@@ -677,12 +700,24 @@ const dependencies: CliDependencies = {
           ...(row.derivedFrom.length === 0 ? {} : { derivedFrom: row.derivedFrom }),
         })),
         // `docs/run-lifecycle.md:140`: "a context manifest of task/finding/source
-        // references up to the observed position". The set is what the inbox's accepted
-        // messages carry — recorded facts rather than re-derivation — and it is partitioned
-        // by the reference's own kind, which `parseReference` validates. The partition is
-        // not a semantic guess: a `report` or `probe` reference is a finding, an `execution`
-        // or `goal` reference is a task, and everything else a message cites is a source.
-        contextManifest: partitionContextManifest(inbox.flatMap((row) => row.sourceRefs)),
+        // references up to the observed position". Two durable sources make up "up to the
+        // observed position": the references accepted deliveries cite, and the payloads the
+        // generation's own recorded events published. Reading only the inbox answered a
+        // narrower question — a finding this execution produced and no message happened to
+        // cite was omitted from the manifest that is supposed to be behind it. Both are
+        // recorded facts rather than re-derivation.
+        //
+        // The partition is by the reference's own kind, which `parseReference` validates: a
+        // `report` or `probe` reference is a finding, an `execution` or `goal` reference is
+        // a task, and everything else cited is a source.
+        contextManifest: partitionContextManifest([
+          ...inbox.flatMap((row) => row.sourceRefs),
+          ...store
+            .readEvents(executionId, (policyRef) => policies.authorizes(policyRef, "host-user", executionId, "read"), {
+              generation,
+            })
+            .flatMap((row) => (row.payloadRef === undefined ? [] : [row.payloadRef])),
+        ]),
       };
       const id = executionId;
       await records.publish(
@@ -702,32 +737,55 @@ const dependencies: CliDependencies = {
      * The prompt a resumed generation is started with.
      *
      * `docs/run-lifecycle.md` §Checkpoints: the host "supplies the context manifest and
-     * persisted child outcomes as ordinary input". The facts are the ones the checkpoint's
-     * `continuationRef` resolves, so they are read back through the record service — which
-     * is also where the policy check happens — and composed into prose by `composeResumeInput`.
+     * persisted child outcomes as ordinary input", and §Session-branch construction adds
+     * that the safe-leaf case supplies "selected results and pending-call descriptors".
+     * Those facts are the ones the checkpoint's `continuationRef` resolves, so they are read
+     * back through the record service — which is also where the policy check happens — and
+     * the child results are read out of the records their invocation rows name.
      *
-     * A reference that does not resolve, or a record this principal may not read, is not a
-     * reason to start the generation with nothing: the resume was already accepted, and a
-     * branch that is never prompted holds forever. The fallback says only that the session
-     * continues, which is true of every resume.
+     * Every way of failing to read them is a refusal, not a thinner prompt. Starting the
+     * generation with a generic sentence would give a continuation nobody could read *less*
+     * context than a readable one, and `docs/memory.md:65` states the rule this would
+     * break: revoked documents "contribute no content", they do not become a smaller batch
+     * that proceeds anyway. A resume whose continuation cannot be supplied therefore fails
+     * the execution; the alternative is a running generation that silently repeats work.
      */
     const resumeInputFor = async (executionId: string, continuationRef: string | undefined): Promise<string> => {
-      const fallBack = "Continue the work this session was doing. Do not repeat work already done.\n";
-      if (continuationRef === undefined) return fallBack;
-      try {
-        const reference = parseReference(continuationRef);
-        const payload = await records.read(reference.id, reference.revision, (policyRef) =>
-          policies.authorizes(policyRef, "host-user", executionId, "read"),
-        );
-        if (payload === undefined) return fallBack;
-        return composeResumeInput(JSON.parse(payload.toString("utf8")) as ContinuationState);
-      } catch (error) {
-        // Reported rather than swallowed: the generation starts either way, but a resume
-        // that could not read its own continuation is a fact an operator needs.
-        const message = error instanceof Error ? error.message : String(error);
-        process.stderr.write(`the resumed continuation could not be read: ${message}\n`);
-        return fallBack;
+      if (continuationRef === undefined) {
+        throw new Error("the resumed checkpoint carries no continuation reference; there is nothing to supply");
       }
+      const reference = parseReference(continuationRef);
+      const payload = await records.read(reference.id, reference.revision, (policyRef) =>
+        policies.authorizes(policyRef, "host-user", executionId, "read"),
+      );
+      if (payload === undefined) {
+        throw new Error(`the continuation does not resolve or is not readable: ${continuationRef}`);
+      }
+      const continuation = readContinuationState(JSON.parse(payload.toString("utf8")));
+      if (continuation === undefined) {
+        throw new Error(`the continuation is not a recorded continuation state: ${continuationRef}`);
+      }
+      // Read before composing: a child whose result cannot be read is a fact the caller must
+      // answer for, and answering it here by omission is what the finding named.
+      const { readInvocationResult } = await import("../rlm/invocation-result.js");
+      const resolvedResults: ResolvedChildResult[] = [];
+      for (const call of continuation.calls) {
+        if (call.resultRef === undefined) continue;
+        const result = readInvocationResult(call.resultRef, store, dataRoot());
+        if (result === undefined) {
+          throw new Error(`the child result does not resolve or is not readable: ${call.resultRef}`);
+        }
+        resolvedResults.push({
+          invocationId: result.invocationId,
+          childExecutionId: call.childExecutionId,
+          outcome: result.outcome,
+          ...(result.reportRef === undefined ? {} : { reportRef: result.reportRef }),
+          supportedFindingRefs: result.supportedFindingRefs ?? [],
+          unresolvedQuestions: result.unresolved,
+          ...(result.error === undefined ? {} : { error: result.error }),
+        });
+      }
+      return composeResumeInput({ ...continuation, resolvedResults });
     };
     /**
      * Publishes the Memory revision a checkpoint's `memoryVersionRef` names.
