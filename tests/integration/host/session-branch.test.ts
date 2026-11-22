@@ -191,6 +191,53 @@ describe("constructing a native branch", () => {
     await store.close();
   });
 
+  it("branches at the safe anchor when the descriptor describes a later hook position", async () => {
+    // `docs/run-lifecycle.md` §Checkpoints: "`observedEntryId` is the actual hook position;
+    // `resumeEntryId` is that entry or a preceding native entry with coherent
+    // tool-use/result history." The descriptor describes the observed prefix; the branch is
+    // cut at the safe anchor, which may be earlier.
+    //
+    // The current producer never separates them — a capture records the leaf for both — so
+    // this is the only place the permitted shape is exercised. Comparing the descriptor to
+    // `resumeEntryId` instead would refuse every checkpoint of this form, which the contract
+    // allows.
+    const dir = await root();
+    const store = await ExecutionStore.open(dir);
+    const sessions = join(dir, "sessions");
+    const manager = SessionManager.create(dir, sessions);
+    manager.appendMessage(userMessage("first"));
+    const safeEntryId = manager.getLeafId()!;
+    manager.appendMessage(assistantMessage("second"));
+    const observedEntryId = manager.getLeafId()!;
+    const file = manager.getSessionFile()!;
+    const sessionId = manager.getSessionId();
+    for (const [position, entry] of manager.getEntries().entries()) {
+      store.recordNativeEntry({
+        sessionId, entryId: entry.id, position, sessionLocator: file,
+        ...(entry.parentId === null ? {} : { parentEntryId: entry.parentId }),
+      });
+    }
+    // The descriptor covers the whole file, so it names the later hook position.
+    const descriptor = await describeFile(file, observedEntryId, sessionId);
+
+    const constructBranch = buildSessionBranchConstructor(store, readerOf(descriptor));
+    const branchPath = await constructBranch({
+      executionId: "execution-1",
+      sessionId,
+      observedEntryId,
+      resumeEntryId: safeEntryId,
+      snapshotRef: `ohara://session_entry/${sessionId}/${observedEntryId}?revision=1`,
+    });
+
+    expect(branchPath, "a permitted safe-anchor resume was refused").toBeDefined();
+    // The branch ends at the anchor, not at the hook: resuming from the later entry would
+    // replay the turn the checkpoint recorded as already delivered.
+    const branched = SessionManager.open(branchPath!);
+    expect(branched.getEntries().map((entry) => entry.id)).toContain(safeEntryId);
+    expect(branched.getEntries().map((entry) => entry.id)).not.toContain(observedEntryId);
+    await store.close();
+  });
+
   it("refuses to branch when the descriptor names another position", async () => {
     // A reference that resolved to a different position's snapshot would verify one prefix
     // and cut another.
