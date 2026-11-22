@@ -18,9 +18,12 @@ function memoryRequests(entries: Map<string, { payloadHash: string; resultRef: s
     claim: (entry: { requestId: string; payloadHash: string }) => {
       entries.set(entry.requestId, { payloadHash: entry.payloadHash, resultRef: "{}", state: "claimed" });
     },
-    complete: (requestId: string, entry: { resultRef: string }) => {
+    // The state the caller records is kept. A double that wrote `completed` regardless would
+    // hide the difference the service exists to make: a refused request is `failed`, and a
+    // reader that trusts the state must see that.
+    complete: (requestId: string, entry: { state: string; resultRef: string }) => {
       const existing = entries.get(requestId);
-      entries.set(requestId, { payloadHash: existing?.payloadHash ?? "", resultRef: entry.resultRef, state: "completed" });
+      entries.set(requestId, { payloadHash: existing?.payloadHash ?? "", resultRef: entry.resultRef, state: entry.state });
     },
   };
 }
@@ -157,7 +160,7 @@ describe("ControlService", () => {
     // identity already claimed. `docs/run-lifecycle.md` §Control actions: "A repeated request
     // ID with the same payload returns the recorded outcome; reuse with a different payload
     // fails."
-    const entries = new Map<string, { payloadHash: string; resultRef: string }>();
+    const entries = new Map<string, { payloadHash: string; resultRef: string; state?: string }>();
     const requests = memoryRequests(entries);
     let applied = 0;
     const control = service({
@@ -183,9 +186,15 @@ describe("ControlService", () => {
     const results = await Promise.allSettled([control.submit(resume), control.submit(resume)]);
 
     // One of them produced the effect; the other was answered from the claim rather than
-    // running a second resume.
+    // running a second resume. Both settled answers have to be the *same recorded outcome*,
+    // because `docs/run-lifecycle.md` §Control actions promises "a repeated request ID with
+    // the same payload returns the recorded outcome" — a test that only counted fulfilments
+    // would pass even if the second caller got an unrelated refusal.
     expect(applied).toBe(1);
-    expect(results.some((result) => result.status === "fulfilled")).toBe(true);
+    const fulfilled = results.filter((result) => result.status === "fulfilled");
+    expect(fulfilled).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")[0]).toBeDefined();
+    expect(fulfilled[0]!.status === "fulfilled" && fulfilled[0]!.value.requestId).toBe("resume-1");
   });
 
   it("records a refused action as failed rather than leaving the claim open", async () => {
@@ -193,7 +202,7 @@ describe("ControlService", () => {
     // claiming has to say what became of it. Left `claimed`, every retry would be answered
     // `unresolved_request` — a request nobody could ever resolve. A resume awaits the
     // superseded writer and can now throw at exactly that point.
-    const entries = new Map<string, { payloadHash: string; resultRef: string }>();
+    const entries = new Map<string, { payloadHash: string; resultRef: string; state?: string }>();
     const requests = memoryRequests(entries);
     const control = service({
       requests,
@@ -215,11 +224,32 @@ describe("ControlService", () => {
       }),
     ).rejects.toThrow(/would not stop/);
 
-    expect(entries.get("resume-1")?.resultRef).toBe(JSON.stringify({ requestId: "resume-1", accepted: false }));
-    // And the answer is a recorded refusal, not an open claim: a replay reports what this
-    // request came to instead of `unresolved_request`.
-    const stored = JSON.parse(entries.get("resume-1")!.resultRef) as { accepted: boolean };
+    // The row says `failed`, not `claimed`: a claim with a failure payload would still be
+    // reported as unresolved by a reader that trusts the state.
+    expect(entries.get("resume-1")?.state).toBe("failed");
+    const stored = JSON.parse(entries.get("resume-1")!.resultRef) as {
+      accepted: boolean;
+      code: string;
+      message: string;
+      effect?: { supersededGenerationStopped?: boolean };
+    };
     expect(stored.accepted).toBe(false);
+    // The refusal keeps its own code and message, so a retry learns what the first caller
+    // learned rather than receiving a success-shaped shell.
+    // `rejected_action`, because that is the code `ControlService` reports for a refused
+    // resume: the checkpoint's own code stays inside the service, and a caller acts on the
+    // control-level one.
+    expect(stored.code).toBe("rejected_action");
+    expect(stored.message).toMatch(/would not stop/);
+
+    // And a retry is refused the same way rather than returning that shell as an outcome.
+    await expect(
+      control.submit({
+        requestId: "resume-1",
+        actor,
+        action: { kind: "resume", executionId: started.executionId!, checkpointId: "checkpoint-1" },
+      }),
+    ).rejects.toThrow(/would not stop/);
   });
 
   it("fails a repeated request ID with a different payload", async () => {
@@ -566,7 +596,7 @@ describe("ControlService lifecycle transitions", () => {
 
 describe("ControlService durable request log", () => {
   it("returns the recorded outcome after a restart instead of creating a second execution", async () => {
-    const entries = new Map<string, { payloadHash: string; resultRef: string }>();
+    const entries = new Map<string, { payloadHash: string; resultRef: string; state?: string }>();
     const requests = memoryRequests(entries);
     const first = service({ requests });
     const action = {
@@ -585,7 +615,7 @@ describe("ControlService durable request log", () => {
   });
 
   it("rejects a replayed request whose payload changed", async () => {
-    const entries = new Map<string, { payloadHash: string; resultRef: string }>();
+    const entries = new Map<string, { payloadHash: string; resultRef: string; state?: string }>();
     const requests = memoryRequests(entries);
     await service({ requests }).submit({
       requestId: "request-1",

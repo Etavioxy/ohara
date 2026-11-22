@@ -182,10 +182,20 @@ export class CheckpointError extends Error {
    */
   readonly code: string;
 
-  constructor(message: string, code = "checkpoint_unusable") {
+  /**
+   * What this refusal already changed, when it changed something.
+   *
+   * `docs/run-lifecycle.md` §Checkpoints orders resume as stop-then-create, so a failure
+   * after the stop is a partial effect. A caller that recorded "nothing happened" for it
+   * would misstate the execution's state.
+   */
+  readonly effect?: { supersededGenerationStopped: boolean };
+
+  constructor(message: string, code = "checkpoint_unusable", effect?: { supersededGenerationStopped: boolean }) {
     super(message);
     this.name = "CheckpointError";
     this.code = code;
+    if (effect !== undefined) this.effect = effect;
   }
 }
 
@@ -522,7 +532,8 @@ export class CheckpointService {
 
     // Branch construction is the only way to obtain a real native session file.
     // A fabricated path would start a generation that has no file behind it.
-    if (this.#options.constructBranch === undefined) {
+    const construct = this.#options.constructBranch;
+    if (construct === undefined) {
       throw new CheckpointError("no session-branch constructor is configured; resume cannot start a generation");
     }
     // Stopped before the branch exists, not after: `docs/run-lifecycle.md` §Checkpoints
@@ -535,9 +546,28 @@ export class CheckpointService {
     // branch is cut from that file. A stop that only asked for cancellation would leave the
     // writer live at the instant of construction.
     await request.stopGeneration();
-    const branchSessionPath = await this.#options.constructBranch(position);
+    // A refusal from here on is a *partial* effect: the source generation is already stopped
+    // and no new one was published. `docs/run-lifecycle.md` §Checkpoints: "Failed
+    // construction does not publish an active generation" — it does not say the source keeps
+    // running, because it cannot: the stop came first. The error carries what was done so a
+    // caller records "the superseded generation was stopped" rather than the false
+    // reassurance that nothing happened.
+    // Caught rather than only handling `undefined`: a constructor that throws (the SDK
+    // refusing the file) and one that answers `undefined` are the same outcome for the
+    // caller, and both happen after the stop.
+    const branchSessionPath = await (async () => {
+      try {
+        return await construct(position);
+      } catch {
+        return undefined;
+      }
+    })();
     if (branchSessionPath === undefined) {
-      throw new CheckpointError("session-branch construction failed; no active generation was published");
+      throw new CheckpointError(
+        "session-branch construction failed; the superseded generation was stopped and no active generation was published",
+        "checkpoint_unusable",
+        { supersededGenerationStopped: true },
+      );
     }
 
     request.startGeneration(branchSessionPath);

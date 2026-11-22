@@ -72,6 +72,32 @@ export type ControlFailureCode =
   | "unreadable_input"
   | "unknown_execution";
 
+/**
+ * What a refused request leaves in its durable row.
+ *
+ * `docs/host-connection-protocol.md` §Request lookup: a repeated request is answered with a
+ * "failed outcome, with safe error". The code and message are the refusal the first caller
+ * received, so a retry learns the same thing the original submit did.
+ */
+function refusalOf(
+  requestId: string,
+  error: unknown,
+): { requestId: string; accepted: false; code: string; message: string; effect?: { supersededGenerationStopped: boolean } } {
+  const code = typeof (error as { code?: unknown }).code === "string"
+    ? (error as { code: string }).code
+    : "internal_error";
+  const message = error instanceof Error ? error.message : String(error);
+  // A refusal can have changed something before it failed. `docs/run-lifecycle.md`
+  // §Checkpoints orders resume as stop-then-create, so a construction failure happens after
+  // the source generation was stopped: recording "accepted: false" alone would tell a reader
+  // the execution is where it was, when its generation is gone.
+  const effect = (error as { effect?: { supersededGenerationStopped?: unknown } }).effect;
+  const stopped = effect?.supersededGenerationStopped === true;
+  return stopped
+    ? { requestId, accepted: false, code, message, effect: { supersededGenerationStopped: true } }
+    : { requestId, accepted: false, code, message };
+}
+
 export class ControlError extends Error {
   readonly code: ControlFailureCode;
 
@@ -321,11 +347,18 @@ export class ControlService {
       outcome = await this.#apply(request);
     } catch (error) {
       // `failed` rather than `claimed`: nothing took effect, because `#apply` either did not
-      // reach the effect or threw before publishing it. The error itself is the caller's
-      // answer; the row records that this request will not be resolved by retrying.
+      // reach the effect or threw before publishing it.
+      //
+      // The refusal is recorded with its own code and message, not as a bare "not accepted".
+      // `docs/host-connection-protocol.md` §Request lookup answers a repeated request with
+      // "pending, completed or failed outcome, with safe error", and
+      // `docs/run-lifecycle.md` §Control actions makes the repeated request return the
+      // recorded outcome — so the recorded outcome has to be the refusal the first caller
+      // saw. A shell naming neither would answer a retry with a success-shaped object and
+      // leave the reason nowhere.
       this.#options.requests?.complete(request.requestId, {
         state: "failed",
-        resultRef: JSON.stringify({ requestId: request.requestId, accepted: false }),
+        resultRef: JSON.stringify(refusalOf(request.requestId, error)),
       });
       throw error;
     }
@@ -351,7 +384,26 @@ export class ControlService {
         `request ${requestId} was accepted but its outcome was never recorded; it stays unresolved`,
       );
     }
+    if (stored.state === "failed") {
+      // A refused request is refused again, with the same code and message. Returning the
+      // stored payload as an outcome would present a refusal as an acceptance.
+      const refusal = JSON.parse(stored.resultRef) as { code?: unknown; message?: unknown };
+      if (typeof refusal.code === "string" && typeof refusal.message === "string") {
+        throw new ControlError(refusal.code as ControlFailureCode, refusal.message);
+      }
+      throw new ControlError("rejected_action", `request ${requestId} was refused and its reason was not recorded`);
+    }
     return { payloadHash: stored.payloadHash, outcome: JSON.parse(stored.resultRef) as ControlOutcome };
+  }
+
+  /**
+   * The refusal a failed request leaves behind.
+   *
+   * A `ControlError` carries the contract's own code; anything else is an internal failure
+   * and is recorded as such rather than dressed in a control code it did not earn.
+   */
+  #refusalOf(requestId: string, error: unknown): { requestId: string; accepted: false; code: string; message: string } {
+    return refusalOf(requestId, error);
   }
 
   async #apply(request: ControlRequest): Promise<ControlOutcome> {

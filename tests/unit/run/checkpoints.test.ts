@@ -158,6 +158,42 @@ describe("CheckpointService", () => {
     expect(order).toEqual(["stop", "construct", "start"]);
   });
 
+  it("reports that the superseded generation was stopped when construction fails", async () => {
+    // `docs/run-lifecycle.md` §Checkpoints orders resume as stop-then-create, so a
+    // construction failure happens after the stop: "Failed construction does not publish an
+    // active generation" says nothing about the source, because it is already stopped. A
+    // caller that recorded "nothing happened" would misstate where the execution is.
+    let stopped = false;
+    const checkpoints = new CheckpointService({
+      ...resumable,
+      constructBranch: () => {
+        throw new Error("the SDK refused the file");
+      },
+    });
+    const checkpoint = checkpoints.capture(base);
+
+    let failure: CheckpointError | undefined;
+    try {
+      await checkpoints.resume({
+        checkpointId: checkpoint.checkpointId,
+        expectedRevision: 1,
+        currentRevision: 1,
+        authorize: () => true,
+        stopGeneration: () => {
+          stopped = true;
+        },
+        startGeneration: () => {},
+      });
+    } catch (error) {
+      failure = error as CheckpointError;
+    }
+
+    expect(stopped).toBe(true);
+    if (failure === undefined) throw new Error("no failure captured");
+    if (failure.effect === undefined) throw new Error(`failure without effect: ${failure.message}`);
+    expect(failure.effect.supersededGenerationStopped).toBe(true);
+  });
+
   it("refuses the resume when the stop itself fails, publishing no generation", async () => {
     // `docs/run-lifecycle.md:160`: "failures must not partially activate a generation." A
     // stop that threw is exactly that failure: the source was not brought to a standstill,

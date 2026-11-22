@@ -7,7 +7,7 @@ import { ExecutionStore } from "../../../src/storage/execution-store.js";
 import { ContentObjectStore } from "../../../src/storage/content-objects.js";
 import { RecordService } from "../../../src/storage/records.js";
 import { PolicyStore } from "../../../src/storage/policies.js";
-import { buildCheckpointService } from "../../../src/host/checkpoint-composition.js";
+import { buildCheckpointService, buildSnapshotPublisher } from "../../../src/host/checkpoint-composition.js";
 import { assistantMessage, userMessage } from "../../support/session-messages.js";
 
 const roots: string[] = [];
@@ -58,31 +58,23 @@ async function describePrefix(
 }
 
 /**
- * Publishes a native prefix descriptor and answers with the reference that names it.
+ * Publishes a native prefix descriptor through the host's own publisher.
  *
- * The id is `sessionId/entryId` because that is what `buildSnapshotPublisher` writes and what
- * the resolver reads back; a fixture that chose another id would publish a descriptor the
- * checkpoint then fails to resolve.
+ * Not a hand-rolled `records.publish` with the id and envelope written out again: this test
+ * exists to check that the *composition* works, and a fixture that reproduced the publisher's
+ * id scheme by hand would pass even if `buildSnapshotPublisher` wrote a different one. The
+ * publisher is the production path, so using it is what makes the reference the checkpoint
+ * holds resolvable by the reader that resolves it.
  */
 async function publishSnapshotDescriptor(
-  store: ExecutionStore,
   records: RecordService,
   descriptor: { sessionId: string; entryId: string; bytes: number; sha256: string },
 ): Promise<string> {
-  const id = `${descriptor.sessionId}/${descriptor.entryId}`;
-  await records.publish(
-    {
-      id,
-      revision: "1",
-      kind: "session_entry",
-      content: JSON.stringify(descriptor),
-      policyRef: "checkpoint-policy",
-      recordedAt: "2026-01-02T09:00:00.000Z",
-    },
-    () => true,
-  );
-  void store;
-  return `ohara://session_entry/${id}?revision=1`;
+  return buildSnapshotPublisher({
+    records,
+    policyOfExecution: () => "checkpoint-policy",
+    now: () => "2026-01-02T09:00:00.000Z",
+  })("execution-1", descriptor);
 }
 
 afterEach(async () => {
@@ -126,7 +118,7 @@ describe("the host's checkpoint composition", () => {
     // descriptor of the source session, complete-entry byte length and prefix hash". It is
     // published from the file so the composition can verify it rather than trust it.
     const descriptor = await describePrefix(file, leafId, sessionId);
-    const snapshotRef = await publishSnapshotDescriptor(store, records, descriptor);
+    const snapshotRef = await publishSnapshotDescriptor(records, descriptor);
     const checkpoints = buildCheckpointService({
       store,
       records,
