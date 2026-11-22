@@ -103,7 +103,11 @@ function callLine(
   unresolved: ReadonlySet<string>,
   results: ReadonlyMap<string, ResolvedChildResult>,
 ): string {
-  const what = `Child execution ${call.childExecutionId} at depth ${call.depth}`;
+  // The pending-call descriptor: `docs/run-lifecycle.md:150` supplies "pending-call
+  // descriptors as ordinary input", and a descriptor that named neither the invocation nor
+  // the tool call it answers could not be related to the call the model made.
+  const what = `Invocation ${call.invocationId} (answering ${call.parentToolCallId}) `
+    + `for child execution ${call.childExecutionId} at depth ${call.depth}`;
   const result = results.get(call.invocationId);
   if (result !== undefined) {
     const produced = result.reportRef === undefined ? "" : ` It produced ${result.reportRef}.`;

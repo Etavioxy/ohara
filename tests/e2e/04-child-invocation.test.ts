@@ -349,9 +349,14 @@ describe("old set 04: a child invocation returns its result to the caller", () =
             // The result is read back with the row, the way the host's own
             // adoption does: an adopted decided slot carries the result the
             // settlement published.
+            //
+            // This lane is about restart reconciliation, not authority: the scenario writes
+            // its records under one host-user policy and never revokes it, so the authority
+            // answers yes. The denial path is checked where it belongs, in
+            // `tests/unit/rlm/invocation-result.test.ts`.
             ...(row.resultRef === undefined
               ? {}
-              : { result: readInvocationResult(row.resultRef, store, root) }),
+              : { result: readInvocationResult(row.resultRef, store, root, () => true) }),
           };
         },
       });

@@ -645,6 +645,19 @@ const dependencies: CliDependencies = {
      * The revision is the generation, because a continuation belongs to the generation it
      * was captured from and a later generation must not resolve through an earlier one.
      */
+    /**
+     * Reads a child's result, authorized by the record's own policy.
+     *
+     * `docs/tool-execution.md` §Data-flow labels keeps a child's read-set restrictions with
+     * what it produced, so authority over the caller is not authority over the child's
+     * result. One helper rather than the call repeated: the rule is the same at every site,
+     * and a site that quietly used a different principal would be a second home for it.
+     */
+    const readResultOf = (resultRef: string) =>
+      readInvocationResult(resultRef, store, dataRoot(), (policyRef) =>
+        policies.authorizes(policyRef, "host-user", resultRef, "read"),
+      );
+
     const publishContinuationState = async (executionId: string, generation: string): Promise<string> => {
       const { formatReference } = await import("../storage/reference.js");
       const invocations = store.readInvocationsOf(executionId);
@@ -652,6 +665,32 @@ const dependencies: CliDependencies = {
       const orchestration = store.readOrchestrationOf(executionId);
       // Read once: the inbox and the manifest are both views of the same rows.
       const inbox = store.readInbox(executionId);
+      // The payloads this generation's own recorded events published. Read once: the
+      // manifest is assembled from them below.
+      const eventPayloadRefs = store
+        .readEvents(executionId, (policyRef) => policies.authorizes(policyRef, "host-user", executionId, "read"), {
+          generation,
+        })
+        .flatMap((row) => (row.payloadRef === undefined ? [] : [row.payloadRef]));
+      /**
+       * Whether this principal may read the record a reference names.
+       *
+       * A reference the grammar does not accept stays out: it names nothing, and a manifest
+       * entry no reader can resolve reads as material that was lost rather than as a
+       * citation the runtime never wrote. Authorization is asked of the record itself,
+       * because the execution's policy governs the execution's records and each cited
+       * record carries its own.
+       */
+      const readableReference = (reference: string): boolean => {
+        try {
+          const parsed = parseReference(reference);
+          return records.describe(parsed.id, parsed.revision, (policyRef) =>
+            policies.authorizes(policyRef, "host-user", reference, "read"),
+          ) !== undefined;
+        } catch {
+          return false;
+        }
+      };
       // Annotated with the reader's type, not alongside it: the composer needs every field
       // this object writes, and two manually synchronized shapes would let a field the
       // reader requires go missing from the producer without the compiler saying so.
@@ -710,14 +749,14 @@ const dependencies: CliDependencies = {
         // The partition is by the reference's own kind, which `parseReference` validates: a
         // `report` or `probe` reference is a finding, an `execution` or `goal` reference is
         // a task, and everything else cited is a source.
-        contextManifest: partitionContextManifest([
-          ...inbox.flatMap((row) => row.sourceRefs),
-          ...store
-            .readEvents(executionId, (policyRef) => policies.authorizes(policyRef, "host-user", executionId, "read"), {
-              generation,
-            })
-            .flatMap((row) => (row.payloadRef === undefined ? [] : [row.payloadRef])),
-        ]),
+        // Every reference is admitted by the target record's own policy before it enters
+        // the manifest. `docs/tool-execution.md` §Data-flow labels makes derived content
+        // retain its source restrictions, and a manifest naming a record this principal may
+        // not read would publish that record's existence under the execution's policy —
+        // the aggregation would disclose what a direct read refuses.
+        contextManifest: partitionContextManifest(
+          [...inbox.flatMap((row) => row.sourceRefs), ...eventPayloadRefs].filter(readableReference),
+        ),
       };
       const id = executionId;
       await records.publish(
@@ -771,7 +810,7 @@ const dependencies: CliDependencies = {
       const resolvedResults: ResolvedChildResult[] = [];
       for (const call of continuation.calls) {
         if (call.resultRef === undefined) continue;
-        const result = readInvocationResult(call.resultRef, store, dataRoot());
+        const result = readResultOf(call.resultRef);
         if (result === undefined) {
           throw new Error(`the child result does not resolve or is not readable: ${call.resultRef}`);
         }
@@ -1033,7 +1072,7 @@ const dependencies: CliDependencies = {
           // the reconstructed caller as ordinary follow-up input." A row adopted
           // without its payload would be delivered as an empty completion, which
           // reports a result the caller never received.
-          ...(row.resultRef === undefined ? {} : { result: readInvocationResult(row.resultRef, store, dataRoot()) }),
+          ...(row.resultRef === undefined ? {} : { result: readResultOf(row.resultRef) }),
         };
       },
       launchChild: async (request) => {
@@ -1791,7 +1830,17 @@ const dependencies: CliDependencies = {
               executionId,
               "control",
             ),
-          stopGeneration: () => undefined,
+          // `docs/run-lifecycle.md` §Checkpoints: "Resume preflights … It then stops that
+          // generation and creates a new one." The stop is real, not a formality: a resume
+          // that is refused after this point must not leave the source generation running,
+          // and `:160` puts the rule plainly — "failures must not partially activate a
+          // generation". The stop settles asynchronously like every other one; what matters
+          // here is that it was asked for before the new generation exists.
+          stopGeneration: () => driver.stop(executionId).catch((error: unknown) => {
+            process.stderr.write(`the superseded generation could not be stopped: ${
+              error instanceof Error ? error.message : String(error)
+            }\n`);
+          }),
           // The branch path is what travels back; the generation row is written by
           // `publishGeneration` once the number exists.
           startGeneration: () => undefined,

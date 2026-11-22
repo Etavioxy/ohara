@@ -186,9 +186,18 @@ describe("the ordinary input a resumed generation receives", () => {
     });
 
     const lowered = input.toLowerCase();
-    for (const forbidden of ["tool_call", "tool_result", "tool-call", "checkpoint", "resume", "snapshotref"]) {
-      expect(lowered, `the resumed input describes ${forbidden}`).not.toContain(forbidden);
+    // Frame *structure*, not a recorded identifier: the pending-call descriptor names the
+    // tool call it answers (`parentToolCallId`), and that identity is exactly what
+    // `docs/run-lifecycle.md:150` asks for. What must not appear is a serialized frame — a
+    // `tool_call` / `tool_result` object a reader could mistake for native history this
+    // session does not contain.
+    for (const forbidden of ['"role":"tool"', '\"toolresult\"', "tool_result(", '{"tool', "checkpoint", "snapshotref"]) {
+      expect(lowered, `the resumed input contains ${forbidden}`).not.toContain(forbidden);
     }
+    // And no word from the checkpoint machinery reaches the agent: `concepts.md §3a` keeps
+    // it invisible, so an input describing it would expose a mechanism the model is not a
+    // party to.
+    expect(lowered).not.toContain("resume");
   });
 
   it("repeats no external command the earlier generation ran", () => {
@@ -207,5 +216,42 @@ describe("the ordinary input a resumed generation receives", () => {
 
     expect(input.trim().length).toBeGreaterThan(0);
     expect(input.toLowerCase()).toContain("no recorded");
+  });
+
+  it("delivers what the live path delivers for the same child", () => {
+    // A resumed generation is a caller, and `docs/run-lifecycle.md` §Checkpoints says it is
+    // supplied the persisted outcome "as ordinary input". What a caller normally receives
+    // from `rlm` is the settled result: outcome, unresolved work, and the reference to what
+    // the child produced (`src/pi/rlm-tool.ts` answers `result.reportRef` as its content).
+    // The body is read through `context.open`, not pushed into the tool result.
+    //
+    // So the mechanical rule this test fixes is *equivalence with the live path*: every
+    // field the live path hands a caller must appear in the resumed input. Supplying more —
+    // the report body itself — would make a resume unlike every other delivery, and would
+    // also push a document the model never asked for into the prompt.
+    const live = {
+      outcome: "completed" as const,
+      invocationId: "invocation-1",
+      reportRef: "ohara://report/child-finding?revision=1",
+      unresolved: [] as string[],
+    };
+    const input = composeResumeInput({
+      ...base,
+      calls: [settledCall],
+      resolvedResults: [{
+        invocationId: live.invocationId,
+        childExecutionId: "child-1",
+        outcome: live.outcome,
+        reportRef: live.reportRef,
+        supportedFindingRefs: [],
+        unresolvedQuestions: live.unresolved,
+      }],
+    });
+
+    // Every field the live path carries is present.
+    expect(input).toContain(live.outcome);
+    expect(input).toContain(live.reportRef);
+    // And nothing the live path withholds is invented.
+    expect(input).not.toContain("the analysis concluded");
   });
 });
