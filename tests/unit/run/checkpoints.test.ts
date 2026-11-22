@@ -131,6 +131,58 @@ describe("CheckpointService", () => {
     expect(order).toEqual(["authorize", "stop", "start"]);
   });
 
+  it("stops the superseded generation before it constructs the branch", () => {
+    // `docs/run-lifecycle.md` §Checkpoints: "It then stops that generation and creates a
+    // new one." Branch construction *is* creation — `SessionManager.createBranchedSession`
+    // produces a new native file and identity — so a stop placed after it would let the
+    // source keep writing while the branch snapshots the same prefix.
+    const order: string[] = [];
+    const checkpoints = new CheckpointService({
+      ...resumable,
+      constructBranch: () => {
+        order.push("construct");
+        return "/tmp/branch.jsonl";
+      },
+    });
+    const checkpoint = checkpoints.capture(base);
+
+    checkpoints.resume({
+      checkpointId: checkpoint.checkpointId,
+      expectedRevision: 1,
+      currentRevision: 1,
+      authorize: () => true,
+      stopGeneration: () => order.push("stop"),
+      startGeneration: () => order.push("start"),
+    });
+
+    expect(order).toEqual(["stop", "construct", "start"]);
+  });
+
+  it("refuses the resume when the stop itself fails, publishing no generation", () => {
+    // `docs/run-lifecycle.md:160`: "failures must not partially activate a generation." A
+    // stop that threw is exactly that failure: the source was not brought to a standstill,
+    // so starting the branch beside it would give one execution two live generations.
+    let started = false;
+    const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
+    const checkpoint = checkpoints.capture(base);
+
+    expect(() =>
+      checkpoints.resume({
+        checkpointId: checkpoint.checkpointId,
+        expectedRevision: 1,
+        currentRevision: 1,
+        authorize: () => true,
+        stopGeneration: () => {
+          throw new CheckpointError("the session could not be stopped");
+        },
+        startGeneration: () => {
+          started = true;
+        },
+      }),
+    ).toThrow(/could not be stopped/);
+    expect(started).toBe(false);
+  });
+
   it("does not disturb the active generation when the preflight fails", () => {
     const checkpoints = new CheckpointService({ ...resumable, constructBranch: () => "/tmp/branch.jsonl" });
     const checkpoint = checkpoints.capture(base);

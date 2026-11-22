@@ -100,6 +100,17 @@ export interface ResumeRequest {
   expectedRevision: number;
   currentRevision: number;
   authorize(): boolean;
+  /**
+   * Stops the generation this checkpoint supersedes.
+   *
+   * Called before the branch is constructed, so the order is the one
+   * `docs/run-lifecycle.md` §Checkpoints states: "It then stops that generation and creates
+   * a new one". A throw refuses the resume — `:160`, "failures must not partially activate
+   * a generation" — which is why the seam is synchronous: a caller that had to await a
+   * promise could not report the refusal from inside this synchronous operation, and the
+   * observable requirement is that the superseded session takes no further work, not that
+   * its abort promise has settled.
+   */
   stopGeneration(): void;
   startGeneration(branchSessionPath: string): void;
 }
@@ -497,12 +508,17 @@ export class CheckpointService {
     if (this.#options.constructBranch === undefined) {
       throw new CheckpointError("no session-branch constructor is configured; resume cannot start a generation");
     }
+    // Stopped before the branch exists, not after: `docs/run-lifecycle.md` §Checkpoints
+    // states the order as "It then stops that generation and creates a new one", and branch
+    // construction is itself creation — `SessionManager.createBranchedSession` produces a
+    // new native file and identity. Stopping afterwards would let the source write while
+    // the branch snapshots it.
+    request.stopGeneration();
     const branchSessionPath = this.#options.constructBranch(position.sessionId, position.resumeEntryId);
     if (branchSessionPath === undefined) {
       throw new CheckpointError("session-branch construction failed; no active generation was published");
     }
 
-    request.stopGeneration();
     request.startGeneration(branchSessionPath);
 
     return {

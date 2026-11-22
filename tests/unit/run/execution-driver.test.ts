@@ -202,6 +202,51 @@ describe("ExecutionDriver", () => {
     expect(observed).toEqual([]);
   });
 
+  it("detaches a superseded session without settling the execution as stopped", async () => {
+    // Resume needs the old generation out of the way without the execution being moved to
+    // `stopped`: `docs/run-lifecycle.md` §Checkpoints has resume stop that generation and
+    // create a new one, and a `stop` here would `settleStop` the execution — advancing the
+    // revision the resume is about to move to `running`. What has to become true
+    // synchronously is that the old session takes no further work.
+    const session = new FakeSession();
+    const control = new ControlService({ readInput: () => "input" });
+    const started = control.submit({
+      requestId: "r1",
+      actor: { principalId: "user-1" },
+      action: { kind: "start", aboutMeRef: "ohara://input/about-me", whitherRef: "ohara://input/whither" },
+    });
+    const executionId = started.executionId!;
+    const driver = new ExecutionDriver({
+      host: new SessionHost({ async open() { return session; } }),
+      control: () => control,
+    });
+    await driver.start({ ...launch, executionId }, "do the thing");
+    const revisionBefore = control.revisionOf(executionId);
+
+    driver.abandon(executionId);
+
+    // Out of the driver's hands at once, and still `running`: the resume owns that state.
+    expect(driver.isRunning(executionId)).toBe(false);
+    expect(control.stateOf(executionId)).toBe("running");
+    expect(control.revisionOf(executionId)).toBe(revisionBefore);
+    // And a delivery can no longer reach it.
+    expect(await driver.deliver(executionId, "more")).toBe(false);
+    // Aborting is asynchronous, but it was requested.
+    await Promise.resolve();
+    expect(session.aborted).toBe(true);
+  });
+
+  it("detaches nothing when the execution has no live session", () => {
+    // A resume whose source generation already ended: the detach is not an error, because
+    // there is nothing left to take work away from.
+    const driver = new ExecutionDriver({
+      host: new SessionHost({ async open() { return new FakeSession(); } }),
+      control: () => new ControlService({ readInput: () => "input" }),
+    });
+
+    expect(() => driver.abandon("nothing-here")).not.toThrow();
+  });
+
   it("delivers the continuation a settled turn asks for instead of settling", async () => {
     // `docs/rlm-runtime.md` §Goal Harness: "For an unfulfilled goal, automatic
     // continuation consumes a persisted goal round before delivering the next

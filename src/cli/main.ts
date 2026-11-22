@@ -653,10 +653,23 @@ const dependencies: CliDependencies = {
      * result. One helper rather than the call repeated: the rule is the same at every site,
      * and a site that quietly used a different principal would be a second home for it.
      */
-    const readResultOf = (resultRef: string) =>
-      readInvocationResult(resultRef, store, dataRoot(), (policyRef) =>
-        policies.authorizes(policyRef, "host-user", resultRef, "read"),
+    const readResultOf = (resultRef: string) => {
+      // The grant is keyed by the record's own logical id, not by the reference string:
+      // `Policies.authorizes` matches `grant.resourceId === resourceId` exactly, and a
+      // reference carries `ohara://kind/id?revision=…`, so passing it would deny every
+      // legitimate grant. Every other call site in this file passes the id.
+      let id: string;
+      try {
+        id = parseReference(resultRef).id;
+      } catch {
+        // A reference the grammar rejects names nothing, and no authority can make it
+        // resolve; reporting "not readable" is the same answer as a missing record.
+        return undefined;
+      }
+      return readInvocationResult(resultRef, store, dataRoot(), (policyRef) =>
+        policies.authorizes(policyRef, "host-user", id, "read"),
       );
+    };
 
     const publishContinuationState = async (executionId: string, generation: string): Promise<string> => {
       const { formatReference } = await import("../storage/reference.js");
@@ -677,19 +690,24 @@ const dependencies: CliDependencies = {
        *
        * A reference the grammar does not accept stays out: it names nothing, and a manifest
        * entry no reader can resolve reads as material that was lost rather than as a
-       * citation the runtime never wrote. Authorization is asked of the record itself,
-       * because the execution's policy governs the execution's records and each cited
-       * record carries its own.
+       * citation the runtime never wrote. Authorization is asked of the record's own policy
+       * and keyed by its logical id — the grant form `Policies.authorizes` matches.
+       *
+       * A read that fails is *not* the same as a reference that names nothing, so the two
+       * are separated: only the parse is guarded here, and a `describe` that throws is left
+       * to propagate. Swallowing it would drop a citation because storage was unavailable,
+       * which reports an incomplete manifest as a complete one.
        */
       const readableReference = (reference: string): boolean => {
+        let parsed: { id: string; revision: string };
         try {
-          const parsed = parseReference(reference);
-          return records.describe(parsed.id, parsed.revision, (policyRef) =>
-            policies.authorizes(policyRef, "host-user", reference, "read"),
-          ) !== undefined;
+          parsed = parseReference(reference);
         } catch {
           return false;
         }
+        return records.describe(parsed.id, parsed.revision, (policyRef) =>
+          policies.authorizes(policyRef, "host-user", parsed.id, "read"),
+        ) !== undefined;
       };
       // Annotated with the reader's type, not alongside it: the composer needs every field
       // this object writes, and two manually synchronized shapes would let a field the
@@ -813,6 +831,17 @@ const dependencies: CliDependencies = {
         const result = readResultOf(call.resultRef);
         if (result === undefined) {
           throw new Error(`the child result does not resolve or is not readable: ${call.resultRef}`);
+        }
+        // The payload has to be the result *of this call*. `docs/run-lifecycle.md:140`
+        // makes `continuationRef` resolve the call graph and its pending child results, so a
+        // payload bound to another invocation — a corrupt record, or a reference written
+        // against the wrong id — is not this call's outcome. Accepting it would attach one
+        // child's answer to another child's line, which is worse than reporting it missing:
+        // a reader would act on work that belongs elsewhere.
+        if (result.invocationId !== call.invocationId) {
+          throw new Error(
+            `the child result names invocation ${result.invocationId}, not ${call.invocationId}: ${call.resultRef}`,
+          );
         }
         resolvedResults.push({
           invocationId: result.invocationId,
@@ -1830,17 +1859,14 @@ const dependencies: CliDependencies = {
               executionId,
               "control",
             ),
-          // `docs/run-lifecycle.md` §Checkpoints: "Resume preflights … It then stops that
-          // generation and creates a new one." The stop is real, not a formality: a resume
-          // that is refused after this point must not leave the source generation running,
-          // and `:160` puts the rule plainly — "failures must not partially activate a
-          // generation". The stop settles asynchronously like every other one; what matters
-          // here is that it was asked for before the new generation exists.
-          stopGeneration: () => driver.stop(executionId).catch((error: unknown) => {
-            process.stderr.write(`the superseded generation could not be stopped: ${
-              error instanceof Error ? error.message : String(error)
-            }\n`);
-          }),
+          // `docs/run-lifecycle.md` §Checkpoints: "It then stops that generation and
+          // creates a new one", and `:160`: "failures must not partially activate a
+          // generation". Detaching rather than `driver.stop`, because stop settles the
+          // execution as `stopped` and advances its revision — the state the resume is
+          // about to move to `running`. What the contract requires here is that the
+          // superseded generation takes no further work once the branch exists, and
+          // detaching establishes that synchronously, before the branch is built.
+          stopGeneration: () => driver.abandon(executionId),
           // The branch path is what travels back; the generation row is written by
           // `publishGeneration` once the number exists.
           startGeneration: () => undefined,

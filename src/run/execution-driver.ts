@@ -209,6 +209,35 @@ export class ExecutionDriver {
     this.#options.control().settleStop(executionId);
   }
 
+  /**
+   * Detaches a session from the driver without settling the execution as stopped.
+   *
+   * Resume needs this and `stop` is the wrong tool: `stop` captures a checkpoint and calls
+   * `settleStop`, which moves the execution to `stopped` and advances its revision exactly
+   * when the resume is about to move it to `running`. What resume has to guarantee is that
+   * the superseded session accepts no further work and is not reachable by a later
+   * `deliver`, and that is what detaching states.
+   *
+   * The abort is not awaited, because the caller is a synchronous control action and cannot
+   * await. Cancelling a session is not the same as waiting for the model to stop speaking:
+   * the requirement `docs/run-lifecycle.md` §Checkpoints states is that the old generation
+   * no longer receives input after the new one exists, and the detach establishes that
+   * before the first line of the abort runs.
+   */
+  abandon(executionId: string): void {
+    const session = this.#sessions.get(executionId);
+    if (session === undefined) return;
+    this.#sessions.delete(executionId);
+    void session.abort().catch((error: unknown) => {
+      // Reported rather than thrown: the session is already unreachable through this
+      // driver, and an abort that failed is a fact about the provider connection rather
+      // than a reason to fail a resume that has already been decided.
+      process.stderr.write(`the abandoned generation could not be aborted: ${
+        error instanceof Error ? error.message : String(error)
+      }\n`);
+    });
+  }
+
   /** Reports whether an execution has a live session. */
   isRunning(executionId: string): boolean {
     return this.#sessions.has(executionId);
