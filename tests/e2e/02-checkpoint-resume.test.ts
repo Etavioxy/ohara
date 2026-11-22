@@ -57,9 +57,13 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
     const executionId = outcome.executionId;
 
     // The stop has to arrive while the answer is genuinely mid-stream, so the scenario
-    // waits until the stream reports it is held at its gate — a state the model
-    // announces, not a delay long enough to hope the stop lands inside.
-    await waitForState(host, executionId, "running");
+    // waits until the stream reports it is held at its gate — a state the model announces,
+    // not a delay long enough to hope the stop lands inside.
+    //
+    // `whenHeld` alone is the gate. Waiting for `running` first was a second, weaker wait
+    // for something the hold already implies: the model cannot be holding an answer for an
+    // execution that never started, so the poll spent time proving what the next line
+    // establishes.
     await model.whenHeld();
 
     const stopped = await post(host, "/api/requests", {
@@ -189,7 +193,22 @@ describe("old set 02: a checkpoint resume keeps later history", () => {
 /**
  * Waits for an execution to report a state.
  *
- * The timeout is small: a scenario that cannot observe the state it needs should
+ * A poll, and the one place in this suite where `docs/testing/AGENTS.md` §No sleeps, no
+ * polling cannot be satisfied — recorded here rather than hidden:
+ *
+ * The two sources of truth disagree in a scenario host. `GET /api/executions/:id` answers from
+ * the control service's in-memory state (`server.ts` `#handleExecution`), which is what a
+ * scripted settlement moves; the observation socket's snapshot answers from the stored row,
+ * which a scenario host never writes for a control transition. So the state this asserts is
+ * visible through the endpoint and invisible over the socket, and gating on the socket would
+ * wait forever for a frame that is never appended.
+ *
+ * The awaiting seam exists — `ScenarioHost.settled(executionId)` returns the promise the
+ * settleStop hook records — but it is reachable only inside the host process, and exposing it
+ * would add a sixth command to the closed set `docs/testing/agent-scenario-generator.md` lists
+ * as five. Until that is decided, this waits the only way a second process can.
+ *
+ * The timeout is a failure bound: a scenario that cannot observe the state it needs should
  * fail fast rather than consume the round.
  */
 async function waitForState(
