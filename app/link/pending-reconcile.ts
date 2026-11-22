@@ -10,6 +10,7 @@
  * Only a host/request pair is needed for a lookup, including after a reload.
  */
 
+import { ControlRefusal } from "./control.js";
 import type { PendingRequestKey } from "./pending-requests.js";
 import { TERMINAL_EXECUTION_STATES, type ExecutionState } from "./projection-store.js";
 
@@ -17,6 +18,8 @@ import { TERMINAL_EXECUTION_STATES, type ExecutionState } from "./projection-sto
 export interface ReconciledOutcome {
   requestId: string;
   state: string;
+  /** The host's own account of a refusal, when it recorded one. */
+  detail?: string;
 }
 
 /** One submission whose answer arrived, and what the answer was. */
@@ -36,6 +39,20 @@ export interface SettledSubmission {
 export function isSettled(state: string): boolean {
   return TERMINAL_EXECUTION_STATES.has(state as ExecutionState);
 }
+
+/**
+ * What a lookup failure means for the submission that asked.
+ *
+ * `docs/host-connection-protocol.md` §Request lookup answers a repeated request with
+ * "pending, completed or failed outcome, with safe error". A refusal is an *answer* — the
+ * host read the request and declined it — so the submission is settled and the reason is
+ * kept. A transport failure is not: the host may have recorded the request and acted, so the
+ * reference stays outstanding and the next sweep asks again.
+ *
+ * Telling the two apart here is what keeps a refused submission from staying pending
+ * forever. The distinction cannot be made at the `ask` boundary, because that is where the
+ * two arrive looking alike.
+ */
 
 /**
  * Asks one host about the submissions addressed to it, returning what it answered.
@@ -63,7 +80,15 @@ export async function reconcileOutstanding(
     let outcome: ReconciledOutcome;
     try {
       outcome = await ask(entry.requestId);
-    } catch {
+    } catch (error) {
+      // A refusal is an answer and settles the submission; anything else is a read that
+      // failed and leaves it outstanding. Reporting both as "still pending" was the defect
+      // this branch exists to end: a refused submission could never settle.
+      if (!(error instanceof ControlRefusal)) continue;
+      settled.push({
+        key: entry,
+        outcome: { requestId: entry.requestId, state: "failed", detail: error.detail ?? error.message },
+      });
       continue;
     }
     if (!isSettled(outcome.state)) continue;

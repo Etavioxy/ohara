@@ -2130,6 +2130,22 @@ const dependencies: CliDependencies = {
     // the execution row and the native entry index, so a frame carries the same
     // facts a snapshot would rather than a second copy that could disagree.
     publishStoredEvents(store, observation);
+    // `docs/pi-integration.md` §Session ownership: "Host shutdown cancels and disposes its
+    // sessions." The serving process outlives this call, so the handler that brings it down
+    // belongs here, where the sessions are in scope. Without it every live AgentSession went
+    // un-aborted and un-disposed on SIGINT: its listeners stayed attached and its native
+    // writer was never brought to rest. The process exit hid the omission, because the
+    // operating system reclaims the handles and nothing reports the session that was never
+    // cancelled.
+    const shutdown = (): void => {
+      void sessions
+        .shutdown()
+        .catch(() => undefined)
+        .then(() => server.close())
+        .finally(() => process.exit(0));
+    };
+    process.once("SIGINT", shutdown);
+    process.once("SIGTERM", shutdown);
     return {
       origin: published.origin,
       port: published.port,
