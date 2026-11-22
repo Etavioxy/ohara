@@ -17,7 +17,6 @@ describe("assembleShell", () => {
   function harness() {
     const registered = new Map<string, (...args: unknown[]) => unknown>();
     const windows: { url?: string; options: MainWindowOptions }[] = [];
-    const bridgeBridge: Record<string, unknown>[] = [];
 
     const electron = {
       ipcMain: {
@@ -34,7 +33,6 @@ describe("assembleShell", () => {
           isFocused: (): boolean => false,
         };
       },
-      exposeBridge: (bridge: Record<string, unknown>): void => void bridgeBridge.push(bridge),
       shell: { openExternal: async (): Promise<void> => undefined },
       dialog: { pickFiles: async (): Promise<string[]> => [] },
       notification: { show: async (): Promise<void> => undefined },
@@ -51,7 +49,7 @@ describe("assembleShell", () => {
       closeWindow: async (): Promise<void> => undefined,
     };
 
-    return { electron, runtime, registered, windows, bridgeBridge };
+    return { electron, runtime, registered, windows };
   }
 
   it("registers every IPC channel the contract names", async () => {
@@ -75,13 +73,17 @@ describe("assembleShell", () => {
     );
   });
 
-  it("exposes a bridge that passes the surface check", async () => {
-    const { electron, runtime, bridgeBridge } = harness();
-    await assembleShell({ electron, runtime, preloadPath: "/app/preload.cjs", workspaceUrl: "app://ohara" });
-    const { assertBridgeSurface } = await import("../../../desktop/src/bridge-surface.js");
+  it("does not hand the bridge to the renderer from the main process", async () => {
+    // §Preload capabilities: the bridge reaches the renderer through the preload's
+    // `contextBridge.exposeInMainWorld`, which runs in the preload's own process. A main process
+    // that handed it over would need a channel to do it, and a channel is something any frame can
+    // ask on — the door the narrow bridge closes. So this asserts the *absence* of that seam: an
+    // `exposeBridge` on the shell object would be the wrong one.
+    const { electron, runtime } = harness();
+    const shell = await assembleShell({ electron, runtime, preloadPath: "/app/preload.cjs", workspaceUrl: "app://ohara" });
 
-    expect(bridgeBridge).toHaveLength(1);
-    expect(() => assertBridgeSurface(bridgeBridge[0]!)).not.toThrow();
+    expect((electron as unknown as Record<string, unknown>)["exposeBridge"]).toBeUndefined();
+    expect(shell.bridge).toBeDefined();
   });
 
   it("creates the window with the security options, not with defaults", async () => {

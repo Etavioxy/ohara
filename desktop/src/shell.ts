@@ -18,6 +18,7 @@ import { buildBridge } from "./bridge.js";
 import { discoverHost, type DiscoveryDependencies } from "./host-discovery.js";
 import { registerBridgeChannels } from "./ipc-main.js";
 import { windowOptionsFor, type MainWindowOptions, type WindowBounds } from "./main-window.js";
+import type { NotificationRequest } from "./notifications.js";
 
 /** The part of Electron this assembly uses. */
 export interface ElectronShell {
@@ -29,11 +30,9 @@ export interface ElectronShell {
     show(): void;
     isFocused(): boolean;
   };
-  /** Hands the bridge to the preload, which is where the renderer gets it. */
-  exposeBridge(bridge: Record<string, unknown>): void;
   shell: { openExternal(url: string): Promise<void> };
   dialog: { pickFiles(options: { extensions: string[] }): Promise<string[]> };
-  notification: { show(request: { title: string; body: string }): Promise<void> };
+  notification: { show(request: NotificationRequest): Promise<void> };
 }
 
 /** What the shell can read and do outside Electron. */
@@ -122,8 +121,6 @@ export async function assembleShell(input: AssembleInput): Promise<AssembledShel
     windowOptionsFor({ preloadPath: input.preloadPath, bounds: runtime.restoredBounds?.() }),
   );
   await window.load(input.workspaceUrl);
-
-  electron.exposeBridge(bridge as unknown as Record<string, unknown>);
 
   // The handlers are read off the bridge rather than written again here: a second list is a second
   // place for the surface to drift, and `registerBridgeChannels` refuses a set that does not match.

@@ -64,6 +64,23 @@ describe("check coverage", () => {
     expect(unit).toContain("tests/unit");
   });
 
+  it("names a preload file the build actually produces", async () => {
+    // This was wrong: `main.ts` pointed at `preload.cjs` while the build emitted `preload.js`, so
+    // the window loaded no preload and the renderer received no bridge. Every unit test of the
+    // bridge object still passed, because the object existed — nothing checked that Electron was
+    // ever given the file it lives in.
+    const main = await readFile(join(root, "desktop", "src", "main.ts"), "utf8");
+    const named = /preloadPath = join\(import\.meta\.dirname, "([^"]+)"\)/.exec(main)?.[1];
+
+    expect(named, "main.ts names no preload file").toBeDefined();
+    // `desktop/tsconfig.build.json` compiles `src/**/*.ts` to `dist/`, keeping the stem.
+    const stem = named!.replace(/\.c?js$/, "");
+    const source = join(root, "desktop", "src", `${stem}.ts`);
+    await expect(readFile(source, "utf8")).resolves.toContain("contextBridge");
+    // And the emitted name has to be the one this config produces from that source.
+    expect(named).toBe("preload.js");
+  });
+
   it("keeps the desktop's dependency on electron out of the application's", async () => {
     // The shell needs Electron; the CLI and the host must not, or `build:binary` would try to
     // compile a native binary into the command-line tool.

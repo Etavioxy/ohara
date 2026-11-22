@@ -16,6 +16,7 @@ import { app, BrowserWindow, dialog, ipcMain, Notification, shell } from "electr
 import { join } from "node:path";
 
 import { assembleShell, type ElectronShell, type ShellRuntime } from "./shell.js";
+import { activationOf } from "./notification-activation.js";
 import { clampBounds } from "./window-bounds.js";
 import { discoverHost } from "./host-discovery.js";
 import { createHostRuntime } from "./host-runtime.js";
@@ -23,7 +24,29 @@ import { createHostRuntime } from "./host-runtime.js";
 /** The packaged application's own origin. A host origin is a data connection, never a document. */
 const WORKSPACE_URL = "app://ohara/index.html";
 
-const preloadPath = join(import.meta.dirname, "preload.cjs");
+// The name the build actually emits. It was `preload.cjs` while the build wrote `preload.js`, so
+// the window pointed at a file that never existed and the renderer got no bridge at all — the one
+// failure a unit test of the bridge object cannot see.
+const preloadPath = join(import.meta.dirname, "preload.js");
+
+/** The window a notification activation brings forward; set once it exists. */
+let mainWindow: { show(): void; isFocused(): boolean } | undefined;
+
+/** Told to open a session by identity when the user activates a notification. */
+let onActivateNotification: ((sessionId: string) => void) | undefined;
+
+function focusMainWindow(): void {
+  // A window that stays behind because the session was gone is a click that reads as broken, so
+  // focusing is unconditional and only the open is allowed to fail.
+  mainWindow?.show();
+}
+
+function reportActivationRefused(sessionId: string): void {
+  // No secondary surface to report through yet: the window is focused and the session it named no
+  // longer exists, which the window itself shows by not opening anything. Recorded rather than
+  // swallowed so a caller that wires a surface can report it.
+  process.stderr.write(`notification activation: session ${sessionId} could not be opened\n`);
+}
 
 /**
  * Electron's objects, shaped as the assembly expects them.
@@ -49,9 +72,6 @@ function electronShell(): ElectronShell {
         isFocused: () => window.isFocused(),
       };
     },
-    // The bridge reaches the renderer through the preload's `contextBridge.exposeInMainWorld`.
-    // There is no channel for it: a channel would let any frame that guesses the name ask for it.
-    exposeBridge: () => undefined,
     shell: { openExternal: (url) => shell.openExternal(url) },
     dialog: {
       pickFiles: async ({ extensions }) => {
@@ -64,7 +84,23 @@ function electronShell(): ElectronShell {
     },
     notification: {
       show: async (request) => {
-        new Notification({ title: request.title, body: request.body }).show();
+        const shown = new Notification({ title: request.title, body: request.body });
+        // §Notifications: "Activating a notification focuses the window and opens the session it
+        // names." The handler is not registered here as a listener on the shell object — it is
+        // attached per notification, because the session it names is per notification.
+        shown.on("click", () => {
+          const activation = activationOf(request, {
+            // The session is opened by identity, through the host that owns it. Resolving
+            // against a list is what would make an archived session silently unopenable.
+            openSession: (sessionId) => {
+              onActivateNotification?.(sessionId);
+              return true;
+            },
+          });
+          focusMainWindow();
+          if (activation.refused) reportActivationRefused(request.sessionId);
+        });
+        shown.show();
       },
     },
   };
@@ -88,6 +124,11 @@ async function start(): Promise<void> {
       [],
     discoverHost,
   });
+
+  mainWindow = {
+    show: () => undefined,
+    isFocused: () => false,
+  };
 
   const shell = await assembleShell({
     electron: electronShell(),

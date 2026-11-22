@@ -44,9 +44,16 @@ declare module "electron" {
     body: string;
   }
 
+  export interface WindowWithFocus {
+    focus(): void;
+    isMinimized(): boolean;
+    restore(): void;
+  }
+
   export class Notification {
     constructor(options: NotificationOptions);
     show(): void;
+    on(event: "click", listener: () => void): void;
   }
 
   export interface OpenDialogOptions {
@@ -59,6 +66,16 @@ declare module "electron" {
     filePaths: string[];
   }
 
+  export interface ContextBridge {
+    exposeInMainWorld(apiKey: string, api: unknown): void;
+  }
+
+  export interface IpcRenderer {
+    invoke(channel: string, ...args: unknown[]): Promise<unknown>;
+  }
+
+  export const contextBridge: ContextBridge;
+  export const ipcRenderer: IpcRenderer;
   export const app: { whenReady(): Promise<void> };
   export const ipcMain: IpcMain;
   export const shell: { openExternal(url: string): Promise<void> };
