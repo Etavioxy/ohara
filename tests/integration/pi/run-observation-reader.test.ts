@@ -25,7 +25,12 @@ describe("authorized run observation facts", () => {
     roots.push(root);
     const store = await ExecutionStore.open(root);
     try {
-      store.recordExecution({ id: "root", rootRunId: "root", role: "main", activeGeneration: "1", state: "waiting", revision: 2 });
+      // The start facts are what an unnamed session is displayed by; they are carried on the
+      // snapshot, which is a third path a row becomes what a client sees.
+      store.recordExecution({
+        id: "root", rootRunId: "root", role: "main", activeGeneration: "1", state: "waiting", revision: 2,
+        startedAt: "2026-01-02T09:00:00.000Z", firstTaskSummary: "Map the parser",
+      });
       for (const id of ["child", "denied-child"]) {
         store.recordExecution({ id, rootRunId: "root", parentId: "root", role: "child", activeGeneration: "1", state: "running", revision: 1 });
       }
@@ -52,7 +57,8 @@ describe("authorized run observation facts", () => {
 
       const snapshot = reader.snapshot("reader", "root");
       expect(snapshot?.executions).toEqual([
-        { id: "root", role: "main", generation: "1", state: "waiting", revision: 2, activeEntryRefs: [] },
+        { id: "root", role: "main", generation: "1", state: "waiting", revision: 2, activeEntryRefs: [],
+          startedAt: "2026-01-02T09:00:00.000Z", firstTaskSummary: "Map the parser" },
         { id: "child", parentId: "root", role: "child", generation: "1", state: "running", revision: 1,
           activeEntryRefs: [store.readEvents("child", () => true)[0]!.payloadRef] },
       ]);

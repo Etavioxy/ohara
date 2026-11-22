@@ -114,6 +114,20 @@ describe("the execution's start and opening task", () => {
     await store.close();
   });
 
+  it("carries the start facts on the run listing too", async () => {
+    // `readRunExecutions` is a second place a row becomes what a client sees, beside `readExecution`.
+    // It had its own field-by-field mapping, and that is exactly the shape where one path is updated
+    // and the other is not: the round-trip above would stay green while a viewer listing a run saw
+    // rows with no start time.
+    const store = await ExecutionStore.open(await root());
+    store.recordExecution({ ...row, startedAt: "2026-01-02T09:00:00.000Z", firstTaskSummary: "Name the parser" });
+
+    const [listed] = store.readRunExecutions("execution-1");
+    expect(listed?.startedAt).toBe("2026-01-02T09:00:00.000Z");
+    expect(listed?.firstTaskSummary).toBe("Name the parser");
+    await store.close();
+  });
+
   it("adds the columns to a store an earlier build created", async () => {
     // `create table if not exists` leaves an existing table alone, so without the migration every
     // persistent installation would fail to write these fields. The old table is built here by

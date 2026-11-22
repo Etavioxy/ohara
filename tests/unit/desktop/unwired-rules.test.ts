@@ -89,8 +89,7 @@ async function allModules(): Promise<string[]> {
     .map((entry) => entry.replace(/\.ts$/, ""));
 }
 
-/** Every module under `desktop/src` that imports `module`. */
-async function importersOf(module: string): Promise<string[]> {
+/** Every module under `desktop/src` that imports `module`. */async function importersOf(module: string): Promise<string[]> {
   const { readdir } = await import("node:fs/promises");
   const importers: string[] = [];
   for (const entry of await readdir(root)) {
@@ -100,3 +99,28 @@ async function importersOf(module: string): Promise<string[]> {
   }
   return importers;
 }
+
+describe("the entry point's own unassigned seams", () => {
+  /**
+   * `main.ts` is an entry point, so the module scan above skips it: nothing imports it and it
+   * cannot be executed without a real Electron. That exemption is why a seam inside it can be
+   * declared, optional-called and never assigned while every check stays green — which is what
+   * happened to `onActivateNotification`. A notification click focused the window and reported
+   * that it had opened the session, because the assembly answered `true` without checking.
+   *
+   * The check is narrow and syntactic on purpose: it reads the one call site whose answer decides
+   * whether the shell claims to have opened something. A general "unassigned variable" scan would
+   * flag deliberate seams, and an unreadable rule is one that gets deleted.
+   */
+  it("never reports an open when nothing is wired to open it", async () => {
+    const source = await readFile(join(root, "main.ts"), "utf8");
+    const call = /openSession:\s*\(sessionId\)\s*=>\s*\{([\s\S]*?)\n\s*\},/.exec(source)?.[1] ?? "";
+
+    expect(call, "main.ts declares no openSession callback for a notification activation").not.toBe("");
+    // The callback must be able to answer "no". Answering `true` unconditionally is exactly how
+    // an unwired shell reports success, and `activationOf` trusts whatever it is told.
+    expect(call, "openSession answers true even when no handler is assigned").toMatch(
+      /if \(onActivateNotification === undefined\) return false;/,
+    );
+  });
+});

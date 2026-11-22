@@ -119,8 +119,14 @@ function electronShell(): ElectronShell {
           const activation = activationOf(request, {
             // The session is opened by identity, through the host that owns it. Resolving
             // against a list is what would make an archived session silently unopenable.
+            //
+            // `false` when nothing is wired to open it. The earlier form answered `true`
+            // unconditionally, so a shell with no open route reported that it had opened the
+            // session — the one thing `activationOf`'s `openSession` contract asks a caller not to
+            // do, and the reason its own test could pass while the assembly did nothing.
             openSession: (sessionId) => {
-              onActivateNotification?.(sessionId);
+              if (onActivateNotification === undefined) return false;
+              onActivateNotification(sessionId);
               return true;
             },
           });
