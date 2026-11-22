@@ -51,6 +51,11 @@ describe("windowOptionsFor", () => {
       width: 1280,
       height: 800,
     });
-    expect(windowOptionsFor({ preloadPath: "/p.cjs" }).width).toBeGreaterThan(0);
+    // The default size exactly, not "a positive number": the assertion used to check only
+    // `> 0`, so any wrong default passed it.
+    const defaults = windowOptionsFor({ preloadPath: "/p.cjs" });
+    expect({ width: defaults.width, height: defaults.height }).toEqual({ width: 1280, height: 800 });
+    expect(defaults.x).toBeUndefined();
+    expect(defaults.y).toBeUndefined();
   });
 });

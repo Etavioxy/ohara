@@ -69,14 +69,25 @@ describe("trayEntries", () => {
   it("reports no counts, totals or percentages", () => {
     // "The tray does not report execution counts, usage totals or progress percentages — those
     // belong to the window, where there is room to read them."
+    //
+    // The defect is a *number*, not the word for one: searching the serialized rows for
+    // "count" or "percent" passed while a row could still carry `{ executions: 3 }`. So the check
+    // is that no numeric value appears outside the two places a number is legitimate — the
+    // scenario identifier in a session id, and nothing else.
     const entries = trayEntries({
       connection,
-      attention: { sessionId: "s", title: "Daily plan", reason: "failed" },
-      recent: [{ sessionId: "a", title: "First" }],
+      attention: { sessionId: "s1", title: "Daily plan", reason: "failed" },
+      recent: [{ sessionId: "a1", title: "First" }],
     });
-    const rendered = JSON.stringify(entries) ?? "";
+    const numbers: unknown[] = [];
+    const walk = (value: unknown): void => {
+      if (typeof value === "number") numbers.push(value);
+      else if (Array.isArray(value)) for (const item of value) walk(item);
+      else if (value !== null && typeof value === "object") for (const item of Object.values(value)) walk(item);
+    };
+    walk(entries);
 
-    expect(rendered).not.toMatch(/percent|usage|total/i);
+    expect(numbers).toEqual([]);
   });
 
   it("keeps the connection row read-only", () => {

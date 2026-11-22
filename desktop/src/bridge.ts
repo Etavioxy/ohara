@@ -18,13 +18,14 @@
 
 import { acceptOpenView, type OpenViewIntent } from "./open-view.js";
 import { openExternal as openWithCheck, type ExternalShell } from "./external-open.js";
+import type { NotificationRequest } from "./notifications.js";
 
 /** What the shell can do, supplied by the assembly that owns Electron. */
 export interface BridgeDependencies {
   /** The Electron shell, for external opening. */
   shell: ExternalShell;
   pickOpen(options: { extensions: string[] }): Promise<string[]>;
-  publishNotification(input: { title: string; body: string }): Promise<void>;
+  publishNotification(input: NotificationRequest): Promise<void>;
   windows: {
     openView(intent: OpenViewIntent): Promise<string>;
     focus(windowId: string): Promise<void>;
@@ -65,7 +66,7 @@ export interface DesktopBridge {
     ownedLifecycle(): Promise<"owned" | "attached">;
   };
   files: { pickOpen(options: { extensions: string[] }): Promise<string[]> };
-  notifications: { publish(input: { title: string; body: string }): Promise<void> };
+  notifications: { publish(input: NotificationRequest): Promise<void> };
 }
 
 /**

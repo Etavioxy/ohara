@@ -3,67 +3,93 @@ import { discoverHost } from "../../../desktop/src/host-discovery.js";
 
 /**
  * `docs/desktop-app.md` §Host discovery and ownership: "Discovery reads the private runtime
- * directory and returns the published origin; it never assumes `4511` and never starts a
- * second host while a live lease exists."
+ * directory and returns the published origin; it never assumes `4511` and never starts a second
+ * host while a live lease exists."
  *
- * The second half is the one that costs a user work: starting a host next to a running one
- * gives two owners for one data root, and the executions the first one was running are no
- * longer the ones the window is watching.
+ * and `docs/host-connection-protocol.md` §Publication: "Certificate failure, origin mismatch and
+ * host-identity change block connection rather than offering silent downgrade."
+ *
+ * The second sentence is the one that was missing. A published endpoint with a live lease is a
+ * *candidate*, not a host this application may attach to: the runtime directory records the
+ * `instanceId` the last process wrote, and a process that reused the directory after a restart
+ * has a different one. Returning it would attach the window to a host whose identity the shell
+ * never verified — the silent downgrade the protocol forbids.
  */
 describe("discoverHost", () => {
-  it("returns the published origin rather than a default port", async () => {
-    const found = await discoverHost({
-      readPublished: async () => ({ origin: "http://127.0.0.1:39271", instanceId: "instance-a" }),
-      leaseIsLive: async () => true,
-    });
+  const endpoint = {
+    origin: "http://127.0.0.1:39271",
+    instanceId: "instance-a",
+    hostId: "host-1",
+  };
 
-    expect(found).toEqual({ origin: "http://127.0.0.1:39271", instanceId: "instance-a", ownership: "attached" });
+  const deps = {
+    readPublished: async () => ({ ...endpoint }),
+    leaseIsLive: async () => true,
+    /** The hello a live host answers, which is what makes the endpoint a host. */
+    hello: async () => ({ instanceId: "instance-a", hostId: "host-1", protocol: 1 }),
+  };
+
+  it("returns the published origin rather than a default port", async () => {
+    const found = await discoverHost(deps);
+
+    expect(found).toEqual({
+      origin: "http://127.0.0.1:39271",
+      instanceId: "instance-a",
+      hostId: "host-1",
+      ownership: "attached",
+    });
   });
 
   it("reports nothing when no host published an endpoint", async () => {
-    // Nothing published is not a reason to invent one: the caller decides whether to start a
-    // host, and the contract gives that decision to an explicit action.
+    expect(await discoverHost({ ...deps, readPublished: async () => undefined })).toBeUndefined();
+  });
+
+  it("reports nothing when the lease is not live", async () => {
+    // A published file outlives a crashed process, and its origin attaches the window to a port
+    // nothing serves.
+    expect(await discoverHost({ ...deps, leaseIsLive: async () => false })).toBeUndefined();
+  });
+
+  it("reports nothing when the host answers with a different instance", async () => {
+    // "host-identity change block connection rather than offering silent downgrade": the file
+    // names an instance, the live host reports another, so the file is stale and the endpoint is
+    // not the host the directory described.
     const found = await discoverHost({
-      readPublished: async () => undefined,
-      leaseIsLive: async () => false,
+      ...deps,
+      hello: async () => ({ instanceId: "instance-b", hostId: "host-1", protocol: 1 }),
     });
 
     expect(found).toBeUndefined();
   });
 
-  it("does not report a host whose lease is not live", async () => {
-    // A published file outlives a crashed host. Answering with its origin attaches the window
-    // to a port nothing is serving, and the first request fails for a reason the user cannot
-    // act on.
+  it("reports nothing when the host answers with a different identity", async () => {
+    // The `hostId` is stable across restarts; a different one is a different host, and attaching
+    // would show one host's work under another's name.
     const found = await discoverHost({
-      readPublished: async () => ({ origin: "http://127.0.0.1:39271", instanceId: "instance-a" }),
-      leaseIsLive: async () => false,
+      ...deps,
+      hello: async () => ({ instanceId: "instance-a", hostId: "host-2", protocol: 1 }),
+    });
+
+    expect(found).toBeUndefined();
+  });
+
+  it("reports nothing when the host does not answer at all", async () => {
+    // A live lease with an unreachable endpoint is the case a lease check alone cannot see.
+    const found = await discoverHost({
+      ...deps,
+      hello: async () => undefined,
     });
 
     expect(found).toBeUndefined();
   });
 
   it("calls the found host attached, so closing the window leaves it running", async () => {
-    // The ownership word is what the quit path reads: an `attached` host is not this
-    // application's to stop, so quitting must not stop it.
-    const found = await discoverHost({
-      readPublished: async () => ({ origin: "http://127.0.0.1:39271", instanceId: "instance-a" }),
-      leaseIsLive: async () => true,
-    });
-
-    expect(found?.ownership).toBe("attached");
+    expect((await discoverHost(deps))?.ownership).toBe("attached");
   });
 
   it("answers once, without starting anything", async () => {
-    // Discovery is a read. A version that started a host when it found none would make
-    // launching the application a mutation of the data root, and the contract keeps that
-    // behind an explicit action.
     const started: string[] = [];
-    await discoverHost({
-      readPublished: async () => undefined,
-      leaseIsLive: async () => false,
-      startHost: async () => void started.push("started"),
-    });
+    await discoverHost({ ...deps, readPublished: async () => undefined, startHost: async () => void started.push("x") });
 
     expect(started).toEqual([]);
   });

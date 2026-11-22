@@ -56,13 +56,15 @@ describe("registerBridgeChannels", () => {
   });
 
   it("registers no channel the contract does not name", () => {
-    // The failure that matters is an added channel, not a missing one: a missing handler shows
-    // up as a broken button at once, while an extra channel is a capability nobody notices.
+    // Set equality against the contract, not a shape check: "every channel contains a dot" and
+    // "not this one hard-coded name" both pass for a channel called `shell.exec`, which is
+    // exactly the capability this is meant to exclude.
     const { registered, ipc } = recorder();
     registerBridgeChannels(ipc, handlers);
 
-    expect(registered.every((channel) => channel.includes("."))).toBe(true);
+    expect(new Set(registered)).toEqual(new Set(IPC_OPERATIONS));
     expect(registered).not.toContain("shell.exec");
+    expect(registered).not.toContain("files.write");
   });
 
   it("refuses a handler set that is missing an operation", () => {

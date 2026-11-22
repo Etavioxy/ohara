@@ -37,12 +37,17 @@ describe("notificationFor", () => {
   });
 
   it("uses a body that says what each kind means", () => {
-    const kinds = ["completed", "failed", "waiting"] as const;
-    const bodies = kinds.map(
-      (kind) => notificationFor({ ...waiting, kind }, { windowFocused: false, disabled: [] })?.body ?? "",
+    // The exact words, not merely three distinct strings: distinctness was satisfied by any three
+    // arbitrary bodies, so the assertion did not check the vocabulary it was named for.
+    const bodies = (["completed", "failed", "waiting"] as const).map(
+      (kind) => notificationFor({ ...waiting, kind }, { windowFocused: false, disabled: [] })?.body,
     );
 
-    expect(new Set(bodies).size).toBe(3);
+    expect(bodies).toEqual([
+      "Daily plan finished",
+      "Daily plan failed",
+      "Daily plan is waiting for your input",
+    ]);
   });
 
   it("respects a disabled kind and raises the others", () => {
