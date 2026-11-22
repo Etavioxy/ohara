@@ -83,18 +83,26 @@ export function buildCheckpointService(dependencies: CheckpointServiceDependenci
     // native session file and identity."
     constructBranch: buildSessionBranchConstructor(
       store,
-      // The descriptor is read with the same authority `resolveReference` uses above, and
-      // for the same reason: resumability is decided by whether the reference resolves, and
-      // the host is the one asking. A stricter check here would make a checkpoint that
-      // `#isResumable` accepted fail at construction, which reports the same checkpoint as
-      // both resumable and unresumable depending on which step asked.
-      buildPrefixDescriptorReader(store, records, { authorizes: () => true }, "host-user", (reference) => {
-        try {
-          const parsed = parseReference(reference);
-          return { id: parsed.id, revision: parsed.revision };
-        } catch {
-          return undefined;
-        }
+      // The descriptor is read through the same resolution and the same authority the
+      // checkpoint's other references use, so a checkpoint that `#isResumable` accepted
+      // cannot then fail at construction: resumability and construction are asking one
+      // question, and a second answer would report the checkpoint as both.
+      buildPrefixDescriptorReader({
+        read: async (reference, expectedKind) => {
+          try {
+            const parsed = parseReference(reference);
+            if (parsed.kind !== expectedKind) return undefined;
+            const record = store.readRecord(parsed.id, parsed.revision, () => true);
+            if (record === undefined || record.kind !== expectedKind) return undefined;
+            // Read through the record service rather than the locator: the locator is
+            // relative to the data root, and the payload is content-addressed, so opening it
+            // directly would bypass both the root resolution and the digest check.
+            const contents = await records.read(parsed.id, parsed.revision, () => true);
+            return contents?.toString("utf8");
+          } catch {
+            return undefined;
+          }
+        },
       }),
     ),
     // `docs/run-lifecycle.md` §Checkpoints: "An entry with a tool call still awaiting a

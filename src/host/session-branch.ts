@@ -46,30 +46,34 @@ export interface PrefixDescriptorReader {
   read(snapshotRef: string): Promise<NativePrefixDescriptor | undefined>;
 }
 
-export function buildPrefixDescriptorReader(
-  store: ExecutionStore,
-  records: RecordService,
-  policies: { authorizes(policyRef: string, principalId: string, resourceId: string, action: string): boolean },
-  principalId: string,
-  kindOf: (reference: string) => { id: string; revision: string } | undefined,
-): PrefixDescriptorReader {
+/**
+ * The reference the descriptor is named by, resolved to a record the store holds.
+ *
+ * The reader takes one collaborator rather than the four things resolving needs: parsing a
+ * reference, reading a record, checking its kind and reading its payload are one question —
+ * "what does this reference name" — and a caller that supplied them separately could supply a
+ * policy check that does not match the one the resumability check already made.
+ */
+export interface PrefixDescriptorSource {
+  /**
+   * Reads the record a reference names, or `undefined` when it names nothing this host has.
+   *
+   * Authorization belongs here rather than to the reader: the caller that resolved the
+   * checkpoint's references already decided what this reader may see, and a second decision
+   * with a different policy would let a checkpoint pass `#isResumable` and fail construction.
+   */
+  read(reference: string, expectedKind: string): Promise<string | undefined>;
+}
+
+export function buildPrefixDescriptorReader(source: PrefixDescriptorSource): PrefixDescriptorReader {
   return {
     read: async (snapshotRef) => {
-      const parsed = kindOf(snapshotRef);
-      if (parsed === undefined) return undefined;
-      const row = store.readRecord(parsed.id, parsed.revision, (policyRef) =>
-        policies.authorizes(policyRef, principalId, parsed.id, "read"),
-      );
-      if (row === undefined || row.kind !== "session_entry") return undefined;
+      const contents = await source.read(snapshotRef, "session_entry");
+      if (contents === undefined) return undefined;
       try {
-        // Read through the record service, not by opening the locator: the locator is
-        // relative to the data root and the payload is content-addressed, so reading the file
-        // directly would bypass both the root resolution and the digest check.
-        const contents = await records.read(parsed.id, parsed.revision, (policyRef) =>
-          policies.authorizes(policyRef, principalId, parsed.id, "read"),
-        );
-        if (contents === undefined) return undefined;
-        const payload = JSON.parse(contents.toString("utf8")) as Partial<NativePrefixDescriptor>;
+        const payload = JSON.parse(contents) as Partial<NativePrefixDescriptor>;
+        // A payload missing any field describes no prefix. It is refused rather than filled
+        // with defaults: `bytes` and `sha256` are what make the check a check.
         if (typeof payload.sessionId !== "string" || typeof payload.entryId !== "string") return undefined;
         if (typeof payload.bytes !== "number" || typeof payload.sha256 !== "string") return undefined;
         return {
