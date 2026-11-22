@@ -151,17 +151,17 @@
 {#snippet region(node: LayoutViewModel)}
   {#if node.kind === "split"}
     {@const folds = node.foldSecondOnNarrow === true}
-    {@const showSecond = folds && narrowColumn === "documents"}
-    {@const showFirst = !folds || narrowColumn === "primary"}
+    {@const foldHiddenSecond = folds && narrowColumn !== "documents"}
+    {@const foldHiddenFirst = folds && narrowColumn === "documents"}
     <div class="flex min-h-0 min-w-0 flex-1 gap-2" class:flex-col={node.axis === "vertical"}>
-      <div class="flex min-h-0 min-w-0"
-        class:layout-hidden={!showFirst || hiddenByMaximize(node.first)}
+      <div class={["flex min-h-0 min-w-0", foldHiddenFirst ? "max-lg:hidden" : ""]}
+        class:layout-hidden={hiddenByMaximize(node.first)}
         style={`flex:${node.ratio} 1 0`}>
         {@render region(node.first)}
       </div>
       <div
-        class="flex min-h-0 min-w-0"
-        class:layout-hidden={!showSecond || hiddenByMaximize(node.second)}
+        class={["flex min-h-0 min-w-0", foldHiddenSecond ? "max-lg:hidden" : ""]}
+        class:layout-hidden={hiddenByMaximize(node.second)}
         style={`flex:${1 - node.ratio} 1 0`}
       >
         {@render region(node.second)}
@@ -350,6 +350,8 @@
 
 <style>
   .layout-hidden { display: none; }
+
+
 
   [data-drop-side="before"], [data-drop-side="after"], .tab-drop-end {
     position: relative;

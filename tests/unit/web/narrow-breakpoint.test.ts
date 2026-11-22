@@ -65,11 +65,18 @@ describe("the narrow-window breakpoint", () => {
     // written into a class or a style attribute would decide the composition
     // without the document knowing. Only absolute lengths are refused — a
     // percentage or the one-pixel clip is not a breakpoint.
+    //
+    // The range form is checked too. `@media (width < 64rem)` says the same thing as
+    // `@media (max-width: 64rem)` and slipped past the earlier pattern, which looked only for
+    // the `min-width:`/`max-width:` spelling — so a component could name the breakpoint and
+    // the check would call it clean.
     for (const file of await shellFiles(renderRoot)) {
       const source = await readFile(file, "utf8");
-      const widths = [...source.matchAll(/(?:\b(?:min|max)-width:\s*)(\d+(?:\.\d+)?)(rem|px|em)/g)]
-        .map((match) => match[0]);
-      expect(widths, `${relative(webRoot, file)} names a breakpoint width`).toEqual([]);
+      const named = [
+        ...source.matchAll(/(?:\b(?:min|max)-width:\s*)(\d+(?:\.\d+)?)(rem|px|em)/g),
+        ...source.matchAll(/\(\s*width\s*[<>]=?\s*(\d+(?:\.\d+)?)(rem|px|em)\s*\)/g),
+      ].map((match) => match[0]);
+      expect(named, `${relative(webRoot, file)} names a breakpoint width`).toEqual([]);
     }
   });
 });
