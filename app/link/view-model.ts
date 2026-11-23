@@ -614,12 +614,25 @@ function matchesOf(
 }
 
 /**
- * Recent: flat, ordered by this device's last explicit open.
+ * Recent: flat, newest explicit open first.
  *
- * `docs/app-experience.md` §Recent: "Archived sessions are omitted from the default Recent list."
- * An archived session is one the reader put out of the default list, and a Recent row for it would
- * put it back in front of them by another door. Probe, Memory and report entries are not session
- * rows and are unaffected by the archive.
+ * Three rules from the two documents are applied here rather than in the renderer, because a row the
+ * reader may not read must not reach the list at all.
+ *
+ * `docs/app-experience.md` §Recent omits archived sessions: the archive is the reader putting a
+ * session out of the default list, and a Recent row would put it back by another door. Probe, Memory
+ * and report entries are not session rows and are unaffected.
+ *
+ * `docs/app-workspace.md` §Workspace sidebar has "revalidate entries against current access before
+ * exposing or opening them; remove affected labels and targets on revocation". The evidence this
+ * client actually holds is `unreadable`, the set of references whose read was refused — so an entry
+ * whose target is in it is dropped rather than shown. That is the same evidence the record rows use,
+ * and dropping at derivation means a revoked target is gone from the list rather than rendered as a
+ * row that fails when pressed.
+ *
+ * The stored order is "most recent write last", so the list is that order reversed. Relying on a
+ * timestamp sort instead would put two opens in the same millisecond in an order the append order did
+ * not choose.
  */
 function recentOf(inputs: ViewInputs): WorkspaceSidebarEntry[] {
   const archived = new Set(
@@ -629,8 +642,9 @@ function recentOf(inputs: ViewInputs): WorkspaceSidebarEntry[] {
   );
   const entries = inputs.workspace?.recent ?? [];
   return [...entries]
+    .reverse()
     .filter((entry) => entry.kind !== "session" || !archived.has(`${entry.hostId}\u0000${entry.targetId}`))
-    .sort((left, right) => Date.parse(right.openedAt) - Date.parse(left.openedAt))
+    .filter((entry) => entry.open.target.recordRef === undefined || !inputs.unreadable.has(entry.open.target.recordRef))
     .map((entry) => ({
       id: `recent-${entry.kind}-${entry.targetId}`,
       label: labelOfRecent(entry),

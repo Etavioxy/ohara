@@ -4,9 +4,8 @@ import { selectionOf, SessionQueries, startOfDay, type SessionQueryRow } from ".
 /**
  * What one mode's query does with the pages it is given.
  *
- * The `runs` selection is `docs/run-lifecycle.md` §Session listing's; the two-modes-one-cursor rule and
- * the demand that an answer be applied only to the criteria that asked for it are
- * `docs/app-workspace.md` §Workspace sidebar's. Each case names the rule it exercises.
+ * The selection is `docs/run-lifecycle.md` §Session listing's; what a mode keeps and what it does with
+ * an answer are `docs/app-workspace.md` §Workspace sidebar's.
  */
 const hostId = "host-1";
 
@@ -51,7 +50,10 @@ describe("a session selection", () => {
     expect(selection.startedBefore).toBe("2026-01-03T15:00:00.000Z");
   });
 
-  it("leaves the window open rather than widening it when a day does not parse", () => {
+  it("drops the whole range rather than half of it when a day does not parse", () => {
+    // A partially applied range is the worse failure: the reader still sees a date in the controls
+    // while half the window narrows the list, so the filter looks like it works and answers a
+    // question they did not ask.
     const selection = selectionOf(
       { text: "", kind: "any", startDateRange: { firstDay: "not-a-day", lastDay: "2026-01-03" } },
       hostId,
@@ -59,7 +61,7 @@ describe("a session selection", () => {
     );
 
     expect(selection.startedAfter).toBeUndefined();
-    expect(selection.startedBefore).toBeDefined();
+    expect(selection.startedBefore).toBeUndefined();
   });
 
   it("resolves a local day in a zone that is west of UTC", () => {
@@ -67,22 +69,18 @@ describe("a session selection", () => {
   });
 
   it("reads a range whose ends are the wrong way round as the span between them", () => {
-    // A reader can type the later day first, and a restored filter can hold that pair. Reading it
-    // literally would send a window that ends before it starts, which lists nothing for a range the
-    // reader did fill in.
+    // A reader can type the later day first, and a restored filter can hold that pair. Read
+    // literally it would send a window ending before it starts, which lists nothing for a range the
+    // reader did fill in. The days are stated outright rather than compared with the forward range,
+    // so a `selectionOf` that read both the same wrong way could not satisfy both cases.
     const reversed = selectionOf(
       { text: "", kind: "any", startDateRange: { firstDay: "2026-01-03", lastDay: "2026-01-02" } },
       hostId,
       "UTC",
     );
-    const ordered = selectionOf(
-      { text: "", kind: "any", startDateRange: { firstDay: "2026-01-02", lastDay: "2026-01-03" } },
-      hostId,
-      "UTC",
-    );
 
-    expect(reversed).toEqual(ordered);
-    expect(Date.parse(reversed.startedAfter!)).toBeLessThan(Date.parse(reversed.startedBefore!));
+    expect(reversed.startedAfter).toBe("2026-01-02T00:00:00.000Z");
+    expect(reversed.startedBefore).toBe("2026-01-04T00:00:00.000Z");
   });
 });
 

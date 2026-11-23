@@ -112,23 +112,27 @@ export function selectionOf(
     selection.direction = "release_task";
   }
   const range = filter.startDateRange;
+  // A range is asked for whole or not at all. One unparseable day leaves the reader's two controls
+  // describing something this build cannot resolve, and sending the side that did parse would narrow
+  // the list by a day the reader never confirmed while the other control still showed a date — a
+  // partially applied filter reads as a filter that works. Both days are resolved first and the range
+  // is dropped together, which is the state the reader sees: no date narrowing on screen.
   if (range !== undefined) {
     // The range is inclusive of both days, so the upper bound is the start of the day after the
     // last one: a half-open interval is the only way an instant at exactly midnight belongs to one
     // side rather than to both.
-    let after = startOfDay(range.firstDay, timeZone);
-    let before = startOfDay(dayAfter(range.lastDay), timeZone);
-    // The two days are a span, and a reader can type the later one first — a restored filter can
-    // hold that pair. Read literally, such a window ends before it starts and lists nothing for a
-    // range the reader did fill in. The swap happens on the resolved instants rather than on the
-    // day strings, so a pair where only one end parses is left as the reader stated it: an
-    // unparseable day leaves its side open rather than being reinterpreted as the other end.
-    if (after !== undefined && before !== undefined && Date.parse(after) >= Date.parse(before)) {
-      after = startOfDay(range.lastDay, timeZone);
-      before = startOfDay(dayAfter(range.firstDay), timeZone);
+    const [firstDay, lastDay] = range.firstDay <= range.lastDay
+      ? [range.firstDay, range.lastDay]
+      : [range.lastDay, range.firstDay];
+    const after = startOfDay(firstDay, timeZone);
+    const before = startOfDay(dayAfter(lastDay), timeZone);
+    // The two days are a span, and a reader can type the later one first. Reading the pair in the
+    // order it was recorded would send a window ending before it starts, which lists nothing for a
+    // range the reader did fill in.
+    if (after !== undefined && before !== undefined) {
+      selection.startedAfter = after;
+      selection.startedBefore = before;
     }
-    if (after !== undefined) selection.startedAfter = after;
-    if (before !== undefined) selection.startedBefore = before;
   }
   return selection;
 }

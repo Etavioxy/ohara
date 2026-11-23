@@ -420,8 +420,13 @@ export function openView(snapshot: WorkspaceSnapshot, intent: Extract<ViewIntent
  * open intent instead of adding a row", so the key is `(hostId, kind, target)` and not the view
  * identity — two views reading one session are one Recent entry.
  *
+ * The list is ordered by append: a target already present is removed and then added, so it is last,
+ * and the entry keeps the position this intent gave it rather than relying on a timestamp.
+ *
  * This is reached from `openView` alone. Restoring a closed view, activating an existing tab and a
- * background refill all leave the list alone, which is what makes "explicit" mean something.
+ * background refill all leave the list alone, which is what makes "explicit" mean something. A view
+ * whose open the host refused is not "successful" and never gets here: its open resolves without a
+ * view, so there is nothing for this call to record.
  */
 function withRecent(
   snapshot: WorkspaceSnapshot,
@@ -462,13 +467,22 @@ function recentKindOf(view: Omit<ViewDescriptor, "viewId">): WorkspaceRecentEntr
   }
 }
 
-/** The logical target a Recent entry is keyed by. */
+/**
+ * The logical target a Recent entry is keyed by.
+ *
+ * The contract's key is the target, and for a report it says the target is a report *revision*: two
+ * revisions of one report are two things the reader opened, so a corpus that collapsed them would
+ * make reopening one revision reopen the other. The revision is therefore part of the key where the
+ * view carries one, and the reference alone is used only where the view records no revision.
+ */
 function recentTargetOf(view: Omit<ViewDescriptor, "viewId">): string | undefined {
   const session = view.kind === "run" || view.kind === "fork"
     ? executionTargetOf({ ...view, viewId: "" })
     : undefined;
   if (session !== undefined) return session;
-  return view.target.recordRef;
+  const reference = view.target.recordRef;
+  if (reference === undefined) return undefined;
+  return view.target.revision === undefined ? reference : `${reference}?revision=${encodeURIComponent(view.target.revision)}`;
 }
 
 /** Whether two filter sets describe the same query. */

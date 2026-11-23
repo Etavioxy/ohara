@@ -372,9 +372,7 @@ describe("clearing local state", () => {
   });
 
   it("drops Recent with the rest of the history", () => {
-    // `docs/app-workspace.md` §Clearing local state lists Recent among what Clear history
-    // removes. Recent lives in the snapshot, so leaving it behind would make the row name
-    // something the act itself keeps.
+    // Clear history lists Recent among what it removes, and Recent lives in the snapshot.
     const first = opened();
     const withRecent: WorkspaceSnapshot = {
       ...first,
@@ -453,8 +451,8 @@ describe("workspace shell", () => {
 
 describe("Recent", () => {
   it("records an explicit open and moves a reopened target to the top", () => {
-    // `docs/app-workspace.md` §Workspace sidebar: an entry is written only by an explicit successful
-    // open, and reopening the same logical target moves its row rather than adding one.
+    // `docs/app-workspace.md` §Workspace sidebar owns when an entry is written and what reopening the
+    // same target does to it.
     const first = opened();
     expect(first.recent?.map((entry) => entry.targetId)).toEqual(["run-1"]);
 
@@ -473,9 +471,11 @@ describe("Recent", () => {
   });
 
   it("writes nothing for a surface that is not a Recent object", () => {
-    // "Home, Configuration and Search are not Recent objects, so opening them writes nothing."
+    // The contract lists which surfaces are not Recent objects; this case names the one the reader
+    // reaches most often. The whole list is compared, not its length: a replacement keeping the
+    // count would pass a length check while changing what the list says.
     const first = opened();
-    const count = first.recent?.length ?? 0;
+    const before = JSON.stringify(first.recent);
 
     const configured = openView(first, {
       kind: "open", viewId: "view-configuration",
@@ -483,13 +483,39 @@ describe("Recent", () => {
       placement: "tab",
     }, { at: "2026-01-02T09:05:00.000Z", operationId: "op-config" }).snapshot;
 
-    expect(configured.recent?.length).toBe(count);
+    expect(JSON.stringify(configured.recent)).toBe(before);
+  });
+
+  it("keys a report by its revision, so two revisions are two entries", () => {
+    // The contract calls a report's target a report revision. A key without one would make reopening
+    // the revision the reader just opened reopen a different one they read before.
+    const first = openView(emptyWorkspace("profile-1"), {
+      kind: "open", viewId: "view-report-r7",
+      view: { hostId: "host-1", kind: "presentation", target: { recordRef: "ohara://report/r1", revision: "7" }, viewState: {} },
+      placement: "tab",
+    }, { at: "2026-01-02T09:00:00.000Z", operationId: "op-r7" }).snapshot;
+    const second = openView(first, {
+      kind: "open", viewId: "view-report-r8",
+      view: { hostId: "host-1", kind: "presentation", target: { recordRef: "ohara://report/r1", revision: "8" }, viewState: {} },
+      placement: "tab",
+    }, { at: "2026-01-02T09:01:00.000Z", operationId: "op-r8" }).snapshot;
+    // Reopening the first revision after closing its tab moves that entry rather than adding a third.
+    // It has to be closed first: an open that finds the tab still there is "reopening an already-open
+    // tab", which the same paragraph says writes nothing.
+    const closed = applyIntent(second, { kind: "close", viewId: "view-report-r7" },
+      { at: "2026-01-02T09:01:30.000Z", operationId: "op-close-r7" }).snapshot;
+    const back = openView(closed, {
+      kind: "open", viewId: "view-report-r7-again",
+      view: { hostId: "host-1", kind: "presentation", target: { recordRef: "ohara://report/r1", revision: "7" }, viewState: {} },
+      placement: "tab",
+    }, { at: "2026-01-02T09:02:00.000Z", operationId: "op-r7-again" }).snapshot;
+
+    expect(second.recent?.map((entry) => entry.targetId)).toEqual(["ohara://report/r1?revision=7", "ohara://report/r1?revision=8"]);
+    expect(back.recent?.map((entry) => entry.targetId)).toEqual(["ohara://report/r1?revision=8", "ohara://report/r1?revision=7"]);
   });
 
   it("is not written by reopening a tab or restoring a closed view", () => {
-    // "Restoring a saved window, refilling a list in the background, applying a layout change and
-    // reopening an already-open tab do not write one." Activating and restoring go through intents
-    // that are not `open`, which is what keeps their paths out of the list.
+    // Neither path is an explicit open, which is the only writer the contract names.
     const first = opened();
     const before = JSON.stringify(first.recent);
 

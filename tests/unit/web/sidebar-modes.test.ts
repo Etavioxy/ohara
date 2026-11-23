@@ -21,6 +21,7 @@ async function sidebarOf(options: {
   rows: unknown[];
   sessionArchive?: { hostId: string; executionId: string; archived: boolean; displayName?: string }[];
   recent?: WorkspaceSnapshot["recent"];
+  unreadable?: string[];
 }) {
   const queries = new SessionQueries({
     hostId,
@@ -45,6 +46,7 @@ async function sidebarOf(options: {
     hostId,
     sessionQueries: queries.states(),
     sessionList: options.sessionList ?? "default",
+    ...(options.unreadable === undefined ? {} : { unreadable: new Set(options.unreadable) }),
   })).sidebar;
 }
 
@@ -138,6 +140,20 @@ describe("the sidebar's three modes", () => {
     expect(rows.map((row) => row.open.kind)).toEqual(["probe", "run"]);
     // The shape itself refuses an archive action: a Recent row is a sidebar entry, not a session entry.
     expect(rows[0]).not.toHaveProperty("sessionKey");
+  });
+
+  it("drops a Recent entry the host refused to read", async () => {
+    // The sidebar entry is the reader's own record, but the object it names is the host's, and a read
+    // the host refused is this client's only evidence that the target is no longer readable. The row
+    // is dropped rather than offered, because pressing it would fail after the fact.
+    const recent = [
+      { hostId, kind: "probe" as const, targetId: "gone", open: { hostId, kind: "probe" as const, target: { recordRef: "ohara://probe/gone" }, viewState: {} }, openedAt: "2026-01-02T11:00:00.000Z" },
+      { hostId, kind: "probe" as const, targetId: "here", open: { hostId, kind: "probe" as const, target: { recordRef: "ohara://probe/here" }, viewState: {} }, openedAt: "2026-01-02T10:00:00.000Z" },
+    ];
+
+    const { recent: rows } = await sidebarOf({ mode: "recent", rows: [], recent, unreadable: ["ohara://probe/gone"] });
+
+    expect(rows.map((row) => row.id)).toEqual(["recent-probe-here"]);
   });
 
   it("omits a session the reader archived from Recent", async () => {
