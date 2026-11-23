@@ -79,34 +79,19 @@ describe("deriveViewModel", () => {
         { id: "select-tab-9", label: "Select tab 9", shortcut: "Mod+9", enabled: false },
         { id: "dismiss", label: "Dismiss overlay, then clear selection", shortcut: "Escape", enabled: false },
       ],
-      // The navigation surface names the application destinations against the host
-      // this document was served from; the session list is reported unavailable
-      // rather than empty, because no host feed lists past sessions.
+      // The sidebar holds the session list and nothing else. This fixture asked no host, so the
+      // list state is `loading` — not `ready` with no rows, which would claim the reader has no
+      // sessions, and not `unavailable`, which would claim the host refused.
       sidebar: {
-        navigation: [
-          { id: "navigation-search", label: "Search", view: { hostId: "host-test", kind: "search", target: {}, viewState: {} } },
-          /*
-            A destination whose kind declares a state opens with it, so the row produces a tab
-            that would survive its own restore check. `search` and `configuration` declare none:
-            one is a session and the other a document, both published beside the projection.
-          */
-          { id: "navigation-probe", label: "Probes", view: { hostId: "host-test", kind: "probe", target: {}, viewState: {
-            calendar: { month: expect.any(String), timeZone: "UTC", metric: "published" },
-            filters: { tags: [], tagMode: "all" }, listScrollPx: 0, matrix: { axis: "probe", collapsed: true },
-          } } },
-          { id: "navigation-memory", label: "Memory", view: { hostId: "host-test", kind: "memory", target: {}, viewState: {
-            mode: "read", linkDirection: "outgoing", searchTerms: [], outlineCollapsed: false,
-          } } },
-          { id: "navigation-toolset", label: "Tools", view: { hostId: "host-test", kind: "toolset", target: {}, viewState: {
-            expandedNodeIds: [], searchTerms: [], detailTab: "description", treeScrollPx: 0, detailScrollPx: 0,
-          } } },
-          { id: "navigation-storage", label: "Storage", view: { hostId: "host-test", kind: "storage", target: {}, viewState: {
-            section: "usage", scrollPx: 0,
-          } } },
-          { id: "navigation-configuration", label: "Configuration", view: { hostId: "host-test", kind: "configuration", target: {}, viewState: {} } },
-        ],
-        sessions: { kind: "unavailable", reason: "No session has been projected yet; the attached run is reachable from its Run tab." },
         visible: true,
+        mode: "index",
+        sessions: [],
+        matches: [],
+        recent: [],
+        sessionState: "loading",
+        earlier: "available",
+        sessionList: "default",
+        sessionFilter: { text: "", kind: "any" },
       },
       // Nothing has confirmed a live position yet, so no follow-up can be sent; the
       // reason names that rather than leaving the reader with a disabled button.

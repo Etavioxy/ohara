@@ -10,10 +10,16 @@
  */
 
 import { TERMINAL_EXECUTION_STATES } from "./projection-store.js";
-import { sessionListOf, type ListedExecution } from "./session-list.js";
+import { groupSessions, sessionListOf, type ListedExecution, type SessionList, type SessionListRow } from "./session-list.js";
+import { matchSpans } from "./session-match.js";
+import type { SessionQueryState, SessionQueryStates } from "./session-query.js";
 import type { ExecutionRole, ExecutionRow, ExecutionState, ProjectionState } from "./projection-store.js";
 import type { DevelopmentState } from "./development.js";
-import { DEFAULT_DOCUMENTS_SPLIT_ID, executionTargetOf, type LayoutNode, type ViewDescriptor, type ViewTarget, type WorkspaceSnapshot } from "./workspace.js";
+import {
+  DEFAULT_DOCUMENTS_SPLIT_ID, EMPTY_SESSION_FILTER, executionTargetOf, readSessionFilter,
+  type LayoutNode, type SessionFilter, type SidebarMode, type ViewDescriptor,
+  type ViewTarget, type WorkspaceRecentEntry, type WorkspaceSnapshot,
+} from "./workspace.js";
 import type { PendingRequest } from "./pending-requests.js";
 import type { ReaderSelection } from "./observation-interests.js";
 import { deriveUsageMeter, type UsageMeterViewModel, type UsageReading } from "./usage-meter.js";
@@ -272,13 +278,13 @@ export interface WorkspaceViewModel {
   /** The view the focused region is showing, when it has one. */
   activeView?: ViewViewModel;
   /**
-   * The window's navigation surface.
+   * The window's sidebar.
    *
-   * Derived here rather than assembled in the shell, so the labels, the targets
-   * and the sidebar's visibility have one answer. It is not part of `layout`:
-   * the sidebar sits beside the tiling tree and hiding it closes no tab.
+   * Derived here rather than assembled in the shell, so the rows, the mode and the visibility have
+   * one answer. It is not part of `layout`: the sidebar sits beside the tiling tree and hiding it
+   * closes no tab.
    */
-  sidebar: WorkspaceShellSidebar;
+  sidebar: WorkspaceSidebarData;
   /**
    * What a follow-up sent now would do.
    *
@@ -410,17 +416,17 @@ export interface ViewViewModel {
 export type Overlay = "trajectory" | "palette";
 
 /**
- * One row of the shell's navigation surface.
+ * One row of the sidebar.
  *
- * The row carries a label and the target it opens, not a view identity: a
- * navigation entry is a request to open a destination, and whether that
- * destination already has a tab is the layout engine's decision.
+ * The row carries a label and the target it opens, not a view identity: a row is a request to open a
+ * destination, and whether that destination already has a tab is the layout engine's decision.
+ * `docs/app-workspace.md` §Workspace sidebar names the target `open`.
  */
 export interface WorkspaceSidebarEntry {
   id: string;
   label: string;
   detail?: string;
-  view: Omit<ViewDescriptor, "viewId">;
+  open: Omit<ViewDescriptor, "viewId">;
 }
 
 /** One session the sidebar lists, keyed by the host that issued it. */
@@ -430,123 +436,213 @@ export interface WorkspaceSessionEntry extends WorkspaceSidebarEntry {
   archived: boolean;
 }
 
-/**
- * What the sidebar can say about sessions.
- *
- * `unavailable` is not an empty list: this build has no host endpoint that lists
- * past sessions, so it can present the sessions the workspace already knows
- * about — the attached run's executions — or state that no list is available.
- * Reporting an empty list instead would read as "you have no sessions", which is
- * a claim this client cannot make.
- */
-export type WorkspaceSessionListState =
-  | { kind: "ready"; sessions: WorkspaceSessionEntry[] }
-  | { kind: "unavailable"; reason: string };
+/** A source Run in Index and the Forks and Chats that nest under it. */
+export interface WorkspaceSessionGroup {
+  id: string;
+  source: WorkspaceSessionEntry | { label: string };
+  forks: readonly WorkspaceSessionEntry[];
+  expanded: boolean;
+}
 
-/** The navigation entries the shell offers, independent of layout. */
-export interface WorkspaceShellSidebar {
-  navigation: WorkspaceSidebarEntry[];
-  sessions: WorkspaceSessionListState;
+/** Where a row matched, in the string the row shows for that field. */
+export interface WorkspaceMatchSpan {
+  field: "label" | "detail";
+  start: number;
+  end: number;
+}
+
+/**
+ * The sidebar's display state.
+ *
+ * `docs/app-workspace.md` §Workspace sidebar types this as the data half of `WorkspaceSidebarProps`:
+ * the shell owns `panelId` and the handlers, and this is what the derivation can state.
+ *
+ * The three modes do not share a row. `sessions` is grouped and only Index uses it, `matches` is flat
+ * and only Find a session uses it, `recent` is flat and only Recent uses it — so a component cannot
+ * render one mode's rows in another's arrangement.
+ */
+export interface WorkspaceSidebarData {
   /** Whether the owning window shows the sidebar; absent means it does. */
   visible: boolean;
+  mode: SidebarMode;
+  sessions: readonly (WorkspaceSessionEntry | WorkspaceSessionGroup)[];
+  matches: readonly (WorkspaceSessionEntry & { marks: readonly WorkspaceMatchSpan[] })[];
+  recent: readonly WorkspaceSidebarEntry[];
+  sessionState: "loading" | "ready" | "partial" | "unavailable";
+  earlier: "available" | "loading" | "failed" | "exhausted";
+  sessionList: "default" | "archived";
+  sessionFilter: SessionFilter;
 }
 
-/** The application-level destinations, in the order the shell lists them. */
-const NAVIGATION_TARGETS: readonly { id: string; label: string; kind: ViewDescriptor["kind"] }[] = [
-  { id: "search", label: "Search", kind: "search" },
-  { id: "probe", label: "Probes", kind: "probe" },
-  { id: "memory", label: "Memory", kind: "memory" },
-  { id: "toolset", label: "Tools", kind: "toolset" },
-  { id: "storage", label: "Storage", kind: "storage" },
-  { id: "configuration", label: "Configuration", kind: "configuration" },
-];
-
 /**
- * The navigation entries and session rows one window's sidebar shows.
+ * The sidebar as one window shows it.
  *
- * Navigation is host-scoped rather than view-scoped: a destination is opened
- * against the host this document was served from, and whether a tab already
- * shows it is decided by the open intent's reuse rule, not here.
- *
- * The session list is reported as unavailable rather than empty. There is no
- * host endpoint that lists past sessions, so the only sessions this client can
- * name are the executions of the run it is attached to; presenting those as "the
- * session list" would claim a history the client never read. The attached run's
- * executions are reachable from the Run view, which is where they belong.
+ * The rows come from the host's session query, not from the projection: `docs/app-experience.md`
+ * §Sidebar has the list cover "sessions beyond the pages loaded in Index", which only the host can
+ * answer. What the projection still supplies is the attached Run's own executions, which the Run
+ * view reads.
  */
-export function deriveSidebar(inputs: ViewInputs): WorkspaceShellSidebar {
-  const navigation = NAVIGATION_TARGETS.map((target): WorkspaceSidebarEntry => ({
-    id: `navigation-${target.id}`,
-    label: target.label,
-    view: {
-      hostId: inputs.hostId, kind: target.kind, target: {},
-      /**
-       * The state the destination opens with.
-       *
-       * A navigation row is one of the two entry points `docs/app-experience.md` requires for
-       * every view, so it has to open the view the way a tab would: a destination whose kind
-       * declares a `viewState` and opens without one would fail its own restore check and render
-       * as unavailable — a row that looks like a link and produces a broken tab.
-       */
-      viewState: declaresViewState(target.kind) ? { ...initialViewState(target.kind) } : {},
-    },
-  }));
+function deriveSidebar(inputs: ViewInputs): WorkspaceSidebarData {
+  const window = inputs.workspace?.windows[0];
+  const mode = window?.sidebarMode ?? "index";
+  const sessionFilter = readSessionFilter(window?.sessionFilter) ?? EMPTY_SESSION_FILTER;
+  const expanded = new Set(window?.expandedSessionGroups ?? []);
+  const state = inputs.sessionQueries[mode === "recent" ? "index" : mode];
+
+  const rows = sessionRowsOf(state, inputs);
+  const shown = inputs.sessionList === "archived" ? [...rows.archived] : [...rows.default];
+
   return {
-    navigation,
-    sessions: sessionsOf(inputs),
-    visible: sidebarVisibleIn(inputs.workspace),
+    visible: window?.sidebarVisible ?? true,
+    mode,
+    sessions: mode === "index" ? sessionsOf(shown, inputs, expanded) : [],
+    matches: mode === "session-search" ? matchesOf(shown, sessionFilter, inputs) : [],
+    recent: mode === "recent" ? recentOf(inputs) : [],
+    sessionState: sessionStateOf(state),
+    earlier: earlierOf(state),
+    sessionList: inputs.sessionList,
+    sessionFilter,
   };
 }
 
-/**
- * The sidebar's sessions, or the reason this client cannot state them.
- *
- * `docs/app-experience.md` §Navigation asks for a default list and an Archived Sessions entry, and
- * `docs/run-lifecycle.md` §Session naming and archive says archiving writes "no host record" — so
- * the sessions come from the execution projection the connection carries and the archive flag from
- * the device's own workspace state.
- *
- * `unavailable` rather than an empty list when nothing is projecting yet. Those are different
- * claims: an empty list says the user has no sessions, and a client that has not received a
- * snapshot cannot say that.
- */
-function sessionsOf(inputs: ViewInputs): WorkspaceSessionListState {
-  const executions = inputs.executions;
-  if (executions === undefined || executions.length === 0) {
-    return {
-      kind: "unavailable",
-      reason: "No session has been projected yet; the attached run is reachable from its Run tab.",
-    };
-  }
-  const list = sessionListOf({
+/** The sidebar's rows, from the page the host answered for that mode. */
+function sessionRowsOf(state: SessionQueryState, inputs: ViewInputs): SessionList {
+  const rows = state.kind === "ready" || state.kind === "partial" || state.kind === "failed" ? state.rows : [];
+  return sessionListOf({
     hostId: inputs.hostId,
-    executions,
+    executions: rows.map((row) => ({
+      id: row.executionId,
+      role: row.role,
+      // The query row carries no execution state: `docs/run-lifecycle.md` §Session listing lists a
+      // start, a summary, a role, a parent and a direction, and state is the Run view's to report.
+      state: "listed",
+      ...(row.parentId === undefined ? {} : { parentId: row.parentId }),
+      ...(row.direction === undefined ? {} : { direction: row.direction }),
+      ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
+      ...(row.firstTaskSummary === undefined ? {} : { firstTaskSummary: row.firstTaskSummary }),
+    })),
     archive: inputs.workspace?.sessionArchive ?? [],
   });
-  const archivedIds = new Set(list.archived.map((row) => row.executionId));
+}
+
+/** Index: grouped rows, with the expansion this window has recorded. */
+function sessionsOf(
+  rows: readonly SessionListRow[],
+  inputs: ViewInputs,
+  expanded: ReadonlySet<string>,
+): (WorkspaceSessionEntry | WorkspaceSessionGroup)[] {
+  return groupSessions(rows).map((group): WorkspaceSessionGroup => ({
+    id: group.id,
+    source: "label" in group.source && group.source.label !== undefined && !("executionId" in group.source)
+      ? { label: group.source.label }
+      : entryOf(group.source as SessionListRow, inputs),
+    forks: group.forks.map((fork) => entryOf(fork, inputs)),
+    // A group is open until the reader collapses it. The window records the groups it has
+    // collapsed rather than the ones it has opened, so a page that arrives with a new group still
+    // shows that group's sessions instead of hiding them behind an unrequested fold.
+    expanded: !expanded.has(group.id),
+  }));
+}
+
+/**
+ * Find a session: flat rows, carrying where each one matched.
+ *
+ * `docs/app-experience.md` §Find a session: "A row is never listed with no visible reason for
+ * matching." So a row whose only match is in the source name carries that name as `detail`, and one
+ * that matches nowhere is not listed at all.
+ */
+function matchesOf(
+  rows: readonly SessionListRow[],
+  filter: SessionFilter,
+  inputs: ViewInputs,
+): (WorkspaceSessionEntry & { marks: readonly WorkspaceMatchSpan[] })[] {
+  const matched: (WorkspaceSessionEntry & { marks: readonly WorkspaceMatchSpan[] })[] = [];
+  for (const row of rows) {
+    if (filter.kind !== "any" && row.kind !== filter.kind) continue;
+    const entry = entryOf(row, inputs);
+    const labelMarks: WorkspaceMatchSpan[] = matchSpans(entry.label, filter.text)
+      .map((span) => ({ field: "label" as const, ...span }));
+    if (labelMarks.length > 0) {
+      matched.push({ ...entry, marks: labelMarks });
+      continue;
+    }
+    // Nothing visible matched, so the text matched somewhere the row does not show by default.
+    const detailMarks: WorkspaceMatchSpan[] = matchSpans(entry.detail ?? "", filter.text)
+      .map((span) => ({ field: "detail" as const, ...span }));
+    if (detailMarks.length > 0) matched.push({ ...entry, marks: detailMarks });
+  }
+  return matched;
+}
+
+/** Recent: flat, ordered by this device's last explicit open. */
+function recentOf(inputs: ViewInputs): WorkspaceSidebarEntry[] {
+  const entries = inputs.workspace?.recent ?? [];
+  return [...entries]
+    .sort((left, right) => Date.parse(right.openedAt) - Date.parse(left.openedAt))
+    .map((entry) => ({
+      id: `recent-${entry.kind}-${entry.targetId}`,
+      label: labelOfRecent(entry),
+      open: entry.open,
+    }));
+}
+
+/**
+ * What a Recent row says.
+ *
+ * The entry holds a target and an open intent, not a label: `docs/app-workspace.md` §Workspace
+ * sidebar keeps Recent free of "record bodies or excerpts", so no title is stored with it. The row
+ * therefore names what it is and which target it opens, rather than showing a stale title that would
+ * disagree with the object it points at.
+ */
+function labelOfRecent(entry: WorkspaceRecentEntry): string {
+  switch (entry.kind) {
+    case "session": return `Session ${entry.targetId}`;
+    case "probe": return `Probe ${entry.targetId}`;
+    case "memory": return `Memory ${entry.targetId}`;
+    case "report": return `Report ${entry.targetId}`;
+  }
+}
+
+/** One display row: what it says and what opening it does. */
+function entryOf(row: SessionListRow, inputs: ViewInputs): WorkspaceSessionEntry {
   return {
-    kind: "ready",
-    sessions: [...list.default, ...list.archived].map((row) => ({
-      id: `session-${row.executionId}`,
-      label: row.name,
-      sessionKey: { hostId: row.hostId, executionId: row.executionId },
-      archived: archivedIds.has(row.executionId),
-      view: {
-        hostId: row.hostId,
-        kind: "run" as const,
-        target: { recordRef: `ohara://execution/${encodeURIComponent(row.executionId)}` },
-        viewState: {},
-      },
-    })),
+    id: `session-${row.executionId}`,
+    label: row.name,
+    // A Fork or Chat shows its source beside the title in the flat modes; in a group the heading
+    // already says it, so the row itself carries none.
+    sessionKey: { hostId: row.hostId, executionId: row.executionId },
+    archived: false,
+    open: {
+      hostId: row.hostId,
+      kind: "run",
+      target: { recordRef: `ohara://execution/${encodeURIComponent(row.executionId)}` },
+      viewState: {},
+    },
   };
 }
 
-/** Whether the window the shell renders shows its sidebar. */
-function sidebarVisibleIn(workspace: WorkspaceSnapshot | undefined): boolean {
-  const window = workspace?.windows[0];
-  // An absent value is a snapshot written before the field existed, which the
-  // contract reads as visible.
-  return window?.sidebarVisible ?? true;
+/** The four state cases the three modes share. */
+function sessionStateOf(state: SessionQueryState): WorkspaceSidebarData["sessionState"] {
+  switch (state.kind) {
+    case "idle": return "loading";
+    case "loading": return "loading";
+    case "ready": return "ready";
+    case "partial": return "partial";
+    case "failed": return "partial";
+    case "unavailable": return "unavailable";
+  }
+}
+
+/** Whether another page can be asked for, is being asked for, or has failed. */
+function earlierOf(state: SessionQueryState): WorkspaceSidebarData["earlier"] {
+  switch (state.kind) {
+    case "loading": return state.rows.length === 0 ? "available" : "loading";
+    case "failed": return "failed";
+    case "partial": return "available";
+    case "ready": return "exhausted";
+    case "idle": return "available";
+    case "unavailable": return "exhausted";
+  }
 }
 
 /**
@@ -619,6 +715,15 @@ export interface ViewInputs {
    * the same as "no sessions", and the two read differently to a user.
    */
   executions: readonly ListedExecution[] | undefined;
+  /**
+   * The pages the host has answered for the sidebar.
+   *
+   * Two states rather than one, because `docs/app-workspace.md` §Workspace sidebar keeps "separate
+   * pagination, which is per query" for Index and Find a session.
+   */
+  sessionQueries: SessionQueryStates;
+  /** Which archive list the reader is showing. */
+  sessionList: "default" | "archived";
   /** Confirmed bodies by entry reference; an absent entry is unread, not empty. */
   bodies: ReadonlyMap<string, string>;
   /** Entries whose read failed, which is not the same as not yet read. */

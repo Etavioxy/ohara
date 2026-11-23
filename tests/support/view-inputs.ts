@@ -11,6 +11,7 @@
  */
 
 import type { ViewInputs } from "../../app/link/view-model.js";
+import { SessionQueries } from "../../app/link/session-query.js";
 
 export function viewInputs(overrides: Partial<ViewInputs> = {}): ViewInputs {
   return {
@@ -20,6 +21,13 @@ export function viewInputs(overrides: Partial<ViewInputs> = {}): ViewInputs {
     heldExecutionId: undefined,
     workspace: undefined,
     executions: undefined,
+    // A mode no host has answered for. A fixture defaulting to `ready` would let a test assert rows
+    // it never asked any host for.
+    sessionQueries: new SessionQueries({
+      hostId: "host-test", timeZone: "UTC",
+      request: () => Promise.reject(new Error("no host is attached in this fixture")),
+    }).states(),
+    sessionList: "default",
     hostId: "host-test",
     simulated: undefined,
     pending: [],

@@ -76,7 +76,45 @@ export interface WindowLayout {
    * this field existed reads.
    */
   sidebarVisible?: boolean;
+  /**
+   * Which of the sidebar's three modes this window is showing.
+   *
+   * `docs/app-workspace.md` §Window controls: the three modes "share the panel, its scroll container and
+   * the four state cases; they do not share a row". A window without the field starts in `index`,
+   * which is the mode the reader has not chosen yet.
+   */
+  sidebarMode?: SidebarMode;
+  /** The Index and Find-a-session filter this window is showing. */
+  sessionFilter?: SessionFilter;
+  /**
+   * The Index groups this window has expanded.
+   *
+   * Grouped by source execution identity rather than by position: a group keeps its state when a
+   * page arrives above it and the list reorders, which is the only reason the state is worth
+   * keeping at all.
+   */
+  expandedSessionGroups?: string[];
 }
+
+/** The sidebar's three mutually exclusive modes, in the order the header lists them. */
+export type SidebarMode = "index" | "session-search" | "recent";
+
+/**
+ * What a reader has narrowed the session list by.
+ *
+ * `text` is matched against what a row shows; `kind` and `startDateRange` are the closed set
+ * `docs/app-workspace.md` §Workspace sidebar declares. The dates are inclusive local days, which the
+ * composition root resolves to a half-open interval in the configured time zone — the pair is kept
+ * as days here so a saved filter does not depend on the zone it was saved in.
+ */
+export interface SessionFilter {
+  text: string;
+  kind: "any" | "run" | "fork" | "chat";
+  startDateRange?: { firstDay: string; lastDay: string };
+}
+
+/** A session filter that narrows nothing. */
+export const EMPTY_SESSION_FILTER: SessionFilter = { text: "", kind: "any" };
 
 interface ViewNavigation {
   viewId: string;
@@ -144,7 +182,27 @@ export interface WorkspaceSnapshot {
   /** Placement preference by view identity, including tabs retained for reopening. */
   pinnedTabIds?: string[];
   navigation?: ViewNavigation[];
+  /**
+   * The objects this device opened, most recent write last.
+   *
+   * `docs/app-workspace.md` §Workspace sidebar: "Recent belongs to the device profile, keyed by
+   * `(hostId, kind, logical target)` with the last explicit open location; it holds no record bodies
+   * or excerpts." An entry is written only by an explicit successful open, so a restore or a
+   * background refresh never adds one.
+   */
+  recent?: WorkspaceRecentEntry[];
   pendingRequestRefs: { hostId: string; requestId: string }[];
+}
+
+/** One object this device opened, keyed by what identifies it rather than by a display row. */
+export interface WorkspaceRecentEntry {
+  hostId: string;
+  kind: "session" | "probe" | "memory" | "report";
+  /** The logical authorized target: an execution, a Probe record, a Memory record or a report revision. */
+  targetId: string;
+  /** The open intent recorded at the last explicit open, so reopening needs no extra lookup. */
+  open: Omit<ViewDescriptor, "viewId">;
+  openedAt: string;
 }
 
 export type OpenPlacement = "current" | "tab" | "split-left" | "split-right" | "split-up" | "split-down" | "window";
@@ -233,7 +291,11 @@ export type LayoutIntent = { kind: "resize"; groupId: string; ratio: number };
  * sidebar is shell furniture beside the layout, so showing or hiding it leaves
  * every tab, every group and every target untouched.
  */
-export type WorkspaceShellIntent = { kind: "set_sidebar_visible"; windowId: string; visible: boolean };
+export type WorkspaceShellIntent =
+  | { kind: "set_sidebar_visible"; windowId: string; visible: boolean }
+  | { kind: "set_sidebar_mode"; windowId: string; mode: SidebarMode }
+  | { kind: "set_session_filter"; windowId: string; filter: SessionFilter }
+  | { kind: "set_session_group_expanded"; windowId: string; groupId: string; expanded: boolean };
 
 export type WorkspaceIntent = ViewIntent | LayoutIntent | WorkspaceShellIntent;
 
@@ -426,6 +488,12 @@ export function applyIntent(snapshot: WorkspaceSnapshot, intent: WorkspaceIntent
       return archiveSession(snapshot, intent, context);
     case "set_sidebar_visible":
       return setSidebarVisible(snapshot, intent, context);
+    case "set_sidebar_mode":
+      return setSidebarMode(snapshot, intent, context);
+    case "set_session_filter":
+      return setSessionFilter(snapshot, intent, context);
+    case "set_session_group_expanded":
+      return setSessionGroupExpanded(snapshot, intent, context);
     case "restore_default_layout":
       return restoreDefaultLayout(snapshot, context);
     case "clear_history":
@@ -561,7 +629,7 @@ function countGroups(node: LayoutNode): number {
  */
 function setSidebarVisible(
   snapshot: WorkspaceSnapshot,
-  intent: WorkspaceShellIntent,
+  intent: Extract<WorkspaceShellIntent, { kind: "set_sidebar_visible" }>,
   context: IntentContext,
 ): IntentResult {
   const window = snapshot.windows.find((candidate) => candidate.windowId === intent.windowId);
@@ -577,6 +645,118 @@ function setSidebarVisible(
     snapshot: { ...snapshot, revision: snapshot.revision + 1, windows },
     operation: operation(context, "layout_change"),
   };
+}
+
+/**
+ * Which mode the sidebar shows, and what it is narrowed by.
+ *
+ * `docs/app-workspace.md` §Window controls: the three states are "device-local, owned by one
+ * window, saved through Workspace State, and restored with that window... Changing any of them is
+ * not a navigation and creates no view." So each of these is journalled as a layout change, which
+ * is the operation a restore reads back, and none of them touches the tree or a view's target.
+ */
+function setSidebarMode(
+  snapshot: WorkspaceSnapshot,
+  intent: Extract<WorkspaceShellIntent, { kind: "set_sidebar_mode" }>,
+  context: IntentContext,
+): IntentResult {
+  return updateWindow(snapshot, intent.windowId, (window) => {
+    // An absent mode is `index`, so choosing `index` on a window that never chose is no change.
+    if ((window.sidebarMode ?? "index") === intent.mode) return undefined;
+    return { ...window, sidebarMode: intent.mode };
+  }, context);
+}
+
+function setSessionFilter(
+  snapshot: WorkspaceSnapshot,
+  intent: Extract<WorkspaceShellIntent, { kind: "set_session_filter" }>,
+  context: IntentContext,
+): IntentResult {
+  const filter = readSessionFilter(intent.filter);
+  if (filter === undefined) return { snapshot, unsupported: "set_session_filter" };
+  return updateWindow(snapshot, intent.windowId, (window) => {
+    // A filter that narrows nothing is the absent filter, so a window that has never narrowed
+    // does not gain a row for it — and one that is cleared returns to having none.
+    const previous = readSessionFilter(window.sessionFilter) ?? EMPTY_SESSION_FILTER;
+    if (sameSessionFilter(previous, filter)) return undefined;
+    return { ...window, sessionFilter: narrows(filter) ? filter : undefined };
+  }, context);
+}
+
+function setSessionGroupExpanded(
+  snapshot: WorkspaceSnapshot,
+  intent: Extract<WorkspaceShellIntent, { kind: "set_session_group_expanded" }>,
+  context: IntentContext,
+): IntentResult {
+  if (intent.groupId.length === 0) return { snapshot, unsupported: "set_session_group_expanded" };
+  return updateWindow(snapshot, intent.windowId, (window) => {
+    const expanded = new Set(window.expandedSessionGroups ?? []);
+    if (expanded.has(intent.groupId) === intent.expanded) return undefined;
+    if (intent.expanded) expanded.add(intent.groupId);
+    else expanded.delete(intent.groupId);
+    return { ...window, expandedSessionGroups: [...expanded] };
+  }, context);
+}
+
+/**
+ * Applies one window's change, or reports that nothing changed.
+ *
+ * The unchanged case returns the snapshot untouched rather than a copy with an advanced revision:
+ * a restore replayed from the journal would otherwise report a change the reader never made, and a
+ * saved snapshot would grow a revision per no-op intent.
+ */
+function updateWindow(
+  snapshot: WorkspaceSnapshot,
+  windowId: string,
+  change: (window: WindowLayout) => WindowLayout | undefined,
+  context: IntentContext,
+): IntentResult {
+  const window = snapshot.windows.find((candidate) => candidate.windowId === windowId);
+  if (window === undefined) return { snapshot, unsupported: "unknown_window" };
+  const next = change(window);
+  if (next === undefined) return { snapshot };
+  return {
+    snapshot: {
+      ...snapshot,
+      revision: snapshot.revision + 1,
+      windows: snapshot.windows.map((candidate) => candidate === window ? next : candidate),
+    },
+    operation: operation(context, "layout_change"),
+  };
+}
+
+/** Whether a filter leaves anything to narrow by. */
+function narrows(filter: SessionFilter): boolean {
+  return filter.text.length > 0 || filter.kind !== "any" || filter.startDateRange !== undefined;
+}
+
+/**
+ * Reads a stored filter, dropping anything that is not the closed set.
+ *
+ * The snapshot is device-local storage, which an older build or a hand-edited profile can leave in
+ * a shape this one does not expect; reading it strictly keeps a stray value from reaching the
+ * derivation, where it would filter to nothing and look like an empty list.
+ */
+export function readSessionFilter(value: unknown): SessionFilter | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const record = value as Record<string, unknown>;
+  const text = record["text"];
+  const kind = record["kind"];
+  if (typeof text !== "string") return undefined;
+  if (kind !== "any" && kind !== "run" && kind !== "fork" && kind !== "chat") return undefined;
+  const range = record["startDateRange"];
+  if (range === undefined) return { text, kind };
+  if (typeof range !== "object" || range === null) return undefined;
+  const { firstDay, lastDay } = range as Record<string, unknown>;
+  if (typeof firstDay !== "string" || typeof lastDay !== "string") return undefined;
+  return { text, kind, startDateRange: { firstDay, lastDay } };
+}
+
+function sameSessionFilter(left: SessionFilter, right: SessionFilter): boolean {
+  return left.text === right.text
+    && left.kind === right.kind
+    && left.startDateRange?.firstDay === right.startDateRange?.firstDay
+    && left.startDateRange?.lastDay === right.startDateRange?.lastDay;
 }
 
 /**

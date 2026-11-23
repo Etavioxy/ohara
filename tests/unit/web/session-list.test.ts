@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sessionListOf } from "../../../app/link/session-list.js";
+import { groupSessions, sessionListOf } from "../../../app/link/session-list.js";
 
 /**
  * `docs/app-experience.md` §Navigation: "The session list offers **Archive** on a session and an
@@ -147,5 +147,166 @@ describe("sessionListOf", () => {
     const list = sessionListOf({ hostId: host, executions, archive: [] });
 
     expect(list.default.map((entry) => entry.state)).toEqual(["running", "stopped"]);
+  });
+});
+
+describe("ordering and grouping", () => {
+  const host = "host-1";
+  const row = (over: Partial<Parameters<typeof sessionListOf>[0]["executions"][number]> & { id: string }) => ({
+    role: "main" as const, state: "stopped" as const, ...over,
+  });
+
+  it("orders by start time descending with identity breaking the tie", () => {
+    // `docs/app-experience.md` §Sidebar: "Sort sessions by start time descending with stable
+    // identity as the tie-breaker. Execution state is a row label, not a sort key." Two sessions
+    // accepted in the same millisecond must not swap places between renders.
+    const list = sessionListOf({
+      hostId: host,
+      executions: [
+        row({ id: "b", startedAt: "2026-01-02T09:00:00.000Z" }),
+        row({ id: "a", startedAt: "2026-01-02T09:00:00.000Z" }),
+        row({ id: "newer", startedAt: "2026-01-02T10:00:00.000Z", state: "running" }),
+      ],
+      archive: [],
+    });
+
+    expect(list.default.map((entry) => entry.executionId)).toEqual(["newer", "a", "b"]);
+  });
+
+  it("puts a session with no start time last rather than first", () => {
+    // Its position is unknown. Sorting it first would present the oldest sessions as the newest.
+    const list = sessionListOf({
+      hostId: host,
+      executions: [row({ id: "undated" }), row({ id: "dated", startedAt: "2026-01-02T09:00:00.000Z" })],
+      archive: [],
+    });
+
+    expect(list.default.map((entry) => entry.executionId)).toEqual(["dated", "undated"]);
+  });
+
+  it("reads a released Fork as a chat and a retaining one as a fork", () => {
+    // `docs/run-lifecycle.md` §Fork direction on the record: "The direction a Fork was started with
+    // is recorded on its execution row... The application decides what counts as a conversation
+    // from this recorded direction". A Fork whose direction is unknown is neither.
+    const list = sessionListOf({
+      hostId: host,
+      executions: [
+        { id: "run", role: "main", state: "stopped", startedAt: "2026-01-02T09:00:00.000Z" },
+        { id: "chat", role: "fork", state: "stopped", direction: "release_task", startedAt: "2026-01-02T10:00:00.000Z" },
+        { id: "task", role: "fork", state: "stopped", direction: "retain_task", startedAt: "2026-01-02T11:00:00.000Z" },
+        { id: "unknown", role: "fork", state: "stopped", startedAt: "2026-01-02T12:00:00.000Z" },
+      ],
+      archive: [],
+    });
+
+    expect(list.default.map((entry) => [entry.executionId, entry.kind])).toEqual([
+      ["unknown", "fork"], ["task", "fork"], ["chat", "chat"], ["run", "run"],
+    ]);
+  });
+
+  it("groups forks and chats under their source Run", () => {
+    // "Forks and Chats nest under their actual source Run."
+    const list = sessionListOf({
+      hostId: host,
+      executions: [
+        { id: "run", role: "main", state: "stopped", startedAt: "2026-01-02T09:00:00.000Z" },
+        { id: "chat", role: "fork", parentId: "run", state: "stopped", direction: "release_task", startedAt: "2026-01-02T10:00:00.000Z" },
+        { id: "task", role: "fork", parentId: "run", state: "stopped", direction: "retain_task", startedAt: "2026-01-02T11:00:00.000Z" },
+      ],
+      archive: [],
+    });
+
+    const groups = groupSessions(list.default);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.id).toBe("run");
+    expect(groups[0]?.source).toMatchObject({ executionId: "run" });
+    expect(groups[0]?.forks.map((entry) => entry.executionId)).toEqual(["task", "chat"]);
+  });
+
+  it("keeps a fork whose source is outside the page under a heading that opens nothing", () => {
+    // "If the source is readable but outside the current list, show a non-opening source heading
+    // without restoring a closed or archived session."
+    const list = sessionListOf({
+      hostId: host,
+      executions: [
+        { id: "chat", role: "fork", parentId: "run", state: "stopped", direction: "release_task", startedAt: "2026-01-02T10:00:00.000Z" },
+      ],
+      archive: [],
+    });
+    const earlier = sessionListOf({
+      hostId: host,
+      executions: [{ id: "run", role: "main", state: "stopped", startedAt: "2026-01-02T09:00:00.000Z", firstTaskSummary: "Earlier page run" }],
+      archive: [],
+    });
+
+    const groups = groupSessions(list.default, earlier.default);
+    expect(groups).toHaveLength(1);
+    // The source is named from the page already loaded, and the group has no source row to open.
+    expect(groups[0]?.source).toEqual({ label: "2026-01-02T09:00:00.000Z · Earlier page run" });
+    expect(groups[0]?.forks.map((entry) => entry.executionId)).toEqual(["chat"]);
+  });
+
+  it("does not disclose a source it cannot read", () => {
+    // "...if the source is unreadable, show the authorized Fork or Chat independently without
+    // disclosing the source." The heading is what the reader sees, so it names no source — the
+    // row's own `parentId` stays on the row, because nesting a fork needs it and it is not shown.
+    const list = sessionListOf({
+      hostId: host,
+      executions: [
+        { id: "chat", role: "fork", parentId: "secret-run", state: "stopped", direction: "release_task", startedAt: "2026-01-02T10:00:00.000Z" },
+      ],
+      archive: [],
+    });
+
+    const groups = groupSessions(list.default);
+    expect(groups[0]?.source).toEqual({ label: "Source not in this list" });
+    expect(groups[0]?.forks[0]?.name).not.toContain("secret-run");
+  });
+
+  it("keeps a group's position when a continuation adds its source row", () => {
+    // "If a continuation adds the original Run row to an existing source-only group, keep that
+    // group's position for the current list." Otherwise the rows the reader is looking at move.
+    const firstPage = sessionListOf({
+      hostId: host,
+      executions: [
+        { id: "newer-run", role: "main", state: "stopped", startedAt: "2026-01-02T12:00:00.000Z" },
+        { id: "chat", role: "fork", parentId: "older-run", state: "stopped", direction: "release_task", startedAt: "2026-01-02T11:00:00.000Z" },
+      ],
+      archive: [],
+    });
+    const heading = groupSessions(firstPage.default);
+    expect(heading.map((group) => group.id)).toEqual(["newer-run", "older-run"]);
+
+    const secondPage = sessionListOf({
+      hostId: host,
+      executions: [
+        { id: "newer-run", role: "main", state: "stopped", startedAt: "2026-01-02T12:00:00.000Z" },
+        { id: "chat", role: "fork", parentId: "older-run", state: "stopped", direction: "release_task", startedAt: "2026-01-02T11:00:00.000Z" },
+        { id: "older-run", role: "main", state: "stopped", startedAt: "2026-01-02T08:00:00.000Z" },
+      ],
+      archive: [],
+    });
+
+    const groups = groupSessions(secondPage.default, [], heading.map((group) => group.id));
+    // The older run's own row sorts last by start time, but its group keeps the place the heading
+    // already held.
+    expect(groups.map((group) => group.id)).toEqual(["newer-run", "older-run"]);
+    expect(groups[1]?.source).toMatchObject({ executionId: "older-run" });
+  });
+
+  it("does not list a child invocation as a session", () => {
+    // `docs/run-lifecycle.md` §Run Orchestration makes a child an invocation of a Run, not a
+    // session beside it.
+    const list = sessionListOf({
+      hostId: host,
+      executions: [
+        { id: "run", role: "main", state: "stopped", startedAt: "2026-01-02T09:00:00.000Z" },
+        { id: "child", role: "child", parentId: "run", state: "stopped", startedAt: "2026-01-02T09:30:00.000Z" },
+      ],
+      archive: [],
+    });
+
+    const groups = groupSessions(list.default);
+    expect(groups.flatMap((group) => group.forks.map((entry) => entry.executionId))).not.toContain("child");
   });
 });
