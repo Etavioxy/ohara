@@ -8,16 +8,9 @@ import { viewInputs } from "../../support/view-inputs.js";
 /**
  * What each of the three sidebar modes puts on screen.
  *
- * `docs/app-experience.md` §Find a session: "Text matches name, title or stored summary, not message
- * body or tool output. Text, date and type filters combine; choose **Chat only** or browse by date
- * without entering text... Its results are flat, not grouped... A Fork or Chat row therefore carries
- * its source as a secondary detail beside the title rather than under a group heading... Because the
- * filter covers name, title and stored summary, a match can fall in a field the row does not otherwise
- * show — that field is then shown as detail and marked there. A row is never listed with no visible
- * reason for matching."
- *
- * §Session archive: "The session list offers **Archive** on a session and an **Archived Sessions**
- * entry for finding and restoring archived items."
+ * `docs/app-experience.md` §Find a session owns what matches, how the three filters combine and why a
+ * row carries its source as detail; §Session archive owns the two lists and the action each offers. The
+ * cases below name the rule each one exercises.
  */
 const hostId = "host-1";
 
@@ -32,7 +25,10 @@ async function sidebarOf(options: {
   const queries = new SessionQueries({
     hostId,
     timeZone: "UTC",
-    request: async () => ({ queryId: "q", items: options.rows as never }),
+    // The reply echoes the identity it was asked with: `docs/host-connection-protocol.md` §HTTP
+    // surface puts `queryId` in the response envelope, and a page that named another question would
+    // be dropped rather than applied.
+    request: async (input) => ({ queryId: input.queryId, items: options.rows as never }),
   });
   const mode = options.mode ?? "session-search";
   const filter = options.filter ?? { text: "", kind: "any" };
@@ -142,5 +138,20 @@ describe("the sidebar's three modes", () => {
     expect(rows.map((row) => row.open.kind)).toEqual(["probe", "run"]);
     // The shape itself refuses an archive action: a Recent row is a sidebar entry, not a session entry.
     expect(rows[0]).not.toHaveProperty("sessionKey");
+  });
+
+  it("omits a session the reader archived from Recent", async () => {
+    // `docs/app-experience.md` §Recent: "Archived sessions are omitted from the default Recent list."
+    // The archive is the reader putting a session out of the default list, and a Recent row would put
+    // it back by another door. Probe and Memory entries are not sessions and stay.
+    const recent = [
+      { hostId, kind: "session" as const, targetId: "put-away", open: { hostId, kind: "run" as const, target: {}, viewState: {} }, openedAt: "2026-01-02T11:00:00.000Z" },
+      { hostId, kind: "probe" as const, targetId: "p-1", open: { hostId, kind: "probe" as const, target: {}, viewState: {} }, openedAt: "2026-01-02T10:00:00.000Z" },
+    ];
+    const sessionArchive = [{ hostId, executionId: "put-away", archived: true }];
+
+    const { recent: rows } = await sidebarOf({ mode: "recent", rows: [], recent, sessionArchive });
+
+    expect(rows.map((row) => row.open.kind)).toEqual(["probe"]);
   });
 });

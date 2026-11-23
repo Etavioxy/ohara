@@ -406,9 +406,69 @@ export function openView(snapshot: WorkspaceSnapshot, intent: Extract<ViewIntent
     : splitFocusedGroup(snapshot.windows, viewId, intent.placement);
 
   return {
-    snapshot: { ...snapshot, revision: snapshot.revision + 1, views, windows },
+    snapshot: { ...snapshot, revision: snapshot.revision + 1, views, windows, recent: withRecent(snapshot, descriptor, context) },
     operation: operation(context, "page_open", viewId),
   };
+}
+
+/**
+ * Recent after an explicit open, or the same list when the view is not a Recent object.
+ *
+ * `docs/app-workspace.md` §Workspace sidebar: an entry is written "only by an explicit successful
+ * open", and Home, Configuration and Search "are not Recent objects, so opening them writes
+ * nothing". Reopening the same logical target "moves its existing entry to the top and replaces its
+ * open intent instead of adding a row", so the key is `(hostId, kind, target)` and not the view
+ * identity — two views reading one session are one Recent entry.
+ *
+ * This is reached from `openView` alone. Restoring a closed view, activating an existing tab and a
+ * background refill all leave the list alone, which is what makes "explicit" mean something.
+ */
+function withRecent(
+  snapshot: WorkspaceSnapshot,
+  view: Omit<ViewDescriptor, "viewId">,
+  context: IntentContext,
+): WorkspaceRecentEntry[] | undefined {
+  const kind = recentKindOf(view);
+  if (kind === undefined) return snapshot.recent;
+  const targetId = recentTargetOf(view);
+  if (targetId === undefined) return snapshot.recent;
+  // Recent is keyed by host as well as by target: `docs/app-workspace.md` §Workspace sidebar keys it
+  // by `(hostId, kind, logical target)`, because two hosts may issue the same identity. A view with
+  // no host is host-independent — only setup and Home are — and it is not a Recent object anyway.
+  const hostId = view.hostId;
+  if (hostId === null) return snapshot.recent;
+  const entries = (snapshot.recent ?? []).filter((entry) =>
+    !(entry.kind === kind && entry.targetId === targetId && entry.hostId === hostId));
+  return [...entries, { hostId, kind, targetId, open: view, openedAt: context.at }];
+}
+
+/** The Recent category a view belongs to, or nothing when it is not a Recent object. */
+function recentKindOf(view: Omit<ViewDescriptor, "viewId">): WorkspaceRecentEntry["kind"] | undefined {
+  switch (view.kind) {
+    case "run":
+    case "fork":
+      return "session";
+    case "probe":
+      return "probe";
+    case "memory":
+      return "memory";
+    case "presentation":
+      return "report";
+    // Home, Configuration, Search, Storage, Toolset and the editor are surfaces rather than objects
+    // this device opened: `docs/app-workspace.md` §Workspace sidebar names the first three and the
+    // rest are the shell around them.
+    default:
+      return undefined;
+  }
+}
+
+/** The logical target a Recent entry is keyed by. */
+function recentTargetOf(view: Omit<ViewDescriptor, "viewId">): string | undefined {
+  const session = view.kind === "run" || view.kind === "fork"
+    ? executionTargetOf({ ...view, viewId: "" })
+    : undefined;
+  if (session !== undefined) return session;
+  return view.target.recordRef;
 }
 
 /** Whether two filter sets describe the same query. */
@@ -522,6 +582,9 @@ export function historyClearScope(snapshot: WorkspaceSnapshot): ClearScope {
       // parts the snapshot holds and does not invent a journal count.
       { label: "Closed views", count: snapshot.closedViews.length },
       { label: "Navigation records", count: snapshot.navigation?.length ?? 0 },
+      // `docs/app-workspace.md` §Clearing local state lists Recent among what this entry
+      // deletes, so a reader who is told the scope sees it counted.
+      { label: "Recent", count: snapshot.recent?.length ?? 0 },
     ],
   };
 }
@@ -593,14 +656,15 @@ function placeInGroup(node: LayoutNode, groupId: string, viewIds: string[]): Lay
  * Removes the interface history the snapshot holds.
  *
  * `docs/app-workspace.md`: Clear history removes "interface-operation journal, closed
- * views, window history, navigation records" and does not remove drafts or host
+ * views, window history, navigation records" and Recent, and does not remove drafts or host
  * records. The journal itself is the persistence layer's, which is why it is dropped
  * there; what this function owns is the part in the snapshot.
  */
 function clearHistory(snapshot: WorkspaceSnapshot, context: IntentContext): IntentResult {
   const empty = snapshot.closedViews.length === 0
     && (snapshot.navigation?.length ?? 0) === 0
-    && (snapshot.pinnedTabIds?.length ?? 0) === 0;
+    && (snapshot.pinnedTabIds?.length ?? 0) === 0
+    && (snapshot.recent?.length ?? 0) === 0;
   if (empty) return { snapshot };
   return {
     snapshot: {
@@ -608,6 +672,10 @@ function clearHistory(snapshot: WorkspaceSnapshot, context: IntentContext): Inte
       revision: snapshot.revision + 1,
       closedViews: [],
       navigation: [],
+      // Recent is history too: it says what this device opened, which is the same kind of record
+      // the closed views and the navigation are. It is written as an empty list rather than left
+      // off, so a reader can tell "cleared" from "this snapshot predates Recent".
+      recent: [],
       // A pin is a placement preference rather than history, and the entry does not
       // list it: clearing history must not unpin the tabs a reader pinned.
       pinnedTabIds: snapshot.pinnedTabIds,

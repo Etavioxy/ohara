@@ -2,11 +2,10 @@ import { describe, expect, it } from "vitest";
 import { defaultProfileOf, INPUT_REFS, newRunReadiness, promptOf } from "../../../app/link/new-run.js";
 
 /**
- * `docs/app-experience.md` §New Run: "The dialog shows the configured launch host, its resolved model
- * profile and the About Me and Whither input references; an opening prompt is optional. The host is
- * not selectable in the dialog... Missing or unreachable host, denied start, unresolved profile,
- * missing credentials and unreadable inputs show their own reasons and next steps; never switch hosts
- * automatically or request provider secrets."
+ * What the New Run dialog would start.
+ *
+ * `docs/app-experience.md` §New Run owns the readiness conditions and what each refusal must say; the
+ * cases below name the condition each one exercises.
  */
 const configuration = `[profiles.default]
 provider = "anthropic"

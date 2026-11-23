@@ -368,7 +368,24 @@ describe("clearing local state", () => {
 
     expect(scope.categories.find((category) => category.label === "Closed views")?.count).toBe(1);
     // The journal is not in the snapshot, so the scope does not invent a count for it.
-    expect(scope.categories.map((category) => category.label)).toEqual(["Closed views", "Navigation records"]);
+    expect(scope.categories.map((category) => category.label)).toEqual(["Closed views", "Navigation records", "Recent"]);
+  });
+
+  it("drops Recent with the rest of the history", () => {
+    // `docs/app-workspace.md` §Clearing local state lists Recent among what Clear history
+    // removes. Recent lives in the snapshot, so leaving it behind would make the row name
+    // something the act itself keeps.
+    const first = opened();
+    const withRecent: WorkspaceSnapshot = {
+      ...first,
+      recent: [{ hostId: "host-1", kind: "session", targetId: "run-1", open: runPage, openedAt: "2026-01-02T09:00:00.000Z" }],
+    };
+
+    const { snapshot } = applyIntent(withRecent, { kind: "clear_history" }, context);
+
+    expect(snapshot.recent).toEqual([]);
+    // Clearing history is not clearing the sessions themselves: the archive and the tabs stay.
+    expect(snapshot.views.map((view) => view.viewId)).toEqual(["view-home", "view-run"]);
   });
 
   it("restores the default arrangement without dropping the views a reader had open", () => {
@@ -431,6 +448,60 @@ describe("workspace shell", () => {
 
     expect(shown.operation).toBeUndefined();
     expect(shown.snapshot).toBe(first);
+  });
+});
+
+describe("Recent", () => {
+  it("records an explicit open and moves a reopened target to the top", () => {
+    // `docs/app-workspace.md` §Workspace sidebar: an entry is written only by an explicit successful
+    // open, and reopening the same logical target moves its row rather than adding one.
+    const first = opened();
+    expect(first.recent?.map((entry) => entry.targetId)).toEqual(["run-1"]);
+
+    const later = openView(first, {
+      kind: "open", viewId: "view-probe",
+      view: { hostId: "host-1", kind: "probe", target: { recordRef: "ohara://probe/p-1" }, viewState: {} },
+      placement: "tab",
+    }, { at: "2026-01-02T09:05:00.000Z", operationId: "op-probe" }).snapshot;
+    const again = openView(later, {
+      kind: "open", viewId: "view-run-again",
+      view: { hostId: "host-1", kind: "run", target: { recordRef: "ohara://execution/run-1" }, viewState: {} },
+      placement: "tab",
+    }, { at: "2026-01-02T09:06:00.000Z", operationId: "op-run" }).snapshot;
+
+    expect(again.recent?.map((entry) => [entry.kind, entry.targetId])).toEqual([["probe", "ohara://probe/p-1"], ["session", "run-1"]]);
+  });
+
+  it("writes nothing for a surface that is not a Recent object", () => {
+    // "Home, Configuration and Search are not Recent objects, so opening them writes nothing."
+    const first = opened();
+    const count = first.recent?.length ?? 0;
+
+    const configured = openView(first, {
+      kind: "open", viewId: "view-configuration",
+      view: { hostId: "host-1", kind: "configuration", target: { recordRef: "ohara://configuration" }, viewState: {} },
+      placement: "tab",
+    }, { at: "2026-01-02T09:05:00.000Z", operationId: "op-config" }).snapshot;
+
+    expect(configured.recent?.length).toBe(count);
+  });
+
+  it("is not written by reopening a tab or restoring a closed view", () => {
+    // "Restoring a saved window, refilling a list in the background, applying a layout change and
+    // reopening an already-open tab do not write one." Activating and restoring go through intents
+    // that are not `open`, which is what keeps their paths out of the list.
+    const first = opened();
+    const before = JSON.stringify(first.recent);
+
+    const activated = applyIntent(first, { kind: "activate", viewId: "view-run" },
+      { at: "2026-01-02T09:05:00.000Z", operationId: "op-activate" }).snapshot;
+    const closed = applyIntent(activated, { kind: "close", viewId: "view-home" },
+      { at: "2026-01-02T09:06:00.000Z", operationId: "op-close" }).snapshot;
+    const restored = applyIntent(closed, { kind: "restore_closed" },
+      { at: "2026-01-02T09:07:00.000Z", operationId: "op-restore" }).snapshot;
+
+    expect(JSON.stringify(activated.recent)).toBe(before);
+    expect(JSON.stringify(restored.recent)).toBe(before);
   });
 });
 

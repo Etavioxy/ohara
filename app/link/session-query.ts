@@ -116,8 +116,17 @@ export function selectionOf(
     // The range is inclusive of both days, so the upper bound is the start of the day after the
     // last one: a half-open interval is the only way an instant at exactly midnight belongs to one
     // side rather than to both.
-    const after = startOfDay(range.firstDay, timeZone);
-    const before = startOfDay(dayAfter(range.lastDay), timeZone);
+    let after = startOfDay(range.firstDay, timeZone);
+    let before = startOfDay(dayAfter(range.lastDay), timeZone);
+    // The two days are a span, and a reader can type the later one first — a restored filter can
+    // hold that pair. Read literally, such a window ends before it starts and lists nothing for a
+    // range the reader did fill in. The swap happens on the resolved instants rather than on the
+    // day strings, so a pair where only one end parses is left as the reader stated it: an
+    // unparseable day leaves its side open rather than being reinterpreted as the other end.
+    if (after !== undefined && before !== undefined && Date.parse(after) >= Date.parse(before)) {
+      after = startOfDay(range.lastDay, timeZone);
+      before = startOfDay(dayAfter(range.firstDay), timeZone);
+    }
     if (after !== undefined) selection.startedAfter = after;
     if (before !== undefined) selection.startedBefore = before;
   }
@@ -269,6 +278,11 @@ export class SessionQueries {
         ...(cursor === undefined ? {} : { cursor }),
       });
       if (this.#inFlight.get(mode) !== queryId) return;
+      // The reply has to name the question it answers. `docs/host-connection-protocol.md` §HTTP
+      // surface puts `queryId` in the response envelope for exactly this: without the check, a page
+      // carrying someone else's identity would be applied to the criteria that happen to be in
+      // flight, and the rows would be attributed to a query that never produced them.
+      if (page.queryId !== queryId) return;
       const rows = mergeRows(keeping, page.items);
       this.#states = {
         ...this.#states,

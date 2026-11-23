@@ -2,12 +2,10 @@ import { describe, expect, it } from "vitest";
 import { canSubmit, submitNewRun, type NewRunJournal, type NewRunSubmission, type NewRunTransport } from "../../../app/link/new-run-submission.js";
 
 /**
- * `docs/app-experience.md` §New Run: "**Start Run** journals the request before sending and prevents
- * duplicate submission while unsettled. A confirmed start in the originating dialog opens the exact Run
- * returned by the host in a new tab. Refusal preserves the prompt. If the reply is lost, show an unknown
- * outcome and look up the original request on the original host, regardless of later preference
- * changes. Recovery that happens after leaving the dialog offers the confirmed Run as a link instead of
- * moving focus."
+ * What **Start Run** does with one submission.
+ *
+ * `docs/app-experience.md` §New Run owns the five rules the module implements; the cases below name the
+ * one each exercises rather than restating them.
  */
 const readiness = {
   kind: "ready" as const,

@@ -80,14 +80,21 @@
     onSessionFilterChange({ ...sidebar.sessionFilter, ...patch });
   }
 
-  /** The first and last day a date input holds, or nothing when the reader cleared it. */
+  /**
+   * Sets one end of the date range.
+   *
+   * The two inputs are one range, so neither is set alone: a reader who picks **Last day** first means
+   * that day, not "any date", and clearing the range there would answer a question they did not ask.
+   * Which end came first is not part of the range — `selectionOf` reads the pair as the span between the
+   * days, so the order the reader typed them in does not change the query.
+   */
   function withDate(firstDay: string, lastDay: string): void {
-    if (firstDay.length === 0) {
+    if (firstDay.length === 0 && lastDay.length === 0) {
       const { startDateRange: _cleared, ...rest } = sidebar.sessionFilter;
       onSessionFilterChange(rest);
       return;
     }
-    withFilter({ startDateRange: { firstDay, lastDay: lastDay.length === 0 ? firstDay : lastDay } });
+    withFilter({ startDateRange: { firstDay: firstDay.length === 0 ? lastDay : firstDay, lastDay: lastDay.length === 0 ? firstDay : lastDay } });
   }
 </script>
 
@@ -111,7 +118,7 @@
         aria-pressed={sidebar.mode === option.mode}
         aria-label={option.label}
         title={option.hint}
-        style={`border-color: ${sidebar.mode === option.mode ? "var(--color-focus)" : "var(--color-border)"}; background: ${sidebar.mode === option.mode ? "var(--color-mark)" : "transparent"}`}
+        style={`border-color: ${sidebar.mode === option.mode ? "var(--color-focus)" : "var(--color-border)"}; ${sidebar.mode === option.mode ? "background: var(--color-accent); color: var(--color-accent-contrast)" : "background: transparent"}`}
         onclick={() => onModeChange(option.mode)}
       >
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none"

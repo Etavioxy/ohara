@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { selectionOf, SessionQueries, startOfDay, type SessionQueryRow } from "../../../app/link/session-query.js";
 
 /**
- * `docs/host-connection-protocol.md` §HTTP surface serves `POST /api/query` with a `runs` kind whose
- * selection `docs/run-lifecycle.md` §Session listing owns. `docs/app-workspace.md` §Workspace sidebar
- * adds the device side: "Index and Find a session keep separate pagination, which is per query...
- * Apply each response only to the mode and criteria that requested it; do not reuse a cursor from a
- * superseded query."
+ * What one mode's query does with the pages it is given.
+ *
+ * The `runs` selection is `docs/run-lifecycle.md` §Session listing's; the two-modes-one-cursor rule and
+ * the demand that an answer be applied only to the criteria that asked for it are
+ * `docs/app-workspace.md` §Workspace sidebar's. Each case names the rule it exercises.
  */
 const hostId = "host-1";
 
@@ -64,6 +64,42 @@ describe("a session selection", () => {
 
   it("resolves a local day in a zone that is west of UTC", () => {
     expect(startOfDay("2026-01-02", "America/New_York")).toBe("2026-01-02T05:00:00.000Z");
+  });
+
+  it("reads a range whose ends are the wrong way round as the span between them", () => {
+    // A reader can type the later day first, and a restored filter can hold that pair. Reading it
+    // literally would send a window that ends before it starts, which lists nothing for a range the
+    // reader did fill in.
+    const reversed = selectionOf(
+      { text: "", kind: "any", startDateRange: { firstDay: "2026-01-03", lastDay: "2026-01-02" } },
+      hostId,
+      "UTC",
+    );
+    const ordered = selectionOf(
+      { text: "", kind: "any", startDateRange: { firstDay: "2026-01-02", lastDay: "2026-01-03" } },
+      hostId,
+      "UTC",
+    );
+
+    expect(reversed).toEqual(ordered);
+    expect(Date.parse(reversed.startedAfter!)).toBeLessThan(Date.parse(reversed.startedBefore!));
+  });
+});
+
+describe("an answer that names another question", () => {
+  it("is dropped rather than applied to the criteria in flight", async () => {
+    // `docs/host-connection-protocol.md` §HTTP surface puts `queryId` in the response envelope so a
+    // reply can be matched to the request that asked for it. A page carrying another identity is not
+    // this mode's page, and applying it would attribute rows to a query that never produced them.
+    const control = controlled();
+    const queries = new SessionQueries({ hostId, timeZone: "UTC", request: control.request });
+
+    void queries.first("index", { text: "", kind: "any" });
+    control.pending[0]!.resolve({ queryId: "some-other-query", items: [row("not-mine")] });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(queries.states().index).toMatchObject({ kind: "loading", rows: [] });
   });
 });
 

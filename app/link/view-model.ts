@@ -613,10 +613,23 @@ function matchesOf(
   return matched;
 }
 
-/** Recent: flat, ordered by this device's last explicit open. */
+/**
+ * Recent: flat, ordered by this device's last explicit open.
+ *
+ * `docs/app-experience.md` §Recent: "Archived sessions are omitted from the default Recent list."
+ * An archived session is one the reader put out of the default list, and a Recent row for it would
+ * put it back in front of them by another door. Probe, Memory and report entries are not session
+ * rows and are unaffected by the archive.
+ */
 function recentOf(inputs: ViewInputs): WorkspaceSidebarEntry[] {
+  const archived = new Set(
+    (inputs.workspace?.sessionArchive ?? [])
+      .filter((entry) => entry.archived)
+      .map((entry) => `${entry.hostId}\u0000${entry.executionId}`),
+  );
   const entries = inputs.workspace?.recent ?? [];
   return [...entries]
+    .filter((entry) => entry.kind !== "session" || !archived.has(`${entry.hostId}\u0000${entry.targetId}`))
     .sort((left, right) => Date.parse(right.openedAt) - Date.parse(left.openedAt))
     .map((entry) => ({
       id: `recent-${entry.kind}-${entry.targetId}`,
