@@ -1019,10 +1019,12 @@ export class HostServer {
         state: outcome.state,
         revision: outcome.revision ?? 1,
         // `docs/storage.md` §Database relations: an unnamed session is displayed by its start
-        // time and first task summary. The start is when the host accepted the action — not when
-        // the row happened to be written — and the summary is the task the run opened with, so a
-        // run started without a prompt stays unnamed rather than borrowing a later one.
-        startedAt: outcome.acceptedAt ?? new Date().toISOString(),
+        // time and first task summary. `docs/run-lifecycle.md` §Session listing makes the start
+        // the instant the host accepted the action, so it comes from the recorded outcome and
+        // never from this write's clock. A recorded outcome from a build that did not stamp one
+        // leaves the field absent, which reads as unknown; substituting the write time would
+        // date the session by however long the retry took.
+        ...acceptedStartOf(outcome),
         ...(action.prompt === undefined ? {} : { firstTaskSummary: action.prompt }),
       });
       // An event row references its generation, so the generation row has to
@@ -1049,9 +1051,9 @@ export class HostServer {
         state: outcome.state,
         revision: outcome.revision ?? 1,
         // A Fork is a session too: it appears in the same lists and sorts against the same key,
-        // so a row without a start time would be misplaced rather than merely unnamed. It has no
+        // and its start is the acceptance instant for the same reason as a Run's. It has no
         // opening task of its own — it continues the source's — so that column stays absent.
-        startedAt: outcome.acceptedAt ?? new Date().toISOString(),
+        ...acceptedStartOf(outcome),
         // `docs/run-lifecycle.md` §Fork direction on the record: the direction is a column, not a
         // request field, because the application tells a conversation from a task by reading it
         // back. An accepted fork always names the direction it took.
@@ -1252,6 +1254,19 @@ function parseExecutionAction(payload: Record<string, unknown>): ExecutionAction
     default:
       return undefined;
   }
+}
+
+/**
+ * The `startedAt` an execution row is written with.
+ *
+ * `docs/run-lifecycle.md` §Session listing: the start is "the instant the host accepted the
+ * action, not when its row was written", because a retried request reproduces the recorded
+ * outcome. A recorded outcome from a build that predates the stamp carries none, and the honest
+ * value is then absent — an unknown start reads as unknown, while the write clock would name a
+ * moment that is provably not the start.
+ */
+function acceptedStartOf(outcome: ControlOutcome): { startedAt?: string } {
+  return outcome.acceptedAt === undefined ? {} : { startedAt: outcome.acceptedAt };
 }
 
 /** Maps a control failure to its HTTP status. */

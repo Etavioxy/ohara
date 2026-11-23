@@ -383,10 +383,16 @@ export class ControlService {
     // written on this path rather than assumed away.
     let outcome: ControlOutcome;
     try {
-      // Stamped where the action is accepted, before the effect runs: the row a start or fork
-      // writes later reads this rather than calling the clock again, so the recorded outcome and
-      // the durable row name the same instant and a replay cannot re-date it.
-      outcome = { ...(await this.#apply(request)), acceptedAt: new Date().toISOString() };
+      // Read before the effect runs, not after it returns: `docs/run-lifecycle.md` §Session
+      // listing makes a session's start "the instant the host accepted the action", and the
+      // effect is the work that follows acceptance. Taking the clock after `#apply` would fold
+      // the action's own duration into its start time.
+      //
+      // The row a start or fork writes later reads this stamp rather than calling the clock
+      // again, so the recorded outcome and the durable row name the same instant and a replay
+      // cannot re-date it.
+      const acceptedAt = new Date().toISOString();
+      outcome = { ...(await this.#apply(request)), acceptedAt };
     } catch (error) {
       // `failed` rather than `claimed`: nothing took effect, because `#apply` either did not
       // reach the effect or threw before publishing it.
