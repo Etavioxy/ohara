@@ -108,6 +108,11 @@ export {
  */
 export { reviewGuide, type GuidePath, type GuideStep, type GuideStepView, type GuideView } from "./guide-progress.js";
 export { catalogMatches, type ToolsetCatalogNode, type ToolsetCatalogViewModel } from "./toolset-view.js";
+// The render layer imports only this module by rule (`layer-separation.test.ts`), so anything a
+// component needs from `app/link` is stated here rather than reached for directly. The editor
+// panel's states are the shell's derivation from the host's answer, which is what the component
+// draws — moving that mapping into the component would put a transport question in the view.
+export { editorPanelStateOf, type EditorPanel, type InputAnswer } from "./input-editor.js";
 export {
   STORAGE_SECTIONS, STORAGE_USAGE_CATEGORIES, emptyStorageManagement, readStorageSection, storageTotal,
   type ArchiveEntryView, type BackupEntryView, type IndexEntryView, type StorageManagementViewModel,

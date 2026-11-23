@@ -6,6 +6,7 @@ import { HostServer, type HostServerOptions } from "../host/server.js";
 import { ObservationEndpoint, type ObservationEndpointOptions } from "../host/observation.js";
 import { connectionLimitsFrom } from "../host/connection-limits.js";
 import { InMemoryPairingTokens } from "../host/pairing.js";
+import { inputEditorFor } from "../host/inputs.js";
 import { CursorCodec } from "../storage/cursor.js";
 import { ScenarioKernel } from "./scenario-kernel.js";
 import { loadScenarioPack } from "./feature-packs.js";
@@ -86,6 +87,10 @@ export class ScenarioHost {
         port: options.port,
         pairing,
         ...(options.assetsDirectory === undefined ? {} : { assetsDirectory: options.assetsDirectory }),
+        // `docs/views/workspace-editor.md` §Target routing gives the two inputs one write path.
+        // The scenario host serves the same route a real host does, over its own data root, so an
+        // editor opened against a scripted host is not claiming a capability it lacks.
+        inputs: inputEditorFor(root),
         get control() { return current().control; },
         get store() { return current().store; },
         get development() {

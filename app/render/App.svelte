@@ -6,7 +6,7 @@
    * no projection, no socket and no cursor: everything it shows arrives as a
    * view model, and everything it does is an intent the caller handles.
    */
-  import type { Appearance, GuideView, SearchCriteria, SearchHit, SearchState, ViewDescriptor, WorkspaceViewModel } from "../link/view-model.ts";
+  import type { Appearance, EditorPanel, GuideView, SearchCriteria, SearchHit, SearchState, ViewDescriptor, WorkspaceViewModel } from "../link/view-model.ts";
   import { matchShellCommand, readStorageSection } from "../link/view-model.ts";
   import type { StorageManagementViewModel, StorageSectionId } from "../link/view-model.ts";
   import type { PresentationViewModel } from "../link/view-model.ts";
@@ -168,6 +168,18 @@
     onSearchToolset: () => void;
     onOpenAttachedRun: () => void;
     onOpenInputEditor: (input: "about-me" | "whither") => void;
+    /**
+     * The panel state for one editor tab, or nothing while it is still being read.
+     *
+     * `docs/views/workspace-editor.md` §Save and conflict owns the states, and the shell derives
+     * them from the host's answer rather than the component guessing: `undefined` means the read
+     * has not returned, which is `loading`, not `unavailable`.
+     */
+    inputEditorState?: (viewId: string) => EditorPanel | undefined;
+    onInputEdit?: (viewId: string, text: string) => void;
+    onInputSave?: (viewId: string) => void;
+    onInputRetry?: (viewId: string) => void;
+    onInputDiscard?: (viewId: string) => void;
     onSearch: (viewId: string, criteria: SearchCriteria) => void;
     onMoreSearch: (viewId: string) => void;
     onOpenSearchHit: (hit: SearchHit) => void;
@@ -209,7 +221,8 @@
     firstUseGuide, onGuideSkip, onGuideAcknowledge,
     historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout, draftsCleared,
     customTheme, onApplyTheme, onClearTheme,
-    onOpenAttachedRun, onOpenInputEditor, onSearch, onMoreSearch, onOpenSearchHit,
+    onOpenAttachedRun, onOpenInputEditor, inputEditorState, onInputEdit, onInputSave, onInputRetry, onInputDiscard,
+    onSearch, onMoreSearch, onOpenSearchHit,
   }: Props = $props();
 
   /**
@@ -549,8 +562,14 @@
             />
           {:else if view?.kind === "editor"}
             {#key view.viewId}
-              <WorkspaceEditor title={view.title} model={{ kind: "unavailable",
-                reason: "Reading and saving this input are not available on this host yet." }} />
+              <WorkspaceEditor
+                title={view.title}
+                model={inputEditorState?.(view.viewId) ?? { kind: "loading" }}
+                onEdit={onInputEdit ? (text) => onInputEdit(view.viewId, text) : undefined}
+                onSave={onInputSave ? () => onInputSave(view.viewId) : undefined}
+                onRetry={onInputRetry ? () => onInputRetry(view.viewId) : undefined}
+                onDiscard={onInputDiscard ? () => onInputDiscard(view.viewId) : undefined}
+              />
             {/key}
           {:else if view?.kind === "probe"}
             {#key view.viewId}

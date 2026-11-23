@@ -50,6 +50,8 @@ import { readPresentation, type PresentationViewModel } from "./link/presentatio
 import { declaresViewState, initialViewState } from "./link/view-state.ts";
 import { compareRevisions, isRefusal } from "./link/memory-diff.ts";
 import type { MemoryComparisonViewModel } from "./link/view-model.ts";
+import { editorPanelStateOf, type InputAnswer } from "./link/input-editor.ts";
+import { inputRouteOf, readInputAnswer, type EditableInputKind } from "./link/input-transport.ts";
 import type { TagSelection } from "./link/tag-selection.ts";
 import "./render/app.css";
 
@@ -57,6 +59,17 @@ const store = new InMemoryProjectionStore();
 const bodies = new Map<string, string>();
 /** Entries whose read failed, so the row says so rather than reading as empty. */
 const unreadable = new Set<string>();
+
+/**
+ * The editor tab's answer about its input, by view id.
+ *
+ * `undefined` is "the read has not returned", which the panel draws as `loading`. Holding
+ * `unavailable` here instead would make a tab that is still loading say the host cannot serve
+ * inputs, which is a different and often false claim.
+ */
+const inputAnswers = new Map<string, InputAnswer>();
+/** The text the reader has typed, before any save. Kept apart from the answer above. */
+const inputDrafts = new Map<string, { text: string; publishedText: string; revision?: string }>();
 
 /**
  * The host this document was loaded from.
@@ -458,6 +471,82 @@ function viewInputs(): ViewInputs {
     usage: usageReadingsInOrder(),
     overlay: paletteOpen ? "palette" : trajectoryOpen ? "trajectory" : undefined,
   };
+}
+
+/** The input one editor view edits, read from the view id the shell opens it under. */
+function inputKindOfView(viewId: string): EditableInputKind | undefined {
+  if (viewId === "editor-about-me") return "about-me";
+  if (viewId === "editor-whither") return "whither";
+  return undefined;
+}
+
+/**
+ * Reads one input through the host and records the answer for its tab.
+ *
+ * `docs/views/workspace-editor.md` §Drafts: reopening a target restores the draft rather than the
+ * published content. A read therefore does not overwrite a draft the reader has already typed —
+ * the answer is recorded, and the draft stays what the editor shows.
+ */
+async function loadInput(viewId: string, kind: EditableInputKind): Promise<void> {
+  try {
+    const response = await fetch(inputRouteOf(kind), {
+      headers: sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` },
+    });
+    inputAnswers.set(viewId, await readInputAnswer(response));
+  } catch (error) {
+    // A transport failure is not "the host cannot do this": it is "we could not ask". Both draw
+    // as unavailable, and the reason is what tells the reader which happened.
+    inputAnswers.set(viewId, { kind: "unavailable", reason: (error as Error).message });
+  }
+  const answer = inputAnswers.get(viewId);
+  if (answer?.kind === "loaded" && !inputDrafts.has(viewId)) {
+    inputDrafts.set(viewId, {
+      text: answer.text ?? "",
+      publishedText: answer.text ?? "",
+      ...(answer.revision === null ? {} : { revision: answer.revision }),
+    });
+  }
+  refresh();
+}
+
+/**
+ * Saves the draft for one editor tab.
+ *
+ * §Save and conflict: "A save submits the target's expected revision together with the text. A
+ * stale expected revision returns a conflict; the editor keeps the draft, shows the current
+ * revision and offers a diff between the draft and the current content."
+ */
+async function saveInput(viewId: string): Promise<void> {
+  const kind = inputKindOfView(viewId);
+  const draft = inputDrafts.get(viewId);
+  if (kind === undefined || draft === undefined) return;
+  try {
+    const response = await fetch(inputRouteOf(kind), {
+      method: "PUT",
+      headers: {
+        "content-type": "application/json",
+        ...(sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` }),
+      },
+      body: JSON.stringify({ expectedRevision: draft.revision ?? "", text: draft.text }),
+    });
+    if (response.status === 409) {
+      const body = (await response.json()) as { current?: { text: string; revision: string } | null };
+      inputAnswers.set(viewId, { kind: "conflict", draft: draft.text, current: body.current ?? null });
+      refresh();
+      return;
+    }
+    const answer = await readInputAnswer(response);
+    inputAnswers.set(viewId, answer);
+    if (answer.kind === "loaded") {
+      draft.publishedText = answer.text ?? "";
+      draft.text = answer.text ?? "";
+      if (answer.revision === null) delete draft.revision;
+      else draft.revision = answer.revision;
+    }
+  } catch (error) {
+    inputAnswers.set(viewId, { kind: "save-failed", draft: draft.text, error: (error as Error).message });
+  }
+  refresh();
 }
 
 /** Re-derives the view model and publishes it to the reactive cell. */
@@ -1580,11 +1669,62 @@ const app = restoreWorkspace().then(() => mount(App, {
       const attached = store.state().runId;
       if (attached !== undefined) openRunView("tab", attached);
     },
-    onOpenInputEditor: (input: "about-me" | "whither") => void dispatch({ kind: "open", placement: "tab", viewId: `editor-${input}`,
-      view: {
-        kind: "editor", hostId: servingHost(), target: { recordRef: `ohara://input/${input}` },
-        viewState: { ...initialViewState("editor"), target: input === "about-me" ? { kind: "about_me" } : { kind: "whither" } },
-      } }),
+    onOpenInputEditor: (input: "about-me" | "whither") => {
+      void dispatch({ kind: "open", placement: "tab", viewId: `editor-${input}`,
+        view: {
+          kind: "editor", hostId: servingHost(), target: { recordRef: `ohara://input/${input}` },
+          viewState: { ...initialViewState("editor"), target: input === "about-me" ? { kind: "about_me" } : { kind: "whither" } },
+        } });
+      // Read through the host rather than showing an empty document: the panel's `unsaved` and
+      // `conflicted` states both depend on knowing the revision the text was loaded at.
+      void loadInput(`editor-${input}`, input);
+    },
+    /**
+     * The editor tab's panel state, derived from whatever the read has answered.
+     *
+     * A draft the reader has typed takes precedence over the loaded text: the editor shows their
+     * work, not the file, and the published text stays beside it as the diff base.
+     */
+    inputEditorState: (viewId: string) => {
+      const draft = inputDrafts.get(viewId);
+      if (draft === undefined) {
+        const answer = inputAnswers.get(viewId);
+        return answer === undefined ? undefined : editorPanelStateOf(answer);
+      }
+      // A draft that still matches the published text is not an edit. Reporting it as `edited`
+      // would tell a reader who has typed nothing that their work is unpublished, which is the
+      // opposite of what the panel's status line exists to say.
+      const answer = inputAnswers.get(viewId);
+      if (answer?.kind === "conflict") return editorPanelStateOf(answer);
+      const state = editorPanelStateOf({
+        kind: "edited",
+        text: draft.text,
+        publishedText: draft.publishedText,
+        ...(draft.revision === undefined ? {} : { revision: draft.revision }),
+      });
+      return draft.text === draft.publishedText && state.kind === "document"
+        ? { ...state, status: "clean" as const }
+        : state;
+    },
+    onInputEdit: (viewId: string, text: string) => {
+      const draft = inputDrafts.get(viewId);
+      if (draft === undefined) return;
+      draft.text = text;
+      refresh();
+    },
+    onInputRetry: (viewId: string) => {
+      const kind = inputKindOfView(viewId);
+      if (kind === undefined) return;
+      inputAnswers.delete(viewId);
+      void loadInput(viewId, kind);
+    },
+    onInputDiscard: (viewId: string) => {
+      // "Discarding a draft requires an explicit action" — the component asks before calling this,
+      // and the published text is what the editor returns to afterwards.
+      inputDrafts.delete(viewId);
+      refresh();
+    },
+    onInputSave: (viewId: string) => void saveInput(viewId),
     onOpenSearchHit: openSearchHit,
     /**
      * Opens a sidebar row's destination through the same intent a tab uses.
