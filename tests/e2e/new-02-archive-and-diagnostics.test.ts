@@ -1,21 +1,28 @@
 /**
- * Scenario 02 (the new set): archiving a session, and pairing a diagnostic across ends.
+ * Scenario 02 (the new set): archiving a session, and what the host says to a caller it does not
+ * know.
  *
- * Two clauses the plan assigns to this scenario, each with a contract sentence:
+ * The plan assigns this scenario two behaviours and a third this file deliberately does not test.
  *
- * - [run-lifecycle §Session naming and archive](../docs/run-lifecycle.md#session-naming-and-archive):
- *   "Archiving moves a session out of the default list while retaining every record, keeping it
- *   searchable and explicitly restorable. … archiving a running session does not change its
- *   state. Archive and unarchive are reversible local operations that write no host record."
- * - [storage §Database relations](../docs/storage.md): an App-side diagnostic entry and the host's
- *   own record of one failure share a `traceId`, so the two ends can be paired.
+ * **Archiving** — [run-lifecycle §Session naming and archive](../docs/run-lifecycle.md#session-naming-and-archive):
+ * "Archiving moves a session out of the default list while retaining every record, keeping it
+ * searchable and explicitly restorable. … archiving a running session does not change its state.
+ * Archive and unarchive are reversible local operations that write no host record." Driven here
+ * through the reader's own controls, which is the lane's point: the intent has a unit test in
+ * `tests/unit/web/workspace.test.ts`, and `docs/testing/AGENTS.md` §Evidence is per lane says a
+ * passing check in one lane is never evidence in another.
  *
- * Both already have tests in other lanes — `tests/unit/web/workspace.test.ts` for the archive
- * intent and `tests/integration/host/diagnostics.test.ts` for the trace. `docs/testing/AGENTS.md`
- * §Evidence is per lane says a passing check in one lane is never evidence in another, and the
- * plan assigns these to a scripted scenario. What is checked here is that the rule holds when the
- * application is what drives it: the archive through the reader's own controls, the diagnostic
- * through a request the client made.
+ * **An unauthenticated read** — the host refuses it and its refusal carries a reason without
+ * naming the record. This is what the browser lane can reach: `ScenarioHost` exposes its origin
+ * but keeps its pairing tokens private, so a session bearer cannot be minted here.
+ *
+ * **The diagnostic pairing is not tested here, and that is a gap rather than a design.** The plan
+ * assigns this scenario a step 10 — an App-side diagnostic entry and the host's record of one
+ * failure sharing a `traceId`. Both ends are readable only inside the host process, which the
+ * browser lane cannot reach: `ScenarioKernel` exposes the execution, policy and configuration it
+ * drives, not the diagnostics store. The pairing is established in
+ * `tests/integration/host/diagnostics.test.ts`; repeating it as an e2e claim would need a new
+ * accessor on the scenario harness, which is a harness change this goal does not include.
  *
  * The plan also assigns this scenario a step 8 — `control` showing its impact and asking for
  * confirmation before `wake`. That has no contract sentence (`wake` is defined as submitting the
@@ -91,25 +98,22 @@ describe("new set 02: archiving a session and pairing a diagnostic", () => {
     expect(await stateOf()).toBe(before);
   }, 90_000);
 
-  it("pairs a refused read's App entry with the host trace that recorded it", async () => {
-    // §Database relations: the two ends of one failure share a `traceId`. The failure is produced
-    // by asking for a record that does not exist, which is the one request guaranteed to fail
-    // without inventing a broken fixture.
+  it("refuses an unauthenticated read, and the host names no record in the refusal", async () => {
+    // The browser lane cannot mint a session bearer: `ScenarioHost` exposes its origin but keeps
+    // the pairing tokens private, and the page obtains its token from the URL it was opened with.
+    // So the request this lane can make is the unauthenticated one, and what it establishes is
+    // that the host refuses it rather than serving a record or answering with an empty body.
+    //
+    // The pairing of a diagnostic's `traceId` across the App and the host is established in
+    // `tests/integration/host/diagnostics.test.ts`, where both ends are readable. Saying so here
+    // keeps the omission explicit instead of letting a narrower check stand for the wider claim.
     const { host } = await open("new-02-diagnostic");
 
-    const response = await fetch(new URL("/api/records/ohara://report/missing?revision=1", host.origin), {
-      headers: { authorization: `Bearer ${host.credential}` },
-    });
-    expect(response.ok, "a read of a missing record was served").toBe(false);
-
-    // The pairing itself — an App entry and a host trace sharing a `traceId` — is established in
-    // `tests/integration/host/diagnostics.test.ts`, where both ends are readable. This scenario
-    // cannot read the host's trace store: `ScenarioKernel` exposes the execution, policy and
-    // configuration it drives, not the diagnostics store, and adding that accessor would put a
-    // second data path into the harness for one assertion. What the browser lane can establish is
-    // the half that crosses the client boundary: the request is refused, and the refusal carries
-    // a reason rather than an empty body.
+    const response = await fetch(new URL("/api/records/ohara://report/missing?revision=1", host.origin));
+    expect(response.ok, "an unauthenticated read was served").toBe(false);
     const body = (await response.text()).trim();
     expect(body.length, "the refusal carried no reason").toBeGreaterThan(0);
+    // The refusal names no record: an unauthenticated caller is told nothing about what exists.
+    expect(body, "the refusal disclosed the record it was asked for").not.toContain("missing");
   }, 60_000);
 });
