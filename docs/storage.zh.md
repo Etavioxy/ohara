@@ -53,7 +53,7 @@ interface RecordReference {
 ```text
 executions
   id PK, root_run_id FK, role, parent_id FK?, active_generation,
-  state, revision
+  state, revision, started_at?, first_task_summary?
 execution_generations
   execution_id FK, generation, session_id UNIQUE, scope_ref,
   configuration_ref, read_policies_json, state,
@@ -123,7 +123,7 @@ archives
   id PK, manifest_ref, bundle_locator, sha256, state
 ```
 
-执行 `role` 为 `main`、`child` 或 `fork`；仅 `main` 表示 Agent Run。非主执行行保留根执行与来源关系。JSON 状态引用包含 [run-lifecycle](run-lifecycle.zh.md) 的接续专属字段。Toolset 目录、Alias 绑定与提示模板作为本存储的带修订配置载荷保存，不建立独立权威注册库。载荷契约遵循 [tool-execution](tool-execution.zh.md)。领域状态值来自归属文档，不在存储层另设状态机。可变领域行是查询投影；每个已发布修订另有供事件引用的不可变 `records` 载荷。即使当前 `policies` 行推进，历史策略修订仍可在其中寻址。
+执行 `role` 为 `main`、`child` 或 `fork`；仅 `main` 表示 Agent Run。非主执行行保留根执行与来源关系。`started_at` 是该执行被接受的时间，`first_task_summary` 是随任务提供的开场任务文本；未命名会话正是按这两项显示，因此它们是存储事实而非视图状态——[run-lifecycle §会话命名与归档](run-lifecycle.zh.md#会话命名与归档) 依赖它们做显示、排序与日期匹配，而这三者都无法从身份推出。JSON 状态引用包含 [run-lifecycle](run-lifecycle.zh.md) 的接续专属字段。Toolset 目录、Alias 绑定与提示模板作为本存储的带修订配置载荷保存，不建立独立权威注册库。载荷契约遵循 [tool-execution](tool-execution.zh.md)。领域状态值来自归属文档，不在存储层另设状态机。可变领域行是查询投影；每个已发布修订另有供事件引用的不可变 `records` 载荷。即使当前 `policies` 行推进，历史策略修订仍可在其中寻址。
 
 `policies` 表是存储记录，不是领域概念：它保存 [tool-execution §能力约束](tool-execution.zh.md#能力约束) 为执行作用域求值的授权，以及 [concepts.zh.md §Identity Gate](../concepts.zh.md) 施加于受限 Memory 的授权。策略包含 principal 标识与获准资源动作（`read`、`write`、`invoke`、`control`、`present`）。每份受管文档归属其 Memory 或 Probe 集合资源，集合与成员均绑定策略。实际访问权为资源授权与执行作用域的交集。宿主认证的用户访问与 Agent 身份区分。对未授权调用方，拒绝与不可得不可区分。派生策略保留继承策略引用，要求全部授权通过；求值解析其当前修订，使撤权传播到派生内容。循环继承被拒绝。策略变化递增策略修订并使访问缓存失效。
 

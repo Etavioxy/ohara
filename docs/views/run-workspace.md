@@ -154,6 +154,7 @@ interface ViewInputs {
   selectedExecutionId: string | undefined;
   heldExecutionId: string | undefined;
   workspace: WorkspaceSnapshot | undefined;
+  executions: readonly { id: string; role: string; state: string }[] | undefined;
   hostId: string;
   simulated: SimulatedSource | undefined;
   pending: { hostId: string; requestId: string; executionId: string; answer: string; answered: boolean }[];

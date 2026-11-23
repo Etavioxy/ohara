@@ -28,7 +28,11 @@ Contrast is computed from the token pairs rather than sampled from screenshots. 
 
 ## Desktop shell
 
-Lane: packaged shell. **Not built and not written as a check.** No desktop package, main process or preload bridge exists in the workspace, so the lane this section names has nothing running in it; the behaviours it lists — window restore clamping, atomic view handoff, gesture-gated window opening, quit-versus-stop, and a bridge surface that exposes only its declared interface — are contract, and are recorded as a gap rather than as evidence.
+Lane: unit, over the shell's own modules. **The packaged shell is not built and the Playwright lane is not written.**
+
+`desktop/` holds the shell — a main entry, a preload that exposes the bridge through `contextBridge`, and the rule modules the two compose — with Electron declared locally rather than installed, so nothing here runs a real Electron process. What the lane proves is that each rule is consulted: the assembly drives the window options through `windowOptionsFor`, answers `host.discover` through the identity check in `discoverHost`, and registers no channel at all for a page under a remote origin.
+
+The behaviours this section's contract lists — window restore clamping, atomic view handoff, gesture-gated window opening, quit-versus-stop — have logic and unit tests and have not been exercised through a window a user can open. `tests/unit/desktop/unwired-rules.test.ts` names the rules no running path consults, so a rule not in force is a listed debt rather than a silent gap.
 
 When no real provider is available, one substitute replaces only the model response; Pi, the host and storage remain real.
 

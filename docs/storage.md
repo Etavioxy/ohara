@@ -53,7 +53,7 @@ These are logical table contracts; JSON columns are validated against the owning
 ```text
 executions
   id PK, root_run_id FK, role, parent_id FK?, active_generation,
-  state, revision
+  state, revision, started_at?, first_task_summary?
 execution_generations
   execution_id FK, generation, session_id UNIQUE, scope_ref,
   configuration_ref, read_policies_json, state,
@@ -123,7 +123,7 @@ archives
   id PK, manifest_ref, bundle_locator, sha256, state
 ```
 
-Execution `role` is `main`, `child` or `fork`; only `main` denotes Agent Run. Non-main rows retain their root run and source relation. JSON state references include the continuation-specific fields in [run-lifecycle](run-lifecycle.md). Toolset catalog, Alias bindings and prompting templates are revisioned configuration payloads under this store, not independent authoritative registries. Their payload contracts follow [tool-execution](tool-execution.md). Domain status values come from their owning documents, not a second storage state machine. Mutable domain rows are lookup projections; each published revision also has an immutable `records` payload used by event references. Historical policy revisions remain addressable there even when the current `policies` row advances.
+Execution `role` is `main`, `child` or `fork`; only `main` denotes Agent Run. Non-main rows retain their root run and source relation. `started_at` is when the execution was accepted, and `first_task_summary` the opening task's text when one was supplied; both are what an unnamed session is displayed by, so they are storage facts rather than view state — [run-lifecycle §Session naming and archive](run-lifecycle.md#session-naming-and-archive) relies on them for display, for sort order and for date matching, and none of the three can be derived from the identity. JSON state references include the continuation-specific fields in [run-lifecycle](run-lifecycle.md). Toolset catalog, Alias bindings and prompting templates are revisioned configuration payloads under this store, not independent authoritative registries. Their payload contracts follow [tool-execution](tool-execution.md). Domain status values come from their owning documents, not a second storage state machine. Mutable domain rows are lookup projections; each published revision also has an immutable `records` payload used by event references. Historical policy revisions remain addressable there even when the current `policies` row advances.
 
 The `policies` table is a storage record, not a domain concept: it holds the grants that [tool-execution §Capability enforcement](tool-execution.md#capability-enforcement) evaluates for execution scope and that [concepts.md §Identity Gate](../concepts.md) applies to restricted Memory. Policies contain principal IDs and allowed resource actions (`read`, `write`, `invoke`, `control`, `present`). Each managed document belongs to its Memory or Probe collection resource, and policies attach to both collection and member. Effective access intersects the resource grant with execution scope. User access authenticated by the host and Agent identities are distinct. Denial and unavailability are indistinguishable to unauthorized callers. Derived policies retain inherited policy references and require all of them to authorize access; evaluation resolves their current revisions, so revocation propagates to derived content. Cyclic inheritance is rejected. Policy changes increment the policy revision and invalidate cached access decisions.
 
