@@ -7,8 +7,60 @@
  * that reads it still cannot reach the data link.
  */
 
-import type { SearchState, WorkspaceViewModel } from "./link/view-model.ts";
+import type { Appearance, Overlay, SearchState, WorkspaceViewModel } from "./link/view-model.ts";
 import type { ConfigurationParseError, ConfigurationSectionId } from "./link/configuration-view.ts";
+
+/**
+ * The shell's own state, as the shell renders it.
+ *
+ * These are the facts the composition root owns but no projection holds: which overlay is open,
+ * what the New Run dialog says, the device's appearance and the results of the two local-state
+ * actions. They are not part of `WorkspaceViewModel` because that is one page's contract — a run
+ * workspace — and a dialog's draft belongs to no page.
+ *
+ * They live in a cell rather than as mount props because a prop is read once: a plain `let` in the
+ * composition root is invisible to Svelte, so `Mod+K` set the flag and the dialog never opened.
+ * Publishing beside the view model is what makes the shell re-read them.
+ */
+export interface ShellUiState {
+  /** Which overlay is open, when one is. */
+  overlay?: Overlay;
+  /** The New Run dialog's state, which outlives the dialog closing so a refusal keeps its prompt. */
+  newRun: { open: boolean; prompt: string; refusal?: string; pending: boolean };
+  /** The device-local appearance the toolbar and the theme panel show. */
+  appearance?: Appearance;
+  /** How many draft bodies the last Clear drafts removed, for the report the contract requires. */
+  draftsCleared: number;
+  /** Whether a follow-up this client sent has not been answered yet. */
+  followUpPending: boolean;
+  /** Why the simulated-source controls failed, when they did. */
+  scenarioError?: string;
+}
+
+/**
+ * What the shell shows before the composition root has published anything.
+ *
+ * A value rather than `undefined` so a component reads one shape everywhere: a dialog that is not
+ * open is not a dialog whose state is unknown, and making every reader spell the difference
+ * would put the same fallback in eleven places.
+ */
+const EMPTY_SHELL_UI: ShellUiState = {
+  newRun: { open: false, prompt: "", pending: false },
+  draftsCleared: 0,
+  followUpPending: false,
+};
+
+let shell: ShellUiState = $state(EMPTY_SHELL_UI);
+
+/** The shell facts the composition root last published. */
+export function shellUiState(): ShellUiState {
+  return shell;
+}
+
+/** Publishes the shell facts beside the view model; only the composition root calls this. */
+export function publishShellUiState(next: ShellUiState): void {
+  shell = next;
+}
 
 /**
  * What one configuration panel shows.

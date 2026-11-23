@@ -12,7 +12,7 @@
   import type { PresentationViewModel } from "../link/view-model.ts";
   import type { MemoryComparisonViewModel } from "../link/view-model.ts";
   import type { TagSelection } from "../link/view-model.ts";
-  import type { ConfigurationPanelState } from "../app-state.svelte.ts";
+  import type { ConfigurationPanelState, ShellUiState } from "../app-state.svelte.ts";
   import type { ConfigurationSectionId } from "../link/view-model.ts";
   // The two arrangement questions the shell asks are answered where the command
   // list asks them too: one walker, so the keys and the enabled state cannot
@@ -44,13 +44,21 @@
      * when the projection changes without the root having to push a new value.
      */
     view: () => WorkspaceViewModel;
+    /**
+     * The shell's own state, which no page's view model carries.
+     *
+     * A getter for the same reason `view` is one, and a separate one because these facts belong to
+     * no page: an overlay, a dialog's draft and the device's appearance are the shell's, while
+     * `WorkspaceViewModel` is a run's contract. Reading it through a cell is what makes `Mod+K`
+     * show the palette — a plain value in the root is invisible to Svelte, so the flag changed and
+     * nothing re-rendered.
+     */
+    shell: () => ShellUiState;
     onStop?: () => void;
     onResume?: (checkpointId: string) => void;
     onFork?: (question: string) => void;
     /** Sends a follow-up to the execution this tab controls. */
     onSendFollowUp?: (prompt: string) => void;
-    /** True while the last follow-up has not been answered. */
-    followUpPending?: boolean;
     onSelectView?: (viewId: string) => void;
     onNewTab?: () => void;
     onCloseView?: (viewId: string) => void;
@@ -155,9 +163,12 @@
     onClearHistory?: () => void;
     onClearDrafts?: () => void;
     onRestoreDefaultLayout?: () => void;
-    draftsCleared?: number;
-    /** The user theme in effect, and the two actions that change it. */
-    customTheme?: { themeId: string; name: string; tokens: Record<string, string> };
+    /**
+     * The two actions that change the user theme.
+     *
+     * The theme in effect is read from `shell`, beside the appearance it is stored with: one
+     * preference, one place to read it.
+     */
     onApplyTheme?: (theme: { themeId: string; name: string; tokens: Record<string, string> }) => void;
     onClearTheme?: () => void;
     onOpenSearch: () => void;
@@ -167,14 +178,9 @@
     onOpenConfiguration?: () => void;
     /** Opens the New Run dialog. */
     onNewRun?: () => void;
-    /** The New Run dialog's state, which the composition root owns. */
-    newRunOpen?: boolean;
     onNewRunClose?: () => void;
-    newRunPrompt?: string;
     onNewRunPromptChange?: (text: string) => void;
     onNewRunStart?: () => void;
-    newRunRefusal?: string;
-    newRunPending?: boolean;
     onOpenConfigurationFromDialog?: () => void;
     /** The sidebar's per-window state, and the page each mode has reached. */
     onSidebarModeChange?: (mode: WorkspaceViewModel["sidebar"]["mode"]) => void;
@@ -206,32 +212,28 @@
     onOpenSearchHit: (hit: SearchHit) => void;
     onOpenTrajectory?: () => void;
     onCloseTrajectory?: () => void;
-    trajectoryOpen?: boolean;
     onOpenPalette?: () => void;
     onClosePalette?: () => void;
-    paletteOpen?: boolean;
     onClearSelection?: () => void;
     onScenarioStep?: () => void;
     onScenarioRunUntil?: (gate: string) => void;
     onScenarioRelease?: (gate: string) => void;
     onScenarioReset?: () => void;
     onScenarioLoad?: (packId: string) => void;
-    scenarioError?: string;
     workspaceUnsaved?: boolean;
-    appearance?: Appearance;
     onAppearance?: (next: Appearance) => void;
   }
 
   let {
-    view, onStop, onResume, onFork, onSendFollowUp, followUpPending,
+    view, shell, onStop, onResume, onFork, onSendFollowUp,
     onSelectView, onCloseView, onNavigateView, onSplit, onFocusGroup, onSelectExecution, onNewTab,
     onRetryView, onOpenViewSource,
     onPinTab, onDuplicateTab, onMoveTab, onCloseTabs, onReopenTab,
     onSidebarVisibilityChange, onSessionArchiveChange, onOpenSidebarEntry,
-    onOpenTrajectory, onCloseTrajectory, trajectoryOpen,
-    onOpenPalette, onClosePalette, paletteOpen, onClearSelection,
+    onOpenTrajectory, onCloseTrajectory,
+    onOpenPalette, onClosePalette, onClearSelection,
     onScenarioStep, onScenarioRunUntil, onScenarioRelease, onScenarioReset, onScenarioLoad,
-    scenarioError, workspaceUnsaved, appearance, onAppearance,
+    workspaceUnsaved, onAppearance,
     searchHost, searchViewState, onOpenSearch, onOpenProbes, onSearchProbes, onOpenMemory, onSearchMemory, onOpenToolset, onSearchToolset,
     configurationViewState: configurationViewStateOf, onConfigurationSection, onConfigurationEdit, onConfigurationRevert, onConfigurationReload, onConfigurationSave,
     storageViewState, storageSection, onStorageSection,
@@ -240,16 +242,27 @@
     toolsetDetailTab, onToolsetDetailTab,
     memorySelection, onMemoryToggleRevision, memoryComparison,
     firstUseGuide, onGuideSkip, onGuideAcknowledge,
-    historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout, draftsCleared,
-    customTheme, onApplyTheme, onClearTheme,
+    historyScope, layoutScope, onClearHistory, onClearDrafts, onRestoreDefaultLayout,
+    onApplyTheme, onClearTheme,
     onOpenAttachedRun, onOpenInputEditor, inputEditorState, onInputEdit, onInputSave, onInputRetry, onInputDiscard,
     onSearch, onMoreSearch, onOpenSearchHit,
     onSidebarModeChange, onSessionFilterChange, onSessionGroupExpansionChange, onSessionListChange,
     onShowEarlier,
     onOpenStorage, onOpenConfiguration, onNewRun,
-    newRunOpen = false, onNewRunClose, newRunPrompt = "", onNewRunPromptChange, onNewRunStart,
-    newRunRefusal, newRunPending, onOpenConfigurationFromDialog,
+    onNewRunClose, onNewRunPromptChange, onNewRunStart,
+    onOpenConfigurationFromDialog,
   }: Props = $props();
+
+  /**
+   * The shell's own facts, read through the cell the composition root publishes to.
+   *
+   * Derived rather than read at each use, so every reader sees the same value within one render:
+   * two reads of the cell would be two chances for the overlay to close between them.
+   */
+  const shellState = $derived(shell());
+  const paletteOpen = $derived(shellState.overlay === "palette");
+  const trajectoryOpen = $derived(shellState.overlay === "trajectory");
+  const appearance = $derived(shellState.appearance);
 
   /**
    * Reads one panel's published state.
@@ -547,12 +560,12 @@
       style="border-color: var(--color-border); color: var(--color-warning)">Workspace changes are not being saved on this device.</p>
   {/if}
 
-  {#if scenarioError}
+  {#if shellState.scenarioError}
     <p
       role="alert"
       class="border-b px-4 py-1 text-[length:var(--text-sm)]"
       style="border-color: var(--color-border); color: var(--color-danger)"
-    >{scenarioError}</p>
+    >{shellState.scenarioError}</p>
   {/if}
 
   <div class="flex min-h-0 flex-1 gap-2 p-2">
@@ -609,7 +622,7 @@
               checkpoints={current.checkpoints}
               pending={current.pending}
               {onSendFollowUp}
-              followUpPending={followUpPending}
+              followUpPending={shellState.followUpPending}
               {onSelectExecution}
               {onStop}
               {onResume}
@@ -692,8 +705,8 @@
                 {onClearHistory}
                 {onClearDrafts}
                 {onRestoreDefaultLayout}
-                {draftsCleared}
-                {customTheme}
+                draftsCleared={shellState.draftsCleared}
+                customTheme={shellState.appearance?.customTheme}
                 {onApplyTheme}
                 {onClearTheme}
               />
@@ -726,15 +739,15 @@
   reads that could disagree.
 -->
 <NewRunDialog
-  open={newRunOpen}
+  open={shellState.newRun.open}
   readiness={current.newRun}
-  prompt={newRunPrompt}
+  prompt={shellState.newRun.prompt}
   onPromptChange={(text) => onNewRunPromptChange?.(text)}
   onStart={() => onNewRunStart?.()}
   onClose={() => onNewRunClose?.()}
   onOpenConfiguration={() => onOpenConfigurationFromDialog?.()}
-  refusal={newRunRefusal}
-  pending={newRunPending}
+  refusal={shellState.newRun.refusal}
+  pending={shellState.newRun.pending}
 />
 
 <!--
@@ -744,7 +757,7 @@
 -->
 <CommandPalette
   commands={current.commands}
-  open={paletteOpen ?? false}
+  open={paletteOpen}
   onClose={onClosePalette}
   onRun={(commandId) => runCommand(commandId)}
 />

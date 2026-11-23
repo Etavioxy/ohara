@@ -17,11 +17,18 @@ import {
   type RunObservationAttachmentEffect,
   type SelectionFrame,
 } from "./link/observation-interests.ts";
-import { controlledExecutionId, deriveViewModel, executionCheckpoints, type ViewInputs } from "./link/view-model.ts";
+import {
+  controlledExecutionId, deriveViewModel, executionCheckpoints,
+  type Overlay, type ViewInputs,
+} from "./link/view-model.ts";
 import { PendingRequests, type PendingRequestKey } from "./link/pending-requests.ts";
 import { isSettled, reconcileOutstanding, refusalReasonOf } from "./link/pending-reconcile.ts";
 
-import { markWorkspaceUnsaved, configurationViewState, publishConfigurationViews, publishSearchViews, searchViewState, publishViewState, viewState, workspaceUnsaved, type ConfigurationPanelState } from "./app-state.svelte.ts";
+import {
+  markWorkspaceUnsaved, configurationViewState, publishConfigurationViews, publishSearchViews,
+  publishShellUiState, searchViewState, publishViewState, shellUiState, viewState, workspaceUnsaved,
+  type ConfigurationPanelState, type ShellUiState,
+} from "./app-state.svelte.ts";
 import { createSearchSession, readSearchCriteria, SearchRestart, type SearchCriteria, type SearchHit, type SearchPage, type SearchState } from "./link/search-session.ts";
 import { openWorkspacePersistence, openWorkspaceSession } from "./link/workspace-persistence.ts";
 import { QueryCache } from "./link/query-cache.ts";
@@ -620,7 +627,7 @@ function viewInputs(): ViewInputs {
     simulated,
     pending: pendingRequests.entries(),
     usage: usageReadingsInOrder(),
-    overlay: paletteOpen ? "palette" : trajectoryOpen ? "trajectory" : undefined,
+    overlay: openOverlay(),
   };
 }
 
@@ -791,12 +798,50 @@ async function saveInput(viewId: string): Promise<void> {
   refresh();
 }
 
+/**
+ * The overlay the shell is showing, when it is showing one.
+ *
+ * One expression rather than two: the view derivation's `overlay` input and the shell cell's
+ * `overlay` fact are the same question, and answering it twice is how a dismiss command would
+ * disable itself while the palette it names is on screen.
+ */
+function openOverlay(): Overlay | undefined {
+  return paletteOpen ? "palette" : trajectoryOpen ? "trajectory" : undefined;
+}
+
+/**
+ * The shell facts as the composition root currently holds them.
+ *
+ * Gathered here rather than at the mount call site because they change on almost every action,
+ * and a value collected once is exactly what made `Mod+K` set the flag without opening the dialog.
+ */
+function shellState(): ShellUiState {
+  const refusal = newRunRefusal();
+  const overlay = openOverlay();
+  return {
+    ...(overlay === undefined ? {} : { overlay }),
+    newRun: {
+      open: newRunOpen,
+      prompt: newRunPrompt(),
+      ...(refusal === undefined ? {} : { refusal }),
+      pending: newRunPending(),
+    },
+    appearance,
+    draftsCleared,
+    followUpPending: followUpPending(),
+    ...(scenarioError === undefined ? {} : { scenarioError }),
+  };
+}
+
 /** Re-derives the view model and publishes it to the reactive cell. */
 function refresh(): void {
   // The document states the scenario's logical time beside its appearance, so a
   // capture reads the time the run is at rather than noting that none is pinned.
   applyLogicalTime(simulated?.logicalTime);
   publishViewState(deriveViewModel(store.state(), viewInputs()));
+  // The shell's own state is published beside the view model: it is read through a getter, so
+  // publishing is what tells Svelte the dialog opened, the theme changed or a follow-up is pending.
+  publishShellUiState(shellState());
 }
 
 function observedRunIdOfView(view: ViewDescriptor | undefined): string | undefined {
@@ -1853,6 +1898,10 @@ const app = restoreWorkspace().then(() => mount(App, {
     // is what re-renders it. Reading the projection directly here would be
     // invisible to Svelte: `store.state()` is a plain function, not a signal.
     view: () => viewState() ?? deriveViewModel(store.state(), viewInputs()),
+    // The shell's own facts come from their own cell, which `refresh()` publishes beside the view
+    // model. A prop holding a plain `let` is read once: `Mod+K` set the flag and the palette never
+    // opened, because nothing Svelte observes had changed.
+    shell: shellUiState,
     onOpenTrajectory: () => {
       trajectoryOpen = true;
       refresh();
@@ -1861,7 +1910,6 @@ const app = restoreWorkspace().then(() => mount(App, {
       trajectoryOpen = false;
       refresh();
     },
-    get trajectoryOpen() { return trajectoryOpen; },
     onOpenPalette: () => {
       paletteOpen = true;
       refresh();
@@ -1870,7 +1918,6 @@ const app = restoreWorkspace().then(() => mount(App, {
       paletteOpen = false;
       refresh();
     },
-    get paletteOpen() { return paletteOpen; },
     onClearSelection: () => {
       // Clearing the selection ends the reader's interest in what it was
       // watching. The connection keeps its selection — there is no frame that
@@ -2025,19 +2072,15 @@ const app = restoreWorkspace().then(() => mount(App, {
       void loadNewRunReadiness();
       refresh();
     },
-    newRunOpen,
     onNewRunClose: () => {
       newRunOpen = false;
       refresh();
     },
-    newRunPrompt: newRunPrompt(),
     onNewRunPromptChange: (text) => {
       newRunPromptState = text;
       refresh();
     },
     onNewRunStart: () => void startRun(),
-    newRunRefusal: newRunRefusal(),
-    newRunPending: newRunPending(),
     onOpenConfigurationFromDialog: () => {
       // "A link opens app-configuration and preserves the unsubmitted prompt." The prompt lives in a
       // variable rather than in the dialog, so closing the dialog does not discard it.
@@ -2297,7 +2340,6 @@ const app = restoreWorkspace().then(() => mount(App, {
       })();
     },
     onRestoreDefaultLayout: () => dispatch({ kind: "restore_default_layout" }),
-    get draftsCleared() { return draftsCleared; },
     onClearDrafts: () => {
       void (async () => {
         // Draft bodies are the draft store's, not the snapshot's. Clearing them removes
@@ -2308,7 +2350,6 @@ const app = restoreWorkspace().then(() => mount(App, {
         refresh();
       })();
     },
-    get customTheme() { return appearance.customTheme; },
     onApplyTheme: (theme: { themeId: string; name: string; tokens: Record<string, string> }) => {
       // A validated theme is a device-local preference, so it is stored with the appearance and
       // applied through the same path a preset takes: the palette is already resolved and
@@ -2414,10 +2455,8 @@ const app = restoreWorkspace().then(() => mount(App, {
      * reference exists for — the answer lost on the way back — is the same case.
      */
     onSendFollowUp: (prompt: string) => void submitControl({ action: "wake", prompt }),
-    get followUpPending() { return followUpPending(); },
     onResume: (checkpointId: string) => void submitControl({ action: "resume", checkpointId }),
     onFork: (question: string) => void submitControl({ action: "fork", question }),
-    get appearance() { return appearance; },
     onAppearance: (next: Appearance) => {
       appearance = next;
       writeAppearance(next);
@@ -2429,7 +2468,6 @@ const app = restoreWorkspace().then(() => mount(App, {
     onScenarioRelease: (gate: string) => void runScenario({ kind: "release", gate }),
     onScenarioReset: () => void runScenario({ kind: "reset" }),
     onScenarioLoad: (packId: string) => void runScenario({ kind: "load", packId, seed: simulated?.seed ?? "fixed" }),
-    get scenarioError() { return scenarioError; },
     get workspaceUnsaved() { return workspaceUnsaved(); },
   },
 }));
