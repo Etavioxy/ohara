@@ -14,6 +14,7 @@
 (import storage.md ("Storage Management"))
 (import configuration.md ("Configuration Panel"))
 (import presentation.md ("Published Report"))
+(import desktop-shell.md ("System Tray") (Notifications) (Updates))
 ```
 
 ## App Entry

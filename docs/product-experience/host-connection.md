@@ -54,6 +54,54 @@
   (resolve-targets-under-current-authorization))
 ```
 
+## Host Ownership and Stopping
+
+```lisp
+(intent "Show who started this host, what continues when the interface exits, and what stopping will interrupt.")
+
+(local-state
+  (host-ownership nil)
+  (executions-to-interrupt (from-the-host-interruptible-list))
+  (stop-state idle))
+
+(host-ownership-indicator
+  (if (= host-ownership application-owned)
+    (text "Started by this application"))
+  (if (= host-ownership attached)
+    (text "Already running; this application is attached")))
+
+(exit-application
+  (if (= host-ownership application-owned)
+    (explain "Exiting does not stop this host; running executions continue."))
+  (if (= host-ownership attached)
+    (explain "Exiting does not affect this host.")))
+
+(stop-host
+  (enable (and (host-reachable) (= stop-state idle)))
+  (on :click
+    (confirm "Stopping this host interrupts its running executions."
+      (show executions-to-interrupt)
+      (button "Stop and interrupt" (on :click (submit-stop host)))
+      (button "Cancel" (on :click (close-confirmation))))))
+(on :stop-submitted
+  (set stop-state pending)
+  (show "Stopping" without implying the executions completed))
+(on :stop-result
+  (case result
+    (stopped (mark-host-unreachable-and-offer-restart))
+    (failed (explain-reason-and-keep-retryable-stop))
+    (unconfirmed (reconcile-the-original-stop-without-resubmitting))))
+
+(secure-storage-unavailable
+  (explain-that-this-device-has-no-usable-secure-storage)
+  (if (= host-ownership application-owned)
+    (offer-connecting-without-persisting-a-credential)))
+
+(invariant (exiting-the-application-never-stops-the-host-implicitly))
+(invariant (a-stop-names-the-executions-it-will-interrupt-before-it-runs))
+(invariant (interface-lifetime-and-host-lifetime-are-independent-states))
+```
+
 ## Run Attachment
 
 ```lisp

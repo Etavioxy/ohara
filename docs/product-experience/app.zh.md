@@ -14,6 +14,7 @@
 (import storage.zh.md (存储管理))
 (import configuration.zh.md (配置面板))
 (import presentation.zh.md (已发布报告))
+(import desktop-shell.zh.md (系统托盘) (通知) (更新))
 ```
 
 ## 应用入口
