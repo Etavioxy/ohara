@@ -61,6 +61,15 @@ export interface ControlOutcome {
   /** Present on an accepted fork: the direction it took is part of the answer. */
   direction?: "retain_task" | "release_task";
   /**
+   * When the host accepted the action.
+   *
+   * `docs/run-lifecycle.md` §Session listing sorts and displays a session by when it started, and
+   * a start is when the action was accepted rather than when a caller got round to writing a row
+   * about it. Stamping it here also makes a replay honest: a repeated request returns this
+   * recorded outcome, so the row is not re-dated by the retry.
+   */
+  acceptedAt?: string;
+  /**
    * Present on an accepted `wake`: whether its prompt reached a live session.
    *
    * `false` says the text was not delivered — there is no session between generations —
@@ -374,7 +383,10 @@ export class ControlService {
     // written on this path rather than assumed away.
     let outcome: ControlOutcome;
     try {
-      outcome = await this.#apply(request);
+      // Stamped where the action is accepted, before the effect runs: the row a start or fork
+      // writes later reads this rather than calling the clock again, so the recorded outcome and
+      // the durable row name the same instant and a replay cannot re-date it.
+      outcome = { ...(await this.#apply(request)), acceptedAt: new Date().toISOString() };
     } catch (error) {
       // `failed` rather than `claimed`: nothing took effect, because `#apply` either did not
       // reach the effect or threw before publishing it.
@@ -421,7 +433,6 @@ export class ControlService {
     });
     return outcome;
   }
-
   #durableRequest(requestId: string): { payloadHash: string; outcome: ControlOutcome } | undefined {
     const stored = this.#options.requests?.read(requestId);
     if (stored === undefined) return undefined;

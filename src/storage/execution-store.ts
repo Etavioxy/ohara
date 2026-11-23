@@ -32,6 +32,15 @@ export interface ExecutionRow {
    */
   startedAt?: string;
   firstTaskSummary?: string;
+  /**
+   * The direction a Fork was started with.
+   *
+   * `docs/run-lifecycle.md` §Fork direction on the record: the direction is recorded here rather
+   * than only in the request that created it, because the application tells a released Fork
+   * (conversation) from a task-keeping one by it. Optional because a row written by an earlier
+   * build has none, and an absent value must read as unknown rather than as either direction.
+   */
+  direction?: "retain_task" | "release_task";
 }
 
 export interface GenerationRow {
@@ -237,6 +246,11 @@ const ADDED_COLUMNS: ReadonlyArray<{ table: string; column: string; definition: 
   // rather than as the epoch.
   { table: "executions", column: "started_at", definition: "text" },
   { table: "executions", column: "first_task_summary", definition: "text" },
+  // `docs/run-lifecycle.md` §Fork direction on the record: the direction a Fork was started with
+  // is a column, not a request field. `check` is part of the definition so an added column refuses
+  // a third value: a row a client cannot interpret is worse than a refused write.
+  { table: "executions", column: "direction",
+    definition: "text check (direction in ('retain_task', 'release_task'))" },
 ];
 
 function migrateSchema(database: DriverDatabase): void {
@@ -257,7 +271,8 @@ create table if not exists executions (
   state text not null,
   revision integer not null,
   started_at text,
-  first_task_summary text
+  first_task_summary text,
+  direction text check (direction in ('retain_task', 'release_task'))
 );
 
 create table if not exists execution_generations (
@@ -615,8 +630,8 @@ export class ExecutionStore {
   recordExecution(row: ExecutionRow, announce?: { policyRef: string; recordedAt: string }): void {
     this.#database
       .prepare(
-        `insert into executions (id, root_run_id, role, parent_id, active_generation, state, revision, started_at, first_task_summary)
-         values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `insert into executions (id, root_run_id, role, parent_id, active_generation, state, revision, started_at, first_task_summary, direction)
+         values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          on conflict(id) do update set active_generation = excluded.active_generation,
            state = excluded.state, revision = excluded.revision`,
       )
@@ -628,6 +643,9 @@ export class ExecutionStore {
         // the run began with rather than the one it is on now.
         row.startedAt ?? null,
         row.firstTaskSummary ?? null,
+        // The direction is set on insert for the same reason: it is what the Fork was created as,
+        // and a state update must not turn a conversation into a task.
+        row.direction ?? null,
       );
     if (announce === undefined) return;
     this.appendEvent({
@@ -648,6 +666,39 @@ export class ExecutionStore {
       | Record<string, unknown>
       | undefined;
     if (row === undefined) return undefined;
+    // Each optional column is absent rather than defaulted: a row from an earlier build has no
+    // start time or direction, and reporting `""` would sort it as the epoch while reporting a
+    // direction would present every old Fork as either a conversation or a task.
+    return this.#executionRowOf(row);
+  }
+
+  /**
+   * Reads every execution row, for the session list that spans runs.
+   *
+   * `docs/run-lifecycle.md` §Session listing is a list of sessions rather than of one run's
+   * executions, so it needs the rows `readRunExecutions` cannot reach. Ordering is not applied
+   * here: the list owns its own order, and a store that sorted would impose a second one.
+   */
+  readAllExecutions(): ExecutionRow[] {
+    const rows = this.#database.prepare(`select * from executions`).all() as Record<string, unknown>[];
+    return rows.map((row) => this.#executionRowOf(row));
+  }
+
+  /** Reads domain rows for one run; the caller authorizes before projecting or counting them. */
+  readRunExecutions(rootRunId: string): ExecutionRow[] {
+    const rows = this.#database.prepare(`select * from executions where root_run_id = ? order by id`)
+      .all(rootRunId) as Record<string, unknown>[];
+    return rows.map((row) => this.#executionRowOf(row));
+  }
+
+  /**
+   * Builds an execution row from its stored columns.
+   *
+   * One mapping for both read paths: `readExecution`, `readRunExecutions` and the cross-run listing
+   * each had their own field-by-field copy, and that is the shape where a column is added to one
+   * path and silently absent from the others.
+   */
+  #executionRowOf(row: Record<string, unknown>): ExecutionRow {
     return {
       id: String(row["id"]),
       rootRunId: String(row["root_run_id"]),
@@ -656,25 +707,10 @@ export class ExecutionStore {
       activeGeneration: String(row["active_generation"]),
       state: String(row["state"]),
       revision: Number(row["revision"]),
-      // Absent rather than empty: a row from an earlier build has no start time, and reporting
-      // `""` would sort it as the epoch instead of as unknown.
       ...(row["started_at"] == null ? {} : { startedAt: String(row["started_at"]) }),
       ...(row["first_task_summary"] == null ? {} : { firstTaskSummary: String(row["first_task_summary"]) }),
+      ...(row["direction"] == null ? {} : { direction: String(row["direction"]) as ExecutionRow["direction"] }),
     };
-  }
-
-  /** Reads domain rows for one run; the caller authorizes before projecting or counting them. */
-  readRunExecutions(rootRunId: string): ExecutionRow[] {
-    const rows = this.#database.prepare(`select * from executions where root_run_id = ? order by id`)
-      .all(rootRunId) as Record<string, unknown>[];
-    return rows.map((row) => ({
-      id: String(row["id"]), rootRunId: String(row["root_run_id"]),
-      role: String(row["role"]) as ExecutionRole,
-      ...(row["parent_id"] === null ? {} : { parentId: String(row["parent_id"]) }),
-      activeGeneration: String(row["active_generation"]), state: String(row["state"]), revision: Number(row["revision"]),
-      ...(row["started_at"] == null ? {} : { startedAt: String(row["started_at"]) }),
-      ...(row["first_task_summary"] == null ? {} : { firstTaskSummary: String(row["first_task_summary"]) }),
-    }));
   }
 
   recordGeneration(row: GenerationRow): void {

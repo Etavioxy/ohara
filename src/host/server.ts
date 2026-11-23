@@ -24,6 +24,12 @@ import {
 } from "../search/unified.js";
 import { parseScenarioDevelopmentCommand, type ScenarioDevelopmentSurface } from "../scenarios/development-protocol.js";
 import {
+  parseSessionSelection,
+  QueryCursorError,
+  QueryRequestError,
+  WorkspaceQuery,
+} from "./workspace-query.js";
+import {
   ControlError,
   type ControlFailureCode,
   type ControlOutcome,
@@ -274,6 +280,10 @@ export class HostServer {
         await this.#handleSearch(request, response);
         return;
       }
+      if (url.pathname === "/api/query") {
+        await this.#handleQuery(request, response, principalId!);
+        return;
+      }
       if (url.pathname === "/api/development/scenario") {
         await this.#handleDevelopment(request, response);
         return;
@@ -395,6 +405,93 @@ export class HostServer {
    * does not know the route". The query text is user content: it is passed to
    * the search as a value and never compiled here.
    */
+  /**
+   * Answers a workspace read model query.
+   *
+   * `docs/host-connection-protocol.md` §HTTP surface owns the envelope and names the kinds; the
+   * `runs` selection is `docs/run-lifecycle.md` §Session listing. Only `runs` is served: the other
+   * eight kinds answer `unsupported_query` rather than an empty collection, because an empty list
+   * is a claim about what exists and this host has not looked.
+   */
+  async #handleQuery(request: IncomingMessage, response: ServerResponse, principalId: string): Promise<void> {
+    if (request.method !== "POST") {
+      this.#json(response, 405, { code: "unsupported_method", message: "Use POST for a query request." });
+      return;
+    }
+    if (this.#options.store === undefined) {
+      this.#json(response, 503, {
+        code: "workspace_queries_unavailable",
+        message: "This host has no durable store to read sessions from.",
+      });
+      return;
+    }
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(await readBody(request)) as Record<string, unknown>;
+    } catch {
+      this.#json(response, 400, { code: "malformed_input", message: "The query request must be JSON." });
+      return;
+    }
+
+    const kind = payload["kind"];
+    if (typeof kind !== "string") {
+      this.#json(response, 400, { code: "malformed_input", message: "The query request needs a kind." });
+      return;
+    }
+    if (kind !== "runs") {
+      this.#json(response, 400, {
+        code: "unsupported_query",
+        message: `This host does not serve the ${kind} query kind.`,
+      });
+      return;
+    }
+
+    const pageSize = payload["pageSize"];
+    if (pageSize !== undefined && (typeof pageSize !== "number" || !Number.isInteger(pageSize) || pageSize <= 0)) {
+      this.#json(response, 400, { code: "malformed_input", message: "pageSize must be a positive integer." });
+      return;
+    }
+    const cursor = payload["cursor"];
+    if (cursor !== undefined && typeof cursor !== "string") {
+      this.#json(response, 400, { code: "malformed_input", message: "cursor must be a string." });
+      return;
+    }
+    const queryId = payload["queryId"];
+    if (queryId !== undefined && typeof queryId !== "string") {
+      this.#json(response, 400, { code: "malformed_input", message: "queryId must be a string." });
+      return;
+    }
+
+    let result;
+    try {
+      result = new WorkspaceQuery({ store: this.#options.store }).runs({
+        selection: parseSessionSelection(payload["selection"]),
+        ...(queryId === undefined ? {} : { queryId }),
+        ...(cursor === undefined ? {} : { cursor }),
+        ...(pageSize === undefined ? {} : { pageSize }),
+        principalId,
+      });
+    } catch (error) {
+      if (error instanceof QueryRequestError) {
+        this.#json(response, 400, { code: "malformed_input", message: error.message });
+        return;
+      }
+      if (error instanceof QueryCursorError) {
+        // `docs/host-connection-protocol.md` §HTTP surface binds a cursor to the request it was
+        // issued for. A refused cursor is a restart request, so the client learns to start a new
+        // list rather than page from a position that belongs to another one.
+        this.#json(response, 409, { code: "query_cursor_invalid", message: error.message });
+        return;
+      }
+      this.#json(response, 503, {
+        code: "workspace_queries_unavailable",
+        message: "the session rows could not be read",
+      });
+      return;
+    }
+    this.#json(response, 200, result);
+  }
+
   async #handleSearch(request: IncomingMessage, response: ServerResponse): Promise<void> {
     if (request.method !== "POST") {
       this.#json(response, 405, { code: "unsupported_method", message: "Use POST for a search request." });
@@ -539,6 +636,9 @@ export class HostServer {
         "observe",
         // Advertised only when the route below is served.
         ...(this.#options.search === undefined ? [] : ["unified_search"]),
+        // `POST /api/query` reads sessions from the durable store, so the capability follows the
+        // store rather than a switch of its own: a host with no store has nothing to list.
+        ...(this.#options.store === undefined ? [] : ["workspace_queries"]),
       ],
       configurationRevision: this.#options.configurationRevision?.() ?? "1",
     });
@@ -884,7 +984,7 @@ export class HostServer {
         // time and first task summary. The start is when the host accepted the action — not when
         // the row happened to be written — and the summary is the task the run opened with, so a
         // run started without a prompt stays unnamed rather than borrowing a later one.
-        startedAt: new Date().toISOString(),
+        startedAt: outcome.acceptedAt ?? new Date().toISOString(),
         ...(action.prompt === undefined ? {} : { firstTaskSummary: action.prompt }),
       });
       // An event row references its generation, so the generation row has to
@@ -913,7 +1013,11 @@ export class HostServer {
         // A Fork is a session too: it appears in the same lists and sorts against the same key,
         // so a row without a start time would be misplaced rather than merely unnamed. It has no
         // opening task of its own — it continues the source's — so that column stays absent.
-        startedAt: new Date().toISOString(),
+        startedAt: outcome.acceptedAt ?? new Date().toISOString(),
+        // `docs/run-lifecycle.md` §Fork direction on the record: the direction is a column, not a
+        // request field, because the application tells a conversation from a task by reading it
+        // back. An accepted fork always names the direction it took.
+        ...(outcome.direction === undefined ? {} : { direction: outcome.direction }),
       });
     }
   }

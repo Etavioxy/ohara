@@ -49,6 +49,14 @@ export interface ExecutionFact {
    */
   startedAt?: string;
   firstTaskSummary?: string;
+  /**
+   * The direction a Fork was started with.
+   *
+   * `docs/views/run-workspace.md` §ExecutionRow declares it on the row a client reads, and the
+   * store column alone reaches no viewer. Absent on a row recorded before the column existed;
+   * `docs/run-lifecycle.md` §Fork direction on the record makes that absent value mean unknown.
+   */
+  direction?: "retain_task" | "release_task";
 }
 
 export type WorkspaceEvent =
@@ -107,6 +115,7 @@ export function executionFactOf(row: ExecutionRow): ExecutionFact {
     revision: row.revision,
     ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
     ...(row.firstTaskSummary === undefined ? {} : { firstTaskSummary: row.firstTaskSummary }),
+    ...(row.direction === undefined ? {} : { direction: row.direction }),
   };
 }
 

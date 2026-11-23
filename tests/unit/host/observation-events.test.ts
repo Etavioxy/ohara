@@ -96,4 +96,29 @@ describe("workspace event projection", () => {
       expect(workspaceEventOf(event({ kind }), 1, sources())).toMatchObject({ kind, recordRef: event().payloadRef });
     }
   });
+
+  it("carries the Fork direction so a client can tell a conversation from a task", () => {
+    // `docs/views/run-workspace.md` §ExecutionRow declares `direction` among the row's fields, and
+    // the fact is what a client reads: the store column alone reaches no viewer.
+    const row: ExecutionRow = {
+      id: "execution-1", rootRunId: "run-1", role: "fork", parentId: "run-1",
+      activeGeneration: "1", state: "waiting", revision: 1, direction: "release_task",
+    };
+
+    expect(executionFactOf(row)).toEqual({
+      id: "execution-1", role: "fork", parentId: "run-1", generation: "1", state: "waiting",
+      revision: 1, direction: "release_task",
+    });
+  });
+
+  it("leaves the direction absent for a row recorded before the column existed", () => {
+    const row: ExecutionRow = {
+      id: "execution-1", rootRunId: "run-1", role: "fork",
+      activeGeneration: "1", state: "waiting", revision: 1,
+    };
+
+    // An absent key, not `"retain_task"`: a guessed direction would present an old Fork as
+    // either a conversation or a task, and the contract says such a row reads as unknown.
+    expect(executionFactOf(row)).not.toHaveProperty("direction");
+  });
 });

@@ -71,6 +71,7 @@ export class RunObservationReader {
         // it happened to arrive by the right path.
         ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
         ...(row.firstTaskSummary === undefined ? {} : { firstTaskSummary: row.firstTaskSummary }),
+        ...(row.direction === undefined ? {} : { direction: row.direction }),
         activeEntryRefs: active.flatMap((entryId) => {
           const reference = references.get(entryId);
           return reference === undefined ? [] : [reference];
