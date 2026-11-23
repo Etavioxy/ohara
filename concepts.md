@@ -38,7 +38,7 @@ Programmable organization of prompts delivered to an **Agent Run**, encompassing
 
 ### 3e. Session Archive
 
-A user-facing organization of **Agent Run** and **Fork** instances into named, archived or active sessions. A **Session Archive** entry carries a display name and an archived flag; the name is a label the user assigns, not an execution identity, so renaming changes no execution ID, creates no execution and invalidates no record reference. An unnamed session is displayed by its start time and first task summary. Archiving removes a session from the default list while retaining every record, keeping it searchable and explicitly restorable; it is neither deletion nor record compaction nor a stop request, and archiving a running session does not change its state. **Session Archive** belongs to **App Workspace** and is a local reversible operation that writes no host record.
+A user-facing organization of **Agent Run** and **Fork** instances into named, archived or active sessions. A **Session Archive** entry carries a display name and an archived flag; the name is a label the user assigns, not an execution identity, so renaming changes no execution ID, creates no execution and invalidates no record reference. An unnamed session is displayed by its start time and first task summary. Archiving removes a session from the default list while retaining every record, keeping it searchable and explicitly restorable; it is neither deletion nor record compaction nor a stop request, and archiving a running session does not change its state. **Session Archive** belongs to **App Workspace** and is a local reversible operation that writes no **Host Daemon** record.
 
 ## 4. RLM Runtime
 
@@ -158,15 +158,19 @@ An extension mechanism for additional **Storage** capabilities, covering remote 
 
 ### 10d. Diagnostic Records
 
-The retained record of what the application and the host did, kept so a defect can be observed after the fact. **Diagnostic Records** covers two sources: user-facing application behavior — navigation, view operations, control submissions and their outcomes — and O'Hara's own runtime behavior, including errors, failed reads, rejected writes and unexpected states. It has two forms: discrete entries for a single occurrence, and traces that correlate the entries one operation produced across both sources. A trace is not a second record store; it is the correlation identity its entries share. **Diagnostic Records** is written for observation, not for replay: reading a record never re-executes the action it describes. It belongs to **Storage** and is distinct from **Trajectory**, which records what an execution did, and from the audit log, which records who changed a durable record. It carries no message bodies, credentials or record content, and a reader sees only records their authorization covers.
+The retained record of what the application and the **Host Daemon** did, kept so a defect can be observed after the fact. **Diagnostic Records** covers two sources: user-facing application behavior — navigation, view operations, control submissions and their outcomes — and O'Hara's own runtime behavior, including errors, failed reads, rejected writes and unexpected states. It has two forms: discrete entries for a single occurrence, and traces that correlate the entries one operation produced across both sources. A trace is not a second record store; it is the correlation identity its entries share. **Diagnostic Records** is written for observation, not for replay: reading a record never re-executes the action it describes. It belongs to **Storage** and is distinct from **Trajectory**, which records what an execution did, and from the audit log, which records who changed a durable record. It carries no message bodies, credentials or record content, and a reader sees only records their authorization covers.
 
 ## 11. Run Executable
 
-The headless executable for O'Hara. In client mode it starts, wakes and controls an **Agent Run** through CLI use, including invocation by user-managed cron. In host mode it runs the process that holds live Pi sessions and serves the local endpoint. **Run Executable** operates independently of **Run Workspace**; its process lifetime is not owned by an attached workspace, and a client invocation does not create a second host.
+The headless executable for O'Hara, running in client mode or host mode. In client mode it starts, wakes and controls an **Agent Run** through CLI use, including invocation by user-managed cron. In host mode it runs a **Host Daemon**. **Run Executable** operates independently of **Run Workspace**; its process lifetime is not owned by an attached workspace, and a client invocation does not create a second **Host Daemon**.
 
 ### 11a. Pi Extension
 
-A distributable unit that adds capability to Pi and is installed, updated and registered through **Run Executable**. A **Pi Extension** carries a source address, a version, and the install and update commands that operate on it; the host records those commands rather than deriving them, because only the extension's author knows how it is built. Installation and registration are separate: an installed **Pi Extension** is not an authorized one, and its declared tools still pass **Capability Scope** before any invocation. **Pi Extension** belongs to **Run Executable** because the executable owns the process that loads it; it is not a **Toolset** entry, which describes a CLI the Agent invokes, and not an **Alias**, which describes how an existing command is presented.
+A distributable unit that adds capability to Pi and is installed, updated and registered through **Run Executable**. A **Pi Extension** carries a source address, a version, and the install and update commands that operate on it; the **Host Daemon** records those commands rather than deriving them, because only the extension's author knows how it is built. Installation and registration are separate: an installed **Pi Extension** is not an authorized one, and its declared tools still pass **Capability Scope** before any invocation. **Pi Extension** belongs to **Run Executable** because the executable owns the process that loads it; it is not a **Toolset** entry, which describes a CLI the Agent invokes, and not an **Alias**, which describes how an existing command is presented.
+
+### 11b. Host Daemon
+
+The resident process that holds live Pi sessions and serves HTTP and WebSocket access on a local endpoint. The **Host Daemon** is the only writer of **Storage**, and publishes an endpoint and a credential to the client mode of **Run Executable** and to **Desktop Shell**; at most one **Host Daemon** exists per **Storage** root, and a live lease prevents a second from being created. Its lifetime belongs to no interface: closing or exiting an interface does not stop it, stopping is an action independent of interface existence, and closing an interface neither equals stopping nor withdraws an action the **Host Daemon** already committed.
 
 ## 12. Experience Design
 
@@ -224,15 +228,19 @@ The device-local retained state used to restore **App Workspace**, including lay
 
 ### 13d. Unified Search
 
-A user-facing search over authorized runs, forks, memory, probes, reports and tool descriptions. **Unified Search** opens results at their positions in **Workspace View** and combines textual queries with object, date and **Probe Tag** filters. One search can return multiple object kinds. A search whose filters the reader wants to keep becomes a **Saved View**. **Unified Search** does not replace **RAG** or imply cross-host data synchronization.
+A user-facing search over authorized runs, forks, memory, probes, reports and tool descriptions. **Unified Search** opens results at their positions in **Workspace View** and combines textual queries with object, date and **Probe Tag** filters. One search can return multiple object kinds. A search whose filters the reader wants to keep becomes a **Saved View**. **Unified Search** does not replace **RAG** or imply synchronization across **Host Daemon** instances.
 
 ### 13e. Configuration Panel
 
-The **Workspace View** within **App Workspace** for editing settings read by headless execution, including **Model Profile**, Pi settings, **Recursion Limit Config**, limits and prices, and for managing separate client preferences. **Configuration Panel** does not require an open interface for committed host settings to apply. Editing configuration is distinct from granting new capabilities to an active invocation.
+The **Workspace View** within **App Workspace** for editing settings read by headless execution, including **Model Profile**, Pi settings, **Recursion Limit Config**, limits and prices, and for managing separate client preferences. **Configuration Panel** does not require an open interface for committed **Host Daemon** settings to apply. Editing configuration is distinct from granting new capabilities to an active invocation.
 
 ### 13f. Saved View
 
 A named, reusable selection of filters that a user stores and reopens as a **Workspace View**. A **Saved View** records a name, the object kinds it covers, its filter conditions and an optional display preference; it does not record a result set, so every opening re-evaluates against current authority and content that later matches appears while revoked content does not. A **Saved View** has its own identity and can be renamed, duplicated and deleted; deleting one deletes no object it once selected. Opening a **Saved View** produces an ordinary **Workspace View** with its own reading position, so the same saved view can be open several times with independent scroll and selection. **Saved View** is distinct from the tags that describe an object and from the usage record of what a reader opened or adopted: a frequent click does not change an object's tags, and a browse is not an adoption decision.
+
+## 14. Desktop Shell
+
+The client process that places **App Workspace** in a native window. **Desktop Shell** loads the same **App Workspace** as the web build and carries the responsibilities that **App Workspace** does not: supplying windows, menus, tray and notifications, discovering or starting a **Host Daemon**, and holding the credential in process so that session brokering applies its authorization to requests bound for that **Host Daemon**. Brokering is a component of **Desktop Shell**, not a separate process and not a renderer facility: credential values never enter renderer state, and requests the renderer sends to the **Host Daemon** are authorized on its behalf. **Desktop Shell** owns no **Agent Run** lifetime, and closing its window or exiting the shell stops no **Host Daemon**. **Desktop Shell** is a hosting form and **App Workspace** is the content it hosts, so the latter gains no native capability by being placed inside the former.
 
 ## Examples
 
@@ -258,7 +266,7 @@ While actively viewing **Run Workspace**, the user asks for an interactive compa
 
 ### Waking execution and receiving memory changes
 
-A user edits **Model Profile**, Pi settings, and recursive limits through **Configuration Panel**, then configures cron to invoke **Run Executable** without an open browser. **Run Orchestration** supplies prompts according to time and runtime-hook conditions. An authorized agent transactionally updates a travel preference in **Memory**, and **Memory Repository** saves that change as an independent commit. A participating execution with **Memory Subscription** receives the permitted difference context on its next wake-up, not as an immediate interruption. The user later attaches **Run Workspace** to inspect execution and closes it without stopping the headless process.
+A user edits **Model Profile**, Pi settings, and recursive limits through **Configuration Panel**, then configures cron to invoke **Run Executable** without an open browser. **Run Orchestration** supplies prompts according to time and runtime-hook conditions. An authorized agent transactionally updates a travel preference in **Memory**, and **Memory Repository** saves that change as an independent commit. A participating execution with **Memory Subscription** receives the permitted difference context on its next wake-up, not as an immediate interruption. The user later attaches **Run Workspace** to inspect execution and closes it without stopping the **Host Daemon**.
 
 ### Bounding recursive work and communicating progress
 
@@ -270,7 +278,7 @@ An **Agent Run** uses **Goal Harness** to assess whether the evidence for a relo
 
 ### Composing and returning to work
 
-A user opens **App Workspace** and uses **Unified Search** with a **Probe Tag** filter to locate an earlier investigation. The user opens its report and a **Run Workspace** as separate **Workspace View** instances, arranges their **Workspace Tab** entries side by side through **Workspace Layout**, and moves one into a second **Workspace Window** so the report stays visible on another display. A starting-point **Fork** answers a question unrelated to the original task. **Workspace State** retains the selected investigation, layout, reading positions and unsent question across application exit. Reopening restores those views without restarting the run or sending the draft; the views recheck current access before loading retained content. The user later archives the finished investigation through **Session Archive**, which removes it from the default list while keeping its records searchable and restorable.
+A user opens **App Workspace** and uses **Unified Search** with a **Probe Tag** filter to locate an earlier investigation. The user opens its report and a **Run Workspace** as separate **Workspace View** instances, arranges their **Workspace Tab** entries side by side through **Workspace Layout**, and moves one into a second **Workspace Window** so the report stays visible on another display. A starting-point **Fork** answers a question unrelated to the original task. The **Desktop Shell** hosting these windows brokers authorization for requests bound for the **Host Daemon**, and the credential value itself never enters renderer state. **Workspace State** retains the selected investigation, layout, reading positions and unsent question across application exit. Reopening restores those views without restarting the run or sending the draft; the views recheck current access before loading retained content. The user later archives the finished investigation through **Session Archive**, which removes it from the default list while keeping its records searchable and restorable.
 
 ## Coverage Matrix
 
@@ -316,6 +324,7 @@ A user opens **App Workspace** and uses **Unified Search** with a **Probe Tag** 
 | 10d. Diagnostic Records | ✓ | | | | | | | |
 | 11. Run Executable | | | | | | ✓ | | |
 | 11a. Pi Extension | | ✓ | | | | | | |
+| 11b. Host Daemon | | | | | | ✓ | | |
 | 13a1. Run Workspace | | | | ✓ | ✓ | ✓ | | |
 | 13a1a. Usage Meter | | | | ✓ | ✓ | | | |
 | 13e. Configuration Panel | | | | | | ✓ | | |
@@ -336,3 +345,4 @@ A user opens **App Workspace** and uses **Unified Search** with a **Probe Tag** 
 | 13c. Workspace State | ✓ |
 | 13d. Unified Search | ✓ |
 | 13f. Saved View | ✓ |
+| 14. Desktop Shell | ✓ |
