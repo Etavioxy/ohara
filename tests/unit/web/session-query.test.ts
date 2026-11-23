@@ -51,9 +51,9 @@ describe("a session selection", () => {
   });
 
   it("drops the whole range rather than half of it when a day does not parse", () => {
-    // A partially applied range is the worse failure: the reader still sees a date in the controls
-    // while half the window narrows the list, so the filter looks like it works and answers a
-    // question they did not ask.
+    // A restored filter can hold a day this build cannot resolve, and half a range narrows the list
+    // while both controls still show dates. `docs/app-workspace.md` §Workspace sidebar states which
+    // resolution the composition root owes the reader; this case names the outcome.
     const selection = selectionOf(
       { text: "", kind: "any", startDateRange: { firstDay: "not-a-day", lastDay: "2026-01-03" } },
       hostId,

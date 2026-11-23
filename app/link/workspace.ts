@@ -471,9 +471,15 @@ function recentKindOf(view: Omit<ViewDescriptor, "viewId">): WorkspaceRecentEntr
  * The logical target a Recent entry is keyed by.
  *
  * The contract's key is the target, and for a report it says the target is a report *revision*: two
- * revisions of one report are two things the reader opened, so a corpus that collapsed them would
- * make reopening one revision reopen the other. The revision is therefore part of the key where the
- * view carries one, and the reference alone is used only where the view records no revision.
+ * revisions of one report are two things the reader opened, so a key that collapsed them would make
+ * reopening one revision reopen the other. The revision is therefore part of the key where the view
+ * carries one, and the reference alone is used only where the view records none.
+ *
+ * The revision is applied through the reference's own query string rather than by concatenation: a
+ * reference may already carry one (`ohara://report/r1?revision=1` is how the host addresses a
+ * revision), and appending would produce a second `revision` parameter that names neither. The
+ * fragment fallback covers a reference this build cannot parse as a URL, which still has to key on
+ * something stable rather than on the whole reference twice over.
  */
 function recentTargetOf(view: Omit<ViewDescriptor, "viewId">): string | undefined {
   const session = view.kind === "run" || view.kind === "fork"
@@ -482,7 +488,15 @@ function recentTargetOf(view: Omit<ViewDescriptor, "viewId">): string | undefine
   if (session !== undefined) return session;
   const reference = view.target.recordRef;
   if (reference === undefined) return undefined;
-  return view.target.revision === undefined ? reference : `${reference}?revision=${encodeURIComponent(view.target.revision)}`;
+  const revision = view.target.revision;
+  if (revision === undefined) return reference;
+  try {
+    const url = new URL(reference);
+    url.searchParams.set("revision", revision);
+    return url.toString();
+  } catch {
+    return `${reference}#revision=${encodeURIComponent(revision)}`;
+  }
 }
 
 /** Whether two filter sets describe the same query. */

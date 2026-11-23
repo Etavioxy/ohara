@@ -143,9 +143,8 @@ describe("the sidebar's three modes", () => {
   });
 
   it("drops a Recent entry the host refused to read", async () => {
-    // The sidebar entry is the reader's own record, but the object it names is the host's, and a read
-    // the host refused is this client's only evidence that the target is no longer readable. The row
-    // is dropped rather than offered, because pressing it would fail after the fact.
+    // The sidebar entry is this device's record, but the object it names is the host's, and
+    // `docs/app-workspace.md` §Workspace sidebar makes revalidation a condition of exposing one.
     const recent = [
       { hostId, kind: "probe" as const, targetId: "gone", open: { hostId, kind: "probe" as const, target: { recordRef: "ohara://probe/gone" }, viewState: {} }, openedAt: "2026-01-02T11:00:00.000Z" },
       { hostId, kind: "probe" as const, targetId: "here", open: { hostId, kind: "probe" as const, target: { recordRef: "ohara://probe/here" }, viewState: {} }, openedAt: "2026-01-02T10:00:00.000Z" },
