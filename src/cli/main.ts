@@ -170,7 +170,7 @@ const dependencies: CliDependencies = {
     const { CursorCodec } = await import("../storage/cursor.js");
     const { buildHostObservationReader } = await import("../host/host-observation-reader.js");
     const { connectionLimitsFrom } = await import("../host/connection-limits.js");
-    const { readInputFor, seedInputs } = await import("../host/inputs.js");
+    const { readInputFor, seedInputs, inputEditorFor } = await import("../host/inputs.js");
     const { seedConfiguration } = await import("../host/configuration-file.js");
     const { ConfigurationFileService, configurationRevision } = await import("../host/configuration-service.js");
     const { hostIdentity } = await import("../host/host-identity.js");
@@ -2092,6 +2092,11 @@ const dependencies: CliDependencies = {
       // document and saves it against a revision. The store and the writer are the
       // same file, so there is no second representation to disagree with.
       configuration: new ConfigurationFileService(dataRoot()),
+      // `docs/views/workspace-editor.md` §Target routing gives `about_me` and `whither` one write
+      // path: whole-file replacement of a user-authored input. The store is the same file the
+      // execution read path resolves, so an edit here is what the next run starts from and there
+      // is no second representation to disagree with.
+      inputs: inputEditorFor(dataRoot()),
       configurationRevision: () => configurationRevision(new ConfigurationFileService(dataRoot()).read().text),
       // `docs/storage.md` §Audit log: `configuration` is a subject kind, and the entry
       // commits with the change. The panel's save is a change to a durable record, so it is

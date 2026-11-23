@@ -14,6 +14,7 @@ import { HostEndpoint, type PublishedEndpoint } from "./endpoint.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
 import type { DiagnosticStore, RecordedOutcome } from "../storage/diagnostics.js";
 import type { ConfigurationFileService } from "./configuration-service.js";
+import type { AuthenticatedUser, EditableInput, InputRevision } from "./inputs.js";
 import {
   parseUnifiedSearchRequest,
   UnifiedCursorError,
@@ -119,6 +120,26 @@ export interface HostServerOptions {
    * record, and the log is what answers who changed it.
    */
   auditConfigurationSave?(input: { revision: string; previousRevision: string }): void;
+  /**
+   * The user's own inputs, when this host serves them for editing.
+   *
+   * `docs/views/workspace-editor.md` §Target routing gives `about_me` and `whither` one write path:
+   * "Whole-file replacement of a user-authored input". A host without the store answers 503 rather
+   * than 404 — the capability is absent, which is a different thing from a route that does not
+   * exist.
+   */
+  inputs?: InputEditor;
+}
+
+/** What the host reads and writes for an input edit. */
+export interface InputEditor {
+  read(kind: EditableInput, user: AuthenticatedUser): InputRevision | undefined;
+  save(
+    kind: EditableInput,
+    user: AuthenticatedUser,
+    expectedRevision: string,
+    text: string,
+  ): { kind: "saved"; current: InputRevision } | { kind: "conflict"; current: InputRevision | undefined };
 }
 
 /** One-time pairing tokens, consumed atomically on exchange. */
@@ -128,6 +149,15 @@ export interface PairingTokens {
   /** Consumes a token; returns false when it is unknown or already used. */
   consume(token: string): boolean;
 }
+
+/**
+ * The two inputs, by the segment a caller types.
+ *
+ * A closed map rather than a lookup by filename: `docs/run-lifecycle.md` §Inputs keeps the
+ * reference segment and the filename apart on purpose, and matching the whole segment is what
+ * stops the route from reading a file whose name merely resembles one of these.
+ */
+const INPUT_KINDS: Readonly<Record<string, EditableInput>> = { "about-me": "about-me", whither: "whither" };
 
 const CONTENT_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -234,6 +264,10 @@ export class HostServer {
       }
       if (url.pathname === "/api/configuration") {
         await this.#handleConfiguration(request, response);
+        return;
+      }
+      if (url.pathname.startsWith("/api/inputs/")) {
+        await this.#handleInputs(url.pathname.slice("/api/inputs/".length), request, response, principalId!);
         return;
       }
       if (url.pathname === "/api/search") {
@@ -507,6 +541,89 @@ export class HostServer {
         ...(this.#options.search === undefined ? [] : ["unified_search"]),
       ],
       configurationRevision: this.#options.configurationRevision?.() ?? "1",
+    });
+  }
+
+  /**
+   * Reads or writes one of the user's own inputs.
+   *
+   * `docs/views/workspace-editor.md` §Target routing gives this one write path — whole-file
+   * replacement of a user-authored input — and §Save and conflict gives the exchange: "A save
+   * submits the target's expected revision together with the text. A stale expected revision
+   * returns a conflict; the editor keeps the draft, shows the current revision and offers a diff
+   * between the draft and the current content."
+   *
+   * The conflict body therefore carries the current text as well as its revision. A bare failure
+   * would satisfy "returns a conflict" and leave the editor unable to show what the reader is
+   * choosing between.
+   *
+   * The kind is matched against the two names and nothing else. A route that resolved an arbitrary
+   * segment would be a general file read under the host's own authorization; `readInputFor` refuses
+   * an unknown reference for the same reason, and this is the boundary that decides it.
+   */
+  async #handleInputs(
+    segment: string,
+    request: IncomingMessage,
+    response: ServerResponse,
+    principalId: string,
+  ): Promise<void> {
+    const inputs = this.#options.inputs;
+    if (inputs === undefined) {
+      this.#json(response, 503, { code: "inputs_unavailable", message: "This host does not serve its inputs for editing." });
+      return;
+    }
+    const kind = INPUT_KINDS[segment];
+    if (kind === undefined) {
+      this.#json(response, 404, { code: "not_found", message: "no such input" });
+      return;
+    }
+    const user: AuthenticatedUser = { kind: "host-user", principalId };
+
+    if (request.method === "GET") {
+      const current = inputs.read(kind, user);
+      // An absent file is not an empty one: `docs/user-guide.md` treats missing input and empty
+      // input as different facts, and `revision: null` is what says the reader will create it.
+      this.#json(response, 200, current === undefined
+        ? { kind, revision: null, text: null }
+        : { kind, revision: current.revision, text: current.text });
+      return;
+    }
+
+    if (request.method !== "PUT") {
+      this.#json(response, 405, { code: "method_not_allowed", message: "Use GET or PUT." });
+      return;
+    }
+
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(await readBody(request)) as Record<string, unknown>;
+    } catch {
+      this.#json(response, 400, { code: "malformed_input", message: "The request body is not JSON." });
+      return;
+    }
+    const expectedRevision = payload["expectedRevision"];
+    const text = payload["text"];
+    // The expectation is required even when it is empty. An omitted field would be read by the
+    // model as "there is no file yet" and overwrite whatever is there, which is the one thing the
+    // revision check exists to prevent.
+    if (typeof expectedRevision !== "string") {
+      this.#json(response, 400, { code: "malformed_input", message: "expectedRevision is required." });
+      return;
+    }
+    if (typeof text !== "string") {
+      this.#json(response, 400, { code: "malformed_input", message: "text is required." });
+      return;
+    }
+
+    const result = inputs.save(kind, user, expectedRevision, text);
+    if (result.kind === "saved") {
+      this.#json(response, 200, { kind, revision: result.current.revision, text: result.current.text });
+      return;
+    }
+    this.#json(response, 409, {
+      code: "input_conflict",
+      message: "The input changed since this edit was based on it.",
+      current: result.current === undefined ? null : { revision: result.current.revision, text: result.current.text },
     });
   }
 
