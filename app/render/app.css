@@ -25,6 +25,7 @@
   --color-danger: light-dark(#a33a2c, #e08a7c);
   --color-warning: light-dark(#8a5a12, #e0b062);
   --color-success: light-dark(#2f6b4f, #6fbf95);
+  --color-mark: light-dark(#efe3c0, #3a3a20);
   --font-ui: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-reading: ui-serif, Georgia, "Times New Roman", serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;

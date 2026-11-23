@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { matchSpans } from "../../../app/link/session-match.js";
+import { splitMarks } from "../../../app/render/marks.js";
 
 /**
  * `docs/app-experience.md` §Find a session: "Matches are marked inside the text the row already
@@ -59,5 +60,49 @@ describe("matchSpans", () => {
   it("merges touching matches into one span", () => {
     // Two touching spans make the renderer wrap the same run twice, which shows as a seam.
     expect(matchSpans("aaaa", "aa")).toEqual([{ start: 0, end: 4 }]);
+  });
+});
+
+describe("splitMarks", () => {
+  it("cuts the text into the runs the renderer marks", () => {
+    // `docs/app-workspace.md` §Workspace sidebar: a span is "offsets in UTF-16 code units into the
+    // string the row shows for that field, so a renderer marks it with the string's own indexing".
+    expect(splitMarks("Refactor the parser", [{ start: 13, end: 19 }])).toEqual([
+      { text: "Refactor the ", marked: false },
+      { text: "parser", marked: true },
+    ]);
+  });
+
+  it("keeps the text exactly as the row shows it", () => {
+    // The runs put together are the original string: a split that trimmed or re-normalised would
+    // move the marks off the characters they were computed for.
+    const text = "  Café au lait 👨‍👩‍👧 ";
+    const runs = splitMarks(text, matchSpans(text, "café"));
+
+    expect(runs.map((run) => run.text).join("")).toBe(text);
+    expect(runs.find((run) => run.marked)?.text).toBe("Café");
+  });
+
+  it("does not cut inside a grapheme, because the span never does", () => {
+    const text = "family 👨‍👩‍👧 album";
+    const runs = splitMarks(text, matchSpans(text, "👨‍👩‍👧"));
+
+    expect(runs.map((run) => run.text).join("")).toBe(text);
+    expect(runs.find((run) => run.marked)?.text).toBe("👨‍👩‍👧");
+  });
+
+  it("returns the whole text unmarked when nothing matched", () => {
+    expect(splitMarks("anything", [])).toEqual([{ text: "anything", marked: false }]);
+    expect(splitMarks("anything", [{ start: 50, end: 60 }])).toEqual([{ text: "anything", marked: false }]);
+    expect(splitMarks("", [])).toEqual([]);
+  });
+
+  it("marks nothing twice when spans overlap", () => {
+    // The derivation merges touching matches, so an overlap means the earlier span already covered
+    // this start; rendering it twice would wrap the same text twice.
+    const runs = splitMarks("abcdef", [{ start: 0, end: 3 }, { start: 1, end: 5 }]);
+
+    expect(runs.map((run) => run.text).join("")).toBe("abcdef");
+    expect(runs.filter((run) => run.marked).map((run) => run.text)).toEqual(["abc"]);
   });
 });

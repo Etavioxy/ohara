@@ -93,6 +93,9 @@ export class ScenarioHost {
         inputs: inputEditorFor(root),
         get control() { return current().control; },
         get store() { return current().store; },
+        // The session list authorizes each row against the execution's own policy, and the scenario
+        // publishes those into the kernel's store; a host given none would refuse to list anything.
+        get policies() { return current().policies; },
         get development() {
           return {
             describe: () => current().describe(),

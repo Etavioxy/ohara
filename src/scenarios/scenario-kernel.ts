@@ -263,6 +263,16 @@ export class ScenarioKernel {
   }
   get authorizationRevision(): string { return this.#policies.currentRevision(); }
 
+  /**
+   * The policy store this kernel authorizes against.
+   *
+   * `POST /api/query` answers the workspace read model and is required to filter its rows before
+   * paginating, so the host that serves it needs the grants the scenario already keeps. Handing it a
+   * second store would be a second answer to the same question — and, since the scenario publishes into
+   * this one, a host reading the other would list nothing.
+   */
+  get policies(): PolicyStore { return this.#policies; }
+
   describe() {
     return {
       source: "scripted-session" as const,

@@ -24,6 +24,7 @@
   import WorkspaceLayout from "./components/WorkspaceLayout.svelte";
   import SimulatedSourceBar from "./components/SimulatedSourceBar.svelte";
   import CommandPalette from "./components/CommandPalette.svelte";
+  import NewRunDialog from "./components/NewRunDialog.svelte";
   import UnifiedSearch from "./components/UnifiedSearch.svelte";
   import WorkspaceEditor from "./components/WorkspaceEditor.svelte";
   import WorkspaceHome from "./components/WorkspaceHome.svelte";
@@ -161,6 +162,26 @@
     onClearTheme?: () => void;
     onOpenSearch: () => void;
     onOpenProbes: () => void;
+    /** Opens the workspace destinations the palette offers. */
+    onOpenStorage?: () => void;
+    onOpenConfiguration?: () => void;
+    /** Opens the New Run dialog. */
+    onNewRun?: () => void;
+    /** The New Run dialog's state, which the composition root owns. */
+    newRunOpen?: boolean;
+    onNewRunClose?: () => void;
+    newRunPrompt?: string;
+    onNewRunPromptChange?: (text: string) => void;
+    onNewRunStart?: () => void;
+    newRunRefusal?: string;
+    newRunPending?: boolean;
+    onOpenConfigurationFromDialog?: () => void;
+    /** The sidebar's per-window state, and the page each mode has reached. */
+    onSidebarModeChange?: (mode: WorkspaceViewModel["sidebar"]["mode"]) => void;
+    onSessionFilterChange?: (filter: WorkspaceViewModel["sidebar"]["sessionFilter"]) => void;
+    onSessionGroupExpansionChange?: (groupId: string, expanded: boolean) => void;
+    onSessionListChange?: (list: "default" | "archived") => void;
+    onShowEarlier?: () => void;
     onSearchProbes: () => void;
     onOpenMemory: () => void;
     onSearchMemory: () => void;
@@ -223,6 +244,11 @@
     customTheme, onApplyTheme, onClearTheme,
     onOpenAttachedRun, onOpenInputEditor, inputEditorState, onInputEdit, onInputSave, onInputRetry, onInputDiscard,
     onSearch, onMoreSearch, onOpenSearchHit,
+    onSidebarModeChange, onSessionFilterChange, onSessionGroupExpansionChange, onSessionListChange,
+    onShowEarlier,
+    onOpenStorage, onOpenConfiguration, onNewRun,
+    newRunOpen = false, onNewRunClose, newRunPrompt = "", onNewRunPromptChange, onNewRunStart,
+    newRunRefusal, newRunPending, onOpenConfigurationFromDialog,
   }: Props = $props();
 
   /**
@@ -248,7 +274,16 @@
    * renders and belongs to no view.
    */
   const SIDEBAR_PANEL_ID = "workspace-sidebar";
-  let sessionList = $state<"default" | "archived">("default");
+
+  /**
+   * The sidebar as the shell passes it to its component.
+   *
+   * The derivation owns every row and the mode; the shell supplies the handlers, because an intent
+   * belongs to the composition root rather than to the component that reported it.
+   */
+  function sidebarFor(sidebar: typeof current.sidebar) {
+    return { panelId: SIDEBAR_PANEL_ID, sidebar };
+  }
 
   /**
    * Which column a narrow window shows.
@@ -280,6 +315,26 @@
   /** Opens one sidebar row, which is the same intent a tab does. */
   function openSidebarEntry(view: Omit<ViewDescriptor, "viewId">): void {
     onOpenSidebarEntry?.(view);
+  }
+
+  /**
+   * Runs a workspace-destination command.
+   *
+   * `docs/app-workspace.md` §Window controls: the palette's set is closed and adds one command per
+   * destination plus New Run. Each handler is supplied by the composition root, which owns the host
+   * and the workspace state; the shell only decides which one the chosen command means.
+   */
+  function runDestination(commandId: string): boolean {
+    switch (commandId) {
+      case "open-search": onOpenSearch(); return true;
+      case "open-probe": onOpenProbes(); return true;
+      case "open-memory": onOpenMemory(); return true;
+      case "open-storage": onOpenStorage?.(); return true;
+      case "open-toolset": onOpenToolset(); return true;
+      case "open-configuration": onOpenConfiguration?.(); return true;
+      case "new-run": onNewRun?.(); return true;
+      default: return false;
+    }
   }
 
   /**
@@ -397,6 +452,9 @@
         else onClearSelection?.();
         return;
       default: {
+        // A palette-only destination opens its view. These carry no chord, so they arrive here from
+        // the palette rather than from a key.
+        if (runDestination(commandId)) return;
         // `Mod+1` … `Mod+9` select a tab by position. The command list enables
         // only the positions the focused region holds, so reaching a missing
         // position here means the list and the handler disagree.
@@ -499,11 +557,12 @@
 
   <div class="flex min-h-0 flex-1 gap-2 p-2">
     <WorkspaceSidebar
-      panelId={SIDEBAR_PANEL_ID}
-      visible={current.sidebar.visible}
-      sidebar={current.sidebar}
-      sessionList={sessionList}
-      onSessionListChange={(list) => sessionList = list}
+      {...sidebarFor(current.sidebar)}
+      onModeChange={(mode) => onSidebarModeChange?.(mode)}
+      onSessionFilterChange={(filter) => onSessionFilterChange?.(filter)}
+      onGroupExpansionChange={(groupId, expanded) => onSessionGroupExpansionChange?.(groupId, expanded)}
+      onShowEarlier={() => onShowEarlier?.()}
+      onSessionListChange={(list) => onSessionListChange?.(list)}
       onSessionArchiveChange={(sessionKey, archived) => onSessionArchiveChange?.(sessionKey, archived)}
       onOpen={openSidebarEntry}
     />
@@ -658,6 +717,25 @@
     </div>
   </div>
 </div>
+
+<!--
+  The New Run dialog, mounted once for the whole shell.
+
+  `docs/app-experience.md` §New Run has Home and the command palette open *the same* dialog, so it
+  lives here rather than inside either: two instances would be two prompt drafts and two readiness
+  reads that could disagree.
+-->
+<NewRunDialog
+  open={newRunOpen}
+  readiness={current.newRun}
+  prompt={newRunPrompt}
+  onPromptChange={(text) => onNewRunPromptChange?.(text)}
+  onStart={() => onNewRunStart?.()}
+  onClose={() => onNewRunClose?.()}
+  onOpenConfiguration={() => onOpenConfigurationFromDialog?.()}
+  refusal={newRunRefusal}
+  pending={newRunPending}
+/>
 
 <!--
   The palette is mounted once for the whole shell. It lists the same command

@@ -114,6 +114,9 @@ describe("shortcut matching", () => {
     const { commands } = deriveViewModel(store.state(), viewInputs());
 
     for (const entry of commands) {
+      // A palette-only command declares no chord, so it is matched by nothing: the loop covers the
+      // declared chords, and a command without one has no key to build an event from.
+      if (entry.shortcut === undefined) continue;
       const parts = entry.shortcut.split("+");
       const key = parts.pop()!;
       const event = {

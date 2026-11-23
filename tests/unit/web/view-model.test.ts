@@ -78,6 +78,16 @@ describe("deriveViewModel", () => {
         { id: "select-tab-8", label: "Select tab 8", shortcut: "Mod+8", enabled: false },
         { id: "select-tab-9", label: "Select tab 9", shortcut: "Mod+9", enabled: false },
         { id: "dismiss", label: "Dismiss overlay, then clear selection", shortcut: "Escape", enabled: false },
+        // `docs/app-workspace.md` §Window controls: one command per workspace destination, each
+        // enabled because its view can be opened, plus New Run — which is offered only when a start
+        // is possible, and this fixture attached no host.
+        { id: "open-search", label: "Search", enabled: true },
+        { id: "open-probe", label: "Probe", enabled: true },
+        { id: "open-memory", label: "Memory", enabled: true },
+        { id: "open-storage", label: "Storage", enabled: true },
+        { id: "open-toolset", label: "Toolset", enabled: true },
+        { id: "open-configuration", label: "Configuration", enabled: true },
+        { id: "new-run", label: "New Run", enabled: false },
       ],
       // The sidebar holds the session list and nothing else. This fixture asked no host, so the
       // list state is `loading` — not `ready` with no rows, which would claim the reader has no
@@ -92,6 +102,13 @@ describe("deriveViewModel", () => {
         earlier: "available",
         sessionList: "default",
         sessionFilter: { text: "", kind: "any" },
+      },
+      // No host is attached in this fixture, so a start has nowhere to go and the dialog says why
+      // rather than offering Start Run.
+      newRun: {
+        kind: "unavailable",
+        reason: "No host is configured, so there is nowhere to start a run.",
+        next: "Connect a host first.",
       },
       // Nothing has confirmed a live position yet, so no follow-up can be sent; the
       // reason names that rather than leaving the reader with a disabled button.

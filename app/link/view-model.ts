@@ -13,6 +13,8 @@ import { TERMINAL_EXECUTION_STATES } from "./projection-store.js";
 import { groupSessions, sessionListOf, type ListedExecution, type SessionList, type SessionListRow } from "./session-list.js";
 import { matchSpans } from "./session-match.js";
 import type { SessionQueryState, SessionQueryStates } from "./session-query.js";
+import type { NewRunReadiness } from "./new-run.js";
+export type { NewRunReadiness, ResolvedProfile } from "./new-run.js";
 import type { ExecutionRole, ExecutionRow, ExecutionState, ProjectionState } from "./projection-store.js";
 import type { DevelopmentState } from "./development.js";
 import {
@@ -300,6 +302,15 @@ export interface WorkspaceViewModel {
     /** Why it is unavailable, when it is. A reader needs the reason, not just a grey button. */
     reason?: string;
   };
+  /**
+   * What **New Run** would start, and what stands in its way.
+   *
+   * `docs/app-experience.md` §New Run gives the dialog the configured launch host, the resolved model
+   * profile and the two input references, and requires each refusal to carry its own reason and next
+   * step. Derived here rather than in the dialog so the palette's enabled state and the dialog's text
+   * cannot disagree about whether a start is possible.
+   */
+  newRun: NewRunReadiness;
   /**
    * What the run consumed, as far as this client read it.
    *
@@ -658,8 +669,14 @@ export interface ShellCommand {
   id: string;
   /** The shortest text that names what the command does. */
   label: string;
-  /** The shortcut as the design system spells it, e.g. `Mod+T`. */
-  shortcut: string;
+  /**
+   * The shortcut as the design system spells it, e.g. `Mod+T`.
+   *
+   * Absent on a command the palette offers without a chord — the workspace destinations are
+   * reached from the palette or from Home, and `docs/app-design-system.md` §Keyboard declares only
+   * the chords this shell has.
+   */
+  shortcut?: string;
   /** Whether the command can act on the current arrangement. */
   enabled: boolean;
 }
@@ -724,6 +741,8 @@ export interface ViewInputs {
   sessionQueries: SessionQueryStates;
   /** Which archive list the reader is showing. */
   sessionList: "default" | "archived";
+  /** What a start would do, as the composition root resolved it from the host and the device. */
+  newRun: NewRunReadiness;
   /** Confirmed bodies by entry reference; an absent entry is unread, not empty. */
   bodies: ReadonlyMap<string, string>;
   /** Entries whose read failed, which is not the same as not yet read. */
@@ -1048,7 +1067,12 @@ export function deriveViewModel(state: ProjectionState, inputs: ViewInputs): Wor
     })(),
     // A stated selection is something Escape can clear; the run's default
     // execution is not, because the reader never chose it.
-    commands: shellCommands(layout.layout, inputs.overlay, inputs.selectedExecutionId !== undefined && requested !== undefined),
+    newRun: inputs.newRun,
+    commands: shellCommands(
+      layout.layout, inputs.overlay,
+      inputs.selectedExecutionId !== undefined && requested !== undefined,
+      inputs.newRun.kind === "ready",
+    ),
   };
 }
 
@@ -1086,7 +1110,7 @@ export interface ShellKeyEvent {
  * letter.
  */
 export function matchShellCommand(commands: readonly ShellCommand[], event: ShellKeyEvent): ShellCommand | undefined {
-  return commands.find((command) => matchesShortcut(command.shortcut, event));
+  return commands.find((command) => command.shortcut !== undefined && matchesShortcut(command.shortcut, event));
 }
 
 /** The physical key a declared punctuation shortcut names. */
@@ -1140,12 +1164,14 @@ function matchesShortcut(shortcut: string, event: ShellKeyEvent): boolean {
  */
 type FixedCommandId =
   | "command-palette" | "new-tab" | "close-view"
-  | "split-right" | "split-down" | "next-region" | "previous-region" | "dismiss";
+  | "split-right" | "split-down" | "next-region" | "previous-region" | "dismiss"
+  | "open-search" | "open-probe" | "open-memory" | "open-storage" | "open-toolset"
+  | "open-configuration" | "new-run";
 
 /** A tab-position command, `Mod+1` through `Mod+9`. */
 type SelectTabId = `select-tab-${number}`;
 
-const SHORTCUTS: readonly { id: FixedCommandId | SelectTabId; label: string; shortcut: string }[] = [
+const SHORTCUTS: readonly { id: FixedCommandId | SelectTabId; label: string; shortcut?: string }[] = [
   { id: "command-palette", label: "Open command palette", shortcut: "Mod+K" },
   { id: "new-tab", label: "New tab", shortcut: "Mod+T" },
   { id: "close-view", label: "Close tab", shortcut: "Mod+W" },
@@ -1159,6 +1185,22 @@ const SHORTCUTS: readonly { id: FixedCommandId | SelectTabId; label: string; sho
     shortcut: `Mod+${index + 1}`,
   })),
   { id: "dismiss", label: "Dismiss overlay, then clear selection", shortcut: "Escape" },
+  /**
+   * The workspace destinations, and New Run.
+   *
+   * `docs/app-workspace.md` §Window controls: "The palette's command set is closed. Besides the
+   * layout and tab commands it already carries, it offers one command per workspace destination and
+   * one for starting work." They carry no chord: `docs/app-design-system.md` §Keyboard declares the
+   * chords this shell has, and a destination is reached from the palette or from Home rather than
+   * from a key nobody documented.
+   */
+  { id: "open-search", label: "Search" },
+  { id: "open-probe", label: "Probe" },
+  { id: "open-memory", label: "Memory" },
+  { id: "open-storage", label: "Storage" },
+  { id: "open-toolset", label: "Toolset" },
+  { id: "open-configuration", label: "Configuration" },
+  { id: "new-run", label: "New Run" },
 ];
 
 /**
@@ -1181,6 +1223,7 @@ function shellCommands(
   layout: LayoutViewModel,
   overlay: Overlay | undefined,
   hasSelection: boolean,
+  newRunReady: boolean,
 ): ShellCommand[] {
   const groups = tabRegions(layout);
   const focused = groups.find((group) => group.focused) ?? groups[0];
@@ -1198,6 +1241,18 @@ function shellCommands(
     "next-region": groups.length > 1,
     "previous-region": groups.length > 1,
     dismiss: overlay !== undefined || hasSelection,
+    // `docs/app-workspace.md` §Window controls: "A destination command is enabled by whether its view
+    // can be opened, not by whether the host can fill it" — every destination view can be opened, and
+    // it states its own unavailable reason. So these are always offered.
+    "open-search": true,
+    "open-probe": true,
+    "open-memory": true,
+    "open-storage": true,
+    "open-toolset": true,
+    "open-configuration": true,
+    // New Run is the exception: "a dialog that cannot start a run has nothing to do", so it stays
+    // listed with its reason and is offered only when a start is possible.
+    "new-run": newRunReady,
   };
 
   /** A position shortcut acts on a tab the focused region actually holds. */

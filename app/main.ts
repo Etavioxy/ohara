@@ -29,8 +29,9 @@ import { DevelopmentClient, type DevelopmentState, type ScenarioDevelopmentComma
 import { ControlClient, ControlRefusal, type ControlOutcome } from "./link/control.ts";
 import { applyAppearance, applyLogicalTime, readAppearance, writeAppearance, type Appearance } from "./link/appearance.ts";
 import {
-  applyIntent, emptyWorkspace, executionTargetOf, historyClearScope, layoutResetScope, openView,
-  type OpenPlacement, type ViewDescriptor, type WorkspaceIntent, type WorkspaceSnapshot,
+  EMPTY_SESSION_FILTER, applyIntent, emptyWorkspace, executionTargetOf, historyClearScope,
+  layoutResetScope, openView, readSessionFilter,
+  type OpenPlacement, type SessionFilter, type ViewDescriptor, type WorkspaceIntent, type WorkspaceSnapshot,
 } from "./link/workspace.ts";
 import {
   openConfigurationSession, readConfigurationSection,
@@ -48,6 +49,8 @@ import {
 } from "./link/storage-view.ts";
 import { readPresentation, type PresentationViewModel } from "./link/presentation-view.ts";
 import { declaresViewState, initialViewState } from "./link/view-state.ts";
+import { SessionQueries, type SessionQueryRow } from "./link/session-query.ts";
+import { defaultProfileOf, promptOf, newRunReadiness as readinessOf, type NewRunReadiness } from "./link/new-run.ts";
 import { compareRevisions, isRefusal } from "./link/memory-diff.ts";
 import type { MemoryComparisonViewModel } from "./link/view-model.ts";
 import { editorPanelStateOf, type InputAnswer } from "./link/input-editor.ts";
@@ -107,6 +110,77 @@ let outstandingFollowUp: string | undefined;
 
 /** How many drafts the last Clear drafts removed, for the report the contract requires. */
 let draftsCleared = 0;
+
+/**
+ * The sidebar's two session queries.
+ *
+ * `docs/app-workspace.md` §Workspace sidebar keeps "separate pagination, which is per query" for Index
+ * and Find a session, and requires each answer to be applied "only to the mode and criteria that
+ * requested it". Both rules live in `SessionQueries`, so the shell only says when to ask.
+ */
+const queries = new SessionQueries({
+  hostId: servingHost(),
+  timeZone: configuredTimeZone(),
+  request: async (input) => {
+    const response = await http.request("/api/query", { method: "POST", body: JSON.stringify({
+      queryId: input.queryId,
+      kind: "runs",
+      selection: input.selection,
+      pageSize: input.pageSize,
+      ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+    }) });
+    if (response.status !== 200) {
+      const body = response.body as { code?: unknown; message?: unknown } | undefined;
+      throw new Error(typeof body?.message === "string"
+        ? body.message
+        : `The host did not answer the session list (${response.status})${typeof body?.code === "string" ? `: ${body.code}` : ""}.`);
+    }
+    const body = response.body as { queryId?: unknown; items?: unknown; nextCursor?: unknown } | undefined;
+    if (typeof body?.queryId !== "string" || !Array.isArray(body.items)) throw new Error("query_response_malformed");
+    return {
+      queryId: body.queryId,
+      items: body.items as SessionQueryRow[],
+      ...(typeof body.nextCursor === "string" ? { nextCursor: body.nextCursor } : {}),
+    };
+  },
+});
+
+/** Which archive list the reader is showing, which is shell state rather than a query. */
+let sessionList: "default" | "archived" = "default";
+
+/** The filter the sidebar is narrowing by, read from the window that owns it. */
+function sidebarFilter(): SessionFilter {
+  return readSessionFilter(workspace.windows[0]?.sessionFilter) ?? EMPTY_SESSION_FILTER;
+}
+
+/**
+ * The zone a date filter is resolved in.
+ *
+ * `docs/app-workspace.md` §Workspace sidebar: "the composition root resolves the selected day or
+ * inclusive day range to a half-open interval in the configured time zone". The configuration is
+ * device-local and not read on startup, so this is the browser's own zone — the one the reader's days
+ * are in — rather than a stated preference that no code has loaded.
+ */
+function configuredTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}
+
+/** Whether the New Run dialog is open, and what the reader typed in it. */
+let newRunOpen = false;
+let newRunPromptState = "";
+/** A start the host refused, or one that could not be sent. */
+let newRunRefusal: string | undefined;
+let newRunPending = false;
+/** What the dialog would start, resolved from the configuration and the two inputs. */
+let newRunReadiness: NewRunReadiness = {
+  kind: "unavailable",
+  reason: "The host has not been read yet, so no launch target is known.",
+  next: "Open New Run again once the workspace has connected.",
+};
+
+function newRunPrompt(): string {
+  return newRunPromptState;
+}
 
 function followUpPending(): boolean {
   return outstandingFollowUp !== undefined && pendingRequests.entries()
@@ -463,6 +537,12 @@ function viewInputs(): ViewInputs {
             ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
             ...(row.firstTaskSummary === undefined ? {} : { firstTaskSummary: row.firstTaskSummary }),
           })),
+    // The sidebar's rows come from the host's own list, not from the attached run's executions:
+    // `docs/app-experience.md` §Sidebar has Index and Find a session cover "sessions beyond the pages
+    // loaded in Index", which only the host can answer.
+    sessionQueries: queries.states(),
+    sessionList,
+    newRun: newRunReadiness,
     selectedExecutionId: readerSelection.selected(),
     heldExecutionId: readerSelection.heldSelection(),
     hostId: servingHost(),
@@ -471,6 +551,118 @@ function viewInputs(): ViewInputs {
     usage: usageReadingsInOrder(),
     overlay: paletteOpen ? "palette" : trajectoryOpen ? "trajectory" : undefined,
   };
+}
+
+/**
+ * Reads what a start would do, before the dialog offers one.
+ *
+ * `docs/app-experience.md` §New Run gives the dialog the configured launch host, the resolved model
+ * profile and the two input references. All three are read from their owners rather than guessed: the
+ * configuration comes over its own route, the inputs over theirs, and an input that cannot be read is
+ * `undefined` — unreadable, which the dialog reports differently from empty.
+ */
+async function loadNewRunReadiness(): Promise<void> {
+  // The page was served by a host or it was not; `window.location.origin` is `"null"` in a file
+  // context, which is not an origin any request can be sent to.
+  const origin = servingHost();
+  const host = origin === "null" ? undefined : origin;
+  let configuration: { text: string; parseErrors: ConfigurationParseError[] } | undefined;
+  try {
+    const response = await configurationOwner.read();
+    configuration = { text: response.text, parseErrors: response.parseErrors };
+  } catch {
+    // No document is a state the dialog reports with its own reason; it is not an empty profile list.
+    configuration = undefined;
+  }
+  const aboutMe = await readInputText("about-me");
+  const whither = await readInputText("whither");
+  newRunReadiness = readinessOf({ host, configuration, aboutMe, whither });
+  refresh();
+}
+
+/**
+ * One input's text, or `undefined` when it could not be read.
+ *
+ * The distinction is the contract's: "Readable but empty inputs show a warning without blocking",
+ * while an unreadable one refuses the start — so an absent file answers `""` and a failed read answers
+ * `undefined`.
+ */
+async function readInputText(kind: EditableInputKind): Promise<string | undefined> {
+  try {
+    const response = await http.request(inputRouteOf(kind), { method: "GET" });
+    if (response.status !== 200) return undefined;
+    const body = response.body as { text?: unknown } | undefined;
+    return typeof body?.text === "string" ? body.text : "";
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Submits the start the dialog describes.
+ *
+ * `docs/app-experience.md` §New Run: "**Start Run** journals the request before sending and prevents
+ * duplicate submission while unsettled. A confirmed start in the originating dialog opens the exact Run
+ * returned by the host in a new tab. Refusal preserves the prompt."
+ *
+ * The reference is recorded before the request leaves, which `dispatch` does through the workspace
+ * journal; a second press while the first is unsettled is refused here rather than by the host.
+ */
+async function startRun(): Promise<void> {
+  if (newRunPending) return;
+  if (newRunReadiness.kind !== "ready") return;
+  newRunPending = true;
+  newRunRefusal = undefined;
+  refresh();
+  const requestId = controls.newRequestId();
+  const hostId = servingHost();
+  const dispatched = await dispatch({ kind: "request_submitted", hostId, requestId });
+  if (!dispatched) {
+    newRunPending = false;
+    newRunRefusal = "The request was not sent because it could not be saved on this device.";
+    refresh();
+    return;
+  }
+  pendingRequests.submit({ hostId, requestId, executionId: "", answer: "submitted", answered: false });
+  try {
+    const outcome = await http.request("/api/requests", { method: "POST", body: JSON.stringify({
+      requestId,
+      action: {
+        kind: "start",
+        aboutMeRef: newRunReadiness.aboutMe,
+        whitherRef: newRunReadiness.whither,
+        ...(promptOf(newRunPromptState) === undefined ? {} : { prompt: promptOf(newRunPromptState) }),
+      },
+    }) });
+    const body = outcome.body as { executionId?: unknown; code?: unknown; message?: unknown } | undefined;
+    if (outcome.status !== 202 || typeof body?.executionId !== "string") {
+      pendingRequests.settle({ hostId, requestId });
+      await dispatch({ kind: "request_settled", hostId, requestId });
+      newRunRefusal = typeof body?.message === "string"
+        ? body.message
+        : `The host did not accept the start (${outcome.status}).`;
+      newRunPending = false;
+      refresh();
+      return;
+    }
+    pendingRequests.settle({ hostId, requestId });
+    await dispatch({ kind: "request_settled", hostId, requestId });
+    newRunOpen = false;
+    newRunPromptState = "";
+    newRunPending = false;
+    // "A confirmed start in the originating dialog opens the exact Run returned by the host in a new
+    // tab" — the identity is the host's, not one this client predicted.
+    openRunView("tab", body.executionId);
+    refresh();
+  } catch (error) {
+    pendingRequests.settle({ hostId, requestId });
+    await dispatch({ kind: "request_settled", hostId, requestId });
+    newRunRefusal = error instanceof Error
+      ? `The reply was lost, so the outcome is unknown: ${error.message}`
+      : "The reply was lost, so the outcome is unknown.";
+    newRunPending = false;
+    refresh();
+  }
 }
 
 /** The input one editor view edits, read from the view id the shell opens it under. */
@@ -1734,6 +1926,76 @@ const app = restoreWorkspace().then(() => mount(App, {
      * reader already has.
      */
     onOpenSidebarEntry: (view) => void dispatch({ kind: "open", placement: "tab", viewId: `view-${view.kind}`, view }),
+    /**
+     * The sidebar's per-window state.
+     *
+     * `docs/app-workspace.md` §Window controls keeps the mode, the filter and the expanded groups beside
+     * `sidebarVisible`: device-local, owned by one window, saved through the journal. Each is journalled
+     * as a layout change, which is what a restore reads back.
+     */
+    onSidebarModeChange: (mode) => {
+      const window = workspace.windows[0];
+      if (window === undefined) return;
+      void dispatch({ kind: "set_sidebar_mode", windowId: window.windowId, mode });
+      // A mode becomes the question it asks, so choosing it asks that question once. `SessionQueries`
+      // drops a repeat of a question it already answers, so switching back does not reload.
+      void queries.first(mode === "recent" ? "index" : mode, sidebarFilter());
+    },
+    onSessionFilterChange: (filter) => {
+      const window = workspace.windows[0];
+      if (window === undefined) return;
+      void dispatch({ kind: "set_session_filter", windowId: window.windowId, filter });
+      // "Changing search text, type or date restarts only Find a session" — the Index page is a
+      // different query and its rows stay.
+      void queries.first("session-search", filter);
+    },
+    onSessionGroupExpansionChange: (groupId, expanded) => {
+      const window = workspace.windows[0];
+      if (window === undefined) return;
+      void dispatch({ kind: "set_session_group_expanded", windowId: window.windowId, groupId, expanded });
+    },
+    onSessionListChange: (list) => {
+      sessionList = list;
+      refresh();
+    },
+    onShowEarlier: () => void queries.earlier(workspace.windows[0]?.sidebarMode === "session-search" ? "session-search" : "index"),
+    /**
+     * The workspace destinations the palette offers, and New Run.
+     *
+     * `docs/app-workspace.md` §Window controls closes the palette's set with one command per
+     * destination plus New Run. They open through the ordinary open placement, so they are not a
+     * second navigation mechanism.
+     */
+    onOpenStorage: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-storage",
+      view: { kind: "storage", hostId: servingHost(), target: {}, viewState: viewStateFor("storage") } }),
+    onOpenConfiguration: () => void dispatch({ kind: "open", placement: "tab", viewId: "view-configuration",
+      view: { kind: "configuration", hostId: servingHost(), target: {}, viewState: viewStateFor("configuration") } }),
+    onNewRun: () => {
+      newRunOpen = true;
+      void loadNewRunReadiness();
+      refresh();
+    },
+    newRunOpen,
+    onNewRunClose: () => {
+      newRunOpen = false;
+      refresh();
+    },
+    newRunPrompt: newRunPrompt(),
+    onNewRunPromptChange: (text) => {
+      newRunPromptState = text;
+      refresh();
+    },
+    onNewRunStart: () => void startRun(),
+    newRunRefusal,
+    newRunPending: newRunPending,
+    onOpenConfigurationFromDialog: () => {
+      // "A link opens app-configuration and preserves the unsubmitted prompt." The prompt lives in a
+      // variable rather than in the dialog, so closing the dialog does not discard it.
+      newRunOpen = false;
+      void dispatch({ kind: "open", placement: "tab", viewId: "view-configuration",
+        view: { kind: "configuration", hostId: servingHost(), target: {}, viewState: viewStateFor("configuration") } });
+      refresh();
+    },
     onSidebarVisibilityChange: (visible: boolean) => {
       const window = workspace.windows[0];
       if (window === undefined) return;

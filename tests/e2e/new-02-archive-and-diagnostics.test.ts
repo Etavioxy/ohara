@@ -42,8 +42,15 @@ afterAll(async () => {
   await Promise.all(hosts.splice(0).map((host) => host.close()));
 });
 
-/** The sessions section of the shell's sidebar. */
-const SESSIONS = "aside[aria-label='Workspace navigation'] section[aria-label='Sessions']";
+/**
+ * The Index list of the shell's sidebar.
+ *
+ * `docs/app-experience.md` §Sidebar names the sidebar "Session list" and gives its region the mode's
+ * own name, so the archived list is the same region under the same button: the selectors below address
+ * the panel, the three mode buttons and the rows, never a second list.
+ */
+const SIDEBAR = "aside[aria-label='Session list']";
+const SESSIONS = SIDEBAR;
 
 async function open(directory: string) {
   const host = await ScenarioHost.open({
@@ -58,7 +65,9 @@ async function open(directory: string) {
 /** The row labels the current list shows, in order. */
 async function rowsIn(lane: BrowserLane): Promise<string[]> {
   const section = lane.page.locator(SESSIONS);
-  const buttons = section.locator("li > button:first-child");
+  // A row is the button that shows the session's name. The archive control beside it is a second
+  // button in the same list item, and counting it would report a label for every state change.
+  const buttons = section.locator("li > div > button:first-child, li > button:first-child");
   return buttons.evaluateAll((nodes) => nodes.map((node) => (node.textContent ?? "").trim()));
 }
 

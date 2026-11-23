@@ -73,6 +73,10 @@ const PAIRS: readonly { foreground: string; background: string; minimum: number;
   { foreground: "danger", background: "surface", minimum: 4.5, why: "a refusal message on a surface" },
   { foreground: "warning", background: "surface", minimum: 4.5, why: "a warning on a surface" },
   { foreground: "success", background: "surface", minimum: 4.5, why: "a success line on a surface" },
+  // A match mark is a background a row's own text is read on, so the pair is the
+  // mark against that text — `docs/app-design-system.md` §Colour: "Mark is the background
+  // behind a matched run of text, read with `--color-text` on top of it."
+  { foreground: "text", background: "mark", minimum: 4.5, why: "a row's text on a match mark" },
   // A control's own boundary is a UI boundary, not text: 3:1 is the threshold the
   // document names for it, and it is the one a control's affordance depends on.
   { foreground: "border-strong", background: "surface", minimum: 3, why: "a control boundary on a surface" },

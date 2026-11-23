@@ -21,6 +21,16 @@ const DECLARED = [
   { id: "previous-region", shortcut: "Mod+[" },
   ...Array.from({ length: 9 }, (_, index) => ({ id: `select-tab-${index + 1}`, shortcut: `Mod+${index + 1}` })),
   { id: "dismiss", shortcut: "Escape" },
+  // `docs/app-workspace.md` §Window controls closes the palette's set with one command per
+  // destination and one for starting work; none of them declares a chord, because
+  // `docs/app-design-system.md` §Keyboard declares only the chords this shell has.
+  { id: "open-search" },
+  { id: "open-probe" },
+  { id: "open-memory" },
+  { id: "open-storage" },
+  { id: "open-toolset" },
+  { id: "open-configuration" },
+  { id: "new-run" },
 ] as const;
 
 function seededStore(): InMemoryProjectionStore {
@@ -90,7 +100,10 @@ describe("the shell's command list", () => {
   it("names every shortcut the design system declares", () => {
     const view = deriveViewModel(seededStore().state(), viewInputs({ workspace: splitRight(openRun(emptyWorkspace("profile-1"))) }));
 
-    expect(view.commands.map((command) => ({ id: command.id, shortcut: command.shortcut }))).toEqual(DECLARED);
+    expect(view.commands.map((command) => ({
+      id: command.id,
+      ...(command.shortcut === undefined ? {} : { shortcut: command.shortcut }),
+    }))).toEqual(DECLARED);
   });
 
   it("gives every command a label, so nothing is discoverable only by its key", () => {

@@ -16,12 +16,18 @@
 
 import type { ShellCommand } from "../link/view-model.ts";
 
-/** The commands a query selects, by label or by the shortcut the reader knows. */
+/**
+ * The commands a query selects, by label or by the shortcut the reader knows.
+ *
+ * A command with no chord is found by its label only: it has no key to type, and matching the empty
+ * string would list it for every query.
+ */
 export function filterCommands(commands: readonly ShellCommand[], query: string): ShellCommand[] {
   const needle = query.trim().toLowerCase();
   if (needle === "") return [...commands];
   return commands.filter((command) =>
-    command.label.toLowerCase().includes(needle) || command.shortcut.toLowerCase().includes(needle));
+    command.label.toLowerCase().includes(needle)
+    || (command.shortcut?.toLowerCase().includes(needle) ?? false));
 }
 
 /**
