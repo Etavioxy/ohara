@@ -88,21 +88,14 @@
       (button (if (= narrow-column documents) "Back to main" "Documents")
         (on :click (switch-visible-group-without-moving-tabs)))))
   (if sidebar-visible
+    ; The sidebar is the session list and nothing else. Workspace destinations are opened from the
+    ; command palette, and Start a Run from the command palette and from Home.
     (sidebar
-      (workspace-destinations-except-search)
-      (button "New Run" (on :click (open "Start a Run")))
-      (sidebar-panel-selector (single-selection) (bind this-window.sidebar-mode)
+      (list-mode-selector (single-row single-selection) (bind this-window.sidebar-mode)
         (icon-button index "Index" (icon tree))
         (icon-button session-search "Find a session" (icon magnifier))
         (icon-button recent "Recent" (icon clock)))
-      (case this-window.sidebar-mode
-        (index ("Session History" browse))
-        (session-search ("Session History" find))
-        (recent
-          (flat-list (from-device-profile) (within-configured-sidebar-scope)
-            (for entry (authorized-unarchived-entries-by-last-explicit-open)
-              (row entry.kind-icon entry.title (host-label-if-mixed)
-                (on :open (open-revalidated-target entry)))))))))
+      ("Session History" this-window.sidebar-mode)))
   (tiled-workspace
     (for group (visible-tab-groups)
       (tab-group group

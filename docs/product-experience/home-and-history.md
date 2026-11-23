@@ -76,72 +76,107 @@
 ## Session History
 
 ```lisp
-(intent "Find sessions by when they started and where they came from, without interrupting their work.")
-
-(input panel browse-or-find)
+(intent "Answer three questions about one set of sessions in one place: what do I have, which one is this word, and what did I just touch.")
 
 (local-state
+  (mode from-containing-sidebar)
   (list-mode current)
-  (session-pages (authorized-within-configured-scope keyed-by-panel))
-  (expanded-groups (per-window keyed-by-panel))
+  (index-pages (authorized-within-configured-scope))
+  (search-pages (authorized-within-configured-scope))
+  (index-expanded-groups (per-window keyed-by-source-run))
   (filter (per-window text session-kind start-date-range))
   (local-archive (device-state keyed-by-host-and-execution)))
 
-(case panel
-  (browse
-    (session-index (render-session-list browse)))
-  (find
-    (session-search
+; One region, three ways of reading it. A mode changes how rows are organised and where they come
+; from; it does not move the region, replace its scroll container or change row height. The three
+; therefore share a region and a state vocabulary, and share no row.
+(case mode
+  (index (switch "Archived sessions" (switch-between current archived)))
+  (search
+    (switch "Archived sessions" (switch-between current archived))
+    (search-fields
       (date-control "Any date" (always-visible) (bind filter.start-date-range) (day-or-range))
       (input "Find a session" (bind filter.text))
-      (choose "Session type" (bind filter.session-kind) any run fork chat)
-      (on :criteria-changed
-        (clear-find-pages-and-continuation)
-        (query-authorized-session-metadata-by-own-start-date-within-scope-and-archive-mode))
-      (render-session-list find))))
+      (choose "Session type" (bind filter.session-kind) any run fork chat))
+    (on :criteria-changed
+      (clear-search-pages-and-continuation)
+      (query-authorized-session-metadata-by-own-start-date-within-scope-and-archive-mode)))
+  (recent nil))
 
-(define render-session-list (panel)
-  (switch "Archived sessions" (switch-between current archived))
-  (case (coverage (pages-for panel))
-    (loading (show-loading))
-    (unavailable (show-reason-and-offer-search))
-    (partial (show-partial-coverage) (render-session-groups panel))
-    (ready (if (empty (pages-for panel)) (show-empty-for panel list-mode) (render-session-groups panel))))
-  (case (earlier-page-state panel)
-    (available (button "Show earlier" (on :click (request-older-page panel))))
-    (loading (show-loading-with-existing-rows))
-    (failed (button "Retry" (on :click (retry-same-page panel))))))
-(define render-session-groups (panel)
-  (for item (authorized-groups-and-rows-by-descending-start-time-with-stable-ties panel)
-    (case item
-      (run-group
-        (if (source-row-in-list item) (render-session-row item.source)
-          (non-opening-authorized-source-heading item.source))
-        (toggle "Show Forks and Chats" (bind (expansion-for-active-list item)))
-        (if (expanded-in-active-list item)
-          (for fork (children-by-start-time item) (render-session-row fork))))
-      (independent-session (render-session-row item)))))
+(case (coverage (pages-for mode))
+  (loading (show-loading))
+  (unavailable (show-reason-and-retry-here))
+  (partial (show-partial-coverage) (session-list mode))
+  (ready (if (empty (pages-for mode)) (show-empty-for mode list-mode) (session-list mode))))
 
-; A Fork without a readable source can appear independently without source details.
-; A source-only group is ordered by its newest child; continuation can add its Run row without relocating it.
-(define render-session-row (row)
-  (row (display-name-or-start-and-summary row) (execution-status row) (host-label-if-mixed)
-    (on :open (open-execution row.target))
-    (if (= list-mode archived)
-      (button "Restore to session list"
-        (on :click (set-local-archive row.key false) (report-restored-without-opening)))
-      (button "Archive"
-        (on :click (set-local-archive row.key true) (report-archived))))))
-(on :archive-mode-or-host-scope-changed (invalidate-browse-and-find-pages))
+(case (earlier-page-state mode)
+  (available (button (if (= mode search) "More results" "Show earlier")
+              (on :click (request-older-page mode))))
+  (loading (show-loading-with-existing-rows))
+  (failed (button "Retry" (on :click (retry-same-page mode))))
+  (exhausted nil))
+
+(define session-list (mode)
+  (case mode
+    (index
+      (grouped-list (by-descending-start-time-with-stable-ties)
+        (run-group
+          (if (source-row-in-list)
+            (session-row (display-name-or-start-and-summary) (execution-status)
+              (host-label-if-mixed) (archive-action row))
+            (non-opening-source-heading source-run))
+          (toggle "Show Forks and Chats" (bind (expanded-group-for source-run)))
+          (if (expanded-group-for source-run)
+            (for fork (children-by-start-time) (session-row fork (indented-one-level)))))
+        (independent-session (session-row (display-name-or-start-and-summary)
+          (execution-status) (host-label-if-mixed) (archive-action row)))))
+    (search
+      (flat-list (by-descending-start-time)
+        (session-row
+          (display-name-or-start-and-summary (mark-matched-fragment))
+          (execution-status) (host-label-if-mixed)
+          (if (matched-field-is-not-shown) (detail (mark-matched-fragment-in matched-field)))
+          (if (source-run-is-a-different-session) (detail "from" source-run))
+          (archive-action row))))
+    (recent
+      (flat-list (by-last-explicit-open-on-this-device)
+        (for entry (authorized-unarchived-entries-by-last-explicit-open)
+          (row (kind-mark entry.kind) (title entry.title) (opened-at entry.at)
+            (host-label-if-mixed)
+            (on :open (open-revalidated-target entry))))))))
+
+(define mark-matched-fragment ()
+  ; Marked inside the text the row already shows, under the same normalisation global search uses.
+  ; Each mark expands to whole original graphemes; a mark that sliced bytes would cut a character.
+  (if (match-exists-in-shown-field)
+    (mark-whole-graphemes-of-each-match)
+    (if (match-exists-only-in-a-hidden-field)
+      (show-that-field-as-detail (mark-whole-graphemes-of-each-match))
+      ; A row that appears with no visible reason does not say why it is here.
+      (show-no-row))))
+
+; Index groups because the reader does not yet know which session they want, and the source relation
+; is the clue the list can offer. Search is flat because the reader has already said what they want,
+; and nesting each hit under its source would make them expand a group to reach one matching row.
+; Recent is flat because its question is what this reader touched, not where a session came from.
+; A Fork whose source is unreadable appears independently without disclosing the source; a source
+; heading whose source is readable but outside the list does not open it.
+
+(define archive-action (row)
+  (if (= list-mode archived)
+    (button "Restore to session list"
+      (on :click (set-local-archive row.key false) (report-restored-without-opening)))
+    (button "Archive"
+      (on :click (set-local-archive row.key true) (report-archived)))))
+
+(on :archive-mode-or-host-scope-changed (invalidate-index-and-search-pages))
 (on :session-results-received
-  (if (matches-requesting-panel-criteria-and-current-authorization)
-    (apply-page-to-requesting-panel-without-moving-focus)
+  (if (matches-requesting-mode-criteria-and-current-authorization)
+    (apply-page-to-requesting-mode-without-moving-focus)
     (discard-reply)))
-(on :filtered-group-first-shown
-  (if (contains-matching-fork-or-chat) (expand-group-for-this-query-only)))
-(on :clear-filters (reset-find-results-without-switching-panel-or-changing-browse-expansion))
+(on :clear-filters (reset-search-results-without-switching-mode-or-changing-index-expansion))
 (invariant (session-filter-matches-only-name-title-or-stored-summary))
-(invariant (filtering-does-not-open-tabs-or-append-global-search-history))
+(invariant (search-here-does-not-open-a-tab-record-global-search-history-or-offer-global-search-as-its-way-out))
 (on :archive-state-committed
   (update-index-recent-and-home-without-archiving-related-sessions)
   (keep-open-tabs-and-searchable-records))

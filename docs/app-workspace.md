@@ -112,7 +112,7 @@ The shared renderer composes the shell per workspace window. The user-facing arr
 
 ### Workspace sidebar
 
-The sidebar receives display-ready navigation and cross-session rows. Selecting a row emits an open intent with a target, not a host request. The toolbar toggle remains mounted independently of the sidebar.
+The sidebar receives display-ready rows for one session list and emits an open intent with a target, not a host request. The toolbar toggle remains mounted independently of the sidebar.
 
 ```typescript
 type WorkspaceOpenIntent = Extract<ViewIntent, { kind: "open" }>;
@@ -140,12 +140,17 @@ interface WorkspaceSessionFilter {
   kind: "any" | "run" | "fork" | "chat";
   startDateRange?: { firstDay: string; lastDay: string }; // inclusive local YYYY-MM-DD
 }
+/** A marked run of the field a row matched in, under global search's normalisation. */
+type WorkspaceMatchSpan = { field: "label" | "detail"; start: number; end: number };
 interface WorkspaceSidebarProps {
   panelId: string;
   visible: boolean;
-  navigation: readonly WorkspaceSidebarEntry[];
   mode: "index" | "session-search" | "recent";
+  /** Grouped rows; empty in the other modes, which do not group. */
   sessions: readonly (WorkspaceSessionEntry | WorkspaceSessionGroup)[];
+  /** Flat rows for the search mode, with the spans that say what each row matched. */
+  matches: readonly (WorkspaceSessionEntry & { marks: readonly WorkspaceMatchSpan[] })[];
+  /** Flat rows for the recent mode: sessions and the other objects this device opened. */
   recent: readonly WorkspaceSidebarEntry[];
   sessionState: "loading" | "ready" | "partial" | "unavailable";
   earlier: "available" | "loading" | "failed" | "exhausted";
@@ -157,7 +162,6 @@ interface WorkspaceSidebarProps {
   onShowEarlier(): void;
   onSessionListChange(list: "default" | "archived"): void;
   onSessionArchiveChange(sessionKey: WorkspaceSessionKey, archived: boolean): void;
-  onNewRun(): void;
   onOpen(intent: WorkspaceOpenIntent): void;
 }
 interface WorkspaceSidebarToggleProps {
@@ -167,9 +171,21 @@ interface WorkspaceSidebarToggleProps {
 }
 ```
 
-The toggle is a button with `aria-controls` set to `panelId` and `aria-expanded` set to `visible`; it requests the opposite value. The panel carries the matching ID and is hidden from keyboard navigation and assistive technology when closed. The shell adapts the callback to `WorkspaceShellIntent` with its own `windowId`. A `ready` session list with no rows shows an empty state, distinct from loading, partial and unavailable; navigation remains usable in each state. Archive callbacks carry the session's enrolled host and execution identity, not the display row ID or label. The composition root updates `sessionArchive` under that key in device-local workspace state; no host request is sent.
+The toggle is a button with `aria-controls` set to `panelId` and `aria-expanded` set to `visible`; it requests the opposite value. The panel carries the matching ID and is hidden from keyboard navigation and assistive technology when closed. The shell adapts the callback to `WorkspaceShellIntent` with its own `windowId`. A `ready` session list with no rows shows an empty state, distinct from loading, partial and unavailable. Archive callbacks carry the session's enrolled host and execution identity, not the display row ID or label. The composition root updates `sessionArchive` under that key in device-local workspace state; no host request is sent.
 
-The composition root applies the configured sidebar scope and supplies authorized groups, pagination state and open intents. Each window owns the selected sidebar panel and its session filter. Index and Find a session keep separate pagination and group expansion. Changing search text, type or date restarts only Find a session; changing archive mode or host scope invalidates both lists. Apply each response only to the panel and criteria that requested it; do not reuse a cursor from a superseded query. The renderer emits filter changes; the composition root resolves the selected day or inclusive day range to a half-open interval in the configured time zone. Recent belongs to the device profile, keyed by `(hostId, kind, logical target)` with the last explicit open location; it holds no record bodies or excerpts. Revalidate entries against current access before exposing or opening them; remove affected labels and targets on revocation. Layout restoration does not create a Recent entry.
+The three modes share the panel, its scroll container and the four state cases; they do not share a row. `sessions` is the grouped shape only Index uses, `matches` is the flat shape only Find a session uses, and `recent` is the flat shape only Recent uses, so a component cannot render one mode's rows in another's arrangement. A mode change renders a different list in the same place; it is not a navigation and creates no view.
+
+| Mode | Shape | Ordered by | Offers |
+| --- | --- | --- | --- |
+| `index` | grouped by source Run | session start time | group expansion, archive |
+| `session-search` | flat, each row marked | session start time | filter, archive |
+| `recent` | flat, sessions and other opened objects | this device's last explicit open | — |
+
+The composition root applies the configured sidebar scope and supplies authorized groups, pagination state and open intents. Each window owns the selected mode and its session filter. Index and Find a session keep separate pagination, which is per query; group expansion belongs to Index alone, because the other two modes do not group. Changing search text, type or date restarts only Find a session; changing archive mode or host scope invalidates both lists. Apply each response only to the mode and criteria that requested it; do not reuse a cursor from a superseded query. The renderer emits filter changes; the composition root resolves the selected day or inclusive day range to a half-open interval in the configured time zone.
+
+A match is reported as spans into the text the row already shows, so marking stays a rendering act and cannot disagree with the row it belongs to. The composition root normalises and matches, as [global-search §Ngram storage](views/global-search.md#ngram-storage) does, and expands each span to whole original graphemes. A match in a field the row does not show is supplied as that row's `detail` with its spans, because a listed row with no visible reason says nothing about why it is there.
+
+Recent belongs to the device profile, keyed by `(hostId, kind, logical target)` with the last explicit open location; it holds no record bodies or excerpts. Revalidate entries against current access before exposing or opening them; remove affected labels and targets on revocation. Layout restoration does not create a Recent entry.
 
 ### Window controls and layout components
 

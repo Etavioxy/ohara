@@ -110,7 +110,7 @@ type WorkspaceShellIntent =
 
 ### 工作台侧栏
 
-侧栏接收可直接显示的导航和跨会话条目。选择条目发出带目标的打开意图，不发宿主请求。工具栏开关独立于侧栏保持挂载。
+侧栏接收一份列表的可直接显示条目，选择条目发出带目标的打开意图，不发宿主请求。工具栏开关独立于侧栏保持挂载。
 
 ```typescript
 type WorkspaceOpenIntent = Extract<ViewIntent, { kind: "open" }>;
@@ -138,12 +138,17 @@ interface WorkspaceSessionFilter {
   kind: "any" | "run" | "fork" | "chat";
   startDateRange?: { firstDay: string; lastDay: string }; // inclusive local YYYY-MM-DD
 }
+/** 一行在命中字段里的标记区间，归一化沿用聚合搜索。 */
+type WorkspaceMatchSpan = { field: "label" | "detail"; start: number; end: number };
 interface WorkspaceSidebarProps {
   panelId: string;
   visible: boolean;
-  navigation: readonly WorkspaceSidebarEntry[];
   mode: "index" | "session-search" | "recent";
+  /** 分组条目；其余模式不分组，此处为空。 */
   sessions: readonly (WorkspaceSessionEntry | WorkspaceSessionGroup)[];
+  /** 搜会话的平铺条目，带出这一行命中在哪里的区间。 */
+  matches: readonly (WorkspaceSessionEntry & { marks: readonly WorkspaceMatchSpan[] })[];
+  /** 最近访问的平铺条目：会话以及本设备打开过的其他对象。 */
   recent: readonly WorkspaceSidebarEntry[];
   sessionState: "loading" | "ready" | "partial" | "unavailable";
   earlier: "available" | "loading" | "failed" | "exhausted";
@@ -155,7 +160,6 @@ interface WorkspaceSidebarProps {
   onShowEarlier(): void;
   onSessionListChange(list: "default" | "archived"): void;
   onSessionArchiveChange(sessionKey: WorkspaceSessionKey, archived: boolean): void;
-  onNewRun(): void;
   onOpen(intent: WorkspaceOpenIntent): void;
 }
 interface WorkspaceSidebarToggleProps {
@@ -165,9 +169,21 @@ interface WorkspaceSidebarToggleProps {
 }
 ```
 
-开关使用按钮，`aria-controls` 指向 `panelId`，`aria-expanded` 对应 `visible`；按下时请求相反的值。侧栏使用对应的 ID，关闭时从键盘导航和辅助技术中隐藏。外壳用本窗口的 `windowId` 将回调转换成 `WorkspaceShellIntent`。会话列表处于 `ready` 且无条目时显示空态，与加载中、部分覆盖和不可用区分；每种状态下导航仍可使用。归档回调携带会话所属的已登记宿主和执行身份，不使用显示行 ID 或标签。组合根按该键更新设备本地工作台状态中的 `sessionArchive`，不发宿主请求。
+开关使用按钮，`aria-controls` 指向 `panelId`，`aria-expanded` 对应 `visible`；按下时请求相反的值。侧栏使用对应的 ID，关闭时从键盘导航和辅助技术中隐藏。外壳用本窗口的 `windowId` 将回调转换成 `WorkspaceShellIntent`。会话列表处于 `ready` 且无条目时显示空态，与加载中、部分覆盖和不可用区分。归档回调携带会话所属的已登记宿主和执行身份，不使用显示行 ID 或标签。组合根按该键更新设备本地工作台状态中的 `sessionArchive`，不发宿主请求。
 
-组合根按配置的侧栏范围提供获准分组、分页状态和打开意图。所选侧栏面板和会话筛选归各窗口所有。索引与搜会话分别保留分页和分组展开状态。搜索词、类型或日期变化只重查搜会话；归档模式或宿主范围变化使两个列表都失效。答复只应用于发出请求的面板及条件，不复用已替换查询的游标。渲染层发出筛选变化，组合根按配置时区把选中的一天或含首末日的日期范围解析为半开时间区间。最近访问归设备档案，以 `(hostId, kind, logical target)` 为键记录上次显式打开的位置，不保存记录正文或片段。展示或打开条目前按当前权限复查；撤权时清除受影响的标签和目标。恢复布局不新增最近访问条目。
+三种模式共用这块面板、它的滚动容器与四种状态，而不共用行。`sessions` 是只有索引使用的分组形状，`matches` 是只有搜会话使用的平铺形状，`recent` 是只有最近访问使用的平铺形状，因此组件无法把一种模式的行按另一种的排布渲染出来。切换模式是在原处换一份列表，不是导航，也不创建视图。
+
+| 模式 | 形状 | 排序 | 提供 |
+| --- | --- | --- | --- |
+| `index` | 按来源 Run 分组 | 会话开始时间 | 分组展开、归档 |
+| `session-search` | 平铺，逐行标记命中 | 会话开始时间 | 筛选、归档 |
+| `recent` | 平铺，含会话与其他打开过的对象 | 本设备最近一次显式打开 | — |
+
+组合根按配置的侧栏范围提供获准分组、分页状态和打开意图。所选模式和会话筛选归各窗口所有。索引与搜会话分别保留分页，因为分页属于查询；分组展开只属于索引，另外两种模式不分组。搜索词、类型或日期变化只重查搜会话；归档模式或宿主范围变化使两个列表都失效。答复只应用于发出请求的模式及条件，不复用已替换查询的游标。渲染层发出筛选变化，组合根按配置时区把选中的一天或含首末日的日期范围解析为半开时间区间。
+
+命中以区间形式落在行上本来就显示的文本里，标记因此只是渲染动作，无法与它所属的行不一致。组合根按 [聚合搜索 §Ngram 存储](views/global-search.zh.md#ngram-存储)的方式归一化与匹配，并把每个区间扩展到原文的整字素。命中落在行上不显示的字段时，该字段作为这一行的 `detail` 连同区间一并给出，因为没有可见理由的条目说不清自己为什么在这里。
+
+最近访问归设备档案，以 `(hostId, kind, logical target)` 为键记录上次显式打开的位置，不保存记录正文或片段。展示或打开条目前按当前权限复查；撤权时清除受影响的标签和目标。恢复布局不新增最近访问条目。
 
 ### 窗口控件与布局组件
 
