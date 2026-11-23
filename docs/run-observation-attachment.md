@@ -77,6 +77,8 @@ An event whose object has no published reference is not broadcast. It stays dura
 
 Deltas are ephemeral: they never advance the cursor or the confirmed revision, and they are replaced by native history after reconnect rather than concatenated with stale partial output.
 
+A delta's `streamId` names which part of the message is growing, and the two parts a reader may watch arrive are kept apart because they are not interchangeable: answer text and the model's reasoning block resume from different points and a client that merged them would be unable to say which was cut short. A stream that stops without its message arriving leaves nothing in the durable half — the message is what persists, and the partial text was never a record.
+
 ## Interest and detachment
 
 The host is durable in its facts and session-bound in its connections. Run, execution and event facts live in the store and outlive every attachment; a connection, its subscription, its buffer and its reading position live in memory and end with the socket. Nothing about a reader is written to the store, which is why a reconnect is answered by replay from a cursor rather than by resuming a record: the durable half is what the cursor names, and the session half is what the client restates.

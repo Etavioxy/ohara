@@ -98,6 +98,7 @@ interface SessionTurn {
   label: string;
   body: string;
   streaming: boolean;
+  reasoning?: { text: string; redacted: boolean; streaming: boolean };
 }
 interface MainDisplay {
   kind: "progress" | "report" | "document" | "result" | "empty";
@@ -175,6 +176,12 @@ function deriveViewModel(state: ProjectionState, inputs: ViewInputs): WorkspaceV
 `commands` 是 [app-design-system](../app-design-system.zh.md#键盘) 声明的全部快捷键的唯一清单，由派生产生而不是写进外壳：外壳按它分发，命令面板按它渲染，因此快捷键不可能被处理却无从发现，也不可能被列出却无人处理。`enabled` 报告该命令能否在当前排布上生效——作用于聚焦区域的命令需要一个视图，区域命令需要两个区域，关闭需要有待关闭之物，即打开的浮层或读者可以清除的已陈述选择——所以面板不会提供按下去什么也不发生的条目，也不会隐瞒按键能够执行的条目。面板自身不执行任何动作：选中一条就运行与该按键相同的命令。
 
 派生同步且纯：同状态产生同输出，无 I/O、不读时钟。会话轮次按记录位置和稳定条目身份排序。子执行不作为轮次出现。执行上下文与轨迹模态读取同一份获准的子执行事实，不各自建立投影。
+
+`reasoning` 承载某一轮次中模型自身的思虑。它与正文读取同一份消息内容——推理块是同一条助手消息内文本块的兄弟，不是独立条目——因此继承该条目的授权、位置与留存：不能读这条消息的读者，同样收不到它的推理。消息不含推理时该字段缺席，这与「推理为空」不是同一件事。
+
+`redacted` 说明提供方没有给出文本，只在原位置留有不透明签名。视图报告「发生过推理且被隐去」，绝不把该签名当作思虑渲染，因为一段要回传给提供方的字符串不是给读者看的句子。
+
+轮次推理默认折叠，由读者展开，因此长篇思虑不会把答案挤出表面。推理块上的 `streaming` 与轮次的 `streaming` 分开：只有当提供方先给出答案时，才可能出现轮次已判定而推理块仍在到达的情形，用一个标志代表两者会声称错误的那个仍在流动。
 
 `mainDisplay` 说明工作台正在展示什么，而不是如何渲染。报告是带记录引用与修订的 `report` 显示；仍在工作的执行是 `progress` 显示。主显示为空时视图不把轨迹内联为回退——空显示就是 `empty`，结构留在模态里。
 

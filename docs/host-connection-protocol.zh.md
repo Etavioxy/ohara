@@ -95,7 +95,8 @@ type ServerFrame =
   | { type: "authenticated"; principalId: string }
   | { type: "snapshot"; runId: string; cursor: string; state: RunSnapshot }
   | { type: "event"; runId: string; cursor: string; event: WorkspaceEvent }
-  | { type: "delta"; executionId: string; streamId: string; text: string }
+  | { type: "delta"; executionId: string; streamId: string;
+      part: "text" | "reasoning"; text: string }
   | { type: "caught_up"; runId: string; cursor: string }
   | { type: "reset_required"; runId: string }
   | { type: "connection"; state: ConnectionState }
@@ -107,6 +108,8 @@ type ServerFrame =
 附着命名什么、其快照枚举什么、其游标绑定什么、事件携带什么、关注与分离如何工作、拒绝与恢复如何表现，归 [run-observation-attachment](run-observation-attachment.zh.md)。游标保留遵循 [storage](storage.zh.md)。授权变化使相关读模型和受保护缓存失效。
 
 `native_entry` 事件携带条目位置与父引用，使客户端按事件排序而非按到达顺序，重放因此与实时流得到相同顺序。
+
+`delta` 指明它增长的是消息的哪一部分，因为读者可能看着到达的两部分不可互换：答案正文与模型的推理块是两个独立内容块，合并它们的客户端在只有一者在增长时说不清是哪一者。该部分取封闭的两种取值而不是自由字符串，未知流因此不会被当作正文渲染。
 
 原生历史观察在公开事件分派之后核对所属 SessionManager，不把 `message_end` 通知假定为叶节点已经追加。记录器将每个确认的原生条目发布为不可变 `session_entry` 记录，并以事务同时登记原生身份和去重的 `native_entry` 事件。保留条目身份与原生位置，不把最新叶节点分配给每个排队消息。每个所属会话合并记录任务，错误保持显式，flush 只确认调用前已接受的工作。
 

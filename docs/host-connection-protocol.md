@@ -95,7 +95,8 @@ type ServerFrame =
   | { type: "authenticated"; principalId: string }
   | { type: "snapshot"; runId: string; cursor: string; state: RunSnapshot }
   | { type: "event"; runId: string; cursor: string; event: WorkspaceEvent }
-  | { type: "delta"; executionId: string; streamId: string; text: string }
+  | { type: "delta"; executionId: string; streamId: string;
+      part: "text" | "reasoning"; text: string }
   | { type: "caught_up"; runId: string; cursor: string }
   | { type: "reset_required"; runId: string }
   | { type: "connection"; state: ConnectionState }
@@ -107,6 +108,8 @@ type ServerFrame =
 What an attachment names, what its snapshot enumerates, what its cursor binds, what an event carries, how interest and detachment work, and how refusal and recovery behave belong to [run-observation-attachment](run-observation-attachment.md). Cursor retention follows [storage](storage.md). Authorization changes invalidate affected read models and cached protected content.
 
 `native_entry` events carry the entry's position and parent reference so the client orders rows from the event rather than from arrival order, and a replay produces the same order as the live stream.
+
+A `delta` says which part of the message it grows, because the two parts a reader may watch arrive are not interchangeable: answer text and the model's reasoning block are separate content blocks, and a client that merged them could not say which was still growing when only one was. The part is a closed pair rather than a free string, so an unknown stream cannot be rendered as prose by accident.
 
 Native history observation reconciles the owning SessionManager after public event dispatch; a `message_end` notification is not assumed to contain an already-appended leaf. The recorder publishes each confirmed native entry as an immutable `session_entry` record and atomically indexes its native identity with a deduplicated `native_entry` event. Entry identity and native position are retained rather than assigning the newest leaf to every queued message. Recording is coalesced per owning session, errors remain explicit, and a flush confirms only the work accepted before that flush.
 

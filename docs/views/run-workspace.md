@@ -98,6 +98,7 @@ interface SessionTurn {
   label: string;
   body: string;
   streaming: boolean;
+  reasoning?: { text: string; redacted: boolean; streaming: boolean };
 }
 interface MainDisplay {
   kind: "progress" | "report" | "document" | "result" | "empty";
@@ -175,6 +176,12 @@ A tab enables Stop, Resume or Fork only when its named target matches the held e
 `commands` is the one list of shortcuts [app-design-system](../app-design-system.md#keyboard) declares, derived rather than written into the shell: the shell dispatches through it and the command palette renders it, so a shortcut cannot be handled without being discoverable or listed without being handled. `enabled` reports whether the command can act on the current arrangement — the commands that act on the focused region need a view there, the region commands need two regions, and dismissing needs something to dismiss, which is an open overlay or a stated selection the reader can clear — so the palette never offers an action that would silently do nothing, and never withholds one the key would perform. The palette performs nothing of its own: selecting an entry runs the same command the key runs.
 
 Derivation is pure and synchronous: equal state yields equal output, without I/O or reading a clock. Session turns order by recorded position and stable entry identity. Child executions do not appear as turns. The execution context and the trajectory modal read the same authorized child execution facts, not separate projections.
+
+`reasoning` carries the model's own deliberation for a turn that has one. It is read from the same message content the body is read from — a reasoning block is a sibling of the text block inside one assistant message, not a separate entry — so it inherits that entry's authorization, position and retention: a reader who may not read the message does not receive its reasoning either. It is absent when the message carries none, which is not the same as a message whose reasoning is empty.
+
+`redacted` says the provider withheld the text and left an opaque signature in its place. The view reports that reasoning occurred and was withheld; it never renders the signature as if it were the deliberation, because a string intended to be passed back to a provider is not a sentence for a reader.
+
+Turn reasoning is shown collapsed and is expanded by the reader, so a long deliberation does not push the answer off the surface. `streaming` on the reasoning block is separate from the turn's: a turn can be settled while a reasoning block is still arriving only if the provider emitted the answer first, and reporting one flag for both would claim the wrong one is still moving.
 
 `mainDisplay` names what the workspace is showing, not how it is rendered. A report is a `report` display with its record reference and revision; a run still working is a `progress` display. The view does not inline the trajectory as a fallback when the main display is empty — an empty display is `empty`, and structure stays in the modal.
 
