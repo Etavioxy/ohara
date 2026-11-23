@@ -19,12 +19,47 @@ data/
 ├─ archives/          Recoverable inactive payloads
 ├─ backups/           Consistent export bundles
 ├─ secrets/           Provider credentials, one file per reference
-└─ runtime/           Locks and process bookkeeping
+└─ runtime/           Endpoint publication, host-only credential and lease records
 ```
 
 One host process opens the database for writing and owns live Pi sessions. A proper-lockfile lease acquired before database/session access prevents a second host; CLI invocations connect to that host. The host serializes application mutations. SQLite uses WAL, foreign keys and `synchronous=FULL`; transactions contain no network calls or awaits. The chosen durability setting protects accepted local commits, not external service effects.
 
 `secrets/` holds provider credentials written by [onboarding](onboarding.md), one file per credential reference with mode `0600`. A credential is never stored in the database, in a session file, in an object payload or in the configuration file; those hold the reference. The directory is excluded from backup bundles by default, because a bundle is meant to be movable and a credential is not. An environment variable of the derived name is read as an override for automation, and the stored file wins when both exist.
+
+## Runtime directory
+
+`runtime/` is the only place a host publishes its own state to other processes on the machine, with mode `0700`. It is not durable state: its contents follow the host process and are republished after a restart. Another account on the machine cannot read the directory.
+
+```text
+runtime/
+├─ endpoint.json      Endpoint record, mode 0600; may outlive a killed host
+├─ credential         Host-only local credential, mode 0600; regenerated with the host process
+├─ host-id            Stable host identity for this data root, written once
+├─ cursor.key         Signing key for observation cursors, 32 bytes
+├─ search-cursor.key  Signing key for search cursors, kept separate from the above
+└─ host.lock/         Lease target
+```
+
+`endpoint.json` is written once the host has bound:
+
+```typescript
+interface PublishedEndpoint {
+  pid: number;          // The host process that wrote this record
+  instanceId: string;   // Fresh per listen; changes whenever the host restarts
+  origin: string;       // The actually bound `http://127.0.0.1:<port>`
+  port: number;         // The actual port, matching origin
+}
+```
+
+The record disappears when the host exits cleanly, but **a killed host leaves it behind**: nothing in the file beyond `pid` says whether it still holds. A reader must therefore check that the recorded `pid` is still running. When the process named by `pid` is gone the record counts as absent rather than as a reusable host — treating a leftover record as a live host makes that data root unable to start a second one. This is a check every discoverer performs, not a one-time cleanup at startup.
+
+The record carries no stable `hostId`. That identity lives in a separate `host-id` file: a UUID is generated and written on first run, and afterwards the file is read and never rewritten. Keeping the two identities in one file would tempt a reader into treating an expired publication as a changed identity — `endpoint.json` going stale means the host is gone, while `host-id` remaining means it is still the same host. The `hostId` of `/api/host` comes from that file, per [host-connection-protocol §Negotiation](host-connection-protocol.md#negotiation). The publication therefore answers only whether a host exists on this machine and where it is, not which host it is; identity comes from an authenticated handshake, and an unauthenticated publication is not enough to establish it.
+
+`credential` holds the host-only local credential, the base64url encoding of 32 random bytes, mode `0600`. It authenticates a local client that is not a browser, which is a separate path from the browser session described in [host-connection-protocol §Pairing and session lifetime](host-connection-protocol.md#pairing-and-session-lifetime). The file is regenerated with the host process: a value read from an older copy is no longer valid, so a client reads it before each connection and caches no value across a host lifetime. A discoverer reads the endpoint record and this file together and treats a missing either one as no host.
+
+`cursor.key` and `search-cursor.key` sign observation cursors and search cursors respectively, each generated on first use and kept, read back by a restarted host; they are separate because they sign different things. Cursors therefore remain redeemable across a restart, independently of the changing `instanceId` — the instance identifies a process, the key identifies that a cursor was issued for this data root. A key of the wrong length is an error, not a reason to silently mint a new one.
+
+`host.lock/` is the lease target. The host acquires the exclusive lease before opening the database and holding sessions, and while it lives the lease keeps a second host off the same data root; the stale threshold is 30 seconds, the holder renews every 10 seconds, and failing to acquire fails rather than waits.
 
 ## Identities and content
 

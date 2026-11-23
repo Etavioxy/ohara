@@ -5,7 +5,7 @@
 > - **Remote is data** — A remote host is a data connection, never a page loaded into the shell.
 > - **Narrow bridge** — The preload exposes named capabilities, not filesystem, shell or arbitrary network access.
 
-Terminology follows [concepts.md §App Workspace](../concepts.md). The renderer runs with `sandbox: true`, `contextIsolation: true` and `nodeIntegration: false`. No renderer loads remote HTML as its main document.
+Terminology follows [concepts.md §Desktop Shell](../concepts.md). The renderer runs with `sandbox: true`, `contextIsolation: true` and `nodeIntegration: false`. No renderer loads remote HTML as its main document.
 
 ## Process boundaries
 
@@ -118,7 +118,28 @@ Notifications are a client preference and can be disabled per kind. Disabling th
 
 ## Credentials
 
-Credential values are stored through the operating system keychain or Electron `safeStorage`. When neither is available, the application reports that secure storage is unavailable and refuses to persist the credential in plaintext; it does not silently downgrade. Credential values never enter renderer state, layout state, drafts or logs.
+Credential values are stored through the operating system keychain or Electron `safeStorage`. When neither is available, the application reports that secure storage is unavailable and refuses to persist the credential in plaintext; it does not silently downgrade.
+
+The main process holds the credential in its session broker. The broker binds a bearer to the origin that issued it and presents it only to that origin; the comparison is whole-origin and case-insensitive, because a prefix match would let a lookalike origin spend a bearer issued to the real one.
+
+```typescript
+interface BrokeredSession { token: string; origin: string }
+interface SessionBroker { read(): Promise<BrokeredSession | undefined> }
+
+sessionTokenFrom(input: { origin: string; broker: SessionBroker }): Promise<string | undefined>;
+```
+
+`sessionTokenFrom` answers `undefined` for both "no session" and "a session for another origin" rather than throwing: the caller's next step is the same either way, which is to report no host found, and a throw would turn a machine that has never been paired into a startup failure.
+
+The session broker presents the bearer on the handshake: the shell carries Authorization on `GET /api/host` and obtains the authenticated identity and announced capabilities. A credential value never enters renderer state, layout state, drafts or logs.
+
+### Credentials on ordinary requests
+
+The renderer holds no credential and reads no token from its own storage. Every HTTP request and observation connection between it and the host has Authorization attached by the shell: the shell takes the bearer from the session broker for the target origin, and attaches nothing when the broker has none for that origin.
+
+This obliges the shell to make its origin known to the host. The desktop build serves packaged assets from a fixed application origin, so that origin is enrolled in the host's `trustedClientOrigins`, per [host-connection-protocol §Discovery and trust](host-connection-protocol.md#discovery-and-trust). Without enrollment the host refuses ordinary requests and observation upgrades; the shell then reaches an endpoint that is present but unusable, rather than reporting no host — the endpoint exists and the origin is what was refused.
+
+A credential is bound to its origin: the shell presents it only to the enrolled host origin and never reuses it across hosts.
 
 ## Updates
 

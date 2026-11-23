@@ -8,17 +8,29 @@ Web 与 Electron 使用同一套 HTTP／WebSocket 应用协议，不采用 Pi CL
 
 ## 发现与信任
 
-本地宿主从配置端口开始绑定 `127.0.0.1`，默认 `4511`。只有 `EADDRINUSE` 才递增尝试下一个整数端口，其他错误直接失败，耗尽有效端口范围时明确失败。就绪后打印实际 origin，在 [storage](storage.zh.md) 的私有运行目录写入 PID、稳定 `hostId`、每次重启变化的 `instanceId` 和实际 origin。CLI 与桌面发现该地址，不假定端口。端点不可用时先核对租约与存活状态，再决定启动另一宿主。
+本地宿主从配置端口开始绑定 `127.0.0.1`，默认 `4511`。只有 `EADDRINUSE` 才递增尝试下一个整数端口，其他错误直接失败，耗尽有效端口范围时明确失败。就绪后打印实际 origin，并按 [storage §运行目录](storage.zh.md#运行目录) 发布端点记录与本机凭据。CLI 与桌面发现该地址，不假定端口。端点不可用时先核对租约与存活状态，再决定启动另一宿主。
 
 Loopback 模式拒绝非 loopback 的 Host 值以防 DNS rebinding，不公开监听。远程模式是显式部署，位于经过认证的 TLS 终止层或用户配置的安全隧道之后，连接同一个私有宿主；其公开 authority 与客户端 origin 白名单明确配置，不意味着通配 CORS 或无认证公网绑定。HTTPS 文档不能连接不安全的远程 HTTP。证书失败、origin 不匹配和宿主身份变化均阻止连接，不静默降级。远程部署管理员通过带外途径配置可信关系和登记。
 
-Web 静态应用可以由其宿主提供，Electron 从固定应用 origin 提供打包资源，只为数据连接宿主。跨源客户端要求显式登记 origin。CORS 只允许已配置 origin、方法和头；禁止反射任意 origin、凭据化通配访问和环境 cookie。`Origin: null` 不作为可信桌面身份。没有 Origin 的原生 CLI 使用宿主专属本地凭据，不借用浏览器会话权限。
+Web 静态应用可以由其宿主提供，Electron 从固定应用 origin 提供打包资源，只为数据连接宿主。跨源客户端要求显式登记 origin。
+
+```text
+宿主自身 origin          始终允许（Web 构建由宿主提供时的同源情形）
+已登记的客户端 origin     由 trustedClientOrigins 配置，逐条精确匹配
+其他                     拒绝
+```
+
+登记项是完整 origin，含 scheme 与端口，比较不做前缀匹配。拒绝了什么与允许了什么同样要能查到：被拒请求返回 `403`，响应码是 `forbidden_origin`，不返回任何已登记 origin 的值。
+
+CORS 只允许已编译的 origin、方法与头；禁止反射任意 origin、凭据化通配访问和环境 cookie。预检只对这些 origin 应答，未登记的 origin 得到的预检结果与没有 CORS 支持时相同。`Origin: null` 不作为可信桌面身份。没有 Origin 的原生 CLI 使用 [storage §运行目录](storage.zh.md#运行目录) 发布的宿主专属本地凭据，不借用浏览器会话权限。
+
+观察连接在升级时执行同一判定：升级请求的 Origin 必须属于同一组允许值，才进入认证帧交换。被拒的升级不建立连接，也不返回认证错误——它没有通过来源检查，不是认证失败。
 
 ## 配对与会话生命周期
 
 执行程序从宿主取得一次性配对令牌。本地工作台链接可通过 `/#pair=token` 携带令牌，客户端立即移除 fragment，在 `POST /auth/exchange` 交换，不将该 fragment 保存进导航历史。远程登记通过可信渠道交付同类短期令牌，不使用不安全查询参数。交换原子消费令牌，并将会话绑定到已认证主体、宿主、获准 origin 和当前实例。
 
-浏览器 bearer token 保存于 origin 作用域的 `sessionStorage`，桌面由原生会话代理持有，不进视图快照。HTTP 使用 Authorization。令牌不成为 loopback cookie、URL 查询参数、普通工作台历史或 Agent 可读资源。登出撤销会话并清除受保护缓存。宿主重启后重新认证，稳定宿主身份不等于活跃会话。配置只暴露受保护凭据引用。Provider 秘密配置属于外部宿主管理，不是 App 表单、普通配置响应或通用资源编辑；管理协议不新增 provider key 端点。
+浏览器 bearer token 保存于 origin 作用域的 `sessionStorage`；桌面由**桌面外壳**的会话代理在进程内持有，由它施加于发往该宿主的请求，不进视图快照。HTTP 使用 Authorization。令牌不成为 loopback cookie、URL 查询参数、普通工作台历史或 Agent 可读资源。登出撤销会话并清除受保护缓存。宿主重启后重新认证，稳定宿主身份不等于活跃会话。配置只暴露受保护凭据引用。Provider 秘密配置属于外部宿主管理，不是 App 表单、普通配置响应或通用资源编辑；管理协议不新增 provider key 端点。
 
 ## 协商
 
@@ -60,13 +72,13 @@ DELETE /api/orchestration/:id        取消待投递
 
 路由 schema 引用各自真源：控制与编排归 [run-lifecycle](run-lifecycle.zh.md)，配置与授权编辑归 [app-configuration](views/app-configuration.zh.md)，目录归 [tool-execution](tool-execution.zh.md)，搜索归 [global-search](views/global-search.zh.md)，报告动作归 [presentation-harness](presentation-harness.zh.md)。历史请求携带会话身份、可选原生游标和有界正整数页大小，保留树关系。记录读取要求具体的 `revision` 查询参数，按 [storage](storage.zh.md) 解析引用。响应为 `{id, revision, kind, encoding, body}`，encoding 为 `utf8` 或 `base64`；元数据与内容均在授权后返回。未装配记录读取器时显式返回能力不可用，不可访问与不存在的记录返回相同的资源不可用响应。原生定位符与凭据值不属于响应字段。
 
-`/api/query` 接受 `{queryId, kind, selection, cursor?, pageSize}`。种类为 `runs`、`invocations`、`probes`、`probe_activity`、`memory`、`memory_links`、`memory_history`、`memory_subscriptions`、`storage`；各类校验领域模块拥有的闭合 schema，拒绝任意 SQL、路径与可执行谓词。响应包含 `{queryId, snapshotRevision, items, nextCursor?, completeness}`，完整性为 `complete` 或 `partial`。游标绑定主体、策略修订、宿主、种类和规范化选择。未知种类返回 `unsupported_query`，持久数据不可用时明确报错，不返回空集合伪装成功。
+`/api/query` 接受 `{queryId, kind, selection, cursor?, pageSize}`。种类为 `runs`、`invocations`、`probes`、`probe_activity`、`memory`、`memory_links`、`memory_history`、`memory_subscriptions`、`storage`；各类校验领域模块拥有的闭合 schema，拒绝任意 SQL、路径与可执行谓词。`runs` 采用 [run-lifecycle §会话列表](run-lifecycle.zh.md#会话列表) 定义的筛选。响应包含 `{queryId, snapshotRevision, items, nextCursor?, completeness}`，完整性为 `complete` 或 `partial`。游标绑定主体、策略修订、宿主、种类和规范化选择。未知种类返回 `unsupported_query`，持久数据不可用时明确报错，不返回空集合伪装成功。
 
 资源编辑针对获准逻辑资源 ID，接受 `{requestId, expectedRevision, operation, payload}`。操作为编辑文本的 `replace_text` 和 Probe 元数据的 `set_probe_tags`；载荷验证与事务提交遵循 [workspace-editor](views/workspace-editor.zh.md)、[memory](memory.zh.md) 和 [probe-retrieval](probe-retrieval.zh.md)。一个逻辑资源只有一个内容所有者。Provider 凭据、宿主私有路径、策略授权和任意文件系统操作不属于内容编辑。成功修改记录操作者与结果修订。
 
 修改请求 ID 的范围是已认证主体和宿主。同 ID、同规范载荷重试返回原结果，换载荷返回冲突。控制先持久记录才算接受。异步工作返回 202 和请求 ID，同步已提交编辑返回新修订。请求查询返回等待、完成或失败及安全错误和结果引用。网络超时不授权调用方换新请求身份重试。
 
-JSON 失败包含 `code`、安全 `message` 和可选 `requestId`。400 表示无效输入，401 未认证，404 资源不可用或不可访问，409 修订／请求冲突，413 超出配置载荷限制，429 有界容量耗尽，503 宿主能力不可用。错误不泄露受保护资源存在性。修改先校验会话、配置 Origin 和当前资源权限。查询计数、分面与片段在分页和投影前过滤权限。
+JSON 失败包含 `code`、安全 `message` 和可选 `requestId`。400 表示无效输入，401 未认证，403 来源未获准，404 资源不可用或不可访问，409 修订／请求冲突，413 超出配置载荷限制，429 有界容量耗尽，503 宿主能力不可用。错误不泄露受保护资源存在性。修改先校验会话、配置 Origin 和当前资源权限。查询计数、分面与片段在分页和投影前过滤权限。
 
 ## 观察帧
 

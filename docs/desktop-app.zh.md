@@ -5,7 +5,7 @@
 > - **远程是数据**——远程宿主是数据连接，从不作为文档载入外壳。
 > - **窄桥**——preload 暴露具名能力，不暴露文件系统、shell 或任意网络访问。
 
-术语遵循 [concepts.zh.md §App Workspace](../concepts.zh.md)。渲染进程以 `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false` 运行。没有渲染进程把远程 HTML 作为主文档载入。
+术语遵循 [concepts.zh.md §Desktop Shell](../concepts.zh.md)。渲染进程以 `sandbox: true`、`contextIsolation: true`、`nodeIntegration: false` 运行。没有渲染进程把远程 HTML 作为主文档载入。
 
 ## 进程边界
 
@@ -118,7 +118,28 @@ interface NotificationRequest {
 
 ## 凭据
 
-凭据值通过操作系统钥匙串或 Electron `safeStorage` 存储。两者都不可用时，应用报告安全存储不可用并拒绝以明文持久化凭据；它不会静默降级。凭据值从不进入渲染进程状态、布局状态、草稿或日志。
+凭据值通过操作系统钥匙串或 Electron `safeStorage` 存储。两者都不可用时，应用报告安全存储不可用并拒绝以明文持久化凭据；它不会静默降级。
+
+凭据由主进程的会话代理持有。会话代理把一个 bearer 绑定到签发它的 origin，只向该 origin 呈现；比较是整 origin 且不区分大小写，前缀匹配会让形似的 origin 花掉发给真实 origin 的 bearer。
+
+```typescript
+interface BrokeredSession { token: string; origin: string }
+interface SessionBroker { read(): Promise<BrokeredSession | undefined> }
+
+sessionTokenFrom(input: { origin: string; broker: SessionBroker }): Promise<string | undefined>;
+```
+
+`sessionTokenFrom` 对「没有会话」与「会话属于另一个 origin」同样返回 `undefined` 而不抛错：两者的下一步相同，都是报告未找到宿主；抛错会把从未配对过的机器变成启动失败。
+
+会话代理向握手请求呈现 bearer：外壳在 `GET /api/host` 上携带 Authorization，取得已认证身份与已声明能力。凭据值不进渲染进程状态、布局状态、草稿或日志。
+
+### 业务请求的凭据
+
+渲染进程不持有凭据，也不从自身存储取令牌。它与宿主之间的每次 HTTP 请求与观察连接由外壳附加 Authorization：外壳按目标 origin 从会话代理取 bearer，匹配失败则不加。
+
+这意味着外壳必须让宿主认识自己的来源。桌面构建从固定应用 origin 提供打包资源，该 origin 因此登记在宿主的 `trustedClientOrigins` 中，见 [host-connection-protocol §发现与信任](host-connection-protocol.zh.md#发现与信任)。未登记时宿主拒绝业务请求与观察升级，外壳表现为连上端点但不可用，而不是报告未找到宿主——端点确实存在，被拒的是来源。
+
+凭据与来源绑定，外壳只向登记过的那个宿主 origin 呈现它，不作跨宿主复用。
 
 ## 更新
 
