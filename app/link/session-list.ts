@@ -69,9 +69,20 @@ export interface SessionListRow {
   state: string;
   role: string;
   kind: SessionKind;
+  /**
+   * Whether this device keeps the session out of the default list.
+   *
+   * Carried on the row rather than recomputed by each consumer, because every list that shows a
+   * session row has to offer the opposite action: a row in Archived Sessions restores, and one in the
+   * default list archives. A derivation that read the flag from the list it happened to be building
+   * would offer `Archive` on a session that is already archived.
+   */
+  archived: boolean;
   /** The execution this row nests under, when it did. */
   parentId?: string;
   startedAt?: string;
+  /** The task the run opened with, which Find a session searches but the row does not always show. */
+  firstTaskSummary?: string;
 }
 
 export interface SessionList {
@@ -111,14 +122,16 @@ export function sessionListOf(input: SessionListInput): SessionList {
       state: execution.state,
       role: execution.role,
       kind: sessionKindOf(execution),
+      archived: archivedKeys.has(execution.id),
       ...(execution.parentId === undefined ? {} : { parentId: execution.parentId }),
       ...(execution.startedAt === undefined ? {} : { startedAt: execution.startedAt }),
+      ...(execution.firstTaskSummary === undefined ? {} : { firstTaskSummary: execution.firstTaskSummary }),
     }))
     .sort(compareSessionRows);
 
   return {
-    default: rows.filter((row) => !archivedKeys.has(row.executionId)),
-    archived: rows.filter((row) => archivedKeys.has(row.executionId)),
+    default: rows.filter((row) => !row.archived),
+    archived: rows.filter((row) => row.archived),
   };
 }
 

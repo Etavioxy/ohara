@@ -230,11 +230,30 @@
                   <div class="flex items-center gap-1">
                     <button type="button" class={`${row} min-w-0`} aria-expanded={entry.expanded}
                       onclick={() => onGroupExpansionChange(entry.id, !entry.expanded)}>
-                      <span aria-hidden="true" style="color: var(--color-text-muted)">{entry.expanded ? "▾" : "▸"}</span>
+                      <!--
+                        The disclosure marker is an icon rather than a character, so the button's own
+                        text is the session's label: a reader addressing the row by its name, and a
+                        check reading the row's text, both see the name and nothing else.
+                      -->
+                      <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none"
+                        stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
+                        style="color: var(--color-text-muted); transform: rotate({entry.expanded ? 90 : 0}deg)">
+                        <path d="M4 2l4 4-4 4" />
+                      </svg>
                       <span class="truncate">{source.label}</span>
                     </button>
-                    <button type="button" class={button} aria-label={`Archive ${source.label}`}
-                      onclick={() => onSessionArchiveChange(source.sessionKey, true)}>Archive</button>
+                    <!--
+                      The source Run's own row offers the opposite of the list it is in, like every
+                      other session row: Archived Sessions holds rows that restore, and the default
+                      list holds rows that archive.
+                    -->
+                    {#if source.archived}
+                      <button type="button" class={button} aria-label={`Restore ${source.label}`}
+                        onclick={() => onSessionArchiveChange(source.sessionKey, false)}>Restore</button>
+                    {:else}
+                      <button type="button" class={button} aria-label={`Archive ${source.label}`}
+                        onclick={() => onSessionArchiveChange(source.sessionKey, true)}>Archive</button>
+                    {/if}
                   </div>
                 {/if}
                 {#if entry.expanded}
@@ -244,8 +263,13 @@
                         <button type="button" class={`${row} min-w-0`} onclick={() => onOpen(fork.open)}>
                           <span class="truncate">{fork.label}</span>
                         </button>
-                        <button type="button" class={button} aria-label={`Archive ${fork.label}`}
-                          onclick={() => onSessionArchiveChange(fork.sessionKey, true)}>Archive</button>
+                        {#if fork.archived}
+                          <button type="button" class={button} aria-label={`Restore ${fork.label}`}
+                            onclick={() => onSessionArchiveChange(fork.sessionKey, false)}>Restore</button>
+                        {:else}
+                          <button type="button" class={button} aria-label={`Archive ${fork.label}`}
+                            onclick={() => onSessionArchiveChange(fork.sessionKey, true)}>Archive</button>
+                        {/if}
                       </li>
                     {/each}
                   </ul>
@@ -289,8 +313,18 @@
                   {/each}
                 </span>{/if}
               </button>
-              <button type="button" class={button} aria-label={`Archive ${match.label}`}
-                onclick={() => onSessionArchiveChange(match.sessionKey, true)}>Archive</button>
+              <!--
+                The archive control offers the opposite of the list the row is in. Index and Find a
+                session therefore archive from the default list and restore from Archived Sessions,
+                which is what `docs/app-experience.md` §Session archive asks of every session row.
+              -->
+              {#if match.archived}
+                <button type="button" class={button} aria-label={`Restore ${match.label}`}
+                  onclick={() => onSessionArchiveChange(match.sessionKey, false)}>Restore</button>
+              {:else}
+                <button type="button" class={button} aria-label={`Archive ${match.label}`}
+                  onclick={() => onSessionArchiveChange(match.sessionKey, true)}>Archive</button>
+              {/if}
             </li>
           {/each}
         </ul>

@@ -13,12 +13,8 @@ import { ensureExecutionPolicy } from "../../../src/host/execution-policy.js";
  * read model") and §Negotiation names `workspace_queries` among the capability names.
  * `docs/run-lifecycle.md` §Session listing owns the `runs` selection and the row fields.
  *
- * Two things this file holds to, because both are easy to lose:
- *
- * - A route that is not served answers `unsupported_query`, not an empty page: an empty list is a
- *   claim that nothing exists, and the sidebar would show it as a real empty state.
- * - The cursor continues the ordering the page established. Paging that repeats or skips a row
- *   loses a session silently, which for a list meant to hold every session is the worst outcome.
+ * Both documents state why the two failures below must not be answered with a page of rows, so this
+ * file names the answer it expects and leaves the reasoning to them.
  */
 
 const roots: string[] = [];

@@ -63,7 +63,15 @@ export interface RunsSelection {
 }
 
 export interface SessionQueryOptions {
-  hostId: string;
+  /**
+   * The host's own identity, which the selection is scoped by.
+   *
+   * `docs/run-lifecycle.md` §Session listing makes `hostIds` part of the closed selection, and a host
+   * whose identity is not the origin it was reached on filters out every row a selection named the
+   * origin in. It is read through a getter rather than taken once, because the identity arrives from
+   * the host's hello after this object exists.
+   */
+  hostId: string | (() => string);
   /** The zone the reader's days are in, which is what makes a date filter mean one day. */
   timeZone: string;
   /** Asks the host for one page; rejects when the host or the connection cannot answer. */
@@ -203,6 +211,27 @@ export class SessionQueries {
   }
 
   /**
+   * Says this host cannot answer the list at all.
+   *
+   * The capability is a host's own statement about what it serves, and `docs/host-connection-protocol.md`
+   * §Negotiation has a missing capability disable its feature. So the mode reports the absence rather
+   * than the route's refusal: one is "this build does not list sessions", the other is "the request I
+   * made was refused", and only the second is worth retrying.
+   */
+  unavailable(reason: string): void {
+    this.#states = {
+      index: { kind: "unavailable", reason },
+      "session-search": { kind: "unavailable", reason },
+    };
+  }
+
+  /** The host identity the next question is scoped by. */
+  #hostId(): string {
+    const hostId = this.#options.hostId;
+    return typeof hostId === "function" ? hostId() : hostId;
+  }
+
+  /**
    * Asks for the first page of one mode.
    *
    * A repeat of the question the mode already answers is not asked again: a mode change back and
@@ -235,7 +264,7 @@ export class SessionQueries {
     try {
       const page = await this.#options.request({
         queryId,
-        selection: selectionOf(filter, this.#options.hostId, this.#options.timeZone),
+        selection: selectionOf(filter, this.#hostId(), this.#options.timeZone),
         pageSize: this.#options.pageSize ?? 20,
         ...(cursor === undefined ? {} : { cursor }),
       });

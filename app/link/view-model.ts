@@ -558,29 +558,57 @@ function sessionsOf(
 /**
  * Find a session: flat rows, carrying where each one matched.
  *
- * `docs/app-experience.md` §Find a session: "A row is never listed with no visible reason for
- * matching." So a row whose only match is in the source name carries that name as `detail`, and one
- * that matches nowhere is not listed at all.
+ * `docs/app-experience.md` §Find a session: "Text, date and type filters combine; choose **Chat only**
+ * or browse by date without entering text", and "A row is never listed with no visible reason for
+ * matching." Two rules follow, and they pull in different directions:
+ *
+ * - With no text, the type and date filters alone decide, and every row that passes is listed with no
+ *   marks. Matching only on text would make the mode ignore its own selector.
+ * - With text, a row is listed only if the text is visible in it — in its label, or in the `detail`
+ *   the flat modes show beside it — and the marks say where. A row that matched nothing visible is not
+ *   listed, because a listed row with no visible reason says nothing about why it is there.
+ *
+ * The text is matched against the label and the stored summary, not against message bodies or tool
+ * output: neither is in a session row, so nothing here can reach them.
  */
 function matchesOf(
   rows: readonly SessionListRow[],
   filter: SessionFilter,
   inputs: ViewInputs,
 ): (WorkspaceSessionEntry & { marks: readonly WorkspaceMatchSpan[] })[] {
+  const names = new Map(rows.map((row) => [row.executionId, row.name]));
   const matched: (WorkspaceSessionEntry & { marks: readonly WorkspaceMatchSpan[] })[] = [];
   for (const row of rows) {
     if (filter.kind !== "any" && row.kind !== filter.kind) continue;
-    const entry = entryOf(row, inputs);
+    const entry = entryOf(row, inputs, names);
+    if (filter.text.length === 0) {
+      matched.push({ ...entry, marks: [] });
+      continue;
+    }
     const labelMarks: WorkspaceMatchSpan[] = matchSpans(entry.label, filter.text)
       .map((span) => ({ field: "label" as const, ...span }));
     if (labelMarks.length > 0) {
       matched.push({ ...entry, marks: labelMarks });
       continue;
     }
-    // Nothing visible matched, so the text matched somewhere the row does not show by default.
     const detailMarks: WorkspaceMatchSpan[] = matchSpans(entry.detail ?? "", filter.text)
       .map((span) => ({ field: "detail" as const, ...span }));
-    if (detailMarks.length > 0) matched.push({ ...entry, marks: detailMarks });
+    if (detailMarks.length > 0) {
+      matched.push({ ...entry, marks: detailMarks });
+      continue;
+    }
+    // The summary is searched but is not on screen under that name: the label of an unnamed session
+    // already contains it, and a named one shows only its name. So a match there is reported in the
+    // detail, which is where a field the row does not otherwise show is shown.
+    const summary = row.firstTaskSummary?.trim();
+    if (summary === undefined || summary.length === 0) continue;
+    const summaryMarks = matchSpans(summary, filter.text);
+    if (summaryMarks.length === 0) continue;
+    matched.push({
+      ...entry,
+      detail: summary,
+      marks: summaryMarks.map((span) => ({ field: "detail" as const, ...span })),
+    });
   }
   return matched;
 }
@@ -614,15 +642,26 @@ function labelOfRecent(entry: WorkspaceRecentEntry): string {
   }
 }
 
-/** One display row: what it says and what opening it does. */
-function entryOf(row: SessionListRow, inputs: ViewInputs): WorkspaceSessionEntry {
+/**
+ * One display row: what it says and what opening it does.
+ *
+ * `names` is the page's own identities and labels, which is how a flat row can carry its source as a
+ * secondary detail: `docs/app-experience.md` §Find a session has "a Fork or Chat row therefore carries
+ * its source as a secondary detail beside the title rather than under a group heading", and the source
+ * is named only when this page can name it.
+ */
+function entryOf(
+  row: SessionListRow,
+  inputs: ViewInputs,
+  names: ReadonlyMap<string, string> = new Map(),
+): WorkspaceSessionEntry {
+  const source = row.parentId === undefined ? undefined : names.get(row.parentId);
   return {
     id: `session-${row.executionId}`,
     label: row.name,
-    // A Fork or Chat shows its source beside the title in the flat modes; in a group the heading
-    // already says it, so the row itself carries none.
+    ...(source === undefined ? {} : { detail: source }),
     sessionKey: { hostId: row.hostId, executionId: row.executionId },
-    archived: false,
+    archived: row.archived,
     open: {
       hostId: row.hostId,
       kind: "run",

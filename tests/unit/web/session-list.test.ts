@@ -310,3 +310,35 @@ describe("ordering and grouping", () => {
     expect(groups.flatMap((group) => group.forks.map((entry) => entry.executionId))).not.toContain("child");
   });
 });
+
+describe("a row says which list it belongs to", () => {
+  it("carries the archived flag on the row itself, in both lists", () => {
+    // `docs/app-experience.md` §Session archive: "The session list offers **Archive** on a session and
+    // an **Archived Sessions** entry for finding and restoring archived items." A row in Archived
+    // Sessions offers Restore and one in the default list offers Archive, so the row — not the list it
+    // was read from — has to say which it is.
+    const list = sessionListOf({
+      hostId: "host-1",
+      executions: [
+        { id: "kept", role: "main", state: "stopped", startedAt: "2026-01-02T09:00:00.000Z" },
+        { id: "put-away", role: "main", state: "stopped", startedAt: "2026-01-02T08:00:00.000Z" },
+      ],
+      archive: [{ hostId: "host-1", executionId: "put-away", archived: true }],
+    });
+
+    expect(list.default.map((row) => [row.executionId, row.archived])).toEqual([["kept", false]]);
+    expect(list.archived.map((row) => [row.executionId, row.archived])).toEqual([["put-away", true]]);
+  });
+
+  it("keeps the opening task on the row, which Find a session searches", () => {
+    // "Text matches name, title or stored summary, not message body or tool output." The summary is the
+    // third of those, and it is not on screen for a session that has a name of its own.
+    const list = sessionListOf({
+      hostId: "host-1",
+      executions: [{ id: "e1", role: "main", state: "stopped", firstTaskSummary: "Name the parser" }],
+      archive: [],
+    });
+
+    expect(list.default[0]?.firstTaskSummary).toBe("Name the parser");
+  });
+});

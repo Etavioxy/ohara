@@ -50,7 +50,8 @@ import {
 import { readPresentation, type PresentationViewModel } from "./link/presentation-view.ts";
 import { declaresViewState, initialViewState } from "./link/view-state.ts";
 import { SessionQueries, type SessionQueryRow } from "./link/session-query.ts";
-import { defaultProfileOf, promptOf, newRunReadiness as readinessOf, type NewRunReadiness } from "./link/new-run.ts";
+import { promptOf, newRunReadiness as readinessOf, type NewRunReadiness } from "./link/new-run.ts";
+import { canSubmit, submitNewRun, type NewRunSubmission } from "./link/new-run-submission.ts";
 import { compareRevisions, isRefusal } from "./link/memory-diff.ts";
 import type { MemoryComparisonViewModel } from "./link/view-model.ts";
 import { editorPanelStateOf, type InputAnswer } from "./link/input-editor.ts";
@@ -117,9 +118,15 @@ let draftsCleared = 0;
  * `docs/app-workspace.md` §Workspace sidebar keeps "separate pagination, which is per query" for Index
  * and Find a session, and requires each answer to be applied "only to the mode and criteria that
  * requested it". Both rules live in `SessionQueries`, so the shell only says when to ask.
+ *
+ * The scope is the host's own identity, read from `GET /api/host` rather than assumed: the `runs`
+ * selection carries `hostIds`, and a host that is named something other than the origin it was reached
+ * on would filter every row out of a selection that named the origin. `docs/host-connection-protocol.md`
+ * §Negotiation is where that identity comes from, and the read is what makes this client a client of a
+ * host rather than of a URL.
  */
 const queries = new SessionQueries({
-  hostId: servingHost(),
+  get hostId() { return hostIdentity ?? ""; },
   timeZone: configuredTimeZone(),
   request: async (input) => {
     const response = await http.request("/api/query", { method: "POST", body: JSON.stringify({
@@ -145,12 +152,60 @@ const queries = new SessionQueries({
   },
 });
 
+/** The host's own identity, read from its hello. `undefined` until the negotiation has answered. */
+let hostIdentity: string | undefined;
+
+/**
+ * Reads the host's identity and capabilities.
+ *
+ * `docs/host-connection-protocol.md` §Negotiation: `GET /api/host` returns the `hostId`, the protocol
+ * version and the capability names, and "a missing capability disables its feature rather than falling
+ * back to unrestricted access". The sidebar's query is one of those features, so the list is asked for
+ * only when `workspace_queries` is advertised; a host that does not offer it says so in the sidebar
+ * rather than being asked a route it does not serve.
+ */
+async function readHostHello(): Promise<void> {
+  try {
+    const response = await http.request("/api/host", { method: "GET" });
+    const body = response.body as { hostId?: unknown; capabilities?: unknown } | undefined;
+    if (response.status === 200 && typeof body?.hostId === "string") hostIdentity = body.hostId;
+    servesSessionList = Array.isArray(body?.capabilities) && body.capabilities.includes("workspace_queries");
+  } catch {
+    // A hello that could not be read is not a host that offers nothing: the sidebar reports the list as
+    // unread rather than as empty, which is what an unanswered question is.
+    servesSessionList = false;
+  }
+}
+
+/** Whether this host advertised the session list. */
+let servesSessionList = false;
+
 /** Which archive list the reader is showing, which is shell state rather than a query. */
 let sessionList: "default" | "archived" = "default";
 
 /** The filter the sidebar is narrowing by, read from the window that owns it. */
 function sidebarFilter(): SessionFilter {
   return readSessionFilter(workspace.windows[0]?.sessionFilter) ?? EMPTY_SESSION_FILTER;
+}
+
+/**
+ * Asks the host for the page the sidebar's current mode needs.
+ *
+ * Called once the token exists and again whenever the mode or its criteria change. `SessionQueries`
+ * drops a repeat of a question it already answers, so this is safe to call from a path that cannot
+ * know whether the rows are already there.
+ */
+function askSidebar(): void {
+  const mode = workspace.windows[0]?.sidebarMode ?? "index";
+  // Recent reads this device's own record, which is already in the workspace: there is nothing to ask
+  // a host for, and asking would be a request whose answer the mode never shows.
+  if (mode === "recent") return;
+  if (!servesSessionList) {
+    queries.unavailable("This host does not offer the session list, so it cannot say what it holds.");
+    refresh();
+    return;
+  }
+  void queries.first(mode, sidebarFilter());
 }
 
 /**
@@ -168,9 +223,15 @@ function configuredTimeZone(): string {
 /** Whether the New Run dialog is open, and what the reader typed in it. */
 let newRunOpen = false;
 let newRunPromptState = "";
-/** A start the host refused, or one that could not be sent. */
-let newRunRefusal: string | undefined;
-let newRunPending = false;
+/**
+ * What the last submission became.
+ *
+ * `docs/app-experience.md` §New Run: "**Start Run** journals the request before sending and prevents
+ * duplicate submission while unsettled... Refusal preserves the prompt. If the reply is lost, show an
+ * unknown outcome and look up the original request on the original host." The state lives here rather
+ * than in the dialog so a refusal's reason and the unsubmitted prompt survive the dialog closing.
+ */
+let newRunSubmission: NewRunSubmission = { kind: "idle" };
 /** What the dialog would start, resolved from the configuration and the two inputs. */
 let newRunReadiness: NewRunReadiness = {
   kind: "unavailable",
@@ -180,6 +241,16 @@ let newRunReadiness: NewRunReadiness = {
 
 function newRunPrompt(): string {
   return newRunPromptState;
+}
+
+/** Whether the dialog's Start button can act. */
+function newRunPending(): boolean {
+  return !canSubmit(newRunSubmission, newRunReadiness);
+}
+
+/** The reason a submission ended in, when it ended in one. */
+function newRunRefusal(): string | undefined {
+  return newRunSubmission.kind === "refused" ? newRunSubmission.reason : undefined;
 }
 
 function followUpPending(): boolean {
@@ -603,66 +674,45 @@ async function readInputText(kind: EditableInputKind): Promise<string | undefine
  *
  * `docs/app-experience.md` §New Run: "**Start Run** journals the request before sending and prevents
  * duplicate submission while unsettled. A confirmed start in the originating dialog opens the exact Run
- * returned by the host in a new tab. Refusal preserves the prompt."
+ * returned by the host in a new tab. Refusal preserves the prompt. If the reply is lost, show an unknown
+ * outcome and look up the original request on the original host, regardless of later preference
+ * changes."
  *
- * The reference is recorded before the request leaves, which `dispatch` does through the workspace
- * journal; a second press while the first is unsettled is refused here rather than by the host.
+ * The rules themselves live in `app/link/new-run-submission.ts`, which takes the journal, the transport
+ * and the identity as arguments. What is left here is the device's half: the journal is the workspace
+ * reducer's, and the tab that opens is the shell's.
  */
 async function startRun(): Promise<void> {
-  if (newRunPending) return;
-  if (newRunReadiness.kind !== "ready") return;
-  newRunPending = true;
-  newRunRefusal = undefined;
+  if (!canSubmit(newRunSubmission, newRunReadiness)) return;
+  newRunSubmission = { kind: "sending", requestId: "", hostId: servingHost() };
   refresh();
   const requestId = controls.newRequestId();
   const hostId = servingHost();
-  const dispatched = await dispatch({ kind: "request_submitted", hostId, requestId });
-  if (!dispatched) {
-    newRunPending = false;
-    newRunRefusal = "The request was not sent because it could not be saved on this device.";
-    refresh();
-    return;
-  }
-  pendingRequests.submit({ hostId, requestId, executionId: "", answer: "submitted", answered: false });
-  try {
-    const outcome = await http.request("/api/requests", { method: "POST", body: JSON.stringify({
-      requestId,
-      action: {
-        kind: "start",
-        aboutMeRef: newRunReadiness.aboutMe,
-        whitherRef: newRunReadiness.whither,
-        ...(promptOf(newRunPromptState) === undefined ? {} : { prompt: promptOf(newRunPromptState) }),
-      },
-    }) });
-    const body = outcome.body as { executionId?: unknown; code?: unknown; message?: unknown } | undefined;
-    if (outcome.status !== 202 || typeof body?.executionId !== "string") {
-      pendingRequests.settle({ hostId, requestId });
-      await dispatch({ kind: "request_settled", hostId, requestId });
-      newRunRefusal = typeof body?.message === "string"
-        ? body.message
-        : `The host did not accept the start (${outcome.status}).`;
-      newRunPending = false;
-      refresh();
-      return;
-    }
-    pendingRequests.settle({ hostId, requestId });
-    await dispatch({ kind: "request_settled", hostId, requestId });
-    newRunOpen = false;
-    newRunPromptState = "";
-    newRunPending = false;
+  const prompt = promptOf(newRunPromptState);
+  newRunSubmission = await submitNewRun({
+    state: { kind: "idle" },
+    readiness: newRunReadiness,
+    requestId,
+    hostId,
+    ...(prompt === undefined ? {} : { prompt }),
+    journal: {
+      record: (key) => dispatch({ kind: "request_submitted", hostId: key.hostId, requestId: key.requestId }),
+      settle: async (key) => { await dispatch({ kind: "request_settled", hostId: key.hostId, requestId: key.requestId }); },
+    },
+    transport: {
+      start: (host, body) => http.request("/api/requests", { method: "POST", body: JSON.stringify(body) }),
+      lookup: (host, id) => http.request(`/api/requests/${encodeURIComponent(id)}`, { method: "GET" }),
+    },
+  });
+
+  if (newRunSubmission.kind === "started") {
     // "A confirmed start in the originating dialog opens the exact Run returned by the host in a new
     // tab" — the identity is the host's, not one this client predicted.
-    openRunView("tab", body.executionId);
-    refresh();
-  } catch (error) {
-    pendingRequests.settle({ hostId, requestId });
-    await dispatch({ kind: "request_settled", hostId, requestId });
-    newRunRefusal = error instanceof Error
-      ? `The reply was lost, so the outcome is unknown: ${error.message}`
-      : "The reply was lost, so the outcome is unknown.";
-    newRunPending = false;
-    refresh();
+    newRunOpen = false;
+    newRunPromptState = "";
+    openRunView("tab", newRunSubmission.executionId);
   }
+  refresh();
 }
 
 /** The input one editor view edits, read from the view id the shell opens it under. */
@@ -1939,7 +1989,7 @@ const app = restoreWorkspace().then(() => mount(App, {
       void dispatch({ kind: "set_sidebar_mode", windowId: window.windowId, mode });
       // A mode becomes the question it asks, so choosing it asks that question once. `SessionQueries`
       // drops a repeat of a question it already answers, so switching back does not reload.
-      void queries.first(mode === "recent" ? "index" : mode, sidebarFilter());
+      if (mode !== "recent") askSidebar();
     },
     onSessionFilterChange: (filter) => {
       const window = workspace.windows[0];
@@ -1947,7 +1997,7 @@ const app = restoreWorkspace().then(() => mount(App, {
       void dispatch({ kind: "set_session_filter", windowId: window.windowId, filter });
       // "Changing search text, type or date restarts only Find a session" — the Index page is a
       // different query and its rows stay.
-      void queries.first("session-search", filter);
+      if (servesSessionList) void queries.first("session-search", filter);
     },
     onSessionGroupExpansionChange: (groupId, expanded) => {
       const window = workspace.windows[0];
@@ -1986,8 +2036,8 @@ const app = restoreWorkspace().then(() => mount(App, {
       refresh();
     },
     onNewRunStart: () => void startRun(),
-    newRunRefusal,
-    newRunPending: newRunPending,
+    newRunRefusal: newRunRefusal(),
+    newRunPending: newRunPending(),
     onOpenConfigurationFromDialog: () => {
       // "A link opens app-configuration and preserves the unsubmitted prompt." The prompt lives in a
       // variable rather than in the dialog, so closing the dialog does not discard it.
@@ -2389,6 +2439,12 @@ void app.then(async () => {
   if (token === undefined) return;
   sessionToken = token;
   socket.connect(servingHost(), token);
+  // The sidebar's rows come from the host's own list rather than from the projection, so the identity
+  // the query is scoped by and the capability that permits it are read before the first page is asked
+  // for. Asking earlier would be an unauthenticated read whose refusal the sidebar would show as a
+  // host that cannot list sessions.
+  await readHostHello();
+  askSidebar();
   for (const view of workspace.views) {
     const observedRun = observedRunIdOfView(view);
     if (observedRun !== undefined) applyObservationEffects(observationInterests.retain(view.viewId, observedRun));

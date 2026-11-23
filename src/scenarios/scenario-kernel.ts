@@ -9,7 +9,7 @@ import { RecordService } from "../storage/records.js";
 import { PolicyStore } from "../storage/policies.js";
 import { formatReference } from "../storage/reference.js";
 import { ControlService, TERMINAL_STATES } from "../run/control.js";
-import { rootRunOf } from "../host/execution-policy.js";
+import { executionPolicyRef, rootRunOf } from "../host/execution-policy.js";
 import { ExecutionDriver } from "../run/execution-driver.js";
 import { SessionHost, type SessionLaunch } from "../pi/session-host.js";
 import { ApplicationToolRegistry } from "../pi/application-tools.js";
@@ -400,7 +400,15 @@ export class ScenarioKernel {
     await this.store.close();
   }
 
-  #policyOf(executionId: string): string { return `fixture-policy:${executionId}`; }
+  /**
+   * The policy that governs one execution's records.
+   *
+   * `executionPolicyRef` rather than a name of this module's own: the host's session list authorizes
+   * each row by deriving the execution's policy reference from its identity, and a scenario that
+   * published under a different name would answer every read with no grant — a list that looks empty
+   * rather than one that was refused.
+   */
+  #policyOf(executionId: string): string { return executionPolicyRef(executionId); }
 
   #authorizeRecord(principalId: string, policy: string): boolean {
     const owner = this.#policyOwners.get(policy);
