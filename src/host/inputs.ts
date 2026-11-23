@@ -8,6 +8,7 @@
  * produces only after it has authenticated the caller.
  */
 
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -185,6 +186,51 @@ export function writeInputFor(
       throw new Error(`the reference is not an input: ${reference}`);
     }
     writeFileSync(join(dataRoot, name), content, { encoding: "utf8", mode: 0o600 });
+  };
+}
+
+export type EditableInput = "about-me" | "whither";
+
+export interface InputRevision {
+  revision: string;
+  text: string;
+}
+
+/** Edits original user text; the execution read path still strips guidance. */
+export function inputEditorFor(dataRoot: string) {
+  const write = writeInputFor(dataRoot);
+
+  function revisionOf(text: string): InputRevision {
+    return { text, revision: createHash("sha256").update(text).digest("hex") };
+  }
+
+  function read(input: EditableInput, user: AuthenticatedUser): InputRevision | undefined {
+    if (user.kind !== "host-user") throw new Error("Input editing requires the host user");
+    const name = input === "about-me" ? INPUT_FILENAMES.aboutMe : input === "whither" ? INPUT_FILENAMES.whither : undefined;
+    if (name === undefined) throw new Error("Unknown input");
+    for (const candidate of [name, ...legacyNamesOf(name)]) {
+      try {
+        return revisionOf(readFileSync(join(dataRoot, candidate), "utf8"));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+    return undefined;
+  }
+
+  return {
+    read,
+    save(input: EditableInput, user: AuthenticatedUser, expectedRevision: string, text: string) {
+      const current = read(input, user);
+      // An empty expectation means "there is no file yet". The reader creates the input by
+      // saving it, so a check that required a previous revision would make the first save
+      // impossible — and the absent case has to be distinguishable from an empty file, because
+      // `docs/user-guide.md` treats missing input and empty input as different facts.
+      const held = current?.revision ?? "";
+      if (held !== expectedRevision) return { kind: "conflict", current } as const;
+      write(input, user, text);
+      return { kind: "saved", current: revisionOf(text) } as const;
+    },
   };
 }
 
