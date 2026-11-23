@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { HostServer } from "../../../src/host/server.js";
 import { ControlService } from "../../../src/run/control.js";
 import { ExecutionStore } from "../../../src/storage/execution-store.js";
+import { PolicyStore } from "../../../src/storage/policies.js";
+import { ensureExecutionPolicy } from "../../../src/host/execution-policy.js";
 
 /**
  * `docs/host-connection-protocol.md` §HTTP surface lists `POST /api/query` ("Authorized workspace
@@ -39,15 +41,27 @@ async function listening() {
   const directory = await root();
   const store = await ExecutionStore.open(directory);
   stores.push(store);
+  const policies = new PolicyStore(store);
   const control = new ControlService({
     store,
     readInput: () => Promise.resolve(""),
     startExecution: () => Promise.resolve(),
   } as never);
-  const server = new HostServer({ port: 0, control, store });
+  const server = new HostServer({ port: 0, control, store, policies });
   const published = await server.listen();
   servers.push({ close: () => server.close() });
-  return { origin: published.origin, store, token: server.credential };
+  return { origin: published.origin, store, policies, token: server.credential };
+}
+
+/**
+ * Gives every recorded row the policy the host authorizes reads under.
+ *
+ * A row with no published policy resolves to no grant, and the route filters unreadable rows out
+ * before paginating — so a fixture that recorded rows without policies would assert an empty list
+ * and pass for the wrong reason.
+ */
+function authorizeAll(store: ExecutionStore, policies: PolicyStore): void {
+  for (const row of store.readAllExecutions()) ensureExecutionPolicy(policies, row.id);
 }
 
 type QueryBody = {
@@ -92,8 +106,10 @@ function seed(store: ExecutionStore): void {
 
 describe("POST /api/query runs", () => {
   it("answers the runs kind with rows ordered by start time, newest first", async () => {
-    const { origin, store, token } = await listening();
+    const { origin, store, policies, token } = await listening();
     seed(store);
+    authorizeAll(store, policies);
+    authorizeAll(store, policies);
 
     const { status, body } = await query(origin, token, {
       queryId: "q-1", kind: "runs", selection: { hostIds: [] }, pageSize: 20,
@@ -110,8 +126,10 @@ describe("POST /api/query runs", () => {
   });
 
   it("continues the established order across pages without repeating or skipping a row", async () => {
-    const { origin, store, token } = await listening();
+    const { origin, store, policies, token } = await listening();
     seed(store);
+    authorizeAll(store, policies);
+    authorizeAll(store, policies);
 
     const first = await query(origin, token, {
       queryId: "q-1", kind: "runs", selection: { hostIds: [] }, pageSize: 2,
@@ -133,8 +151,10 @@ describe("POST /api/query runs", () => {
     // `docs/host-connection-protocol.md` §HTTP surface: "Cursors bind principal, policy revision,
     // host, kind and canonical selection." A cursor reused for a different selection would page
     // one list by another list's position.
-    const { origin, store, token } = await listening();
+    const { origin, store, policies, token } = await listening();
     seed(store);
+    authorizeAll(store, policies);
+    authorizeAll(store, policies);
 
     const first = await query(origin, token, {
       queryId: "q-1", kind: "runs", selection: { hostIds: [] }, pageSize: 2,
@@ -149,7 +169,7 @@ describe("POST /api/query runs", () => {
   });
 
   it("filters by role and by direction", async () => {
-    const { origin, store, token } = await listening();
+    const { origin, store, policies, token } = await listening();
     store.recordExecution({
       id: "run-1", rootRunId: "run-1", role: "main", activeGeneration: "1",
       state: "waiting", revision: 1, startedAt: "2026-01-02T09:00:00.000Z",
@@ -162,6 +182,7 @@ describe("POST /api/query runs", () => {
       id: "fork-chat", rootRunId: "run-1", role: "fork", parentId: "run-1", activeGeneration: "1",
       state: "waiting", revision: 1, startedAt: "2026-01-02T11:00:00.000Z", direction: "release_task",
     });
+    authorizeAll(store, policies);
 
     const forked = await query(origin, token, {
       queryId: "q-1", kind: "runs", selection: { hostIds: [], roles: ["fork"] }, pageSize: 20,
@@ -178,8 +199,10 @@ describe("POST /api/query runs", () => {
   });
 
   it("excludes sessions that started outside the requested window", async () => {
-    const { origin, store, token } = await listening();
+    const { origin, store, policies, token } = await listening();
     seed(store);
+    authorizeAll(store, policies);
+    authorizeAll(store, policies);
 
     const { body } = await query(origin, token, {
       queryId: "q-1", kind: "runs", pageSize: 20,
@@ -227,5 +250,99 @@ describe("POST /api/query runs", () => {
     })).json()) as { capabilities: string[] };
 
     expect(hello.capabilities).toContain("workspace_queries");
+  });
+
+  it("omits a session the principal may not read, and gives the page slot to one it may", async () => {
+    // `docs/host-connection-protocol.md` §HTTP surface: "Query counts, facets and fragments are
+    // filtered before pagination or projection." A row that consumed a slot and was then removed
+    // would shorten the page for a reason the reader cannot see.
+    const { origin, store, policies, token } = await listening();
+    seed(store);
+    // Only the oldest row is granted; the other two have no policy and resolve to no grant.
+    ensureExecutionPolicy(policies, "run-a");
+
+    const { body } = await query(origin, token, {
+      queryId: "q-1", kind: "runs", selection: { hostIds: [] }, pageSize: 2,
+    });
+
+    expect(body.items.map((row) => row.executionId)).toEqual(["run-a"]);
+    // The list is complete after one row because the two unreadable rows were never candidates:
+    // a page of 2 that returned 1 row and claimed `partial` would promise more that never arrives.
+    expect(body.completeness).toBe("complete");
+    expect(body.nextCursor).toBeUndefined();
+  });
+
+  it("refuses a cursor issued before the policy revision moved", async () => {
+    // "Cursors bind principal, policy revision, host, kind and canonical selection." A cursor that
+    // outlived a revocation would keep paging rows the reader can no longer see.
+    const { origin, store, policies, token } = await listening();
+    seed(store);
+    authorizeAll(store, policies);
+
+    const first = await query(origin, token, {
+      queryId: "q-1", kind: "runs", selection: { hostIds: [] }, pageSize: 2,
+    });
+    expect(first.body.nextCursor).toBeDefined();
+
+    // Any policy advance changes the fingerprint, including one on an unrelated execution.
+    policies.publish({
+      id: "ohara://policy/execution/run-c",
+      inheritedRefs: [],
+      grants: [{ principalId: "host-user", resourceId: "run-c", actions: ["read"] }],
+    });
+
+    const stale = await query(origin, token, {
+      queryId: "q-1", kind: "runs", selection: { hostIds: [] }, pageSize: 2,
+      cursor: first.body.nextCursor,
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.body.code).toBe("query_cursor_invalid");
+  });
+
+  it("returns no rows when the selection names another host", async () => {
+    // `hostIds` is part of the closed selection, so it has to mean something: a host that ignored
+    // it would answer "these sessions" for a selection that excluded it.
+    const { origin, store, policies, token } = await listening();
+    seed(store);
+    authorizeAll(store, policies);
+
+    const { body } = await query(origin, token, {
+      queryId: "q-1", kind: "runs", selection: { hostIds: ["another-host"] }, pageSize: 20,
+    });
+
+    expect(body.items).toEqual([]);
+    expect(body.completeness).toBe("complete");
+  });
+
+  it("does not serve the route without a policy store to authorize against", async () => {
+    // A host that listed rows without checking a grant would answer a wider question than the
+    // contract asks, so it reports the capability as unavailable instead.
+    const directory = await root();
+    const store = await ExecutionStore.open(directory);
+    stores.push(store);
+    seed(store);
+    const control = new ControlService({
+      store, readInput: () => Promise.resolve(""), startExecution: () => Promise.resolve(),
+    } as never);
+    const server = new HostServer({ port: 0, control, store });
+    const published = await server.listen();
+    servers.push({ close: () => server.close() });
+
+    const response = await fetch(`${published.origin}/api/query`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: published.origin,
+        authorization: `Bearer ${server.credential}`,
+      },
+      body: JSON.stringify({ queryId: "q-1", kind: "runs", selection: { hostIds: [] }, pageSize: 20 }),
+    });
+
+    expect(response.status).toBe(503);
+    expect(((await response.json()) as { code: string }).code).toBe("workspace_queries_unavailable");
+    const hello = (await (await fetch(`${published.origin}/api/host`, {
+      headers: { authorization: `Bearer ${server.credential}` },
+    })).json()) as { capabilities: string[] };
+    expect(hello.capabilities).not.toContain("workspace_queries");
   });
 });

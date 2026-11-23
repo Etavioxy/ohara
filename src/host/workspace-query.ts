@@ -7,16 +7,20 @@
  * `docs/run-lifecycle.md` §Session listing owns the selection and the row fields. This module
  * implements both and nothing else: the other eight kinds answer `unsupported_query`.
  *
- * Two rules from those sections decide the shape here:
+ * Three rules from those sections decide the shape here:
  *
  * - The selection is closed. A host that forwarded an unknown field to the store would accept
  *   whatever a client invented, and the contract says arbitrary SQL and executable predicates are
  *   rejected rather than interpreted.
+ * - Authorization precedes pagination and projection. `docs/host-connection-protocol.md` §HTTP
+ *   surface: "Query counts, facets and fragments are filtered before pagination or projection." A
+ *   row this principal may not read must not consume a page slot, or the page it displaces is a
+ *   row the reader could have seen.
  * - Archive membership is device state, not a selection field. The client removes rows it knows
  *   are archived; asking the host to filter them would make the host's list the device's list.
  */
 
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { ExecutionRow, ExecutionStore } from "../storage/execution-store.js";
 
 /** One row of the session list, which is what the sidebar sorts, groups and labels by. */
@@ -35,6 +39,19 @@ export interface SessionSelection {
   startedBefore?: string;
   roles?: ExecutionRow["role"][];
   direction?: NonNullable<ExecutionRow["direction"]>;
+}
+
+/**
+ * What the query needs from the host beyond the rows themselves.
+ *
+ * Both answers belong to the host rather than to this module: the grant is a policy evaluated
+ * against the execution's owner, and the fingerprint is the policy store's own. A query module
+ * that evaluated policies itself would be a second answer to a question the store already answers.
+ */
+export interface SessionAccess {
+  authorizeExecution(principalId: string, executionId: string): boolean;
+  /** A fingerprint of the policy revisions a cursor is bound to. */
+  policyRevision(): string;
 }
 
 export interface RunsQueryInput {
@@ -122,7 +139,7 @@ export function parseSessionSelection(value: unknown): SessionSelection {
 interface CursorPayload {
   version: 1;
   queryId: string;
-  /** The canonical selection and kind, digested: a cursor names the list it belongs to. */
+  /** The principal, host, kind and canonical selection, digested: a cursor names its list. */
   binding: string;
   snapshotRevision: string;
   offset: number;
@@ -158,9 +175,13 @@ function canonicalSelection(selection: SessionSelection): string {
 
 export class WorkspaceQuery {
   readonly #store: ExecutionStore;
+  readonly #access: SessionAccess;
+  readonly #hostId: string;
 
-  constructor(options: { store: ExecutionStore }) {
+  constructor(options: { store: ExecutionStore; access: SessionAccess; hostId: string }) {
     this.#store = options.store;
+    this.#access = options.access;
+    this.#hostId = options.hostId;
   }
 
   /**
@@ -173,7 +194,7 @@ export class WorkspaceQuery {
   runs(input: RunsQueryInput): RunsQueryResult {
     const selection = input.selection;
     const snapshotRevision = this.#snapshotRevision();
-    const binding = cursorDigest(`${canonicalSelection(selection)}\u0000${input.principalId}`);
+    const binding = this.#bindingOf(selection, input.principalId);
     // Decoded once: a continuation carries both the query it belongs to and where it resumes, and
     // reading it twice would let the two readings disagree if the first succeeded and the second
     // threw.
@@ -184,9 +205,10 @@ export class WorkspaceQuery {
     const offset = continuation?.offset ?? 0;
     const pageSize = input.pageSize ?? 20;
 
-    const rows = this.#store
-      .readAllExecutions()
-      .filter((row) => this.#admits(row, selection))
+    // Authorization before pagination: a row the principal cannot read must not consume a page
+    // slot, or the list shows fewer rows than the reader is entitled to and the gap looks like
+    // "nothing else exists".
+    const rows = this.#readable(selection, input.principalId)
       .sort((left, right) => compareSessions(left, right))
       .map((row) => listedRowOf(row));
 
@@ -202,6 +224,17 @@ export class WorkspaceQuery {
       ...(nextCursor === undefined ? {} : { nextCursor }),
       completeness: consumed >= rows.length ? "complete" : "partial",
     };
+  }
+
+  /** Every row this principal may read under this selection, before any page is taken. */
+  #readable(selection: SessionSelection, principalId: string): ExecutionRow[] {
+    // The store holds one host's rows, so a selection naming hosts that exclude this one selects
+    // nothing here rather than falling through to "all rows".
+    if (selection.hostIds.length > 0 && !selection.hostIds.includes(this.#hostId)) return [];
+    return this.#store
+      .readAllExecutions()
+      .filter((row) => this.#admits(row, selection))
+      .filter((row) => this.#access.authorizeExecution(principalId, row.id));
   }
 
   #admits(row: ExecutionRow, selection: SessionSelection): boolean {
@@ -221,17 +254,32 @@ export class WorkspaceQuery {
   }
 
   /**
+   * The digest of everything a cursor is bound to, other than the snapshot.
+   *
+   * `docs/host-connection-protocol.md` §HTTP surface: "Cursors bind principal, policy revision,
+   * host, kind and canonical selection." Omitting the host or the policy revision would let a
+   * cursor issued before a revocation continue to page rows that grant no longer covers.
+   */
+  #bindingOf(selection: SessionSelection, principalId: string): string {
+    return createHash("sha256")
+      .update(["runs", this.#hostId, principalId, this.#access.policyRevision(), canonicalSelection(selection)].join("\u0000"))
+      .digest("hex")
+      .slice(0, 32);
+  }
+
+  /**
    * The identity of the snapshot a cursor is bound to.
    *
    * `docs/host-connection-protocol.md` §HTTP surface binds a cursor to the snapshot as well as the
-   * selection, so a page cannot mix two revisions of the same list. The row count and the highest
-   * revision are what the store can answer without a clock, and either changing means the list
-   * moved.
+   * selection, so a page cannot mix two revisions of the same list. The digest covers every row's
+   * identity and revision, so a row changing without the count changing still moves it — a count
+   * and a highest revision alone would leave that mutation invisible.
    */
   #snapshotRevision(): string {
-    const rows = this.#store.readAllExecutions();
-    const highest = rows.reduce((most, row) => Math.max(most, row.revision), 0);
-    return `runs-${rows.length}-${highest}`;
+    const rows = this.#store.readAllExecutions()
+      .map((row) => `${row.id}@${row.revision}`)
+      .sort();
+    return `runs-${createHash("sha256").update(rows.join("\u0000")).digest("hex").slice(0, 16)}`;
   }
 
   #encode(payload: CursorPayload): string {

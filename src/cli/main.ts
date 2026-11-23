@@ -2088,6 +2088,11 @@ const dependencies: CliDependencies = {
       // reads, so a client and the CLI do not answer from different projections.
       search: unifiedSearch,
       diagnostics,
+      // `docs/host-connection-protocol.md` §HTTP surface: `POST /api/query` answers the workspace
+      // read model, and §HTTP surface requires its rows to be filtered before pagination. The
+      // query therefore authorizes against the same policy store the observation reader uses, so
+      // a session the reader may observe is a session the list may show.
+      policies,
       // `docs/host-connection-protocol.md` §HTTP surface: the panel reads the
       // document and saves it against a revision. The store and the writer are the
       // same file, so there is no second representation to disagree with.

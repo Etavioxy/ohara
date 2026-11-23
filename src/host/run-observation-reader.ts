@@ -1,7 +1,7 @@
 import type { ExecutionStore, ExecutionRole } from "../storage/execution-store.js";
 import type { ExecutionState } from "../run/control.js";
 import { parseReference } from "../storage/reference.js";
-import { storeEventSources, workspaceEventOf, type WorkspaceEvent } from "./observation-events.js";
+import { displayFactsOf, storeEventSources, workspaceEventOf, type WorkspaceEvent } from "./observation-events.js";
 
 export interface RunSnapshot {
   executions: {
@@ -67,11 +67,9 @@ export class RunObservationReader {
         ...(row.parentId === undefined ? {} : { parentId: row.parentId }),
         generation: row.activeGeneration, state: row.state as ExecutionState, revision: row.revision,
         // The snapshot is a third place a row becomes what a client sees, beside the single read
-        // and the run listing. A field carried by two of the three would reach a viewer only when
-        // it happened to arrive by the right path.
-        ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
-        ...(row.firstTaskSummary === undefined ? {} : { firstTaskSummary: row.firstTaskSummary }),
-        ...(row.direction === undefined ? {} : { direction: row.direction }),
+        // and the run listing. The three display facts are projected once in
+        // `displayFactsOf`, so a column cannot arrive by one path and be absent from another.
+        ...displayFactsOf(row),
         activeEntryRefs: active.flatMap((entryId) => {
           const reference = references.get(entryId);
           return reference === undefined ? [] : [reference];

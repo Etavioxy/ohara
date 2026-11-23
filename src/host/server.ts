@@ -12,6 +12,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { extname, join, normalize, resolve } from "node:path";
 import { HostEndpoint, type PublishedEndpoint } from "./endpoint.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
+import type { PolicyStore } from "../storage/policies.js";
 import type { DiagnosticStore, RecordedOutcome } from "../storage/diagnostics.js";
 import type { ConfigurationFileService } from "./configuration-service.js";
 import type { AuthenticatedUser, EditableInput, InputRevision } from "./inputs.js";
@@ -29,6 +30,7 @@ import {
   QueryRequestError,
   WorkspaceQuery,
 } from "./workspace-query.js";
+import { authorizesPolicy, executionPolicyRef } from "./execution-policy.js";
 import {
   ControlError,
   type ControlFailureCode,
@@ -52,6 +54,15 @@ export interface HostServerOptions {
   assetsDirectory?: string;
   /** The durable store, when the host has one; used to persist control state. */
   store?: ExecutionStore;
+  /**
+   * The policy store the session list authorizes against.
+   *
+   * `docs/host-connection-protocol.md` §HTTP surface requires a workspace query's rows to be
+   * "filtered before pagination or projection", so the route needs a grant per execution rather
+   * than the mere existence of a row. A host given a store but no policy store cannot answer that
+   * question, and it says so instead of listing rows no grant was checked against.
+   */
+  policies?: PolicyStore;
   /**
    * Issues a one-time pairing token for a browser to exchange.
    *
@@ -425,6 +436,15 @@ export class HostServer {
       });
       return;
     }
+    if (this.#options.policies === undefined) {
+      // Without the policy store the host cannot say which rows this principal may read, and
+      // listing them anyway would answer a narrower question than the contract asks.
+      this.#json(response, 503, {
+        code: "workspace_queries_unavailable",
+        message: "This host cannot authorize sessions, so it will not list them.",
+      });
+      return;
+    }
     let payload: Record<string, unknown>;
     try {
       payload = JSON.parse(await readBody(request)) as Record<string, unknown>;
@@ -464,7 +484,19 @@ export class HostServer {
 
     let result;
     try {
-      result = new WorkspaceQuery({ store: this.#options.store }).runs({
+      const policies = this.#options.policies;
+      result = new WorkspaceQuery({
+        store: this.#options.store,
+        hostId: this.#hostId,
+        access: {
+          // The same evaluation the observation reader performs: an execution's records are
+          // readable under the policy that names it, so a session the reader may observe is a
+          // session this list may show.
+          authorizeExecution: (principal, executionId) =>
+            authorizesPolicy(policies, principal, executionPolicyRef(executionId)),
+          policyRevision: () => policies.currentRevision(),
+        },
+      }).runs({
         selection: parseSessionSelection(payload["selection"]),
         ...(queryId === undefined ? {} : { queryId }),
         ...(cursor === undefined ? {} : { cursor }),
@@ -636,9 +668,11 @@ export class HostServer {
         "observe",
         // Advertised only when the route below is served.
         ...(this.#options.search === undefined ? [] : ["unified_search"]),
-        // `POST /api/query` reads sessions from the durable store, so the capability follows the
-        // store rather than a switch of its own: a host with no store has nothing to list.
-        ...(this.#options.store === undefined ? [] : ["workspace_queries"]),
+        // `POST /api/query` reads sessions from the durable store and authorizes each row, so the
+        // capability follows both: a host without either cannot answer the route.
+        ...(this.#options.store === undefined || this.#options.policies === undefined
+          ? []
+          : ["workspace_queries"]),
       ],
       configurationRevision: this.#options.configurationRevision?.() ?? "1",
     });

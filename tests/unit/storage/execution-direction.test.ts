@@ -104,8 +104,14 @@ describe("the Fork direction on the execution row", () => {
   it("rejects a direction outside the two the contract names", async () => {
     // `docs/run-lifecycle.md` §Control Interface types the field as `"retain_task" | "release_task"`.
     // A third value stored would be read back by a client that has no way to interpret it.
+    // `docs/testing/AGENTS.md`: "A check that expects failure asserts the specific failure: its
+    // code, its state, and what did not happen. 'It threw' is not an assertion." So: the CHECK
+    // constraint names the column, and the row is not written.
     const store = await storeWithSource();
-    expect(() => store.recordExecution({ ...fork, direction: "chat" as never })).toThrow();
+
+    expect(() => store.recordExecution({ ...fork, direction: "chat" as never }))
+      .toThrow(/CHECK constraint failed: direction/);
+    expect(store.readExecution("fork-1")).toBeUndefined();
     await store.close();
   });
 

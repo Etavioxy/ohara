@@ -105,6 +105,26 @@ export function publishStoredEvents(
   });
 }
 
+/**
+ * The display facts a row carries, projected once for every read path.
+ *
+ * `docs/storage.md` §Database relations holds these as storage facts, but a client never reads the
+ * store: it reads the frame or the snapshot this host builds. Stated once because the event frame,
+ * the run snapshot and the run listing all project the same three optional columns, and a column
+ * added to one of them and not the others would reach a viewer only by the right path.
+ *
+ * Each key is absent rather than defaulted: a row from an earlier build has no start time and no
+ * direction, and `docs/run-lifecycle.md` §Fork direction on the record makes that absence mean
+ * unknown rather than either direction.
+ */
+export function displayFactsOf(row: ExecutionRow): Pick<ExecutionFact, "startedAt" | "firstTaskSummary" | "direction"> {
+  return {
+    ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
+    ...(row.firstTaskSummary === undefined ? {} : { firstTaskSummary: row.firstTaskSummary }),
+    ...(row.direction === undefined ? {} : { direction: row.direction }),
+  };
+}
+
 export function executionFactOf(row: ExecutionRow): ExecutionFact {
   return {
     id: row.id,
@@ -113,9 +133,7 @@ export function executionFactOf(row: ExecutionRow): ExecutionFact {
     generation: row.activeGeneration,
     state: row.state,
     revision: row.revision,
-    ...(row.startedAt === undefined ? {} : { startedAt: row.startedAt }),
-    ...(row.firstTaskSummary === undefined ? {} : { firstTaskSummary: row.firstTaskSummary }),
-    ...(row.direction === undefined ? {} : { direction: row.direction }),
+    ...displayFactsOf(row),
   };
 }
 
