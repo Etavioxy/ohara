@@ -514,6 +514,35 @@ describe("Recent", () => {
     expect(back.recent?.map((entry) => entry.targetId)).toEqual(["ohara://report/r1?revision=8", "ohara://report/r1?revision=7"]);
   });
 
+  it("names one revision once when the reference already carries one", () => {
+    // The host addresses a revision through the reference's own `revision` parameter, so the reference
+    // a view holds can already name it. Appending a second parameter would leave two, and the key
+    // would name neither — the reader's reopened revision would read as a third object.
+    const opened = openView(emptyWorkspace("profile-1"), {
+      kind: "open", viewId: "view-report",
+      view: { hostId: "host-1", kind: "presentation", target: { recordRef: "ohara://report/r1?revision=7", revision: "7" }, viewState: {} },
+      placement: "tab",
+    }, { at: "2026-01-02T09:00:00.000Z", operationId: "op-1" }).snapshot;
+
+    expect(opened.recent?.map((entry) => entry.targetId)).toEqual(["ohara://report/r1?revision=7"]);
+  });
+
+  it("records no target for a reference whose revision it cannot place", () => {
+    // A reference with no query string this build can reach has no place to name a revision, and no
+    // other form for one is established. Recording the bare reference would collapse two revisions
+    // into one row; recording an invented spelling would store an identity nothing reads back.
+    const opened = openView(emptyWorkspace("profile-1"), {
+      kind: "open", viewId: "view-report",
+      view: { hostId: "host-1", kind: "presentation", target: { recordRef: "objects/ab/cdef", revision: "7" }, viewState: {} },
+      placement: "tab",
+    }, { at: "2026-01-02T09:00:00.000Z", operationId: "op-1" }).snapshot;
+
+    // Nothing was written — the list is the one it started with, which is no list at all — but the
+    // report tab still opened, so the omission is about the record and not about the view.
+    expect(opened.recent).toBeUndefined();
+    expect(opened.views).toHaveLength(2);
+  });
+
   it("is not written by reopening a tab or restoring a closed view", () => {
     // Neither path is an explicit open, which is the only writer the contract names.
     const first = opened();

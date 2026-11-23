@@ -472,14 +472,14 @@ function recentKindOf(view: Omit<ViewDescriptor, "viewId">): WorkspaceRecentEntr
  *
  * The contract's key is the target, and for a report it says the target is a report *revision*: two
  * revisions of one report are two things the reader opened, so a key that collapsed them would make
- * reopening one revision reopen the other. The revision is therefore part of the key where the view
- * carries one, and the reference alone is used only where the view records none.
+ * reopening one revision reopen the other.
  *
  * The revision is applied through the reference's own query string rather than by concatenation: a
- * reference may already carry one (`ohara://report/r1?revision=1` is how the host addresses a
- * revision), and appending would produce a second `revision` parameter that names neither. The
- * fragment fallback covers a reference this build cannot parse as a URL, which still has to key on
- * something stable rather than on the whole reference twice over.
+ * reference may already carry one, and appending would produce a second `revision` parameter that
+ * names neither. A reference that does not parse as a URL has no query string to set and no
+ * established fragment form either, so it records no target at all — the same answer
+ * `executionTargetOf` gives an unparseable execution reference. Inventing a spelling here would put
+ * an identity in the snapshot that nothing else in the build can read back.
  */
 function recentTargetOf(view: Omit<ViewDescriptor, "viewId">): string | undefined {
   const session = view.kind === "run" || view.kind === "fork"
@@ -495,7 +495,7 @@ function recentTargetOf(view: Omit<ViewDescriptor, "viewId">): string | undefine
     url.searchParams.set("revision", revision);
     return url.toString();
   } catch {
-    return `${reference}#revision=${encodeURIComponent(revision)}`;
+    return undefined;
   }
 }
 
