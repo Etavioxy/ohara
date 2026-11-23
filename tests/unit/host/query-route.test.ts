@@ -109,7 +109,6 @@ describe("POST /api/query runs", () => {
     const { origin, store, policies, token } = await listening();
     seed(store);
     authorizeAll(store, policies);
-    authorizeAll(store, policies);
 
     const { status, body } = await query(origin, token, {
       queryId: "q-1", kind: "runs", selection: { hostIds: [] }, pageSize: 20,
@@ -128,7 +127,6 @@ describe("POST /api/query runs", () => {
   it("continues the established order across pages without repeating or skipping a row", async () => {
     const { origin, store, policies, token } = await listening();
     seed(store);
-    authorizeAll(store, policies);
     authorizeAll(store, policies);
 
     const first = await query(origin, token, {
@@ -153,7 +151,6 @@ describe("POST /api/query runs", () => {
     // one list by another list's position.
     const { origin, store, policies, token } = await listening();
     seed(store);
-    authorizeAll(store, policies);
     authorizeAll(store, policies);
 
     const first = await query(origin, token, {
@@ -201,7 +198,6 @@ describe("POST /api/query runs", () => {
   it("excludes sessions that started outside the requested window", async () => {
     const { origin, store, policies, token } = await listening();
     seed(store);
-    authorizeAll(store, policies);
     authorizeAll(store, policies);
 
     const { body } = await query(origin, token, {
@@ -312,6 +308,28 @@ describe("POST /api/query runs", () => {
 
     expect(body.items).toEqual([]);
     expect(body.completeness).toBe("complete");
+  });
+
+  it("rejects an envelope missing queryId or pageSize", async () => {
+    // `docs/host-connection-protocol.md` §HTTP surface spells the envelope
+    // `{queryId, kind, selection, cursor?, pageSize}`: only `cursor` is optional. A host that
+    // filled in a missing identity or page size would answer a request the contract does not
+    // describe, and the client bug that produced it would stay hidden.
+    const { origin, store, policies, token } = await listening();
+    seed(store);
+    authorizeAll(store, policies);
+
+    const withoutId = await query(origin, token, {
+      kind: "runs", selection: { hostIds: [] }, pageSize: 20,
+    });
+    expect(withoutId.status).toBe(400);
+    expect(withoutId.body.code).toBe("malformed_input");
+
+    const withoutPageSize = await query(origin, token, {
+      queryId: "q-1", kind: "runs", selection: { hostIds: [] },
+    });
+    expect(withoutPageSize.status).toBe(400);
+    expect(withoutPageSize.body.code).toBe("malformed_input");
   });
 
   it("does not serve the route without a policy store to authorize against", async () => {

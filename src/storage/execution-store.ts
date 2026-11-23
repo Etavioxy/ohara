@@ -628,6 +628,14 @@ export class ExecutionStore {
    * so a client that never saw the snapshot can still add the identity.
    */
   recordExecution(row: ExecutionRow, announce?: { policyRef: string; recordedAt: string }): void {
+    // The column's `check` is the last line of defence, not the check a caller should meet: a
+    // write that reached SQLite would surface as a constraint failure whose wording is the
+    // database's, and `docs/run-lifecycle.md` §Control Interface names the two values a direction
+    // may take. Refusing here states that rule in this module's own terms, so the guarantee does
+    // not depend on which driver stored the row.
+    if (row.direction !== undefined && row.direction !== "retain_task" && row.direction !== "release_task") {
+      throw new Error(`direction must be retain_task or release_task, not ${String(row.direction)}`);
+    }
     this.#database
       .prepare(
         `insert into executions (id, root_run_id, role, parent_id, active_generation, state, revision, started_at, first_task_summary, direction)

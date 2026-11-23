@@ -466,8 +466,12 @@ export class HostServer {
       return;
     }
 
+    // `docs/host-connection-protocol.md` §HTTP surface spells the envelope
+    // `{queryId, kind, selection, cursor?, pageSize}`: only `cursor` is marked optional, so a
+    // request omitting the other two is not this shape. Defaulting them would answer a request the
+    // contract does not describe and hide the client bug that produced it.
     const pageSize = payload["pageSize"];
-    if (pageSize !== undefined && (typeof pageSize !== "number" || !Number.isInteger(pageSize) || pageSize <= 0)) {
+    if (typeof pageSize !== "number" || !Number.isInteger(pageSize) || pageSize <= 0) {
       this.#json(response, 400, { code: "malformed_input", message: "pageSize must be a positive integer." });
       return;
     }
@@ -477,8 +481,8 @@ export class HostServer {
       return;
     }
     const queryId = payload["queryId"];
-    if (queryId !== undefined && typeof queryId !== "string") {
-      this.#json(response, 400, { code: "malformed_input", message: "queryId must be a string." });
+    if (typeof queryId !== "string" || queryId.length === 0) {
+      this.#json(response, 400, { code: "malformed_input", message: "queryId must be a non-empty string." });
       return;
     }
 
@@ -498,9 +502,9 @@ export class HostServer {
         },
       }).runs({
         selection: parseSessionSelection(payload["selection"]),
-        ...(queryId === undefined ? {} : { queryId }),
+        queryId,
         ...(cursor === undefined ? {} : { cursor }),
-        ...(pageSize === undefined ? {} : { pageSize }),
+        pageSize,
         principalId,
       });
     } catch (error) {
