@@ -20,7 +20,7 @@
 
 import { ConfigurationFileService } from "../host/configuration-service.js";
 import type { ModelProfileRecord } from "../pi/model-profile.js";
-import { servesDeclaredModel } from "../pi/provider-configuration.js";
+import { providerRegistrationOf, servingModelOf } from "../pi/provider-configuration.js";
 
 /** The section `[profiles.<id>]` a profile is written under. */
 export function configuredProfile(
@@ -28,21 +28,6 @@ export function configuredProfile(
   profileId: string,
 ): ModelProfileRecord | undefined {
   return profileOf(new ConfigurationFileService(dataRoot).read().value, profileId);
-}
-
-/** The three fields a `[profiles.<id>]` section names, each present or not. */
-function sectionOf(
-  value: { [key: string]: unknown },
-  profileId: string,
-): { provider?: string; model?: string; credentialRef?: string } | undefined {
-  const profiles = value["profiles"];
-  if (typeof profiles !== "object" || profiles === null) return undefined;
-  const section = (profiles as Record<string, unknown>)[profileId];
-  if (typeof section !== "object" || section === null) return undefined;
-  const record = section as Record<string, unknown>;
-  const text = (key: string): string | undefined =>
-    typeof record[key] === "string" ? (record[key] as string) : undefined;
-  return { provider: text("provider"), model: text("model"), credentialRef: text("credential_ref") };
 }
 
 /** The same record, read from a document the caller has already parsed. */
@@ -98,21 +83,27 @@ function profileOf(value: { [key: string]: unknown }, profileId: string): ModelP
  * accepted. A profile the environment supplies instead — a scenario's, before there is a document — is
  * not this document's default and is not judged here.
  *
- * A section that names a provider and a model but no credential reference is refused too: it is not a
- * profile, and the first Run would fail at the reference rather than here.
+ * A section missing one of the three values is not a profile (`configuredProfile` says so), and that is
+ * not one of the two startup failures the contract names: `docs/pi-integration.md` §Model profile
+ * resolution puts "an unresolvable reference" in the launch lane, where the reference is what fails.
+ * Reporting it here would be a third startup failure no document owns.
+ *
+ * A declaration that is present and does not read is its own answer, not a catalog miss: the operator
+ * wrote where that provider points, and telling them a model name is wrong sends them to the wrong line.
  */
 export function profileRefusalOf(
   value: { [key: string]: unknown },
   environment: Record<string, string | undefined> = {},
 ): string | undefined {
-  const section = sectionOf(value, "default");
-  if (section === undefined) return undefined;
-  const { provider, model, credentialRef } = section;
-  if (provider === undefined || model === undefined) return undefined;
-  if (credentialRef === undefined) {
-    return "[profiles.default] names a provider and a model but no credential_ref, so it is not a profile";
+  const profile = profileOf(value, "default");
+  if (profile === undefined) return undefined;
+  const resolution = providerRegistrationOf(profile.provider, environment);
+  if (!resolution.ok) {
+    return resolution.refusal.source === "unreadable-declaration"
+      ? `${resolution.refusal.variable} is set but does not read as a provider configuration`
+      : `the model catalog does not serve ${profile.model} on ${profile.provider}`;
   }
-  return servesDeclaredModel(provider, model, environment)
+  return servingModelOf(resolution, profile.model)
     ? undefined
-    : `the model catalog does not serve ${model} on ${provider}`;
+    : `the model catalog does not serve ${profile.model} on ${profile.provider}`;
 }

@@ -82,6 +82,22 @@ describe("a toolset root with nothing registered", () => {
     expect(() => loadCatalogView(toolset)).toThrow(/cannot be read/);
   });
 
+  it("reads a sidecar it cannot parse as unresolved traits, not as no traits declared", async () => {
+    // `docs/tool-execution.md` §Command Traits: "A node whose traits cannot be resolved is unavailable
+    // rather than defaulted to read-only." An unparseable sidecar is that case, and an absent one is
+    // the ordinary case — a command need not declare traits. Absence is `ENOENT` here too.
+    const directory = await root();
+    const toolset = join(directory, "toolset");
+    await mkdir(join(toolset, "finance"), { recursive: true });
+    await writeFile(join(toolset, "finance", "e-tax"), "#!/bin/sh\nexit 0\n");
+    await writeFile(join(toolset, "finance", "e-tax.traits.json"), "{ not json\n");
+
+    const view = loadCatalogView(toolset);
+
+    expect([...view.executables]).toEqual(["finance/e-tax"]);
+    expect(view.traits.has("finance/e-tax"), "an unparseable sidecar read as declared traits").toBe(false);
+  });
+
   it("reports a root whose listing fails for a reason other than absence", async () => {
     // The failure has to be one this process reaches whatever privileges it runs with. Permission bits
     // are not that: a privileged runner reads a `0000` directory happily and the "unreadable" branch is

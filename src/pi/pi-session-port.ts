@@ -176,7 +176,7 @@ export class PiSessionPort implements SessionPort {
 
     const resolution = this.#options.providers.read(profile.provider);
     if (!resolution.ok) {
-      throw new Error(refusalMessageOf(profile.provider, resolution.refusal));
+      throw new Error(refusalMessageOf(resolution.provider, resolution.refusal));
     }
     const credential = this.#options.readCredential(profile.credentialRef);
     if (credential === undefined) {

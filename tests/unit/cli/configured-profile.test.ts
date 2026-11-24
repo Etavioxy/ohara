@@ -140,6 +140,17 @@ describe("the default profile against the catalog", () => {
     expect(refusalOf(dataRoot)).toBe("the model catalog does not serve house-1 on in-house");
   });
 
+  it("says nothing about a section that is not a profile", async () => {
+    // `configuredProfile` requires provider, model and credential reference together; a section missing
+    // one is not a profile, and `docs/pi-integration.md` §Model profile resolution puts an unresolvable
+    // reference in the launch lane. Reporting it at startup would be a third startup failure that no
+    // document names.
+    const dataRoot = await root();
+    await document(dataRoot, ["[profiles.default]", 'provider = "anthropic"', 'model = "claude-sonnet-4-5"']);
+
+    expect(refusalOf(dataRoot)).toBeUndefined();
+  });
+
   it("says nothing about a data root with no profile at all", async () => {
     // Onboarding may not have run yet; the seed writes a profile, so an absent one is not a wrong one.
     const dataRoot = await root();

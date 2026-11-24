@@ -7,7 +7,7 @@ import { startupConfigurationFailure } from "../../../src/cli/configuration-gate
 /**
  * What the host refuses to start on.
  *
- * `docs/views/app-configuration.md` §Configuration file gives two startup failures: "A ﬁle that fails
+ * `docs/views/app-configuration.md` §Configuration file gives two startup failures: "a file that fails
  * to parse is reported rather than replaced with defaults", and a model name the catalog does not
  * serve "is an explicit startup failure", per `docs/pi-integration.md` §Model profile resolution,
  * which adds that "nothing exempts a default". Both are `configuration_invalid` and both name the
@@ -65,18 +65,6 @@ describe("the startup configuration gate", () => {
     expect(failure?.code).toBe("configuration_invalid");
     expect(failure?.message).toContain("config.toml");
     expect(failure?.message).toContain("the model catalog does not serve claude-sonnet-4 on anthropic");
-  });
-
-  it("refuses a section that names a provider and a model but no credential reference", async () => {
-    // `configuredProfile` treats that section as no profile, which would let the host start and fail at
-    // the reference on the first Run — the outcome the gate exists to prevent.
-    const dataRoot = await root();
-    await document(dataRoot, ["[profiles.default]", 'provider = "anthropic"', 'model = "claude-sonnet-4-5"']);
-
-    const failure = gate(dataRoot);
-
-    expect(failure?.code).toBe("configuration_invalid");
-    expect(failure?.message).toContain("no credential_ref");
   });
 
   it("judges a declared provider by its own model list, not the catalog's", async () => {

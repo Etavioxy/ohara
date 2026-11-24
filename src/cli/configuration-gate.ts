@@ -2,7 +2,7 @@
  * Whether the host may start on the configuration document it finds.
  *
  * `docs/views/app-configuration.md` §Configuration file gives two startup failures and they are the
- * same failure to the reader: a document this host cannot use. "A ﬁle that fails to parse is reported
+ * same failure to the reader: a document this host cannot use. "a file that fails to parse is reported
  * rather than replaced with defaults" — serving defaults silently is the same silent substitution as
  * clamping — and a model name the catalog does not serve "is an explicit startup failure".
  * `docs/pi-integration.md` §Model profile resolution adds that "nothing exempts a default".
@@ -44,6 +44,8 @@ export function startupConfigurationFailure(
       message: `${document.path}:${firstParseError.line}:${firstParseError.column}: ${firstParseError.message}`,
     };
   }
+  // The second startup failure, and only that one: a section that is not a profile is not this
+  // document's default, and its reference fails in the launch lane where the contract puts it.
   const refusal = profileRefusalOf(document.value, environment);
   return refusal === undefined
     ? undefined

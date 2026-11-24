@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -64,6 +65,7 @@ function portFor(root: string, overrides: Partial<PiSessionPortOptions> = {}): P
         providerId === "ohara-stub"
           ? {
               ok: true as const,
+              provider: providerId,
               // A declaration names the endpoint, the request shape and the model list, which is what
               // makes the stub a provider this host can open a session on.
               source: "declared" as const,
@@ -85,7 +87,7 @@ function portFor(root: string, overrides: Partial<PiSessionPortOptions> = {}): P
                 ],
               },
             }
-          : { ok: false as const, refusal: { source: "unknown-provider" as const } },
+          : { ok: false as const, provider: providerId, refusal: { source: "unknown-provider" as const } },
     },
     resolveResources: () => ({ cwd: root, agentDir: join(root, "agent"), tools: ["read"] }),
     sessionsDir: join(root, "sessions"),
@@ -186,9 +188,22 @@ describe("PiSessionPort construction", () => {
 
   it("fails before a session exists when the provider is not configured", async () => {
     const root = await temporaryRoot();
-    const port = portFor(root, { providers: { read: () => ({ ok: false, refusal: { source: "unknown-provider" } }) } });
+    const port = portFor(root, {
+      providers: {
+        read: (providerId) => ({ ok: false, provider: providerId, refusal: { source: "unknown-provider" } }),
+      },
+    });
 
-    await expect(port.open(launch)).rejects.toThrow(/not configured/);
+    // The refusal names what to fix, and the code is its first segment because onboarding's report
+    // reads the code from there. A check of the sentence alone could not tell a code from prose.
+    const failure = await port.open(launch).then(() => undefined, (error: unknown) => error as Error);
+    const [code, ...rest] = (failure?.message ?? "").split(":");
+    expect(code).toBe("provider_not_configured");
+    expect(rest.join(":")).toContain("is not configured on this host");
+    // And the failure came before anything could be opened: the port resolves the profile and the
+    // provider first, so nothing was written for this launch — not even the directory a session file
+    // would live in.
+    expect(existsSync(join(root, "sessions"))).toBe(false);
   }, 30_000);
 
   it("reopens the native file the port opened and reads back the same identity", async () => {

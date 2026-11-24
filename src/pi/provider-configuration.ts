@@ -93,8 +93,8 @@ export type ProviderRefusal =
  * - a provider the catalog does not serve and the host was not given is `unknown-provider`.
  */
 export type ProviderResolution =
-  | { ok: true; config: ProviderConfig; source: "declared" | "catalogued" }
-  | { ok: false; refusal: ProviderRefusal };
+  | { ok: true; provider: string; config: ProviderConfig; source: "declared" | "catalogued" }
+  | { ok: false; provider: string; refusal: ProviderRefusal };
 
 export function providerRegistrationOf(
   providerId: string,
@@ -104,39 +104,34 @@ export function providerRegistrationOf(
   if (environment[variable] !== undefined) {
     const config = providerConfigurationOf(providerId, environment);
     return config === undefined
-      ? { ok: false, refusal: { source: "unreadable-declaration", variable } }
-      : { ok: true, config, source: "declared" };
+      ? { ok: false, provider: providerId, refusal: { source: "unreadable-declaration", variable } }
+      : { ok: true, provider: providerId, config, source: "declared" };
   }
   // `docs/pi-integration.md` §Model profile resolution: a built-in provider "resolves without any
   // extra declaration", and the catalog is read in the integration module
   // (`src/pi/model-catalog.ts`) rather than here.
   return cataloguedProviders().includes(providerId)
-    ? { ok: true, config: {}, source: "catalogued" }
-    : { ok: false, refusal: { source: "unknown-provider" } };
+    ? { ok: true, provider: providerId, config: {}, source: "catalogued" }
+    : { ok: false, provider: providerId, refusal: { source: "unknown-provider" } };
 }
 
 /**
- * Whether `provider` serves `model`, as this host would register it.
+ * Whether a provider serves `model`, given the resolution the host would register.
  *
- * The catalog is not the whole answer once a declaration exists: a declared `models` list replaces the
- * catalog's for that provider, so `docs/pi-integration.md` §Model profile resolution's "the host
- * resolves the model by that name" is true of whatever the registration ends up holding. Judging a
- * declared provider by the catalog alone would refuse a launch the host would have accepted — the
- * second copy of the catalog rule, this time on the other side.
+ * One rule, two readers: the startup gate asks whether the default profile would launch, and the launch
+ * asks the same question of the same resolution, so they cannot disagree. The catalog is not the whole
+ * answer once a declaration exists — a declared `models` list replaces the catalog's for that provider
+ * (`docs/pi-integration.md` §Model profile resolution: "the host resolves the model by that name",
+ * whatever the registration ends up holding).
  */
-export function servesDeclaredModel(
-  provider: string,
-  model: string,
-  environment: Record<string, string | undefined>,
-): boolean {
-  const resolution = providerRegistrationOf(provider, environment);
+export function servingModelOf(resolution: ProviderResolution, model: string): boolean {
   if (!resolution.ok) return false;
-  if (resolution.source === "catalogued") return servesModel(provider, model);
   const declared = resolution.config.models;
   // A declaration that names no models is a declaration about the endpoint and request shape only, so
   // the provider serves what the runtime serves for it.
-  if (declared === undefined) return servesModel(provider, model);
-  return declared.some((entry) => entry.id === model);
+  return declared === undefined
+    ? servesModel(resolution.provider, model)
+    : declared.some((entry) => entry.id === model);
 }
 
 /**

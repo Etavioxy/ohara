@@ -32,16 +32,33 @@ export class CatalogViewError extends Error {
   }
 }
 
-/** The traits a command declares, read from its sidecar file. */
+/**
+ * The traits a command declares, read from its sidecar file.
+ *
+ * `docs/tool-execution.md` §Command Traits: "A node whose traits cannot be resolved is unavailable
+ * rather than defaulted to read-only." So a sidecar that is absent, does not parse or does not have the
+ * declared shape answers `undefined` — and a command whose traits cannot be resolved is then listed
+ * without traits rather than admitted as harmless.
+ */
 function traitsOf(root: string, path: string): CommandTraits | undefined {
+  let raw: string;
   try {
-    const raw = readFileSync(join(root, `${path}.traits.json`), "utf8");
-    const parsed = JSON.parse(raw) as Partial<CommandTraits>;
-    if (!Array.isArray(parsed.effects) || !Array.isArray(parsed.resourceClasses)) return undefined;
-    return { effects: parsed.effects, resourceClasses: parsed.resourceClasses };
+    raw = readFileSync(join(root, `${path}.traits.json`), "utf8");
+  } catch (error) {
+    // Absence is the ordinary case: a command need not declare traits. A sidecar this process cannot
+    // read is not that absence, and reporting it as one would mark the command unavailable without
+    // saying why — the same rule the walk applies to the catalog itself.
+    if (isAbsent(error)) return undefined;
+    throw new CatalogViewError(`the traits of ${path} cannot be read`, { cause: error });
+  }
+  let parsed: Partial<CommandTraits>;
+  try {
+    parsed = JSON.parse(raw) as Partial<CommandTraits>;
   } catch {
     return undefined;
   }
+  if (!Array.isArray(parsed.effects) || !Array.isArray(parsed.resourceClasses)) return undefined;
+  return { effects: parsed.effects, resourceClasses: parsed.resourceClasses };
 }
 
 /**

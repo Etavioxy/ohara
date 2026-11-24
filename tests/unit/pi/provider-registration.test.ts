@@ -20,7 +20,7 @@ describe("registering a provider", () => {
   it("takes the host's declaration when there is one", () => {
     const declared = { baseUrl: "https://example.invalid/v1", api: "openai-completions" };
     expect(providerRegistrationOf("stub", { OHARA_PROVIDER_STUB: JSON.stringify(declared) }))
-      .toEqual({ ok: true, config: declared, source: "declared" });
+      .toEqual({ ok: true, provider: "stub", config: declared, source: "declared" });
   });
 
   it("registers a built-in provider with no declaration, adding only the credential", () => {
@@ -29,7 +29,7 @@ describe("registering a provider", () => {
     // the providers Pi itself serves.
     expect(cataloguedProviders()).toContain("anthropic");
     expect(providerConfigurationOf("anthropic", {})).toBeUndefined();
-    expect(providerRegistrationOf("anthropic", {})).toEqual({ ok: true, config: {}, source: "catalogued" });
+    expect(providerRegistrationOf("anthropic", {})).toEqual({ ok: true, provider: "anthropic", config: {}, source: "catalogued" });
   });
 
   it("reports a custom provider that is not declared as unknown, not as unreadable", () => {
@@ -37,14 +37,14 @@ describe("registering a provider", () => {
     // and there is no variable to fix: reporting it as an unreadable declaration would send the reader
     // looking for a value they never wrote.
     expect(providerRegistrationOf("in-house", {}))
-      .toEqual({ ok: false, refusal: { source: "unknown-provider" } });
+      .toEqual({ ok: false, provider: "in-house", refusal: { source: "unknown-provider" } });
   });
 
   it("reports a declaration that does not parse as the variable to fix", () => {
     // The declaration is the host's own statement about where that provider points, so a broken one is
     // reported by name rather than replaced by the catalog entry.
     expect(providerRegistrationOf("anthropic", { OHARA_PROVIDER_ANTHROPIC: "not json" }))
-      .toEqual({ ok: false, refusal: { source: "unreadable-declaration", variable: "OHARA_PROVIDER_ANTHROPIC" } });
+      .toEqual({ ok: false, provider: "anthropic", refusal: { source: "unreadable-declaration", variable: "OHARA_PROVIDER_ANTHROPIC" } });
   });
 
   it("keeps a catalogued registration apart from one the host declared", () => {
@@ -52,7 +52,7 @@ describe("registering a provider", () => {
     // what tells them apart, and it decides which model list the host consults: a declared `models`
     // list replaces the catalog's for that provider.
     expect(providerRegistrationOf("stub", { OHARA_PROVIDER_STUB: "{}" }))
-      .toEqual({ ok: true, config: {}, source: "declared" });
-    expect(providerRegistrationOf("anthropic", {})).toEqual({ ok: true, config: {}, source: "catalogued" });
+      .toEqual({ ok: true, provider: "stub", config: {}, source: "declared" });
+    expect(providerRegistrationOf("anthropic", {})).toEqual({ ok: true, provider: "anthropic", config: {}, source: "catalogued" });
   });
 });

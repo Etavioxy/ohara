@@ -34,7 +34,7 @@ function portOptions(overrides: Partial<PiSessionPortOptions> = {}): PiSessionPo
       }),
     },
     credentials: { isAvailable: () => true },
-    providers: { read: () => ({ ok: false, refusal: { source: "unknown-provider" } }) },
+    providers: { read: (providerId) => ({ ok: false, provider: providerId, refusal: { source: "unknown-provider" } }) },
     resolveResources: () => ({ cwd: "/tmp/work", agentDir: "/tmp/agent", tools: ["read"] }),
     sessionsDir: "/tmp/sessions",
     readCredential: () => "stub-key",
