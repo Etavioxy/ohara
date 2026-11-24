@@ -6,7 +6,10 @@ import { HostServer, type HostServerOptions } from "../host/server.js";
 import { ObservationEndpoint, type ObservationEndpointOptions } from "../host/observation.js";
 import { connectionLimitsFrom } from "../host/connection-limits.js";
 import { InMemoryPairingTokens } from "../host/pairing.js";
-import { inputEditorFor } from "../host/inputs.js";
+import { inputEditorFor, seedInputs } from "../host/inputs.js";
+import { seedConfiguration } from "../host/configuration-file.js";
+import { ConfigurationFileService, configurationRevision } from "../host/configuration-service.js";
+import { AuditLog } from "../storage/audit-log.js";
 import { CursorCodec } from "../storage/cursor.js";
 import { ScenarioKernel } from "./scenario-kernel.js";
 import { loadScenarioPack } from "./feature-packs.js";
@@ -83,6 +86,14 @@ export class ScenarioHost {
         if (host === undefined) throw new ScenarioError("scenario_closed");
         return host.kernel;
       };
+      // First run writes the two input placeholders and the configuration document, which is what
+      // `docs/views/app-configuration.md` §Configuration file makes one act. Without it the host
+      // serves a data root the application can read but that holds nothing to read: the input
+      // editor would open on a missing file and the New Run dialog would report an unresolved
+      // profile for every scenario, which is a fact about this harness rather than about the
+      // scenario.
+      seedInputs(root);
+      seedConfiguration(root);
       const hostOptions: HostServerOptions = {
         port: options.port,
         pairing,
@@ -91,6 +102,26 @@ export class ScenarioHost {
         // The scenario host serves the same route a real host does, over its own data root, so an
         // editor opened against a scripted host is not claiming a capability it lacks.
         inputs: inputEditorFor(root),
+        // `docs/host-connection-protocol.md` §HTTP surface lists the read and the
+        // revision-checked update, and `docs/views/app-configuration.md` makes the file the only
+        // representation: the panel edits it and the host reads it. Serving the route over the
+        // same root the inputs live in is what lets a scenario reach a resolved model profile.
+        configuration: new ConfigurationFileService(root),
+        configurationRevision: () => configurationRevision(new ConfigurationFileService(root).read().text),
+        // `docs/storage.md` §Audit log makes `configuration` a subject kind whose entry commits
+        // with the change, and a scenario host that served a save without recording one would be
+        // claiming a guarantee this build does not keep on that path.
+        auditConfigurationSave: ({ revision, previousRevision }) => {
+          const log = new AuditLog(current().store);
+          log.append({
+            subjectKind: "configuration",
+            subjectId: "config.toml",
+            revision,
+            actorId: "host-user",
+            at: new Date().toISOString(),
+            change: { previousRevision },
+          });
+        },
         get control() { return current().control; },
         get store() { return current().store; },
         // The session list authorizes each row against the execution's own policy, and the scenario
