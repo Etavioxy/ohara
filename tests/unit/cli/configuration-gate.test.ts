@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startupConfigurationFailure } from "../../../src/cli/configuration-gate.js";
 import { ConfigurationFileService } from "../../../src/host/configuration-service.js";
+import { modelResolutionOf, providerRegistrationOf } from "../../../src/pi/provider-configuration.js";
 
 /**
  * What the host refuses to start on.
@@ -112,23 +113,27 @@ describe("the startup configuration gate", () => {
   });
 
   it("leaves a declaration the runtime will not compose to the launch, not to the catalog", async () => {
-    // The reader accepts this document and the seeded model name is one the catalog serves, so the
-    // catalog is not in question: Pi refuses to compose the declaration itself. Reporting "the catalog
-    // does not serve claude-sonnet-4-5 on anthropic" would assert something false about the catalog and
-    // send the operator to the wrong line, so the answer is deferred to the launch, which names the
-    // environment variable.
+    // The reader accepts this document; Pi then refuses to build a provider from it, because a chat model
+    // needs an `api`. Nothing about the catalog is in question, so reporting "the catalog does not serve
+    // house-1" would assert something false and send the operator to the wrong line. The provider is one
+    // the catalog does not carry, which is what makes Pi compose the provider from the declaration alone.
     const dataRoot = await root();
     await document(dataRoot, [
       "[profiles.default]",
-      'provider = "anthropic"',
-      'model = "claude-sonnet-4-5"',
-      'credential_ref = "ohara://credential/anthropic"',
+      'provider = "in-house"',
+      'model = "house-1"',
+      'credential_ref = "ohara://credential/in-house"',
     ]);
-    // No `api`: `registerProvider` throws "no api specified" for a chat model, so the runtime never
-    // composes this registration.
-    const declared = { models: [{ id: "claude-sonnet-4-5", name: "claude-sonnet-4-5" }] };
+    const declared = { models: [{ id: "house-1", name: "house-1" }] };
+    // The premise is checked rather than assumed: the declaration has to be one the reader takes and the
+    // runtime refuses, or the answer below says nothing about either. Measured — Pi refuses this one and
+    // composes the same shape for a catalogued provider, which is why the provider is not `anthropic`.
+    await expect(modelResolutionOf(
+      providerRegistrationOf("in-house", { OHARA_PROVIDER_IN_HOUSE: JSON.stringify(declared) }),
+      "house-1",
+    )).resolves.toBe("unusable-declaration");
 
-    expect(await gate(dataRoot, { OHARA_PROVIDER_ANTHROPIC: JSON.stringify(declared) })).toBeUndefined();
+    expect(await gate(dataRoot, { OHARA_PROVIDER_IN_HOUSE: JSON.stringify(declared) })).toBeUndefined();
   });
 
   it("refuses a document it cannot read rather than starting on compiled defaults", async () => {

@@ -1936,16 +1936,20 @@ const dependencies: CliDependencies = {
         // The row and the file have to agree: an event names its generation, and a
         // generation row that pointed at a session the branch did not produce would
         // make every later observation disagree with the file on disk.
+        const branchSessionIdentity = sessionFileIdentity(branch.branchSessionPath);
         store.recordGeneration({
           executionId,
           generation,
           // The branch file is the identity the new generation continues from, so the
           // row names it rather than the source session the branch was cut out of.
-          sessionId: sessionFileIdentity(branch.branchSessionPath),
+          sessionId: branchSessionIdentity,
           scopeRef: "ohara://scope/main?revision=1",
           configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
           readPolicies: [],
-          state: "running",
+          // A branch whose file names no session is not a generation anything can continue: the
+          // constructor just wrote the file, so an empty identity is a corrupt branch, and a `running`
+          // row for it would be a generation no prompt could ever reach.
+          state: branchSessionIdentity === "" ? "failed" : "running",
         });
         // `docs/run-lifecycle.md` §Session-branch construction: "The host opens the
         // resulting file with a separate SessionManager, creates an AgentSession with the

@@ -9,8 +9,12 @@
  *
  * The catalog is read from the package rather than listed here, and it lives here rather than in a
  * caller because the same document's header keeps Pi-specific API knowledge in the integration module.
- * A copy elsewhere would be a second catalog, and the one that drifted would decide which providers
- * and models the host refuses.
+ *
+ * The host refuses a name through the runtime — `modelResolutionOf` registers the provider and asks
+ * `getModel`, which is the same call a launch makes. `servesModel` below is that question answered from
+ * the catalog's own list, and nothing in production reads it: two ways to answer would be two answers,
+ * and the one that drifted would decide what the host refuses. It is kept for the checks that have to
+ * state what Pi's catalog carries without standing up a runtime.
  */
 
 import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";

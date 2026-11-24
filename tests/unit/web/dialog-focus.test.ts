@@ -141,28 +141,80 @@ describe("keeping a modal in step with its visibility", () => {
 /**
  * A close event can arrive after the dialog has been reopened.
  *
- * `HTMLDialogElement.close()` sets `open` to false synchronously but dispatches the `close` event
- * later, so a caller that closes and reopens within one task sees the reopen first and the close
+ * `HTMLDialogElement.close()` sets `open` to false synchronously but dispatches the `close` event as a
+ * later task, so a caller that closes and reopens within one task sees the reopen first and the close
  * event second. The event belongs to the earlier close, and a handler that treats it as the reader
- * closing the dialog closes what was just opened — the failure this rule names.
+ * closing the dialog closes what was just opened.
+ *
+ * The double below reproduces that ordering rather than flipping a flag: it queues the event, as the
+ * platform does, so a test can dispatch it after the reopen and read what the rule says about it.
  */
-describe("a close event that outlived its close", () => {
-  it("is not the reader's close while the dialog is open again", () => {
-    const dialog = createModal();
-    dialog.showModal();
+function createQueuedModal(): ModalDialog & {
+  onClose?: () => void;
+  dispatchQueuedClose(): void;
+  queued(): number;
+} {
+  const element = {
+    open: false,
+    queuedCloses: [] as (() => void)[],
+    showModal() {
+      element.open = true;
+    },
+    close() {
+      element.open = false;
+      // The platform's ordering, not a simplification: the event is a later task.
+      element.queuedCloses.push(() => {
+        element.onClose?.();
+      });
+    },
+    onClose: undefined as (() => void) | undefined,
+    dispatchQueuedClose() {
+      const next = element.queuedCloses.shift();
+      next?.();
+    },
+    queued() {
+      return element.queuedCloses.length;
+    },
+  };
+  return element;
+}
 
-    expect(closedOnItsOwn(dialog)).toBe(false);
+describe("a close event that outlived its close", () => {
+  it("is not the reader's close when the dialog was reopened before the event arrived", () => {
+    const dialog = createQueuedModal();
+    let readerClosed = 0;
+    dialog.onClose = () => {
+      if (closedOnItsOwn(dialog)) readerClosed += 1;
+    };
+
+    // Escape closes it, the stagger closes the queued event…
+    dialog.showModal();
+    dialog.close();
+    // …and the next chord reopens it before that event runs.
+    dialog.showModal();
+    dialog.dispatchQueuedClose();
+
+    expect(readerClosed, "a close event from the previous close was taken as the reader's").toBe(0);
+    expect(dialog.queued()).toBe(0);
   });
 
-  it("is the reader's close when the dialog is closed", () => {
-    const dialog = createModal();
+  it("is the reader's close when the dialog stayed closed", () => {
+    const dialog = createQueuedModal();
+    let readerClosed = 0;
+    dialog.onClose = () => {
+      if (closedOnItsOwn(dialog)) readerClosed += 1;
+    };
 
-    expect(closedOnItsOwn(dialog)).toBe(true);
+    dialog.showModal();
+    dialog.close();
+    dialog.dispatchQueuedClose();
+
+    expect(readerClosed).toBe(1);
   });
 
   it("does not answer for a dialog that has not mounted", () => {
-    // The event can only come from an element, so there is nothing to attribute it to; the caller's
-    // own state is then the only account of it.
+    // The event can only come from an element, so there is nothing to attribute it to; the caller's own
+    // state is then the only account of it.
     expect(closedOnItsOwn(undefined)).toBe(true);
   });
 });
