@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import { cataloguedProviders } from "../../../src/pi/model-catalog.js";
+import { verificationTargetOf } from "../../../src/cli/provider-verification.js";
+
+/**
+ * The provider a verification call is sent to.
+ *
+ * `docs/pi-integration.md` §Model profile resolution: "A built-in provider resolves without any extra
+ * declaration: when `provider` names an entry in Pi's own catalog, the host resolves the model by that
+ * name and supplies only the value taken from the credential reference. A custom provider needs a
+ * provider configuration on the host side..."
+ *
+ * This is the step onboarding's verification takes before it sends anything, so a refusal here is the
+ * `provider_not_configured` a user meets — and a built-in provider must not meet it in an environment
+ * that declares nothing.
+ */
+describe("the target of an onboarding verification", () => {
+  it("resolves a built-in provider with no declaration in the environment", async () => {
+    // The environment is the one a fresh machine has: nothing named `OHARA_PROVIDER_*`.
+    expect(cataloguedProviders()).toContain("anthropic");
+
+    const target = await verificationTargetOf(
+      { provider: "anthropic", model: "claude-sonnet-4-5", credential: "sk-probe" },
+      {},
+    );
+
+    // The model is the one the configuration chose, not a neighbouring model picked on its behalf.
+    expect(target.model.id).toBe("claude-sonnet-4-5");
+    expect(target.model.provider).toBe("anthropic");
+  });
+
+  it("refuses a custom provider the host was not told about", async () => {
+    // The other half of the same rule: a provider the catalog does not serve needs a declaration, and
+    // its absence is the launch failure rather than a registration with no endpoint.
+    await expect(verificationTargetOf(
+      { provider: "in-house", model: "house-1", credential: "sk-probe" },
+      {},
+    )).rejects.toThrow(/provider_not_configured: in-house/);
+  });
+
+  it("refuses a model name the provider does not serve", async () => {
+    // "A name the catalog does not offer is an explicit launch failure rather than a fallback to a
+    // neighbouring model." The provider is one it can register, so the refusal that comes back is the
+    // one about the name.
+    await expect(verificationTargetOf(
+      { provider: "anthropic", model: "claude-nonesuch-9", credential: "sk-probe" },
+      {},
+    )).rejects.toThrow(/model_unavailable: claude-nonesuch-9/);
+  });
+});

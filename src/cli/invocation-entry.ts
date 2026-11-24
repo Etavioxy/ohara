@@ -18,9 +18,10 @@ if (path === undefined) {
   process.stderr.write("usage: _ <catalog-path> [args...]\n");
   process.exitCode = 2;
 } else {
-  // The catalog and the execution scope are read from the host's configuration.
-  // An empty catalog is not a default: it would make every path unavailable while
-  // looking like a working entry point.
+  // The catalog and the execution scope are read from the host's configuration. An empty catalog is
+  // the ordinary state of a machine with no managed CLI registered yet — `docs/tool-execution.md`
+  // §Existing tools and CLI discovery — so it is read, and every path is then refused by the entry
+  // point itself with the reason, rather than by this line failing to start.
   const view = loadCatalogView(
     process.env["OHARA_TOOLSET_ROOT"] ?? join(homedir(), ".local", "share", "ohara", "toolset"),
   );

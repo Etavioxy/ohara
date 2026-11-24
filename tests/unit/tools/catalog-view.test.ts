@@ -1,22 +1,21 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { loadCatalogView } from "../../../src/tools/catalog-view.js";
+import { CatalogViewError, loadCatalogView } from "../../../src/tools/catalog-view.js";
 
 /**
  * A missing toolset root and an empty one.
  *
- * `docs/tool-execution.md` §Existing tools and CLI discovery: "The toolset root is the `toolset/`
- * directory under the data root... A root that does not exist reads as no registered entries: a
- * data root with no managed CLI registered yet is a normal starting state, not a fault. A root that
- * exists but holds no entries reads as empty too. The host neither creates the directory on the
- * user's behalf nor refuses to start because it is empty."
+ * `docs/tool-execution.md` §Existing tools and CLI discovery: "A root that does not exist reads as no
+ * registered entries: a data root with no managed CLI registered yet is a normal starting state, not
+ * a fault. A root that exists but holds no entries reads as empty too. The host neither creates the
+ * directory on the user's behalf nor refuses to start because it is empty."
  *
  * So the two states are one answer, and the answer is a catalog with nothing in it — not an error,
- * and not a host that will not start. A root that cannot be read for another reason is still an
- * error: permission denied is not a catalog with no entries, and reporting it as one would hide a
- * data root the host cannot use.
+ * and not a host that will not start. A root whose listing fails for a reason that is *not* absence is
+ * still reported: that is a data root the host cannot use, and answering "no entries" for it would
+ * report a working catalog over a directory it never read.
  */
 const roots: string[] = [];
 
@@ -70,18 +69,24 @@ describe("a toolset root with nothing registered", () => {
     expect(view.commandPaths).toContain("finance/tax/*");
   });
 
-  it("reports a root it may not read rather than calling it empty", async () => {
-    // A permission failure is not the normal starting state: the host can see that the directory is
-    // there and cannot enter it, and answering "no entries" would report a usable catalog for a data
-    // root this process cannot use. The mode is restored so the temporary directory can be removed.
+  it("reports a root whose listing fails for a reason other than absence", async () => {
+    // The failure has to be one this process reaches whatever privileges it runs with. Permission bits
+    // are not that: a privileged runner reads a `0000` directory happily and the "unreadable" branch is
+    // never entered, so the check would pass without exercising it. A name too long to address fails
+    // the same way for every caller, and it is not the absent-root state the contract calls normal.
     const directory = await root();
-    const toolset = join(directory, "toolset");
-    await mkdir(toolset);
-    await chmod(toolset, 0o000);
+    const unaddressable = join(directory, "a".repeat(300));
+
+    expect(() => loadCatalogView(unaddressable)).toThrow(CatalogViewError);
+    expect(() => loadCatalogView(unaddressable)).toThrow(/the toolset catalog cannot be read/);
+    // And it reports, rather than returning the empty catalog it fell back to before: a caller that
+    // received zero entries could not tell this from a machine with no managed CLI registered.
+    let returned: unknown;
     try {
-      expect(() => loadCatalogView(toolset)).toThrow();
-    } finally {
-      await chmod(toolset, 0o700);
+      returned = loadCatalogView(unaddressable);
+    } catch {
+      returned = "refused";
     }
+    expect(returned, "an unreadable root answered with a catalog of zero entries").toBe("refused");
   });
 });

@@ -10,9 +10,9 @@
  * `docs/tool-execution.md` §Existing tools and CLI discovery makes that a normal
  * starting state: "a data root with no managed CLI registered yet is a normal
  * starting state, not a fault... The host neither creates the directory on the
- * user's behalf nor refuses to start because it is empty." A root that exists and
- * cannot be read for another reason is still reported — permission denied is a data
- * root this host cannot use, not a catalog with nothing in it.
+ * user's behalf nor refuses to start because it is empty." A directory this host
+ * cannot read is still reported, at the root or under it — the same rule at every
+ * depth, so a catalog that was only partly walkable is not served as the whole one.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -62,13 +62,12 @@ export function loadCatalogView(root: string): LoadedCatalogView {
     try {
       entries = readdirSync(absolute);
     } catch (error) {
-      if (relative === "") {
-        // The root itself. A missing one is the normal starting state, and so is an existing one with
-        // nothing in it; anything else is a root this host cannot use.
-        if (isMissing(error)) return;
-        throw new CatalogViewError(`the toolset root cannot be read: ${root}`, { cause: error });
-      }
-      return;
+      // Absence at any depth is not a fault: the root may not have been created yet, and a category
+      // may have been removed while this walk was running. Anything else — permission denied, a name
+      // the filesystem will not address — is a catalog this host did not read, and answering with the
+      // part it managed to see would report a complete catalog over an incomplete one.
+      if (isMissing(error)) return;
+      throw new CatalogViewError(`the toolset catalog cannot be read at ${relative || "."}`, { cause: error });
     }
     for (const entry of entries) {
       if (entry.startsWith(".") || entry.endsWith(".traits.json")) continue;
@@ -78,6 +77,7 @@ export function loadCatalogView(root: string): LoadedCatalogView {
       try {
         stats = statSync(childAbsolute);
       } catch {
+        // Listed a moment ago and gone now: a registration removed mid-walk, not a catalog failure.
         continue;
       }
       if (stats.isDirectory()) {

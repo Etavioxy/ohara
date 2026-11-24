@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
 import { parseToml } from "../../../src/host/toml.js";
-import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
+import { cataloguedProviders, servesModel } from "../../../src/pi/model-catalog.js";
 
 const roots: string[] = [];
 
@@ -109,16 +109,24 @@ describe("the first-run configuration file", () => {
     // would agree with a seed nobody can launch and pass anyway.
     const dataRoot = await root();
     seedConfiguration(dataRoot);
-    const text = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
-    const model = /^model\s*=\s*"([^"]+)"/m.exec(text)?.[1];
+    const parsed = parseToml(await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8"));
+    // Read through the parser the host reads the file with, not a regex over the text: the seed is a
+    // document, and what the host sees is the parsed value.
+    const profile = parsed.value["profiles"] as { default?: { provider?: string; model?: string } } | undefined;
+    const provider = profile?.default?.provider;
+    const model = profile?.default?.model;
     expect(model, "the seeded document names no model").toBeDefined();
+    expect(provider, "the seeded document names no provider").toBeDefined();
 
-    const served = getBuiltinModels("anthropic").map((entry: { id: string }) => entry.id);
-    expect(served, "the catalog fixture is empty, so this check cannot fail").not.toEqual([]);
-    expect(served, `the seeded model ${String(model)} is not in the catalog`).toContain(model);
-    // The undated form, which is how the name survives a catalog regeneration. A dated identifier
-    // ends in `YYYYMMDD`; the undated one is a prefix of it, so a "starts with" check would call the
-    // seed dated merely because a dated snapshot exists beside it.
+    // The host's own reader of the catalog answers whether the name is one it serves, so this check
+    // and the startup refusal consult one list: a separate one here could pass while startup refused.
+    expect(cataloguedProviders(), `the catalog serves no provider named ${String(provider)}`)
+      .toContain(provider);
+    expect(servesModel(String(provider), String(model)), `the seeded model ${String(model)} is not served`)
+      .toBe(true);
+    // The undated form, which is how the name survives a catalog regeneration. A dated identifier ends
+    // in `YYYYMMDD`; the undated one is a prefix of it, so a "starts with" check would call the seed
+    // dated merely because a dated snapshot exists beside it.
     expect(String(model), "the seed is a dated identifier, which pins one snapshot").not.toMatch(/-\d{8}$/);
   });
 });

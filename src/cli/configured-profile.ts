@@ -19,6 +19,7 @@
  */
 
 import { ConfigurationFileService } from "../host/configuration-service.js";
+import { cataloguedProviders, servesModel } from "../pi/model-catalog.js";
 import type { ModelProfileRecord } from "../pi/model-profile.js";
 
 /** The section `[profiles.<id>]` a profile is written under. */
@@ -59,4 +60,29 @@ export function configuredProfile(
       ? capabilities.filter((capability): capability is string => typeof capability === "string")
       : ["tool_use"],
   };
+}
+
+/**
+ * Why the document's default profile cannot be launched, or `undefined` when it can.
+ *
+ * `docs/pi-integration.md` §Model profile resolution: "A model name written into configuration must
+ * resolve to an entry in the catalog. A name the catalog does not offer is an explicit launch failure
+ * rather than a fallback to a neighbouring model." And `docs/views/app-configuration.md`
+ * §Configuration file: "a name the catalog does not serve is an explicit startup failure".
+ *
+ * A host that started anyway would serve a data root whose first Run fails at the provider, which is
+ * the failure the contract wants reported at startup, where it names the file and the two values a
+ * person has to change. A profile the environment supplies instead — a scenario's, before there is a
+ * document — is not this document's default and is not judged here.
+ */
+export function defaultProfileRefusal(dataRoot: string): string | undefined {
+  const profile = configuredProfile(dataRoot, "default");
+  if (profile === undefined) return undefined;
+  if (!cataloguedProviders().includes(profile.provider)) {
+    // A custom provider is legitimate and its models are the operator's: the catalog says nothing
+    // about one, so the only judgement left is the two names being present.
+    return undefined;
+  }
+  if (servesModel(profile.provider, profile.model)) return undefined;
+  return `the model catalog does not serve ${profile.model} on ${profile.provider}`;
 }

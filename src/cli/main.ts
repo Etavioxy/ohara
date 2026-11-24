@@ -19,7 +19,8 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
-import { providerConfigurationOf, providerRegistrationOf } from "./provider-configuration.js";
+import { providerRegistrationOf } from "./provider-configuration.js";
+import { verificationTargetOf } from "./provider-verification.js";
 import { configuredProfile } from "./configured-profile.js";
 import { resolveWorkspaceAssets } from "./workspace-assets.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
@@ -195,6 +196,19 @@ const dependencies: CliDependencies = {
       const first = seeded.parseErrors[0]!;
       throw Object.assign(
         new Error(`${seeded.path}:${first.line}:${first.column}: ${first.message}`),
+        { code: "configuration_invalid" },
+      );
+    }
+    // `docs/views/app-configuration.md` §Configuration file: a seeded or edited model name the catalog
+    // does not serve "is an explicit startup failure", and `docs/pi-integration.md` adds that "nothing
+    // exempts a default". Reporting it here names the file that holds the two values to change; a host
+    // that started anyway would fail at the first Run, at the provider, with the same names and no
+    // pointer to the document.
+    const { defaultProfileRefusal } = await import("./configured-profile.js");
+    const profileRefusal = defaultProfileRefusal(dataRoot());
+    if (profileRefusal !== undefined) {
+      throw Object.assign(
+        new Error(`${seeded.path}: ${profileRefusal}`),
         { code: "configuration_invalid" },
       );
     }
@@ -570,10 +584,12 @@ const dependencies: CliDependencies = {
     const sessionPort = new PiSessionPort({
       profiles,
       credentials: { isAvailable: (ref) => credentials.isAvailable(ref, process.env) },
-      // The same reader onboarding's verification uses, so a provider the host can
-      // open a session on is a provider onboarding can verify against. A second copy of
-      // the variable convention would let the two disagree on the next provider.
-      providers: { read: (providerId) => providerRegistrationOf(providerId, process.env) },
+      // The same reader onboarding's verification uses, so a provider the host can open a
+      // session on is a provider onboarding can verify against. A second copy of the variable
+      // convention would let the two disagree on the next provider — and so would a second copy of
+      // the catalog rule, which is why a built-in provider resolves here without a declaration too.
+      // The port takes the config alone: which source produced it is the caller's business.
+      providers: { read: (providerId) => providerRegistrationOf(providerId, process.env)?.config },
       resolveResources: (launch) => ({
         cwd: launch.cwd,
         agentDir: launch.agentDir,
@@ -2543,19 +2559,10 @@ const dependencies: CliDependencies = {
       // The credential the run was handed; a resumed run was not handed one, so the
       // step that needs it is skipped and the store's value is used instead.
       verify: async (profile) => {
-        const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
-        const runtime = await ModelRuntime.create({ modelsPath: null, refreshOnCreate: false });
-        // `docs/pi-integration.md` §Model profile resolution: a built-in provider resolves without an
-        // extra declaration, so its absence is not "not configured". Only a custom provider needs one.
-        const providerConfig = providerRegistrationOf(profile.provider, process.env);
-        if (providerConfig === undefined) {
-          throw new Error(`provider_not_configured: ${profile.provider} is not configured on this host`);
-        }
-        runtime.registerProvider(profile.provider, { ...providerConfig, apiKey: profile.credential });
-        const model = runtime.getModel(profile.provider, profile.model);
-        if (model === undefined) {
-          throw new Error(`model_unavailable: ${profile.model} is not served by ${profile.provider}`);
-        }
+        // Resolved in `provider-verification.ts`, which is where the two launch refusals live: a
+        // check of them there exercises the decision this call acts on rather than standing in for
+        // the completion that follows it.
+        const { runtime, model } = await verificationTargetOf(profile, process.env);
         try {
           const message = await runtime.completeSimple(model, {
             messages: [{ role: "user", content: "Reply with the single word: ready", timestamp: Date.now() }],
