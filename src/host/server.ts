@@ -767,19 +767,20 @@ export class HostServer {
       return;
     }
 
-    let result: ReturnType<InputEditor["save"]>;
+    // The save compares revisions by reading first, so an unreadable document fails it before any write.
+    // Read here to tell that apart from a write that failed: `docs/host-connection-protocol.md` §HTTP
+    // surface gives 503 to the host's own inability to reach a resource, and a write the host was not
+    // allowed to make is a different answer that must not be reported as "could not read".
     try {
-      result = inputs.save(kind, user, expectedRevision, text);
+      inputs.read(kind, user);
     } catch (error) {
-      // The save re-reads the document to compare revisions, so a document the host cannot read fails
-      // here as well. Same resource, same answer: `docs/host-connection-protocol.md` §HTTP surface gives
-      // 503 to the host's own inability, and this is not the host having broken.
       this.#json(response, 503, {
         code: "input_unreadable",
         message: `${kind}: ${(error as Error).message}`,
       });
       return;
     }
+    const result = inputs.save(kind, user, expectedRevision, text);
     if (result.kind === "saved") {
       this.#json(response, 200, { kind, revision: result.current.revision, text: result.current.text });
       return;

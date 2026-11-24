@@ -1936,9 +1936,13 @@ const dependencies: CliDependencies = {
         // here — before the control service increments the generation and moves the execution to
         // `running` — is what keeps the row and the file agreeing.
         if (sessionFileIdentity(resumed.branchSessionPath) === "") {
+          // The checkpoint service has already stopped the superseded generation by the time it returns
+          // the branch, so this refusal is a partial effect rather than a no-op: the row must be moved to
+          // `stopped`, or it names work that is not happening. `effect` is how a refusal says which of
+          // the two happened, and dropping it is the defect `control.ts` records above its catch.
           throw Object.assign(
             new Error(`the resumed branch names no session: ${resumed.branchSessionPath}`),
-            { code: "rejected_action" },
+            { code: "rejected_action", effect: { supersededGenerationStopped: true } },
           );
         }
         return { branchSessionPath: resumed.branchSessionPath, continuationRef: resumed.continuationRef };

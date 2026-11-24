@@ -4,8 +4,14 @@
  * `_` is a single executable on `PATH`, equivalent to `ohara tool`. It takes
  * the classification path as its first argument, resolves it under the toolset
  * root, rejects a path that escapes that root, checks the resolved path against
- * the execution's `commandPaths`, and only then executes the executable named
- * by the last segment. Everything after the path is passed through unchanged.
+ * the catalog it read, and only then executes the executable named by the last
+ * segment. Everything after the path is passed through unchanged.
+ *
+ * The check is registration, not authorization. `docs/tool-execution.md`
+ * §Invocation entry says the path is checked "against the execution's
+ * `commandPaths`", and no entry point is told which execution it serves: the
+ * scope a caller passes covers the traits check, and the grant itself can only
+ * be enforced once something names the execution.
  *
  * A terminated child is reported as terminated, not as an exit code: a signal
  * and a command that exits non-zero are different outcomes, and collapsing them
