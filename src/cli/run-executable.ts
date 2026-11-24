@@ -536,7 +536,8 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         const archived = await dependencies.archive(reference);
         return { exitCode: EXIT_CODES.accepted, stdout: JSON.stringify(archived) };
       }
-      case "tool": {        const path = rest[0];
+      case "tool": {
+        const path = rest[0];
         if (path === undefined) {
           return fail(EXIT_CODES.malformed, "malformed_arguments", "tool needs a catalog path");
         }
@@ -549,55 +550,70 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
   } catch (error) {
     // Every failure still prints one JSON object: a caller distinguishes
     // rejection from transport failure by exit code, never by parsing prose.
-    const code = (error as { code?: string }).code;
-    const message = error instanceof Error ? error.message : String(error);
-    switch (code) {
-      case "host_unavailable":
-        return fail(EXIT_CODES.hostUnavailable, "host_unavailable", message);
-      case "revision_conflict":
-        return fail(EXIT_CODES.revisionConflict, "revision_conflict", message);
-      case "rejected_action":
-        return fail(EXIT_CODES.rejected, "rejected_action", message);
-      case "request_payload_mismatch":
-        return fail(EXIT_CODES.rejected, "request_payload_mismatch", message);
-      case "unreadable_input":
-        return fail(EXIT_CODES.rejected, "unreadable_input", message);
-      case "unknown_execution":
-        return fail(EXIT_CODES.rejected, "unknown_execution", message);
-      case "installation_grant_required":
-        // A grant that does not authorize this write is a rejected action, not an
-        // unavailable host: telling a caller to retry would tell them to run the same
-        // refused command again.
-        return fail(EXIT_CODES.rejected, "installation_grant_required", message);
-      case "malformed_arguments":
-        // `docs/run-lifecycle.md` §Run Executable gives 2 to "malformed arguments", and a catalog path
-        // this entry point refuses to parse is one: `_` already answered 2 for it, and `ohara tool`
-        // reported an unavailable host instead — "retry", for a path that will never parse.
-        return fail(EXIT_CODES.malformed, "malformed_arguments", message);
-      case "unknown_extension":
-      case "unknown_hook":
-      case "provider_not_configured":
-      case "model_unavailable":
-      case "configuration_invalid":
-      case "unregistered_path":
-      case "unreadable_catalog":
-      case "unresolved_traits":
-      case "verification_unavailable":
-        // A configuration this host cannot use is a rejected action, not an unavailable host: the file
-        // is there and readable, and retrying re-reads the same bytes. `docs/views/app-configuration.md`
-        // §Configuration file calls a name the catalog does not serve "an explicit startup failure" —
-        // reporting it as "unavailable" would tell the caller to try again.
-        return fail(EXIT_CODES.rejected, code, message);
-      default:
-        // Every scenario rejection is a rejected command, not an unavailable
-        // host: reporting one as `host_unavailable` would tell a caller to retry
-        // a command that will never succeed. The prefix is the contract, so a
-        // code added later is classified without editing this switch.
-        if (code !== undefined && code.startsWith("scenario_")) {
-          return fail(EXIT_CODES.rejected, code, message);
-        }
-        return fail(EXIT_CODES.hostUnavailable, "unexpected_failure", message);
-    }
+    const status = statusOfFailure(error);
+    return fail(status.exitCode, status.code, status.message);
+  }
+}
+
+/**
+ * The status a failure is reported with, from the code it carries.
+ *
+ * `docs/tool-execution.md` §Invocation entry makes `_` and `ohara tool` "the same invocation", so the
+ * two cannot answer with different statuses for the same refusal — which two copies of this table did:
+ * a spawn failure carries no code, and one entry point called it a rejected action while the other
+ * called it an unavailable host. Exported so the single-executable entry point reads this decision
+ * instead of restating it.
+ */
+export function statusOfFailure(error: unknown): { exitCode: number; code: string; message: string } {
+  const code = (error as { code?: string }).code;
+  const message = error instanceof Error ? error.message : String(error);
+  switch (code) {
+    case "host_unavailable":
+      return { exitCode: EXIT_CODES.hostUnavailable, code: "host_unavailable", message };
+    case "revision_conflict":
+      return { exitCode: EXIT_CODES.revisionConflict, code: "revision_conflict", message };
+    case "rejected_action":
+      return { exitCode: EXIT_CODES.rejected, code: "rejected_action", message };
+    case "request_payload_mismatch":
+      return { exitCode: EXIT_CODES.rejected, code: "request_payload_mismatch", message };
+    case "unreadable_input":
+      return { exitCode: EXIT_CODES.rejected, code: "unreadable_input", message };
+    case "unknown_execution":
+      return { exitCode: EXIT_CODES.rejected, code: "unknown_execution", message };
+    case "installation_grant_required":
+      // A grant that does not authorize this write is a rejected action, not an
+      // unavailable host: telling a caller to retry would tell them to run the same
+      // refused command again.
+      return { exitCode: EXIT_CODES.rejected, code: "installation_grant_required", message };
+    case "malformed_arguments":
+      // `docs/run-lifecycle.md` §Run Executable gives 2 to "malformed arguments", and a catalog path
+      // this entry point refuses to parse is one.
+      return { exitCode: EXIT_CODES.malformed, code: "malformed_arguments", message };
+    case "unknown_extension":
+    case "unknown_hook":
+    case "provider_not_configured":
+    case "model_unavailable":
+    case "provider_declaration_unusable":
+    case "configuration_invalid":
+    case "unregistered_path":
+    case "unreadable_catalog":
+    case "unresolved_traits":
+    case "state_changing_not_admitted":
+    case "resource_class_not_granted":
+    case "verification_unavailable":
+      // A configuration this host cannot use is a rejected action, not an unavailable host: the bytes
+      // are there and retrying re-reads them. `docs/views/app-configuration.md` §Configuration file
+      // calls a name the catalog does not serve "an explicit startup failure" — reporting it as
+      // "unavailable" would tell the caller to try again.
+      return { exitCode: EXIT_CODES.rejected, code: code as string, message };
+    default:
+      // Every scenario rejection is a rejected command, not an unavailable host: reporting one as
+      // `host_unavailable` would tell a caller to retry a command that will never succeed. The prefix
+      // is the contract, so a code added later is classified without editing this switch.
+      if (code !== undefined && code.startsWith("scenario_")) {
+        return { exitCode: EXIT_CODES.rejected, code, message };
+      }
+      return { exitCode: EXIT_CODES.hostUnavailable, code: "unexpected_failure", message };
   }
 }
 

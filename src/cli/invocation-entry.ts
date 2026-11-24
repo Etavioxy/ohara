@@ -19,25 +19,7 @@ import { join } from "node:path";
 import { InvocationEntry } from "../tools/invocation-entry-runner.js";
 import { loadCatalogView } from "../tools/catalog-view.js";
 import { resolveDataRoot } from "../storage/layout.js";
-import { EXIT_CODES } from "./run-executable.js";
-
-/**
- * The status a refusal is reported with, from the code it carries.
- *
- * The two the `ohara tool` classifier also names are mirrored here; anything else is a rejected action,
- * which is what an escaping path, an unreadable catalog or an unresolved trait is: the host answered,
- * and the answer was no.
- */
-function statusOf(error: unknown): number {
-  switch ((error as { code?: string } | undefined)?.code) {
-    case "malformed_arguments":
-      return EXIT_CODES.malformed;
-    case "host_unavailable":
-      return EXIT_CODES.hostUnavailable;
-    default:
-      return EXIT_CODES.rejected;
-  }
-}
+import { EXIT_CODES, statusOfFailure } from "./run-executable.js";
 
 const [path, ...argv] = process.argv.slice(2);
 
@@ -73,10 +55,14 @@ if (path === undefined) {
       if (result.truncated === true) {
         process.stderr.write("\n[ohara: output truncated at the configured ceiling]\n");
       }
-      process.exitCode = result.exitCode;
+      // `docs/tool-execution.md` §Invocation entry: the two entry points "are the same invocation", and
+      // a child ended by a signal has no exit code. `ohara tool` reports that as a rejected action
+      // rather than letting the absent status read as success here; `null` assigned to `exitCode` is
+      // ignored by the interpreter, which is the failure this says out loud.
+      process.exitCode = result.exitCode ?? EXIT_CODES.rejected;
     }
   } catch (error) {
     process.stderr.write(`${(error as Error).message}\n`);
-    process.exitCode = statusOf(error);
+    process.exitCode = statusOfFailure(error).exitCode;
   }
 }

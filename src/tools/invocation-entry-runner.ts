@@ -123,7 +123,7 @@ export class InvocationEntry {
 
     const traits = this.#options.traits.get(resolved.path);
     if (traits === undefined) {
-      throw new TraitError(`the command's traits cannot be resolved; it is unavailable: ${resolved.path}`);
+      throw new TraitError("unresolved_traits", `the command's traits cannot be resolved; it is unavailable: ${resolved.path}`);
     }
     checkTraits({ traits, scope: this.#options.scope });
 

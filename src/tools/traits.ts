@@ -48,11 +48,12 @@ export class TraitError extends Error {
    * refusal arrived as prose the classifier could not read, and `ohara tool` reported an unavailable
    * host while `_` reported the same refusal as a rejected action.
    */
-  readonly code = "unresolved_traits";
+  readonly code: string;
 
-  constructor(message: string) {
+  constructor(code: string, message: string) {
     super(message);
     this.name = "TraitError";
+    this.code = code;
   }
 }
 
@@ -70,16 +71,19 @@ export function isDeclaredReadOnly(traits: CommandTraits): boolean {
 export function checkTraits(input: { traits: CommandTraits; scope: TraitScope }): void {
   const { traits, scope } = input;
   if (traits.effects.length === 0) {
-    throw new TraitError("the command's traits cannot be resolved; it is unavailable rather than read-only");
+    throw new TraitError("unresolved_traits", "the command's traits cannot be resolved; it is unavailable rather than read-only");
   }
 
+  // `docs/tool-execution.md` §Command Traits keeps these two apart: an effect set that changes state is
+  // outside what a read-only scope admits, and a resource class the scope does not grant is outside what
+  // it reaches. They are different repairs, so they are different codes.
   if (!isDeclaredReadOnly(traits) && !scope.admitsStateChanging) {
-    throw new TraitError("the scope admits only read-only commands and this command is state-changing");
+    throw new TraitError("state_changing_not_admitted", "the scope admits only read-only commands and this command is state-changing");
   }
 
   for (const resourceClass of traits.resourceClasses) {
     if (!scope.resourceClasses.includes(resourceClass)) {
-      throw new TraitError(`the scope does not grant the resource class ${resourceClass}`);
+      throw new TraitError("resource_class_not_granted", `the scope does not grant the resource class ${resourceClass}`);
     }
   }
 }

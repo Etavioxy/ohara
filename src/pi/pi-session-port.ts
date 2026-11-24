@@ -19,7 +19,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { ApplicationToolRegistry } from "./application-tools.js";
 import { ModelProfileResolver, type ModelProfileSource } from "./model-profile.js";
-import { refusalErrorOf, unservedModelError, type ProviderResolution } from "./provider-configuration.js";
+import { refusalErrorOf, registerProviderWith, unservedModelError, type ProviderResolution } from "./provider-configuration.js";
 import { ResourcePolicyResolver, type ResolvedResourcePolicy, type ResourceRequest } from "./resource-policy.js";
 import type { ControllableSession, SessionLaunch, SessionPort } from "./session-host.js";
 
@@ -188,7 +188,7 @@ export class PiSessionPort implements SessionPort {
     // the provider is built in. Guarding on `getProvider(...) === undefined` would
     // skip both for every builtin id, and the session would then authenticate from
     // Pi's global auth file instead of the protected host configuration.
-    modelRuntime.registerProvider(profile.provider, { ...resolution.config, apiKey: credential });
+    registerProviderWith(modelRuntime, profile.provider, resolution.config, credential);
     const model = modelRuntime.getModel(profile.provider, profile.model);
     if (model === undefined) {
       // `docs/pi-integration.md` §Model profile resolution makes this "an explicit launch failure

@@ -141,7 +141,10 @@ export async function modelResolutionOf(
   resolution: ProviderResolution,
   model: string,
 ): Promise<ModelResolution> {
-  if (!resolution.ok) return "unserved";
+  // A provider this host cannot register is not a statement about the catalog at all, so it is not
+  // folded into `unserved`: the caller that asks is asking whether a launch would resolve this name, and
+  // "the catalog does not serve it" would be the wrong answer for a provider nobody configured.
+  if (!resolution.ok) return "unusable-declaration";
   const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
   const runtime = await ModelRuntime.create({ modelsPath: null, refreshOnCreate: false });
   try {
@@ -190,4 +193,36 @@ export function unservedModelError(providerId: string, model: string): Error & {
     new Error(`model_unavailable: ${model} is not served by ${providerId}`),
     { code: "model_unavailable" },
   );
+}
+
+/**
+ * Registers a provider with the runtime, or reports the declaration the runtime would not compose.
+ *
+ * The reader accepting a declaration and Pi being able to build a provider out of it are two different
+ * questions: `models` with no `api` parses and is refused, so a caller that registered unchecked got
+ * Pi's own sentence (`Provider in-house, model house-1: no "api" specified`) with no code, which the
+ * CLI classified as an unavailable host and told the caller to retry. Both callers — the session port
+ * and onboarding's verification — register through this, so the fault is reported the same way at both:
+ * as the host misconfiguration it is, naming the variable to edit and keeping Pi's reason.
+ *
+ * `docs/views/app-configuration.md` §Credentials and permissions: such a declaration "is a host
+ * misconfiguration and is reported as one rather than ignored in favor of the catalog entry".
+ */
+export function registerProviderWith(
+  runtime: { registerProvider(provider: string, config: ProviderConfig): void },
+  providerId: string,
+  config: ProviderConfig,
+  credential: string,
+): void {
+  try {
+    runtime.registerProvider(providerId, { ...config, apiKey: credential });
+  } catch (error) {
+    throw Object.assign(
+      new Error(
+        `provider_declaration_unusable: ${providerVariable(providerId)} is present and readable, but the `
+        + `runtime cannot build a provider from it: ${error instanceof Error ? error.message : String(error)}`,
+      ),
+      { code: "provider_declaration_unusable" },
+    );
+  }
 }

@@ -9,7 +9,7 @@
  */
 
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { providerRegistrationOf, providerVariable, refusalErrorOf } from "./provider-configuration.js";
+import { providerRegistrationOf, refusalErrorOf, registerProviderWith } from "./provider-configuration.js";
 
 /** What a verification call needs, resolved before anything is sent. */
 export interface VerificationTarget {
@@ -49,18 +49,7 @@ export async function verificationTargetOf(
   // accepted this declaration, so the fault is what the operator wrote, and Pi's message alone ("no
   // \"api\" specified") does not say which variable to edit. Onboarding splits its report at the first
   // colon to recover a code, so the sentence starts with one rather than with Pi's prose.
-  try {
-    runtime.registerProvider(profile.provider, { ...resolution.config, apiKey: profile.credential });
-  } catch (error) {
-    const variable = providerVariable(profile.provider);
-    throw Object.assign(
-      new Error(
-        `provider_not_configured: ${variable} is set but does not read as a provider configuration: `
-        + (error instanceof Error ? error.message : String(error)),
-      ),
-      { code: "provider_not_configured" },
-    );
-  }
+  registerProviderWith(runtime, profile.provider, resolution.config, profile.credential);
   const model = runtime.getModel(profile.provider, profile.model);
   if (model === undefined) {
     // A different fact from the launch's `model_unavailable`, and a different code. `docs/onboarding.md`
