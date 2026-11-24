@@ -83,14 +83,6 @@ export interface InvocationEntryOptions extends CatalogView {
    */
   traits: ReadonlyMap<string, CommandTraits>;
   /**
-   * What the catalog's own entries declare.
-   *
-   * `docs/tool-execution.md` §Capability Scope makes a scope the execution's authority, and a scope the
-   * catalog derived from the traits it checks admits everything those traits declare — so an invocation
-   * passes the execution's scope to `run` and this is only what a caller with no execution has.
-   */
-  declaredScope: TraitScope;
-  /**
    * The most bytes of the child's output the entry returns.
    *
    * `docs/tool-execution.md` §Capability enforcement: "Output limits, truncation
@@ -116,16 +108,13 @@ export class InvocationEntry {
   }
 
   /**
-   * Resolves and, for an executable, runs it.
-   *
-   * A category path is a discovery request: it lists children and executes
-   * nothing. Declared traits are checked before the child is spawned.
-   */
-  /**
    * Resolves and, for an executable, runs it under `scope`.
    *
+   * A category path is a discovery request: it lists children and executes nothing. Declared traits
+   * are checked against `scope` before the child is spawned.
+   *
    * The scope is an argument because it belongs to the execution invoking the command, not to the
-   * catalog the command was found in: `docs/tool-execution.md` §Capability Scope makes a scope the
+   * catalog the command was found in: `docs/tool-execution.md` §Capability enforcement makes a scope the
    * caller's authority, and a scope the catalog derived from the same traits is admitted by
    * construction. A discovery request executes nothing and needs none.
    */

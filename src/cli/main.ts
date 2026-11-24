@@ -1930,6 +1930,17 @@ const dependencies: CliDependencies = {
         // names the record those facts were published into, so the reference travels back
         // with the branch rather than being looked up again by the call site that opens the
         // session.
+        // `docs/run-lifecycle.md` §Session-branch construction: "Failed construction does not publish an
+        // active generation", and §Checkpoints: "failures must not partially activate a generation". The
+        // constructor just wrote this file, so a file naming no session is a corrupt branch; refusing
+        // here — before the control service increments the generation and moves the execution to
+        // `running` — is what keeps the row and the file agreeing.
+        if (sessionFileIdentity(resumed.branchSessionPath) === "") {
+          throw Object.assign(
+            new Error(`the resumed branch names no session: ${resumed.branchSessionPath}`),
+            { code: "rejected_action" },
+          );
+        }
         return { branchSessionPath: resumed.branchSessionPath, continuationRef: resumed.continuationRef };
       },
       publishGeneration: (executionId, generation, branch) => {
@@ -1938,19 +1949,10 @@ const dependencies: CliDependencies = {
         // The row and the file have to agree: an event names its generation, and a
         // generation row that pointed at a session the branch did not produce would
         // make every later observation disagree with the file on disk.
+        // The identity was checked in `resumeCheckpoint`, before the execution moved: a refusal here
+        // would leave a `running` row for a generation with no session, which is the partial activation
+        // the lifecycle forbids.
         const branchSessionIdentity = sessionFileIdentity(branch.branchSessionPath);
-        // `docs/run-lifecycle.md` §Session-branch construction: "Failed construction does not publish an
-        // active generation." A branch file that names no session is failed construction — the
-        // constructor just wrote it, so an empty identity is a corrupt file — and the row is not written:
-        // throwing here is what makes the control service record the resume as refused and leave the
-        // execution stopped, instead of publishing a generation whose session id is the empty string.
-        // `session_id` is unique, so the second such branch would also collide rather than report.
-        if (branchSessionIdentity === "") {
-          throw Object.assign(
-            new Error(`the resumed branch names no session: ${branch.branchSessionPath}`),
-            { code: "rejected_action" },
-          );
-        }
         store.recordGeneration({
           executionId,
           generation,
@@ -2685,8 +2687,7 @@ const dependencies: CliDependencies = {
     const { InvocationEntry } = await import("../tools/invocation-entry-runner.js");
     const { loadCatalogView } = await import("../tools/catalog-view.js");
     // The catalog comes from the toolset root, the same root `_` reads, so the two entry points cannot
-    // disagree about what is registered. The scope does not: `docs/tool-execution.md` §Capability Scope
-    // makes it the execution's authority, and a scope the catalog derived from the traits it checks
+    // disagree about what is registered. The scope does not: `docs/tool-execution.md` §Capability enforcement makes it the execution's grant, and a scope the catalog derived from the traits it checks
     // admits everything they declare. Until the subcommand names the execution whose scope applies, what
     // this host can say is the catalog's own declaration — which is not authority to run anything the
     // catalog merely lists, and the docs' "checks the resolved path against the execution's

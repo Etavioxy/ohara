@@ -36,7 +36,6 @@ describe("InvocationEntry", () => {
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
       traits: new Map([["finance/tax/e-tax", { effects: ["read"], resourceClasses: [] }]]),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
     const result = await entry.run("finance/tax/e-tax", ["submit", "return.csv"], { admitsStateChanging: true, resourceClasses: [] });
@@ -53,7 +52,6 @@ describe("InvocationEntry", () => {
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
       traits: new Map([["finance/tax/e-tax", { effects: ["read"], resourceClasses: [] }]]),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
     const result = await entry.run("finance/tax", [], { admitsStateChanging: true, resourceClasses: [] });
@@ -71,7 +69,6 @@ describe("InvocationEntry", () => {
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
       traits: new Map(),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
     await expect(entry.run("../../bin/sh", ["-c", "echo escaped"], { admitsStateChanging: true, resourceClasses: [] })).rejects.toThrow(/escapes/);
@@ -85,7 +82,6 @@ describe("InvocationEntry", () => {
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
       traits: new Map(),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
     await expect(entry.run("finance/tax/e-tax", [], { admitsStateChanging: true, resourceClasses: [] })).rejects.toThrow(/unavailable/);
@@ -105,7 +101,6 @@ describe("InvocationEntry", () => {
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
       traits: new Map(),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
     await expect(entry.run("finance/tax/e-tax", [], { admitsStateChanging: true, resourceClasses: [] })).rejects.toThrow();
@@ -131,7 +126,6 @@ describe("InvocationEntry", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/linked"]),
       traits: new Map([["ops/linked", { effects: ["read"], resourceClasses: [] }]]),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
     await expect(entry.run("ops/linked", [], { admitsStateChanging: true, resourceClasses: [] })).rejects.toThrow(/outside the toolset root/);
@@ -149,7 +143,6 @@ describe("InvocationEntry", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/directory"]),
       traits: new Map([["ops/directory", { effects: ["read"], resourceClasses: [] }]]),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
     await expect(entry.run("ops/directory", [], { admitsStateChanging: true, resourceClasses: [] })).rejects.toThrow(/regular file/);
@@ -171,7 +164,6 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/sleeper"]),
       traits: new Map([["ops/sleeper", { effects: ["process"], resourceClasses: [] }]]),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
       signal: controller.signal,
     });
 
@@ -199,9 +191,6 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/writer"]),
       traits: new Map([["ops/writer", { effects: ["write"], resourceClasses: ["filesystem"] }]]),
-      // The catalog's own declaration is not the authority: the scope comes from the execution, which is
-      // the only thing that can hold a narrower grant than the command declares.
-      declaredScope: { admitsStateChanging: true, resourceClasses: ["filesystem"] },
     });
 
     await expect(entry.run("ops/writer", [], { admitsStateChanging: false, resourceClasses: ["filesystem"] }))
@@ -222,7 +211,6 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/unknown"]),
       traits: new Map(),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
     await expect(entry.run("ops/unknown", [], { admitsStateChanging: true, resourceClasses: [] })).rejects.toThrow(/unavailable/);
@@ -247,7 +235,6 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/chatty"]),
       traits: new Map([["ops/chatty", { effects: ["read"], resourceClasses: [] }]]),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
       outputBytes: 8,
     });
 
@@ -271,7 +258,6 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/accented"]),
       traits: new Map([["ops/accented", { effects: ["read"], resourceClasses: [] }]]),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
       outputBytes: 1,
     });
 
@@ -307,7 +293,6 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/flood"]),
       traits: new Map([["ops/flood", { effects: ["read"], resourceClasses: [] }]]),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
       outputBytes: 16,
     });
 
@@ -342,7 +327,6 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/both"]),
       traits: new Map([["ops/both", { effects: ["read"], resourceClasses: [] }]]),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
       outputBytes: 12,
     });
 
@@ -368,7 +352,6 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/exact"]),
       traits: new Map([["ops/exact", { effects: ["read"], resourceClasses: [] }]]),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
       outputBytes: 3,
     });
 
@@ -401,7 +384,6 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/huge"]),
       traits: new Map([["ops/huge", { effects: ["read"], resourceClasses: [] }]]),
-      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
     const result = await entry.run("ops/huge", [], { admitsStateChanging: true, resourceClasses: [] });

@@ -25,7 +25,7 @@ export interface LoadedCatalogView extends CatalogView {
   /**
    * What the catalog's own entries declare.
    *
-   * Not an authorization: `docs/tool-execution.md` §Capability Scope makes a scope the execution's, and
+   * Not an authorization: `docs/tool-execution.md` §Capability enforcement makes a scope the execution's, and
    * a scope derived from the traits it will check admits everything those traits declare. An invocation
    * passes the execution's scope; this is what a caller with no execution — a discovery listing — has.
    */
@@ -131,7 +131,7 @@ export function loadCatalogView(root: string): LoadedCatalogView {
     traits,
     // What the catalog's own entries declare, for callers that have no execution scope to
     // narrow it with — a discovery listing, or a check of the catalog alone. It is not an
-    // authorization: `docs/tool-execution.md` §Capability Scope makes a scope the execution's,
+    // authorization: `docs/tool-execution.md` §Capability enforcement makes a scope the execution's,
     // and a scope derived from the very traits it will check admits everything those traits
     // declare, which is why an invocation passes the execution's scope instead.
     declaredScope: {
