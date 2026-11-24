@@ -11,8 +11,11 @@ import { cataloguedProviders, servesModel } from "../../../src/pi/model-catalog.
  */
 describe("the model catalog", () => {
   it("serves the seeded profile's model", () => {
-    // The seed is a name the catalog serves; `docs/views/app-configuration.md` §Configuration file
-    // makes that a condition of the default rather than a happy accident.
+    // `docs/views/app-configuration.md` §Configuration file makes the seed a name the catalog serves a
+    // condition of the default rather than a happy accident. The seed's own pin asks the runtime, which
+    // is how a launch refuses; this ask is the catalog's list, so it says what Pi carries rather than
+    // what the host will accept, and the two answers are allowed to differ only in causing a red seed
+    // check rather than a green one here.
     expect(servesModel("anthropic", "claude-sonnet-4-5")).toBe(true);
   });
 

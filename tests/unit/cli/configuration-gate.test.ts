@@ -1,9 +1,8 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { startupConfigurationFailure } from "../../../src/cli/configuration-gate.js";
-import { ConfigurationFileService } from "../../../src/host/configuration-service.js";
 import { modelResolutionOf, providerRegistrationOf } from "../../../src/pi/provider-configuration.js";
 
 /**
@@ -150,10 +149,10 @@ describe("the startup configuration gate", () => {
   });
 
   it("reports the parse error rather than the profile it could not read", async () => {
-    // One document, judged once: the gate reads it, reports the first thing wrong with it, and says
-    // where. A gate that judged the profile from a second read would have to answer for a document it
-    // had not validated, and this is the case that shows it does not — the document both fails to
-    // parse and names a model nothing serves, and the reader is told the line to open.
+    // One document, one judgement: the gate reports the first thing wrong with it and says where, and it
+    // does not go on to judge a profile in a document it could not parse. The document below both fails
+    // to parse and names a model nothing serves, so a gate that judged the profile first would answer
+    // with the model name and send the reader to a line that is not the broken one.
     const dataRoot = await root();
     await document(dataRoot, [
       "[profiles.default]",

@@ -30,9 +30,12 @@ export interface ConfigurationFileView {
    *
    * Absent for a file that is not there: "there is nothing yet" is a state the panel shows. Present for
    * anything else — a path that is a directory, a permission this process does not have — because a
-   * document this host cannot read is not a document with no settings. Reporting the two the same way
-   * would serve compiled defaults over a configuration the user wrote, which is the silent
-   * substitution `docs/views/app-configuration.md` §Configuration file forbids.
+   * document this host cannot read is not a document with no settings, and
+   * `docs/views/app-configuration.md` §Configuration file makes reporting it a startup failure rather
+   * than a start on compiled defaults. The three readers that refuse — the startup gate, the panel's
+   * GET, and onboarding's profile write — consult it. The others read `value`, which is the empty
+   * document; they run after the gate has already refused, so a host this reaches is one whose
+   * document it could read.
    */
   unreadable?: string;
 }

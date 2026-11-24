@@ -1498,9 +1498,9 @@ const dependencies: CliDependencies = {
     const { contextTool } = await import("../pi/context-tool.js");
     tools.register(contextTool({ context: contextToolInstance }));
 
-    // The alias tool reads the catalog the same root `_` reads, so the two entry
-    // points cannot disagree about what is registered. A catalog that cannot be
-    // read is reported rather than served as an empty one.
+    // The alias tool reads the catalog the same root `_` reads, so the two entry points cannot
+    // disagree about what is registered. It loads once and shares the view: a second walk could see a
+    // different catalog than the one the alias tool lists.
     const { AliasTool } = await import("../tools/alias.js");
     const { loadCatalogView } = await import("../tools/catalog-view.js");
     const toolsetRoot = process.env["OHARA_TOOLSET_ROOT"] ?? join(dataRoot(), "toolset");
@@ -1581,9 +1581,11 @@ const dependencies: CliDependencies = {
           },
         );
       } catch {
-        // No catalog is not an empty catalog: an entry point that silently
-        // resolves nothing looks like a working one while every path is
-        // unavailable.
+        // A root that does not exist or holds no entries is not an error — it reads as no registered
+        // CLIs — so what reaches here is a root the host cannot read. The alias tool is then absent
+        // rather than empty: a tool that lists nothing looks like a working catalog while every path
+        // it names is unavailable, and the readability check belongs to `_` and `ohara tool`, which
+        // report it per invocation.
         return undefined;
       }
     })();
@@ -1939,10 +1941,10 @@ const dependencies: CliDependencies = {
         const branchSessionIdentity = sessionFileIdentity(branch.branchSessionPath);
         // `docs/run-lifecycle.md` §Session-branch construction: "Failed construction does not publish an
         // active generation." A branch file that names no session is failed construction — the
-        // constructor just wrote it, so an empty identity is a corrupt file — and a row naming an empty
-        // session would be a generation nothing can continue, published as though it were active.
-        // Throwing is how this reports that: the control service records the failure and the row is not
-        // written.
+        // constructor just wrote it, so an empty identity is a corrupt file — and the row is not written:
+        // throwing here is what makes the control service record the resume as refused and leave the
+        // execution stopped, instead of publishing a generation whose session id is the empty string.
+        // `session_id` is unique, so the second such branch would also collide rather than report.
         if (branchSessionIdentity === "") {
           throw Object.assign(
             new Error(`the resumed branch names no session: ${branch.branchSessionPath}`),

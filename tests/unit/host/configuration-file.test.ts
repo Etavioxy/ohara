@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
 import { parseToml } from "../../../src/host/toml.js";
 import { modelResolutionOf, providerRegistrationOf } from "../../../src/pi/provider-configuration.js";
-import { cataloguedProviders, servesModel } from "../../../src/pi/model-catalog.js";
 
 const roots: string[] = [];
 

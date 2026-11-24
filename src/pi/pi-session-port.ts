@@ -194,7 +194,7 @@ export class PiSessionPort implements SessionPort {
       // `docs/pi-integration.md` §Model profile resolution makes this "an explicit launch failure
       // rather than a fallback to a neighbouring model", and the CLI classifies by code: a message-only
       // error read as `unexpected_failure`, which tells the caller to retry a launch that fails the
-      // same way. The sentence lives in one place so the two report it identically.
+      // same way.
       throw unservedModelError(profile.provider, profile.model);
     }
 

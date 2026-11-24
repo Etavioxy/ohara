@@ -90,6 +90,11 @@ export function syncModal(
  *
  * A dialog that has not mounted cannot be the source of an event, so nothing is outlived and the
  * caller's own state is the only account of it.
+ *
+ * What this answers is whether the dialog is closed now, which is the observable fact the event is
+ * attributed by — not who closed it. A `close` a caller issued itself (`syncModal` above, when the
+ * visibility says so) lands here exactly like the reader's Escape, and it should: in both cases the
+ * dialog is closed and the caller's open flag is the thing that agrees with it.
  */
 export function closedOnItsOwn(dialog: { readonly open: boolean } | undefined): boolean {
   return dialog === undefined || !dialog.open;

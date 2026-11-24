@@ -235,7 +235,14 @@ export class OnboardingService {
       // until it does, so it keeps the loopback bind it can justify.
       bind: answers.mode === "manual" ? "configurable" : "loopback",
     });
-    if (!saved.ok) return this.#failed("configuration_invalid", "The configuration document could not be written.");
+    if (!saved.ok) {
+      return this.#failed(
+        "configuration_invalid",
+        saved.unreadable === undefined
+          ? "The configuration document could not be written."
+          : `The configuration document cannot be read, so it was not replaced: ${saved.unreadable}`,
+      );
+    }
     record("model");
     if (answers.stopAfter === "model") return this.#interrupted("model");
 
@@ -265,6 +272,15 @@ export class OnboardingService {
    */
   async verifyOnly(): Promise<OnboardingVerification> {
     const document = this.#configuration.read();
+    // A document this host cannot read has no profile in it, and `profile_missing` would send the user
+    // to run an onboarding that writes over the file it could not read. The two failures are different
+    // facts and the message says which.
+    if (document.unreadable !== undefined) {
+      return this.#failed(
+        "configuration_invalid",
+        `The configuration document cannot be read: ${document.unreadable}`,
+      );
+    }
     const profile = readProfileFrom(document.value);
     if (profile === undefined) {
       return this.#failed("profile_missing", "No profile is configured; run onboarding first.");
@@ -339,8 +355,14 @@ export class OnboardingService {
     return this.#lastReport;
   }
 
-  #writeProfile(profile: { provider: string; model: string; credentialRef: string; bind: "loopback" | "configurable" }): { ok: boolean } {
+  #writeProfile(profile: { provider: string; model: string; credentialRef: string; bind: "loopback" | "configurable" }): { ok: boolean; unreadable?: string } {
     const current = this.#configuration.read();
+    // `docs/views/app-configuration.md` §Configuration file: "An existing file is never overwritten, and
+    // a file that fails to parse is reported rather than replaced with defaults." A file that cannot be
+    // read is the same failure with one more cause: writing over it would replace it with the seed plus
+    // one section, which is the replacement the sentence forbids. Onboarding reports it and writes
+    // nothing.
+    if (current.unreadable !== undefined) return { ok: false, unreadable: current.unreadable };
     // The document is edited rather than regenerated, so a user's own keys, comments
     // and ordering survive an onboarding run. The contract is explicit that the panel
     // and onboarding edit the same document.
