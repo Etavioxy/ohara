@@ -97,10 +97,11 @@ describe("a toolset root with nothing registered", () => {
 
     const view = loadCatalogView(toolset);
 
-    // Both commands are still discovered: one bad sidecar does not withdraw its neighbours.
+    // Both commands are still discovered — one bad sidecar does not withdraw its neighbours — and
+    // neither resolved traits it does not have. One assertion per fact: the two sidecars differ in
+    // which read failed, not in what the catalog does about it.
     expect([...view.executables].sort()).toEqual(["finance/e-tax", "finance/i-tax"]);
-    expect(view.traits.has("finance/e-tax"), "an unparseable sidecar read as declared traits").toBe(false);
-    expect(view.traits.has("finance/i-tax"), "an unreadable sidecar read as declared traits").toBe(false);
+    expect([...view.traits.keys()]).toEqual([]);
   });
 
   it("reports a root whose listing fails for a reason other than absence", async () => {

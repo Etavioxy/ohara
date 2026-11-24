@@ -432,14 +432,18 @@ export function replaceProfileSection(
   text: string,
   profile: { provider: string; model: string; credentialRef: string },
 ): string {
+  // The section name comes from the one constant, not a literal: `readProfileFrom` reads under the
+  // same id, so a literal here would let the writer and the reader address different sections — the
+  // writer appending a second one while the reader found none.
+  const header = `[profiles.${DEFAULT_PROFILE_ID}]`;
   const replacement = [
-    "[profiles.default]",
+    header,
     `provider = "${profile.provider}"`,
     `model = "${profile.model}"`,
     `credential_ref = "${profile.credentialRef}"`,
   ];
   const lines = text.split("\n");
-  const start = lines.findIndex((line) => line.trim() === "[profiles.default]");
+  const start = lines.findIndex((line) => line.trim() === header);
   if (start === -1) {
     // No section yet: append one, with a blank line so the document stays readable.
     return `${text.replace(/\n*$/, "\n")}\n${replacement.join("\n")}\n`;

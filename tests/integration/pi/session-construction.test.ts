@@ -13,6 +13,9 @@ import type { ModelProfileRecord } from "../../../src/pi/model-profile.js";
 import { StoredProfileSource } from "../../../src/pi/stored-profile-source.js";
 import { ExecutionStore } from "../../../src/storage/execution-store.js";
 import { configuredProfile, DEFAULT_PROFILE_REF } from "../../../src/cli/configured-profile.js";
+import { replaceProfileSection } from "../../../src/cli/onboarding.js";
+import { ConfigurationFileService } from "../../../src/host/configuration-service.js";
+import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
 
 const temporaryRoots: string[] = [];
 
@@ -189,30 +192,26 @@ describe("PiSessionPort construction", () => {
   }, 30_000);
 
   it("resolves the profile onboarding writes through the host's own default reference", async () => {
-    // `docs/onboarding.md` §Observable checks: "A completed onboarding leaves one profile written." The section is
-    // `[profiles.default]`, and the host's own default reference has to name that same id — a reference
-    // naming a different id would resolve nothing, so a completed onboarding would be a configuration
-    // the first launch never reads.
+    // `docs/onboarding.md` §Observable checks: "A completed onboarding leaves one profile written." The
+    // writer decides which section that is, so the check runs the writer over a seeded document rather
+    // than writing the section itself: a fixture that spelled `[profiles.default]` would pass whatever
+    // the writer did, which is the two-ids defect this pin exists to catch.
     const root = await temporaryRoot();
-    await writeFile(
-      join(root, "config.toml"),
-      [
-        "[profiles.default]",
-        'provider = "ohara-stub"',
-        'model = "stub-model"',
-        'credential_ref = "credential://stub"',
-        "",
-      ].join("\n"),
-      "utf8",
-    );
+    seedConfiguration(root);
+    const document = replaceProfileSection(new ConfigurationFileService(root).read().text, {
+      provider: "ohara-stub",
+      model: "stub-model",
+      credentialRef: "credential://stub",
+    });
+    await writeFile(join(root, CONFIGURATION_FILENAME), document, "utf8");
     const source = new StoredProfileSource({
       store: await ExecutionStore.open(root),
       readPayload: () => undefined,
       readFromDocument: (id: string) => configuredProfile(root, id),
     });
 
-    // The reference is read from the source, not written into the check: a literal here would agree
-    // with a host that asks for something else.
+    // The reference is the host's own, not one written into the check: a literal here would agree with
+    // a host that asks for something else.
     const record = source.readProfile(DEFAULT_PROFILE_REF);
     expect(record?.provider).toBe("ohara-stub");
     expect(record?.model).toBe("stub-model");
@@ -288,7 +287,7 @@ describe("a profile the document carries", () => {
 
       const session = await port.open({
         ...launch,
-        modelProfileRef: "ohara://configuration/default?revision=1",
+        modelProfileRef: DEFAULT_PROFILE_REF,
       });
 
       // A real session, opened from the profile the document carries rather than refused

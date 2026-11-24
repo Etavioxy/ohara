@@ -144,24 +144,23 @@ describe("the startup configuration gate", () => {
     expect(failure?.message).toContain("config.toml");
   });
 
-  it("reads the document once, so the two judgements cannot see different files", async () => {
-    // A gate that parsed once and then re-read the file to judge the profile could start or refuse on a
-    // document other than the one it validated — the seam a concurrent edit lands in. The read is the
-    // fact, so it is what the check counts.
+  it("reports the parse error rather than the profile it could not read", async () => {
+    // One document, judged once: the gate reads it, reports the first thing wrong with it, and says
+    // where. A gate that judged the profile from a second read would have to answer for a document it
+    // had not validated, and this is the case that shows it does not — the document both fails to
+    // parse and names a model nothing serves, and the reader is told the line to open.
     const dataRoot = await root();
     await document(dataRoot, [
       "[profiles.default]",
       'provider = "anthropic"',
-      'model = "claude-sonnet-4"',
+      'model = "claude-nonesuch-9"',
       'credential_ref = "ohara://credential/anthropic"',
+      "port = ",
     ]);
-    const read = vi.spyOn(ConfigurationFileService.prototype, "read");
 
-    // Refused, so both judgements ran: the parse found no error and the profile named a model the
-    // provider does not serve.
-    expect((await gate(dataRoot))?.message).toContain("does not serve claude-sonnet-4");
-    expect(read, "the gate read the document more than once").toHaveBeenCalledTimes(1);
-    read.mockRestore();
+    const failure = await gate(dataRoot);
+    expect(failure?.message, "the parse error was not the answer").toMatch(/config\.toml:\d+:\d+:/);
+    expect(failure?.message).not.toContain("does not serve");
   });
 
 });

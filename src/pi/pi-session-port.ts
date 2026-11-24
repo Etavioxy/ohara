@@ -19,7 +19,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { ApplicationToolRegistry } from "./application-tools.js";
 import { ModelProfileResolver, type ModelProfileSource } from "./model-profile.js";
-import { refusalErrorOf, type ProviderResolution } from "./provider-configuration.js";
+import { refusalErrorOf, unservedModelError, type ProviderResolution } from "./provider-configuration.js";
 import { ResourcePolicyResolver, type ResolvedResourcePolicy, type ResourceRequest } from "./resource-policy.js";
 import type { ControllableSession, SessionLaunch, SessionPort } from "./session-host.js";
 
@@ -191,14 +191,11 @@ export class PiSessionPort implements SessionPort {
     modelRuntime.registerProvider(profile.provider, { ...resolution.config, apiKey: credential });
     const model = modelRuntime.getModel(profile.provider, profile.model);
     if (model === undefined) {
-      // The same fact onboarding's verification reports, so the same code: `docs/pi-integration.md`
-      // §Model profile resolution makes it "an explicit launch failure rather than a fallback to a
-      // neighbouring model", and the CLI classifies by code. A message-only error read as
-      // `unexpected_failure`, which tells the caller to retry a launch that will fail the same way.
-      throw Object.assign(
-        new Error(`model_unavailable: ${profile.model} is not served by ${profile.provider}`),
-        { code: "model_unavailable" },
-      );
+      // `docs/pi-integration.md` §Model profile resolution makes this "an explicit launch failure
+      // rather than a fallback to a neighbouring model", and the CLI classifies by code: a message-only
+      // error read as `unexpected_failure`, which tells the caller to retry a launch that fails the
+      // same way. The sentence lives in one place so the two report it identically.
+      throw unservedModelError(profile.provider, profile.model);
     }
 
     // The resolved settings are the session's settings. They are applied after

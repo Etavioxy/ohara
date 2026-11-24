@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
 import { parseToml } from "../../../src/host/toml.js";
+import { modelResolutionOf, providerRegistrationOf } from "../../../src/pi/provider-configuration.js";
 import { cataloguedProviders, servesModel } from "../../../src/pi/model-catalog.js";
 
 const roots: string[] = [];
@@ -118,12 +119,14 @@ describe("the first-run configuration file", () => {
     expect(model, "the seeded document names no model").toBeDefined();
     expect(provider, "the seeded document names no provider").toBeDefined();
 
-    // The host's own reader of the catalog answers whether the name is one it serves, so this check
-    // and the startup refusal consult one list: a separate one here could pass while startup refused.
-    expect(cataloguedProviders(), `the catalog serves no provider named ${String(provider)}`)
-      .toContain(provider);
-    expect(servesModel(String(provider), String(model)), `the seeded model ${String(model)} is not served`)
-      .toBe(true);
+    // Asked the way startup asks, not with a list comparison of its own. The startup refusal resolves
+    // the name through `modelResolutionOf`, which registers the provider and calls `getModel`; a check
+    // that compared catalog ids instead could pass while startup refused, which is exactly the drift
+    // this pin exists to prevent.
+    const resolution = providerRegistrationOf(String(provider), {});
+    expect(resolution.ok, `the catalog serves no provider named ${String(provider)}`).toBe(true);
+    expect(await modelResolutionOf(resolution, String(model)), `the seeded model ${String(model)} does not resolve`)
+      .toBe("resolved");
     // The undated form, which is how the name survives a catalog regeneration. A dated identifier ends
     // in `YYYYMMDD`; the undated one is a prefix of it, so a "starts with" check would call the seed
     // dated merely because a dated snapshot exists beside it.

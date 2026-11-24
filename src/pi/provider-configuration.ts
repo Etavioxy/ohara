@@ -176,3 +176,18 @@ export function refusalMessageOf(providerId: string, refusal: ProviderRefusal): 
 export function refusalErrorOf(providerId: string, refusal: ProviderRefusal): Error & { code: string } {
   return Object.assign(new Error(refusalMessageOf(providerId, refusal)), { code: "provider_not_configured" });
 }
+
+/**
+ * The refusal a launch reports when the profile names a model its provider does not serve.
+ *
+ * `docs/pi-integration.md` §Model profile resolution: "A name the catalog does not offer is an explicit
+ * launch failure rather than a fallback to a neighbouring model." One sentence and one code, because
+ * the session port and onboarding's verification both reach this fact and a copy per caller is how the
+ * two drift.
+ */
+export function unservedModelError(providerId: string, model: string): Error & { code: string } {
+  return Object.assign(
+    new Error(`model_unavailable: ${model} is not served by ${providerId}`),
+    { code: "model_unavailable" },
+  );
+}

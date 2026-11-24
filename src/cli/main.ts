@@ -55,6 +55,17 @@ function dataRoot(): string {
 }
 
 /**
+ * The profile a launch resolves.
+ *
+ * `OHARA_MODEL_PROFILE` names one for a host whose document does not; otherwise it is the document's
+ * own default. Five launch sites ask this, so the default is read here rather than spelled at each of
+ * them — a literal per site is how one of them ends up naming a profile the others do not.
+ */
+function modelProfileRef(): string {
+  return process.env["OHARA_MODEL_PROFILE"] ?? DEFAULT_PROFILE_REF;
+}
+
+/**
  * Reads a credential from standard input without echoing it.
  *
  * `docs/onboarding.md` §Non-interactive mode: "`--credential-stdin` reads the value
@@ -1224,7 +1235,7 @@ const dependencies: CliDependencies = {
       rlmTool({
         runtime: rlm,
         childProfileRef:
-          process.env["OHARA_MODEL_PROFILE"] ?? DEFAULT_PROFILE_REF,
+          modelProfileRef(),
         // `docs/rlm-runtime.md` §Invocation Interface: "A `finish` that carries a
         // report, sources, a brief and tags also publishes a Probe Record ... the
         // host owns IDs, publication time, producer and effective policy." The
@@ -1473,7 +1484,7 @@ const dependencies: CliDependencies = {
           callerExecutionId: request.callerExecutionId,
           task: request.task,
           modelProfileRef:
-            process.env["OHARA_MODEL_PROFILE"] ?? DEFAULT_PROFILE_REF,
+            modelProfileRef(),
           selectedMaterialRefs: [],
           requestedScopeRef: request.requestedScopeRef,
           parentToolCallId: requestId,
@@ -1821,7 +1832,7 @@ const dependencies: CliDependencies = {
               cwd: dataRoot(),
               agentDir: join(dataRoot(), "agent"),
               modelProfileRef:
-                process.env["OHARA_MODEL_PROFILE"] ?? DEFAULT_PROFILE_REF,
+                modelProfileRef(),
               scopeRef: "ohara://scope/main?revision=1",
               configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
             },
@@ -1953,7 +1964,7 @@ const dependencies: CliDependencies = {
               cwd: dataRoot(),
               agentDir: join(dataRoot(), "agent"),
               modelProfileRef:
-                process.env["OHARA_MODEL_PROFILE"] ?? DEFAULT_PROFILE_REF,
+                modelProfileRef(),
               scopeRef: "ohara://scope/main?revision=1",
               configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
               // The branch is the session: opening it by path is what continues the
@@ -2003,7 +2014,7 @@ const dependencies: CliDependencies = {
               cwd: dataRoot(),
               agentDir: join(dataRoot(), "agent"),
               modelProfileRef:
-                process.env["OHARA_MODEL_PROFILE"] ?? DEFAULT_PROFILE_REF,
+                modelProfileRef(),
               scopeRef: "ohara://scope/main?revision=1",
               configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
               // A continuation fork continues the branch; an initial fork starts a fresh

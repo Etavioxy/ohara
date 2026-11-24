@@ -46,6 +46,9 @@ export interface StubProvider {
  * The default response is a single assistant message, which is enough for a
  * scenario that only needs the execution to reach a terminal state.
  */
+/** The profile a host resolves for this fixture, named the way the host names one. */
+const PROFILE_ID = "stub";
+
 export function stubProvider(options: StubProviderOptions = {}): StubProvider {
   const providerId = options.provider ?? "ohara-stub";
   const modelId = options.model ?? "stub-model";
@@ -114,8 +117,8 @@ export function stubProvider(options: StubProviderOptions = {}): StubProvider {
       }),
       // The seeded document's `[profiles.default]` wins over an environment variable of the same id,
       // so the fixture names its own profile and points the launch at it.
-      OHARA_PROFILE_STUB: JSON.stringify(profile),
-      OHARA_MODEL_PROFILE: "ohara://configuration/stub?revision=1",
+      [`OHARA_PROFILE_${PROFILE_ID.toUpperCase()}`]: JSON.stringify(profile),
+      OHARA_MODEL_PROFILE: `ohara://configuration/${PROFILE_ID}?revision=1`,
       OHARA_SECRET_STUB: "stub-key",
     }),
     setResponses: (responses) => faux.setResponses(responses),

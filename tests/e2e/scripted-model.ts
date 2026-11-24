@@ -75,6 +75,9 @@ export interface ScriptedModel {
 }
 
 const PROVIDER_ID = "ohara-scripted";
+/** The profile this fixture writes, named by the same reference shape the host derives. */
+const PROFILE_ID = "scripted";
+const profileRef = `ohara://configuration/${PROFILE_ID}?revision=1`;
 
 /** Builds and starts the endpoint; the caller owns `close`. */
 export async function scriptedModel(options: ScriptedModelOptions = {}): Promise<ScriptedModel> {
@@ -160,9 +163,9 @@ export async function scriptedModel(options: ScriptedModelOptions = {}): Promise
       // document carries `[profiles.default]` pointing at a real catalogued provider, and the document
       // wins over an environment variable of the same id — a fixture writing `OHARA_PROFILE_DEFAULT`
       // would be shadowed by the seed, so this endpoint would never be called.
-      OHARA_PROFILE_SCRIPTED: JSON.stringify(profile),
+      [`OHARA_PROFILE_${PROFILE_ID.toUpperCase()}`]: JSON.stringify(profile),
       OHARA_SECRET_SCRIPTED: "scripted-key",
-      OHARA_MODEL_PROFILE: "ohara://configuration/scripted?revision=1",
+      OHARA_MODEL_PROFILE: profileRef,
     }),
     setText: (next) => {
       text = next;
