@@ -324,3 +324,25 @@ describe("what one onboarding run records as done", () => {
     expect(run.progress().skippedStepIds).toBeUndefined();
   });
 });
+
+describe("verifying a built-in provider", () => {
+  it("resolves a provider the catalog serves without a host-side declaration", async () => {
+    // `docs/pi-integration.md` §Model profile resolution: "A built-in provider resolves without any
+    // extra declaration: when `provider` names an entry in Pi's own catalog, the host resolves the
+    // model by that name and supplies only the value taken from the credential reference."
+    //
+    // So `onboard --non-interactive` must not refuse a built-in provider for want of an
+    // `OHARA_PROVIDER_*` declaration: only a *custom* provider needs one. The check below is the
+    // resolution step itself, run against the runtime the host uses.
+    const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
+    const runtime = await ModelRuntime.create({ modelsPath: null, refreshOnCreate: false });
+    const catalogued = runtime.getProviders().map((provider) => provider.id);
+    expect(catalogued, "the runtime exposes no built-in providers").toContain("anthropic");
+
+    // The declaration the host would read is absent, which is the state that used to throw.
+    const { providerConfigurationOf } = await import("../../../src/cli/provider-configuration.js");
+    expect(providerConfigurationOf("anthropic", {})).toBeUndefined();
+    // And the model still resolves by name, which is what the launch depends on.
+    expect(runtime.getModel("anthropic", "claude-sonnet-4-5")).toBeDefined();
+  });
+});

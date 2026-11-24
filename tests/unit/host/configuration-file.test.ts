@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
 import { parseToml } from "../../../src/host/toml.js";
+import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 
 const roots: string[] = [];
 
@@ -95,5 +96,29 @@ describe("the first-run configuration file", () => {
     // parse would make every first run start in the state the contract calls a
     // reported error, and the panel would open on an unreadable file.
     expect(parseToml(text).errors).toEqual([]);
+  });
+
+  it("seeds a model the catalog serves, so a fresh data root can start", async () => {
+    // `docs/views/app-configuration.md` §Configuration file: "The seeded model name is one the model
+    // catalog serves, because a name the catalog does not serve is an explicit startup failure, per
+    // pi-integration §Model profile resolution. The seed uses the undated name: a dated identifier
+    // pins one snapshot, and a default that silently ages out of the catalog would make every fresh
+    // data root fail."
+    //
+    // The catalog is the package's own, read here rather than restated: a literal list in this test
+    // would agree with a seed nobody can launch and pass anyway.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    const text = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
+    const model = /^model\s*=\s*"([^"]+)"/m.exec(text)?.[1];
+    expect(model, "the seeded document names no model").toBeDefined();
+
+    const served = getBuiltinModels("anthropic").map((entry: { id: string }) => entry.id);
+    expect(served, "the catalog fixture is empty, so this check cannot fail").not.toEqual([]);
+    expect(served, `the seeded model ${String(model)} is not in the catalog`).toContain(model);
+    // The undated form, which is how the name survives a catalog regeneration. A dated identifier
+    // ends in `YYYYMMDD`; the undated one is a prefix of it, so a "starts with" check would call the
+    // seed dated merely because a dated snapshot exists beside it.
+    expect(String(model), "the seed is a dated identifier, which pins one snapshot").not.toMatch(/-\d{8}$/);
   });
 });

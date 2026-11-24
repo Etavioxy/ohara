@@ -6,9 +6,13 @@
  * The scope is what this invocation may reach, read from the same root so the two
  * cannot disagree.
  *
- * An empty or missing root is not a default. A catalog that cannot be read is
- * reported, because an entry point that silently resolves nothing looks like a
- * working one while every path is unavailable.
+ * A missing root and an empty one both read as no registered entries, because
+ * `docs/tool-execution.md` §Existing tools and CLI discovery makes that a normal
+ * starting state: "a data root with no managed CLI registered yet is a normal
+ * starting state, not a fault... The host neither creates the directory on the
+ * user's behalf nor refuses to start because it is empty." A root that exists and
+ * cannot be read for another reason is still reported — permission denied is a data
+ * root this host cannot use, not a catalog with nothing in it.
  */
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -59,6 +63,9 @@ export function loadCatalogView(root: string): LoadedCatalogView {
       entries = readdirSync(absolute);
     } catch (error) {
       if (relative === "") {
+        // The root itself. A missing one is the normal starting state, and so is an existing one with
+        // nothing in it; anything else is a root this host cannot use.
+        if (isMissing(error)) return;
         throw new CatalogViewError(`the toolset root cannot be read: ${root}`, { cause: error });
       }
       return;
@@ -89,10 +96,6 @@ export function loadCatalogView(root: string): LoadedCatalogView {
 
   walk("");
 
-  if (executables.size === 0 && categories.size === 0) {
-    throw new CatalogViewError(`the toolset root holds no catalog entries: ${root}`);
-  }
-
   return {
     root,
     commandPaths,
@@ -107,4 +110,16 @@ export function loadCatalogView(root: string): LoadedCatalogView {
       resourceClasses: [...new Set([...traits.values()].flatMap((entry) => entry.resourceClasses))],
     },
   };
+}
+
+/**
+ * Whether a directory read failed because the path is not there.
+ *
+ * `ENOENT` and `ENOTDIR` are both "no directory at this path": the first is the root not created yet,
+ * the second is a component of the path that is a file. Neither says the host lacks permission or
+ * that the disk is failing, which are the cases this module still reports.
+ */
+function isMissing(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "ENOENT" || code === "ENOTDIR";
 }

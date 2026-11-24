@@ -238,7 +238,10 @@ describe("BackupService", () => {
       sources,
     });
 
-    expect(exported.manifest.excluded).toEqual(["runtime", "browser_sessions", "provider_credentials"]);
+    // `docs/storage.md` §Layout and ownership names each one: `secrets/` for a credential, `toolset/`
+    // because "a bundle migrates between machines, and an executable filing describes only the
+    // machine it was written on", and `runtime/` for the lease and cursors this host alone holds.
+    expect(exported.manifest.excluded).toEqual(["runtime", "browser_sessions", "provider_credentials", "toolset"]);
     await expect(readFile(join(exported.bundlePath, "runtime", "cursor.key"), "utf8")).rejects.toThrow();
   });
 });

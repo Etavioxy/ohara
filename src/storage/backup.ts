@@ -131,8 +131,19 @@ export class BackupError extends Error {
   }
 }
 
-/** Runtime state that is never restored as live authority. */
-const EXCLUDED_RUNTIME_STATE = ["runtime", "browser_sessions", "provider_credentials"];
+/**
+ * What a bundle never carries.
+ *
+ * `docs/storage.md` §Layout and ownership names each of these and why: `secrets/` is "excluded from
+ * backup bundles by default, because a bundle is meant to be movable and a credential is not", and
+ * `toolset/` "for the same reason as `secrets/` — a bundle migrates between machines, and an
+ * executable filing describes only the machine it was written on". `runtime/` holds this host's own
+ * lease and cursors, and a browser session cookie is tied to the machine that issued it.
+ *
+ * The list is what the manifest publishes as `excluded`, so a reader of the bundle learns what a
+ * restore will not bring back rather than discovering it afterwards.
+ */
+const EXCLUDED_RUNTIME_STATE = ["runtime", "browser_sessions", "provider_credentials", "toolset"];
 
 export class BackupService {
   readonly #root: string;

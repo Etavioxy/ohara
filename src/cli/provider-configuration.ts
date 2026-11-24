@@ -13,6 +13,7 @@
  * host's own configuration unreadable for a field no document governs.
  */
 
+import { getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
 
 /** The environment variable a provider's declaration is read from. */
@@ -54,4 +55,38 @@ export function isProviderConfig(value: unknown): value is ProviderConfig {
   const models = record["models"];
   if (models !== undefined && !Array.isArray(models)) return false;
   return true;
+}
+
+/**
+ * The providers Pi itself serves, by id.
+ *
+ * Read from the package rather than listed here: a copy would be a second catalog, and the one that
+ * drifted would decide which providers the host refuses as "not configured".
+ */
+export function cataloguedProviders(): string[] {
+  return getBuiltinProviders();
+}
+
+/**
+ * What to register for one provider before opening a session, or `undefined` when it cannot be used.
+ *
+ * `docs/pi-integration.md` §Model profile resolution splits the two cases: "A built-in provider
+ * resolves without any extra declaration... A custom provider needs a provider configuration on the
+ * host side." The two are not the same absence, so this returns:
+ *
+ * - the host's declaration, when one was given and parses;
+ * - `{}` for a provider the catalog serves, which leaves the runtime's own endpoint and request shape
+ *   in place and adds only the credential the caller spreads over it;
+ * - `undefined` when a custom provider has no declaration, or when a declaration was given and did
+ *   not parse — a broken declaration is not an invitation to fall back to the catalog entry, because
+ *   the operator who wrote it meant to point somewhere else.
+ */
+export function providerRegistrationOf(
+  providerId: string,
+  environment: Record<string, string | undefined>,
+  catalogued: readonly string[] = cataloguedProviders(),
+): ProviderConfig | undefined {
+  const raw = environment[providerVariable(providerId)];
+  if (raw !== undefined) return providerConfigurationOf(providerId, environment);
+  return catalogued.includes(providerId) ? {} : undefined;
 }

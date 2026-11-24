@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
-import { providerConfigurationOf } from "./provider-configuration.js";
+import { providerConfigurationOf, providerRegistrationOf } from "./provider-configuration.js";
 import { configuredProfile } from "./configured-profile.js";
 import { resolveWorkspaceAssets } from "./workspace-assets.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
@@ -573,7 +573,7 @@ const dependencies: CliDependencies = {
       // The same reader onboarding's verification uses, so a provider the host can
       // open a session on is a provider onboarding can verify against. A second copy of
       // the variable convention would let the two disagree on the next provider.
-      providers: { read: (providerId) => providerConfigurationOf(providerId, process.env) },
+      providers: { read: (providerId) => providerRegistrationOf(providerId, process.env) },
       resolveResources: (launch) => ({
         cwd: launch.cwd,
         agentDir: launch.agentDir,
@@ -2545,7 +2545,9 @@ const dependencies: CliDependencies = {
       verify: async (profile) => {
         const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
         const runtime = await ModelRuntime.create({ modelsPath: null, refreshOnCreate: false });
-        const providerConfig = providerConfigurationOf(profile.provider, process.env);
+        // `docs/pi-integration.md` §Model profile resolution: a built-in provider resolves without an
+        // extra declaration, so its absence is not "not configured". Only a custom provider needs one.
+        const providerConfig = providerRegistrationOf(profile.provider, process.env);
         if (providerConfig === undefined) {
           throw new Error(`provider_not_configured: ${profile.provider} is not configured on this host`);
         }

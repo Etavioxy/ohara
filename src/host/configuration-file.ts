@@ -44,7 +44,7 @@ const DEFAULT_CONFIGURATION = `# O'Hara configuration.
 
 [profiles.default]
 provider = "anthropic"
-model = "claude-sonnet-4"
+model = "claude-sonnet-4-5"
 credential_ref = "ohara://credential/anthropic"
 
 [pi]
