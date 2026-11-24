@@ -11,8 +11,8 @@ import { verificationTargetOf } from "../../../src/cli/provider-verification.js"
  * provider configuration on the host side..."
  *
  * This is the step onboarding's verification takes before it sends anything, so a refusal here is the
- * `provider_not_configured` a user meets — and a built-in provider must not meet it in an environment
- * that declares nothing.
+ * `provider_not_configured` a user meets. Onboarding's report reads the text before the first colon as
+ * the error code (`src/cli/onboarding.ts`), which is why each refusal states one.
  */
 describe("the target of an onboarding verification", () => {
   it("resolves a built-in provider with no declaration in the environment", async () => {
@@ -29,22 +29,44 @@ describe("the target of an onboarding verification", () => {
     expect(target.model.provider).toBe("anthropic");
   });
 
-  it("refuses a custom provider the host was not told about", async () => {
+  it("refuses a custom provider the host was not told about, as a code", async () => {
     // The other half of the same rule: a provider the catalog does not serve needs a declaration, and
-    // its absence is the launch failure rather than a registration with no endpoint.
-    await expect(verificationTargetOf(
+    // its absence is the launch failure rather than a registration with no endpoint. The failure is
+    // reported as a code onboarding can pass on, and names the provider rather than the variable.
+    const failure = await verificationTargetOf(
       { provider: "in-house", model: "house-1", credential: "sk-probe" },
       {},
-    )).rejects.toThrow(/provider_not_configured: in-house/);
+    ).then(() => undefined, (error: unknown) => error as Error);
+
+    expect(failure?.message.split(":")[0]).toBe("provider_not_configured");
+    expect(failure?.message).toContain("in-house");
+    expect(failure?.message).toContain("not configured on this host");
+  });
+
+  it("names the variable to fix when a declaration does not read", async () => {
+    // A declaration that is present and unreadable is a different fact from an absent one, and the
+    // reader needs the variable name: `docs/views/app-configuration.md` §Credentials and permissions
+    // has it reported as a configuration error rather than ignored in favor of the catalog entry.
+    const failure = await verificationTargetOf(
+      { provider: "anthropic", model: "claude-sonnet-4-5", credential: "sk-probe" },
+      { OHARA_PROVIDER_ANTHROPIC: "not json" },
+    ).then(() => undefined, (error: unknown) => error as Error);
+
+    expect(failure?.message.split(":")[0]).toBe("provider_not_configured");
+    expect(failure?.message).toContain("OHARA_PROVIDER_ANTHROPIC");
   });
 
   it("refuses a model name the provider does not serve", async () => {
     // "A name the catalog does not offer is an explicit launch failure rather than a fallback to a
     // neighbouring model." The provider is one it can register, so the refusal that comes back is the
     // one about the name.
-    await expect(verificationTargetOf(
+    const failure = await verificationTargetOf(
       { provider: "anthropic", model: "claude-nonesuch-9", credential: "sk-probe" },
       {},
-    )).rejects.toThrow(/model_unavailable: claude-nonesuch-9/);
+    ).then(() => undefined, (error: unknown) => error as Error);
+
+    expect(failure?.message.split(":")[0]).toBe("model_unavailable");
+    expect(failure?.message).toContain("claude-nonesuch-9");
+    expect(failure?.message).toContain("is not served by anthropic");
   });
 });

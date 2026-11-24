@@ -27,7 +27,12 @@ export function configuredProfile(
   dataRoot: string,
   profileId: string,
 ): ModelProfileRecord | undefined {
-  const profiles = new ConfigurationFileService(dataRoot).read().value["profiles"];
+  return profileOf(new ConfigurationFileService(dataRoot).read().value, profileId);
+}
+
+/** The same record, read from a document the caller has already parsed. */
+function profileOf(value: { [key: string]: unknown }, profileId: string): ModelProfileRecord | undefined {
+  const profiles = value["profiles"];
   if (typeof profiles !== "object" || profiles === null) return undefined;
   const profile = (profiles as Record<string, unknown>)[profileId];
   if (typeof profile !== "object" || profile === null) return undefined;
@@ -63,26 +68,24 @@ export function configuredProfile(
 }
 
 /**
- * Why the document's default profile cannot be launched, or `undefined` when it can.
+ * Why the default profile in a parsed configuration document cannot be launched.
  *
  * `docs/pi-integration.md` §Model profile resolution: "A model name written into configuration must
  * resolve to an entry in the catalog. A name the catalog does not offer is an explicit launch failure
  * rather than a fallback to a neighbouring model." And `docs/views/app-configuration.md`
  * §Configuration file: "a name the catalog does not serve is an explicit startup failure".
  *
- * A host that started anyway would serve a data root whose first Run fails at the provider, which is
- * the failure the contract wants reported at startup, where it names the file and the two values a
- * person has to change. A profile the environment supplies instead — a scenario's, before there is a
- * document — is not this document's default and is not judged here.
+ * Takes the parsed value rather than the data root, so the judgement is made about the document that
+ * was already read and validated instead of a second read that could see a different file.
+ *
+ * A profile the environment supplies instead — a scenario's, before there is a document — is not this
+ * document's default and is not judged here. A custom provider is left to its operator: the catalog
+ * knows nothing about its models, so judging them would refuse every provider a person configured.
  */
-export function defaultProfileRefusal(dataRoot: string): string | undefined {
-  const profile = configuredProfile(dataRoot, "default");
+export function profileRefusalOf(value: { [key: string]: unknown }): string | undefined {
+  const profile = profileOf(value, "default");
   if (profile === undefined) return undefined;
-  if (!cataloguedProviders().includes(profile.provider)) {
-    // A custom provider is legitimate and its models are the operator's: the catalog says nothing
-    // about one, so the only judgement left is the two names being present.
-    return undefined;
-  }
+  if (!cataloguedProviders().includes(profile.provider)) return undefined;
   if (servesModel(profile.provider, profile.model)) return undefined;
   return `the model catalog does not serve ${profile.model} on ${profile.provider}`;
 }

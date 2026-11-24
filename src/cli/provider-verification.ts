@@ -33,15 +33,21 @@ export async function verificationTargetOf(
   profile: { provider: string; model: string; credential: string },
   environment: Record<string, string | undefined>,
 ): Promise<VerificationTarget> {
-  const runtime = await ModelRuntime.create({ modelsPath: null, refreshOnCreate: false });
-  const registration = providerRegistrationOf(profile.provider, environment);
-  if (registration === undefined) {
-    throw new Error(`provider_not_configured: ${profile.provider} is not configured on this host`);
+  const resolution = providerRegistrationOf(profile.provider, environment);
+  if (!resolution.ok) {
+    // The two refusals are different facts and the message says which: a declaration that does not
+    // read is the operator's to fix and names the variable, while a provider nobody declared is one
+    // this host was never told about. Onboarding's report takes the text before the first colon as
+    // the code, so the prefix is the code.
+    throw new Error(resolution.refusal.source === "unreadable-declaration"
+      ? `provider_not_configured: ${resolution.refusal.variable} is set but does not read as a provider configuration`
+      : `provider_not_configured: ${profile.provider} is not configured on this host`);
   }
+  const runtime = await ModelRuntime.create({ modelsPath: null, refreshOnCreate: false });
   // The credential is spread over the registration rather than replacing it: a catalogued
   // registration carries no configuration, so only the value is added and the runtime's own endpoint
   // and request shape stay in place.
-  runtime.registerProvider(profile.provider, { ...registration.config, apiKey: profile.credential });
+  runtime.registerProvider(profile.provider, { ...resolution.config, apiKey: profile.credential });
   const model = runtime.getModel(profile.provider, profile.model);
   if (model === undefined) {
     throw new Error(`model_unavailable: ${profile.model} is not served by ${profile.provider}`);

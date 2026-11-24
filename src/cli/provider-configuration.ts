@@ -15,8 +15,8 @@
  *
  * A catalog entry is not validated, because there is nothing to validate: the host supplies no
  * configuration for it, only the credential, and the endpoint and request shape are the runtime's.
- * What both paths answer with is `ProviderConfig`, and only the empty object distinguishes the
- * second — see `providerRegistrationOf`.
+ * What both paths answer with is `ProviderConfig`, and `providerRegistrationOf` says which of the two
+ * ways a provider can be unusable it is when there is none.
  */
 
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
@@ -64,44 +64,51 @@ export function isProviderConfig(value: unknown): value is ProviderConfig {
 }
 
 /**
- * A registration the host can hand the runtime, and where it came from.
+ * Why a provider cannot be registered, when it cannot be.
  *
- * The two cases carry the same `ProviderConfig` shape but not the same claim, and the difference is
- * what the host may say about it: a `declared` one is the operator's own validated statement, while a
- * `catalogued` one is the runtime's own entry with only a credential added. Keeping the source in the
- * type rather than in a comment is what stops a caller from reading an empty object as "declared
- * nothing" — the empty object is a real registration, and only `undefined` means refused.
+ * Two absences with two different answers, kept apart because they are told apart to the reader.
+ * `docs/views/app-configuration.md` §Credentials and permissions: a declaration that is present and
+ * unreadable is a configuration error to report, not an absence to ignore in favor of the catalog
+ * entry — the operator who wrote one stated where that provider points.
  */
-export type ProviderRegistration =
-  | { source: "declared"; config: ProviderConfig }
-  | { source: "catalogued"; config: ProviderConfig };
+export type ProviderRefusal =
+  | { source: "unreadable-declaration"; variable: string }
+  | { source: "unknown-provider" };
 
 /**
- * What to register for one provider before opening a session, or `undefined` when it cannot be used.
+ * What to register for one provider before opening a session, or the reason there is none.
  *
- * `docs/pi-integration.md` §Model profile resolution splits the two cases: "A built-in provider
- * resolves without any extra declaration... A custom provider needs a provider configuration on the
- * host side." So:
+ * `docs/pi-integration.md` §Model profile resolution splits the two ways a provider is served: "A
+ * built-in provider resolves without any extra declaration... A custom provider needs a provider
+ * configuration on the host side." The empty config is a real answer there, not an absence, so the
+ * two are separated by `ok` rather than by comparing the config to `{}`.
  *
- * - a declaration the host was given, when it parses, comes back as `declared`;
- * - a provider the catalog serves with no declaration comes back as `catalogued` with an empty
- *   config, which leaves the runtime's own endpoint and request shape in place and lets the caller add
- *   only the credential;
- * - `undefined` when a custom provider has no declaration, or when a declaration was given and did
- *   not parse — a broken declaration is not an invitation to fall back to the catalog entry, because
- *   the operator who wrote it meant to point somewhere else.
+ * - a declaration the host was given, when it parses, is the registration;
+ * - a provider the catalog serves with no declaration registers with an empty config, which leaves the
+ *   runtime's own endpoint and request shape in place and lets the caller add only the credential;
+ * - a declaration that is present and does not parse is `unreadable-declaration`, naming the variable
+ *   to fix;
+ * - a provider the catalog does not serve and the host was not given is `unknown-provider`.
  */
+export type ProviderResolution =
+  | { ok: true; config: ProviderConfig }
+  | { ok: false; refusal: ProviderRefusal };
+
 export function providerRegistrationOf(
   providerId: string,
   environment: Record<string, string | undefined>,
-): ProviderRegistration | undefined {
-  const raw = environment[providerVariable(providerId)];
-  if (raw !== undefined) {
+): ProviderResolution {
+  const variable = providerVariable(providerId);
+  if (environment[variable] !== undefined) {
     const config = providerConfigurationOf(providerId, environment);
-    return config === undefined ? undefined : { source: "declared", config };
+    return config === undefined
+      ? { ok: false, refusal: { source: "unreadable-declaration", variable } }
+      : { ok: true, config };
   }
   // `docs/pi-integration.md` §Model profile resolution: a built-in provider "resolves without any
   // extra declaration", and the catalog is read in the integration module
   // (`src/pi/model-catalog.ts`) rather than here.
-  return cataloguedProviders().includes(providerId) ? { source: "catalogued", config: {} } : undefined;
+  return cataloguedProviders().includes(providerId)
+    ? { ok: true, config: {} }
+    : { ok: false, refusal: { source: "unknown-provider" } };
 }

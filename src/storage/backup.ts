@@ -132,17 +132,17 @@ export class BackupError extends Error {
 }
 
 /**
- * What a bundle never carries.
+ * What a bundle never carries, in the four names the manifest publishes.
  *
- * `docs/storage.md` §Layout and ownership names two of these and why: `secrets/` is "excluded from
- * backup bundles by default, because a bundle is meant to be movable and a credential is not", and
- * `toolset/` "for the same reason as `secrets/` — a bundle migrates between machines, and an
- * executable filing describes only the machine it was written on".
+ * Two are data-root directories and two are kinds, and the manifest's reader needs no more than what
+ * `docs/storage.md` §Storage Extension and backup states: "Runtime locks, browser sessions and
+ * provider credentials are not restored as live authority; credentials are reprovisioned and client
+ * cursors reset under the new host", with `toolset/` added there by §Layout and ownership — "a bundle
+ * migrates between machines, and an executable filing describes only the machine it was written on".
  *
- * The other two are kinds rather than directories: `runtime/` holds this host's own lease and cursor
- * records, which describe a process that will not exist at the destination, and a browser session
- * belongs to the machine that issued it. The distinction matters to a reader of the manifest, which is
- * the audience for this list — a name here says what a restore will not bring back.
+ * `runtime` holds this host's lease and cursor records; `browser_sessions` and `provider_credentials`
+ * are the two things a restore must not treat as live authority, and neither is a directory under the
+ * data root, which is why this list does not read as a listing of `data/`.
  */
 const EXCLUDED_FROM_BUNDLE = ["runtime", "browser_sessions", "provider_credentials", "toolset"];
 

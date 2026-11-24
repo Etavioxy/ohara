@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { configuredProfile, defaultProfileRefusal } from "../../../src/cli/configured-profile.js";
+import { configuredProfile, profileRefusalOf } from "../../../src/cli/configured-profile.js";
+import { parseToml } from "../../../src/host/toml.js";
 
 const roots: string[] = [];
 
@@ -17,7 +19,7 @@ async function document(dataRoot: string, lines: readonly string[]): Promise<voi
   await writeFile(join(dataRoot, "config.toml"), `${lines.join("\n")}\n`, "utf8");
 }
 
-const served = (provider: string, model: string, credentialRef = "ohara://credential/anthropic") => [
+const profileDocument = (provider: string, model: string, credentialRef: string) => [
   "[profiles.default]",
   `provider = "${provider}"`,
   `model = "${model}"`,
@@ -42,7 +44,7 @@ afterEach(async () => {
 describe("the profile the document names", () => {
   it("resolves the section onboarding wrote", async () => {
     const dataRoot = await root();
-    await document(dataRoot, served("anthropic", "claude-sonnet-4-5"));
+    await document(dataRoot, profileDocument("anthropic", "claude-sonnet-4-5", "ohara://credential/anthropic"));
 
     expect(configuredProfile(dataRoot, "default")).toEqual({
       id: "default",
@@ -68,7 +70,7 @@ describe("the profile the document names", () => {
 
   it("returns undefined for an id the document does not name", async () => {
     const dataRoot = await root();
-    await document(dataRoot, served("anthropic", "claude-sonnet-4-5"));
+    await document(dataRoot, profileDocument("anthropic", "claude-sonnet-4-5", "ohara://credential/anthropic"));
 
     // A second profile is a different entry, not a fallback to the first: returning one
     // would run an execution on a model the caller did not name.
@@ -88,9 +90,9 @@ describe("the profile the document names", () => {
 describe("the default profile against the catalog", () => {
   it("accepts the profile the seed writes", async () => {
     const dataRoot = await root();
-    await document(dataRoot, served("anthropic", "claude-sonnet-4-5"));
+    await document(dataRoot, profileDocument("anthropic", "claude-sonnet-4-5", "ohara://credential/anthropic"));
 
-    expect(defaultProfileRefusal(dataRoot)).toBeUndefined();
+    expect(refusalOf(dataRoot)).toBeUndefined();
   });
 
   it("names the model and the provider when the catalog does not serve it", async () => {
@@ -98,30 +100,29 @@ describe("the default profile against the catalog", () => {
     // provider. A host that started here would fail at the first Run instead, where the same two names
     // appear without the file that holds them.
     const dataRoot = await root();
-    await document(dataRoot, served("anthropic", "claude-sonnet-4"));
+    await document(dataRoot, profileDocument("anthropic", "claude-sonnet-4", "ohara://credential/anthropic"));
 
-    expect(defaultProfileRefusal(dataRoot)).toBe("the model catalog does not serve claude-sonnet-4 on anthropic");
+    expect(refusalOf(dataRoot)).toBe("the model catalog does not serve claude-sonnet-4 on anthropic");
   });
 
-  it("does not substitute a neighbouring model", async () => {
-    // `claude-sonnet-4-5-20250929` is in the catalog under its own name, so a host that accepted it for
-    // `claude-sonnet-4-5` would be substituting a snapshot for the name that was written.
+  it("accepts a dated snapshot under its own name", async () => {
+    // The catalog lists `claude-sonnet-4-5` and `claude-sonnet-4-5-20250929` as two names. Both are
+    // served, so both start — the host neither substitutes one for the other nor reports a served name
+    // as the other's absence. A prefix match would accept a name the catalog does not carry, which the
+    // case above covers.
     const dataRoot = await root();
-    await document(dataRoot, served("anthropic", "claude-sonnet-4-5"));
+    await document(dataRoot, profileDocument("anthropic", "claude-sonnet-4-5-20250929", "ohara://credential/anthropic"));
 
-    // And the dated snapshot beside it is a different name: the host accepts the written one and does
-    // not report it as the snapshot.
-    const refusal = defaultProfileRefusal(dataRoot);
-    expect(refusal).toBeUndefined();
+    expect(refusalOf(dataRoot)).toBeUndefined();
   });
 
   it("leaves a custom provider to the operator", async () => {
     // A provider the catalog does not serve has models the catalog knows nothing about, so judging its
     // model names here would refuse every custom provider a person configured.
     const dataRoot = await root();
-    await document(dataRoot, served("in-house", "house-1", "ohara://credential/in-house"));
+    await document(dataRoot, profileDocument("in-house", "house-1", "ohara://credential/in-house"));
 
-    expect(defaultProfileRefusal(dataRoot)).toBeUndefined();
+    expect(refusalOf(dataRoot)).toBeUndefined();
   });
 
   it("says nothing about a data root with no profile at all", async () => {
@@ -129,6 +130,11 @@ describe("the default profile against the catalog", () => {
     const dataRoot = await root();
     await document(dataRoot, ["[connection]", "port = 4511"]);
 
-    expect(defaultProfileRefusal(dataRoot)).toBeUndefined();
+    expect(refusalOf(dataRoot)).toBeUndefined();
   });
 });
+
+/** Parses `dataRoot`'s document and asks the question the host asks at startup. */
+function refusalOf(dataRoot: string): string | undefined {
+  return profileRefusalOf(parseToml(readFileSync(join(dataRoot, "config.toml"), "utf8")).value);
+}

@@ -76,9 +76,12 @@ export function loadCatalogView(root: string): LoadedCatalogView {
       let stats;
       try {
         stats = statSync(childAbsolute);
-      } catch {
-        // Listed a moment ago and gone now: a registration removed mid-walk, not a catalog failure.
-        continue;
+      } catch (error) {
+        // The same rule the listing above follows, applied to the same entry: an entry that is gone
+        // between the listing and this call is not a catalog failure, and anything else — an entry this
+        // process may not stat — is the incomplete catalog this walk refuses to serve.
+        if (isMissing(error)) continue;
+        throw new CatalogViewError(`the toolset entry cannot be read at ${child}`, { cause: error });
       }
       if (stats.isDirectory()) {
         categories.add(child);

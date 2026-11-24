@@ -22,6 +22,7 @@ import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { providerRegistrationOf } from "./provider-configuration.js";
 import { verificationTargetOf } from "./provider-verification.js";
 import { configuredProfile } from "./configured-profile.js";
+import { startupConfigurationFailure } from "./configuration-gate.js";
 import { resolveWorkspaceAssets } from "./workspace-assets.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
 import type { ExtensionOperation } from "../pi/extensions.js";
@@ -186,31 +187,12 @@ const dependencies: CliDependencies = {
     // to edit.
     seedInputs(dataRoot());
     seedConfiguration(dataRoot());
-    // `docs/views/app-configuration.md` §Configuration file: "A ﬁle that fails to parse is
-    // reported rather than replaced with defaults." Serving defaults silently is the same
-    // silent substitution as clamping: the user believes they changed something and the
-    // host serves what it would have served anyway. The run stops with the parser's own
-    // line and column instead.
-    const seeded = new ConfigurationFileService(dataRoot()).read();
-    if (seeded.parseErrors.length > 0) {
-      const first = seeded.parseErrors[0]!;
-      throw Object.assign(
-        new Error(`${seeded.path}:${first.line}:${first.column}: ${first.message}`),
-        { code: "configuration_invalid" },
-      );
-    }
-    // `docs/views/app-configuration.md` §Configuration file: a seeded or edited model name the catalog
-    // does not serve "is an explicit startup failure", and `docs/pi-integration.md` adds that "nothing
-    // exempts a default". Reporting it here names the file that holds the two values to change; a host
-    // that started anyway would fail at the first Run, at the provider, with the same names and no
-    // pointer to the document.
-    const { defaultProfileRefusal } = await import("./configured-profile.js");
-    const profileRefusal = defaultProfileRefusal(dataRoot());
-    if (profileRefusal !== undefined) {
-      throw Object.assign(
-        new Error(`${seeded.path}: ${profileRefusal}`),
-        { code: "configuration_invalid" },
-      );
+    // Both startup failures are one judgement about one document, so they are decided in one place:
+    // `configuration-gate.ts` reads the file once and reports the parser's own line and column, or the
+    // model name the catalog does not serve.
+    const configurationFailure = startupConfigurationFailure(dataRoot());
+    if (configurationFailure !== undefined) {
+      throw Object.assign(new Error(configurationFailure.message), { code: configurationFailure.code });
     }
     const store = await ExecutionStore.open(dataRoot());
     // `docs/storage.md` §Diagnostic records: `source: "host"` covers the host's own
@@ -589,7 +571,12 @@ const dependencies: CliDependencies = {
       // convention would let the two disagree on the next provider — and so would a second copy of
       // the catalog rule, which is why a built-in provider resolves here without a declaration too.
       // The port takes the config alone: which source produced it is the caller's business.
-      providers: { read: (providerId) => providerRegistrationOf(providerId, process.env)?.config },
+      providers: {
+        read: (providerId) => {
+          const resolution = providerRegistrationOf(providerId, process.env);
+          return resolution.ok ? resolution.config : undefined;
+        },
+      },
       resolveResources: (launch) => ({
         cwd: launch.cwd,
         agentDir: launch.agentDir,
@@ -2552,16 +2539,13 @@ const dependencies: CliDependencies = {
       dataRoot: dataRoot(),
       environment: process.env,
       // "One real completion on the chosen model", through the same runtime an
-      // ordinary session uses. §Non-interactive mode wants a stub to be able to stand
-      // in for the provider, and the runtime's own provider registry is exactly that
-      // seam: a test registers a faux provider there instead of replacing this
-      // function, so the request still goes through the real code path.
-      // The credential the run was handed; a resumed run was not handed one, so the
-      // step that needs it is skipped and the store's value is used instead.
+      // ordinary session uses. The credential the run was handed; a resumed run was not handed one,
+      // so the step that needs it is skipped and the store's value is used instead.
+      //
+      // Which provider and model the completion goes to is decided in `provider-verification.ts`,
+      // and that is where a check belongs: the refusals a launch can reach are facts about
+      // resolution, and a check of them there never reaches this network call.
       verify: async (profile) => {
-        // Resolved in `provider-verification.ts`, which is where the two launch refusals live: a
-        // check of them there exercises the decision this call acts on rather than standing in for
-        // the completion that follows it.
         const { runtime, model } = await verificationTargetOf(profile, process.env);
         try {
           const message = await runtime.completeSimple(model, {

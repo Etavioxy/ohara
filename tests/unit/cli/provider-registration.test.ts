@@ -10,17 +10,17 @@ import { cataloguedProviders } from "../../../src/pi/model-catalog.js";
  * by that name and supplies only the value taken from the credential reference. A custom provider
  * needs a provider configuration on the host side..."
  *
- * So the absence of an `OHARA_PROVIDER_*` declaration means two different things depending on the
- * provider: for a built-in one it is the ordinary case, and for a custom one it is a provider this
- * host cannot open a session on. Reading both as the second is what made `onboard
- * --non-interactive` refuse every built-in provider, including the one the seeded configuration
- * names — so the source of a registration is part of its answer, not a detail the caller re-derives.
+ * The absence of an `OHARA_PROVIDER_*` declaration therefore means two different things depending on
+ * the provider, and a declaration that is present and unreadable means a third — `docs/views/
+ * app-configuration.md` §Credentials and permissions has a broken declaration reported as a
+ * configuration error rather than ignored in favor of the catalog entry. Three answers, so the
+ * resolution says which one it is instead of leaving a caller to compare a config against `{}`.
  */
 describe("registering a provider", () => {
   it("takes the host's declaration when there is one", () => {
     const declared = { baseUrl: "https://example.invalid/v1", api: "openai-completions" };
     expect(providerRegistrationOf("stub", { OHARA_PROVIDER_STUB: JSON.stringify(declared) }))
-      .toEqual({ source: "declared", config: declared });
+      .toEqual({ ok: true, config: declared });
   });
 
   it("registers a built-in provider with no declaration, adding only the credential", () => {
@@ -29,31 +29,29 @@ describe("registering a provider", () => {
     // the providers Pi itself serves.
     expect(cataloguedProviders()).toContain("anthropic");
     expect(providerConfigurationOf("anthropic", {})).toBeUndefined();
-    expect(providerRegistrationOf("anthropic", {})).toEqual({ source: "catalogued", config: {} });
+    expect(providerRegistrationOf("anthropic", {})).toEqual({ ok: true, config: {} });
   });
 
-  it("refuses a custom provider that is not declared", () => {
+  it("reports a custom provider that is not declared as unknown, not as unreadable", () => {
     // A provider the catalog does not serve and the host was not given is one no session can open on,
-    // and answering with an empty config would register a provider with neither an endpoint nor a
-    // request shape.
-    expect(providerRegistrationOf("in-house", {})).toBeUndefined();
+    // and there is no variable to fix: reporting it as an unreadable declaration would send the reader
+    // looking for a value they never wrote.
+    expect(providerRegistrationOf("in-house", {}))
+      .toEqual({ ok: false, refusal: { source: "unknown-provider" } });
   });
 
-  it("refuses a declaration that does not parse rather than falling back to the built-in", () => {
-    // The declaration is the host's own statement. A broken one is reported by being absent, and
-    // falling back to the catalog entry would open a session against a provider the operator meant to
-    // point somewhere else.
-    expect(providerRegistrationOf("anthropic", { OHARA_PROVIDER_ANTHROPIC: "not json" })).toBeUndefined();
+  it("reports a declaration that does not parse as the variable to fix", () => {
+    // The declaration is the host's own statement about where that provider points, so a broken one is
+    // reported by name rather than replaced by the catalog entry.
+    expect(providerRegistrationOf("anthropic", { OHARA_PROVIDER_ANTHROPIC: "not json" }))
+      .toEqual({ ok: false, refusal: { source: "unreadable-declaration", variable: "OHARA_PROVIDER_ANTHROPIC" } });
   });
 
-  it("says which source a registration came from", () => {
-    // The repository is a provider's own validated declaration; the catalog entry is the runtime's and
-    // carries nothing the host wrote. A caller that could not tell them apart would report an operator
-    // statement it does not have.
-    const declared = providerRegistrationOf("stub", { OHARA_PROVIDER_STUB: '{"api":"openai-completions"}' });
-    const catalogued = providerRegistrationOf("anthropic", {});
-
-    expect(declared?.source).toBe("declared");
-    expect(catalogued?.source).toBe("catalogued");
+  it("keeps a catalogued registration apart from one the host declared", () => {
+    // Both answer with a `ProviderConfig`; only the refusal shape says which is which, and a caller
+    // that read a declared empty object as "the catalog's" would report an operator statement it does
+    // not have. The distinction is visible in what the host will accept for a name it does not serve.
+    expect(providerRegistrationOf("stub", { OHARA_PROVIDER_STUB: "{}" })).toEqual({ ok: true, config: {} });
+    expect(providerRegistrationOf("in-house", {})).not.toEqual({ ok: true, config: {} });
   });
 });
