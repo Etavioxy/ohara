@@ -213,6 +213,8 @@ export class SessionQueries {
   /** The filter each mode's current page answers, so a repeat of the same question is not re-asked. */
   readonly #asked = new Map<SessionQueryMode, string>();
   readonly #inFlight = new Map<SessionQueryMode, string>();
+  /** The query identity each mode's page was answered under, which its cursor continues. */
+  readonly #answered = new Map<SessionQueryMode, string>();
   #minted = 0;
 
   constructor(options: SessionQueryOptions) {
@@ -267,17 +269,30 @@ export class SessionQueries {
   }
 
   async #ask(mode: SessionQueryMode, filter: SessionQueryFilter, cursor: string | undefined): Promise<void> {
-    const queryId = (this.#options.newQueryId ?? (() => `session-query-${this.#minted++}`))();
+    const key = keyOf(mode, filter);
+    // Index asks one unfiltered question, so its selection is not the search criteria the other mode
+    // is narrowing by. `#filter` still records what Find a session is asking for, because that is
+    // what its own continuation repeats.
+    const asked = mode === "index" ? EMPTY_CRITERIA : filter;
+    // A continuation belongs to the query its cursor was issued for, and the host answers under that
+    // identity: `docs/host-connection-protocol.md` §HTTP surface binds a cursor to "principal, policy
+    // revision, host, kind and canonical selection", so the query — not the request — is what a page
+    // is a page of. Minting a new identity for the continuation would make every second page look
+    // like the answer to a question this mode is not asking, and it would be dropped.
+    const continued = cursor === undefined ? undefined : this.#answered.get(mode);
+    const queryId = continued ?? (this.#options.newQueryId ?? (() => `session-query-${this.#minted++}`))();
     this.#inFlight.set(mode, queryId);
-    // The rows already shown stay while the request is in flight: a continuation that emptied the
-    // list first would make the reader watch their sessions disappear and return.
-    const keeping = rowsOf(this.#states[mode]);
+    // Rows stay on screen only while the question is the one they answer: a continuation of the same
+    // query, or a retry of it. A query whose criteria changed replaces them, because the previous
+    // page's rows are exactly the ones the new criteria may exclude — merging would leave sessions
+    // above the matches and the list would report a filter that did not apply.
+    const keeping = this.#asked.get(mode) === key ? rowsOf(this.#states[mode]) : [];
     this.#states = { ...this.#states, [mode]: { kind: "loading", rows: keeping } };
 
     try {
       const page = await this.#options.request({
         queryId,
-        selection: selectionOf(filter, this.#hostId(), this.#options.timeZone),
+        selection: selectionOf(asked, this.#hostId(), this.#options.timeZone),
         pageSize: this.#options.pageSize ?? 20,
         ...(cursor === undefined ? {} : { cursor }),
       });
@@ -287,6 +302,8 @@ export class SessionQueries {
       // carrying someone else's identity would be applied to the criteria that happen to be in
       // flight, and the rows would be attributed to a query that never produced them.
       if (page.queryId !== queryId) return;
+      // The identity this page was answered under, which its own cursor continues.
+      this.#answered.set(mode, page.queryId);
       const rows = mergeRows(keeping, page.items);
       this.#states = {
         ...this.#states,
@@ -307,6 +324,9 @@ export class SessionQueries {
     }
   }
 }
+
+/** The criteria an unfiltered question carries: `docs/app-workspace.md` §Workspace sidebar's default. */
+const EMPTY_CRITERIA: SessionQueryFilter = { text: "", kind: "any" };
 
 function keyOf(mode: SessionQueryMode, filter: SessionQueryFilter): string {
   // Index asks one unfiltered query; the search mode's identity is its criteria.

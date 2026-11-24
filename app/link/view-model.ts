@@ -518,7 +518,10 @@ function deriveSidebar(inputs: ViewInputs): WorkspaceSidebarData {
 
 /** The sidebar's rows, from the page the host answered for that mode. */
 function sessionRowsOf(state: SessionQueryState, inputs: ViewInputs): SessionList {
-  const rows = state.kind === "ready" || state.kind === "partial" || state.kind === "failed" ? state.rows : [];
+  // A page in flight carries the rows it is adding to, so they are the list: `docs/app-experience.md`
+  // §Sidebar has **Show earlier** append "in place, preserving visible rows, expansion, focus and the
+  // active tab". Reading a loading state as empty would replace them with the placeholder.
+  const rows = state.kind === "unavailable" || state.kind === "idle" ? [] : state.rows;
   return sessionListOf({
     hostId: inputs.hostId,
     executions: rows.map((row) => ({
@@ -548,10 +551,11 @@ function sessionsOf(
       ? { label: group.source.label }
       : entryOf(group.source as SessionListRow, inputs),
     forks: group.forks.map((fork) => entryOf(fork, inputs)),
-    // A group is open until the reader collapses it. The window records the groups it has
-    // collapsed rather than the ones it has opened, so a page that arrives with a new group still
-    // shows that group's sessions instead of hiding them behind an unrequested fold.
-    expanded: !expanded.has(group.id),
+    // The window records the groups that *are* expanded, and `set_session_group_expanded` adds the
+    // identity when `expanded` is true — so reading its membership is the whole rule. A window that
+    // has recorded nothing has "nothing expanded" (`docs/app-workspace.md` §Window controls), which
+    // is why the absence is read as closed rather than as "the reader has not folded this yet".
+    expanded: expanded.has(group.id),
   }));
 }
 
@@ -702,7 +706,10 @@ function entryOf(
 function sessionStateOf(state: SessionQueryState): WorkspaceSidebarData["sessionState"] {
   switch (state.kind) {
     case "idle": return "loading";
-    case "loading": return "loading";
+    // Rows on screen during a continuation are a partial list being extended, not a list being read
+    // for the first time: `docs/app-experience.md` §Sidebar asks to "distinguish partial coverage from
+    // a complete empty list", and a placeholder over existing rows distinguishes neither.
+    case "loading": return state.rows.length === 0 ? "loading" : "partial";
     case "ready": return "ready";
     case "partial": return "partial";
     case "failed": return "partial";

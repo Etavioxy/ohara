@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canSubmit, submitNewRun, type NewRunJournal, type NewRunSubmission, type NewRunTransport } from "../../../app/link/new-run-submission.js";
+import { canSubmit, isUnsettled, submitNewRun, type NewRunJournal, type NewRunSubmission, type NewRunTransport } from "../../../app/link/new-run-submission.js";
 
 /**
  * What **Start Run** does with one submission.
@@ -162,5 +162,34 @@ describe("submitting a New Run", () => {
     expect(canSubmit(idle, readiness)).toBe(true);
     // A settled refusal may submit again: the prompt is still there and the cause may be fixed.
     expect(canSubmit({ kind: "refused", requestId: "r1", hostId, reason: "no" }, readiness)).toBe(true);
+  });
+});
+
+describe("whether a submission is unsettled", () => {
+  it("counts only a submission that has been sent as unsettled", () => {
+    // `docs/app-experience.md` §New Run: "**Start Run** journals the request before sending and
+    // prevents duplicate submission while unsettled." Unsettled is a property of a submission that
+    // was made. A dialog that cannot submit at all — no host, an unresolved profile, an unreadable
+    // input — has nothing in flight, and saying it does shows "Starting…" over work nobody started
+    // and hides the button the reader is looking for behind a state they cannot wait out.
+    expect(isUnsettled({ kind: "idle" })).toBe(false);
+    expect(isUnsettled({ kind: "sending", requestId: "r", hostId: "h" })).toBe(true);
+    expect(isUnsettled({ kind: "started", requestId: "r", hostId: "h", executionId: "e" })).toBe(true);
+    expect(isUnsettled({ kind: "unknown", requestId: "r", hostId: "h" })).toBe(true);
+    // A refusal is an answer, so the prompt is the reader's to resend.
+    expect(isUnsettled({ kind: "refused", requestId: "r", hostId: "h", reason: "no" })).toBe(false);
+  });
+
+  it("is separate from whether a press would submit", () => {
+    // The two questions decide different things: `canSubmit` is the disabled attribute's guard, and
+    // this one is what the button says. Reading them as one makes a dialog that cannot start a run
+    // report itself as already starting one.
+    const refused: NewRunSubmission = { kind: "refused", requestId: "r", hostId: "h", reason: "no" };
+    expect(canSubmit(refused, readiness)).toBe(true);
+    expect(isUnsettled(refused)).toBe(false);
+
+    const unavailable = { kind: "unavailable" as const, reason: "no profile", next: "add one" };
+    expect(canSubmit({ kind: "idle" }, unavailable)).toBe(false);
+    expect(isUnsettled({ kind: "idle" })).toBe(false);
   });
 });

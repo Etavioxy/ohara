@@ -94,9 +94,23 @@ export interface NewRunSubmissionInput {
  * agree; a button that offered a press the submission would drop is a button that does nothing.
  */
 export function canSubmit(state: NewRunSubmission, readiness: NewRunReadiness): boolean {
-  // "prevents duplicate submission while unsettled": three of these states have no answer yet.
-  if (state.kind === "sending" || state.kind === "started" || state.kind === "unknown") return false;
+  if (isUnsettled(state)) return false;
   return readiness.kind === "ready";
+}
+
+/**
+ * Whether a submission has been made and not yet answered.
+ *
+ * `docs/app-experience.md` §New Run: "**Start Run** journals the request before sending and prevents
+ * duplicate submission while unsettled." Unsettled is a property of a submission, not of a dialog:
+ * three of these states have no answer yet, and a refusal is an answer.
+ *
+ * Exported beside `canSubmit` because the button needs both and they answer different questions —
+ * whether a press would submit, and what the button says. A dialog that cannot start a run is not
+ * unsettled; reading the two as one shows "Starting…" over work nobody started.
+ */
+export function isUnsettled(state: NewRunSubmission): boolean {
+  return state.kind === "sending" || state.kind === "started" || state.kind === "unknown";
 }
 
 /**

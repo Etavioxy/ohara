@@ -58,7 +58,7 @@ import { readPresentation, type PresentationViewModel } from "./link/presentatio
 import { declaresViewState, initialViewState } from "./link/view-state.ts";
 import { SessionQueries, type SessionQueryRow } from "./link/session-query.ts";
 import { promptOf, newRunReadiness as readinessOf, type NewRunReadiness } from "./link/new-run.ts";
-import { canSubmit, submitNewRun, type NewRunSubmission } from "./link/new-run-submission.ts";
+import { canSubmit, isUnsettled, submitNewRun, type NewRunSubmission } from "./link/new-run-submission.ts";
 import { compareRevisions, isRefusal } from "./link/memory-diff.ts";
 import type { MemoryComparisonViewModel } from "./link/view-model.ts";
 import { editorPanelStateOf, type InputAnswer } from "./link/input-editor.ts";
@@ -212,7 +212,23 @@ function askSidebar(): void {
     refresh();
     return;
   }
-  void queries.first(mode, sidebarFilter());
+  void ask(() => queries.first(mode, sidebarFilter()));
+}
+
+/**
+ * Runs one sidebar query and re-derives the view model once it has settled.
+ *
+ * The rows are the query's, and the sidebar is derived from them: a request that was sent and never
+ * re-derived leaves the region showing the page the previous criteria produced. Starting the request
+ * is not the fact to redraw on — the answer is — so the refresh follows the settlement, including a
+ * failure, whose state the region reports.
+ */
+async function ask(request: () => Promise<void>): Promise<void> {
+  try {
+    await request();
+  } finally {
+    refresh();
+  }
 }
 
 /**
@@ -252,7 +268,10 @@ function newRunPrompt(): string {
 
 /** Whether the dialog's Start button can act. */
 function newRunPending(): boolean {
-  return !canSubmit(newRunSubmission, newRunReadiness);
+  // What the button says, which is not what disables it: `docs/app-experience.md` §New Run keeps
+  // "Starting…" for a submission that was made and not yet answered, and an unavailable readiness
+  // has nothing in flight.
+  return isUnsettled(newRunSubmission);
 }
 
 /** The reason a submission ended in, when it ended in one. */
@@ -2044,7 +2063,7 @@ const app = restoreWorkspace().then(() => mount(App, {
       void dispatch({ kind: "set_session_filter", windowId: window.windowId, filter });
       // "Changing search text, type or date restarts only Find a session" — the Index page is a
       // different query and its rows stay.
-      if (servesSessionList) void queries.first("session-search", filter);
+      if (servesSessionList) void ask(() => queries.first("session-search", filter));
     },
     onSessionGroupExpansionChange: (groupId, expanded) => {
       const window = workspace.windows[0];
@@ -2055,7 +2074,7 @@ const app = restoreWorkspace().then(() => mount(App, {
       sessionList = list;
       refresh();
     },
-    onShowEarlier: () => void queries.earlier(workspace.windows[0]?.sidebarMode === "session-search" ? "session-search" : "index"),
+    onShowEarlier: () => void ask(() => queries.earlier(workspace.windows[0]?.sidebarMode === "session-search" ? "session-search" : "index")),
     /**
      * The workspace destinations the palette offers, and New Run.
      *
@@ -2482,6 +2501,12 @@ void app.then(async () => {
   // for. Asking earlier would be an unauthenticated read whose refusal the sidebar would show as a
   // host that cannot list sessions.
   await readHostHello();
+  // `docs/app-workspace.md` §Window controls enables `New Run` "when a host is configured and its
+  // model profile resolves", and `New Run` is available with no tab open. That is a fact about the
+  // launch target, not about the dialog being open, so it is read now: a command list derived before
+  // this would offer the dialog as disabled until the reader opened it — the one action whose
+  // enablement the reader cannot discover by opening it.
+  void loadNewRunReadiness();
   askSidebar();
   for (const view of workspace.views) {
     const observedRun = observedRunIdOfView(view);
