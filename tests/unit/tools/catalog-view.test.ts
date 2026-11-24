@@ -38,7 +38,7 @@ describe("a toolset root with nothing registered", () => {
     expect(view.categories.size).toBe(0);
     expect(view.commandPaths).toEqual([]);
     // The scope admits exactly what the catalog contains, so an empty catalog admits no path.
-    expect(view.scope.resourceClasses).toEqual([]);
+    expect(view.declaredScope.resourceClasses).toEqual([]);
   });
 
   it("reads a root that exists but holds no entries the same way", async () => {

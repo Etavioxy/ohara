@@ -1937,6 +1937,18 @@ const dependencies: CliDependencies = {
         // generation row that pointed at a session the branch did not produce would
         // make every later observation disagree with the file on disk.
         const branchSessionIdentity = sessionFileIdentity(branch.branchSessionPath);
+        // `docs/run-lifecycle.md` §Session-branch construction: "Failed construction does not publish an
+        // active generation." A branch file that names no session is failed construction — the
+        // constructor just wrote it, so an empty identity is a corrupt file — and a row naming an empty
+        // session would be a generation nothing can continue, published as though it were active.
+        // Throwing is how this reports that: the control service records the failure and the row is not
+        // written.
+        if (branchSessionIdentity === "") {
+          throw Object.assign(
+            new Error(`the resumed branch names no session: ${branch.branchSessionPath}`),
+            { code: "rejected_action" },
+          );
+        }
         store.recordGeneration({
           executionId,
           generation,
@@ -1946,10 +1958,7 @@ const dependencies: CliDependencies = {
           scopeRef: "ohara://scope/main?revision=1",
           configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
           readPolicies: [],
-          // A branch whose file names no session is not a generation anything can continue: the
-          // constructor just wrote the file, so an empty identity is a corrupt branch, and a `running`
-          // row for it would be a generation no prompt could ever reach.
-          state: branchSessionIdentity === "" ? "failed" : "running",
+          state: "running",
         });
         // `docs/run-lifecycle.md` §Session-branch construction: "The host opens the
         // resulting file with a separate SessionManager, creates an AgentSession with the
@@ -2673,12 +2682,16 @@ const dependencies: CliDependencies = {
   async tool(path: string, argv: string[]) {
     const { InvocationEntry } = await import("../tools/invocation-entry-runner.js");
     const { loadCatalogView } = await import("../tools/catalog-view.js");
-    // The catalog and scope come from the toolset root, the same root `_` reads,
-    // so the two entry points cannot disagree about what is registered.
-    const entry = new InvocationEntry(
-      loadCatalogView(process.env["OHARA_TOOLSET_ROOT"] ?? join(dataRoot(), "toolset")),
-    );
-    const result = await entry.run(path, argv);
+    // The catalog comes from the toolset root, the same root `_` reads, so the two entry points cannot
+    // disagree about what is registered. The scope does not: `docs/tool-execution.md` §Capability Scope
+    // makes it the execution's authority, and a scope the catalog derived from the traits it checks
+    // admits everything they declare. Until the subcommand names the execution whose scope applies, what
+    // this host can say is the catalog's own declaration — which is not authority to run anything the
+    // catalog merely lists, and the docs' "checks the resolved path against the execution's
+    // `commandPaths`" stays unimplemented for this entry point rather than silently tautological.
+    const view = loadCatalogView(process.env["OHARA_TOOLSET_ROOT"] ?? join(dataRoot(), "toolset"));
+    const entry = new InvocationEntry(view);
+    const result = await entry.run(path, argv, view.declaredScope);
     // A child killed by a signal has no exit code. The CLI contract reports one
     // number, so a terminated child is reported as a rejected action rather than
     // as an arbitrary code that would look like the child's own.

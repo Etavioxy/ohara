@@ -22,7 +22,14 @@ import type { CommandTraits, TraitScope } from "./traits.js";
 
 export interface LoadedCatalogView extends CatalogView {
   traits: ReadonlyMap<string, CommandTraits>;
-  scope: TraitScope;
+  /**
+   * What the catalog's own entries declare.
+   *
+   * Not an authorization: `docs/tool-execution.md` §Capability Scope makes a scope the execution's, and
+   * a scope derived from the traits it will check admits everything those traits declare. An invocation
+   * passes the execution's scope; this is what a caller with no execution — a discovery listing — has.
+   */
+  declaredScope: TraitScope;
 }
 
 export class CatalogViewError extends Error {
@@ -122,10 +129,12 @@ export function loadCatalogView(root: string): LoadedCatalogView {
     categories,
     executables,
     traits,
-    scope: {
-      // The catalog is the host's own registration, so a command it lists is
-      // admitted; a command whose traits declare state changes still needs the
-      // scope to admit them, which the caller narrows.
+    // What the catalog's own entries declare, for callers that have no execution scope to
+    // narrow it with — a discovery listing, or a check of the catalog alone. It is not an
+    // authorization: `docs/tool-execution.md` §Capability Scope makes a scope the execution's,
+    // and a scope derived from the very traits it will check admits everything those traits
+    // declare, which is why an invocation passes the execution's scope instead.
+    declaredScope: {
       admitsStateChanging: true,
       resourceClasses: [...new Set([...traits.values()].flatMap((entry) => entry.resourceClasses))],
     },

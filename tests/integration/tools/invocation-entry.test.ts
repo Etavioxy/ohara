@@ -36,10 +36,10 @@ describe("InvocationEntry", () => {
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
       traits: new Map([["finance/tax/e-tax", { effects: ["read"], resourceClasses: [] }]]),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
-    const result = await entry.run("finance/tax/e-tax", ["submit", "return.csv"]);
+    const result = await entry.run("finance/tax/e-tax", ["submit", "return.csv"], { admitsStateChanging: true, resourceClasses: [] });
 
     expect(result.exitCode).toBe(0);
     expect(result.stdout.trim()).toBe("argv:submit return.csv");
@@ -53,10 +53,10 @@ describe("InvocationEntry", () => {
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
       traits: new Map([["finance/tax/e-tax", { effects: ["read"], resourceClasses: [] }]]),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
-    const result = await entry.run("finance/tax", []);
+    const result = await entry.run("finance/tax", [], { admitsStateChanging: true, resourceClasses: [] });
 
     expect(result.kind).toBe("category");
     expect(result.children).toEqual(["e-tax"]);
@@ -71,10 +71,10 @@ describe("InvocationEntry", () => {
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
       traits: new Map(),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
-    await expect(entry.run("../../bin/sh", ["-c", "echo escaped"])).rejects.toThrow(/escapes/);
+    await expect(entry.run("../../bin/sh", ["-c", "echo escaped"], { admitsStateChanging: true, resourceClasses: [] })).rejects.toThrow(/escapes/);
   });
 
   it("rejects an unauthorized command path before executing anything", async () => {
@@ -85,10 +85,10 @@ describe("InvocationEntry", () => {
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
       traits: new Map(),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
-    await expect(entry.run("finance/tax/e-tax", [])).rejects.toThrow(/unavailable/);
+    await expect(entry.run("finance/tax/e-tax", [], { admitsStateChanging: true, resourceClasses: [] })).rejects.toThrow(/unavailable/);
   });
 
   it("does not execute a file placed at a matching relative path", async () => {
@@ -105,10 +105,10 @@ describe("InvocationEntry", () => {
       categories: new Set(["finance", "finance/tax"]),
       executables: new Set(["finance/tax/e-tax"]),
       traits: new Map(),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
-    await expect(entry.run("finance/tax/e-tax", [])).rejects.toThrow();
+    await expect(entry.run("finance/tax/e-tax", [], { admitsStateChanging: true, resourceClasses: [] })).rejects.toThrow();
     await expect(readFile(marker, "utf8")).rejects.toThrow();
   });
 
@@ -131,10 +131,10 @@ describe("InvocationEntry", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/linked"]),
       traits: new Map([["ops/linked", { effects: ["read"], resourceClasses: [] }]]),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
-    await expect(entry.run("ops/linked", [])).rejects.toThrow(/outside the toolset root/);
+    await expect(entry.run("ops/linked", [], { admitsStateChanging: true, resourceClasses: [] })).rejects.toThrow(/outside the toolset root/);
     await expect(readFile(marker, "utf8")).rejects.toThrow();
   });
 
@@ -149,10 +149,10 @@ describe("InvocationEntry", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/directory"]),
       traits: new Map([["ops/directory", { effects: ["read"], resourceClasses: [] }]]),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
-    await expect(entry.run("ops/directory", [])).rejects.toThrow(/regular file/);
+    await expect(entry.run("ops/directory", [], { admitsStateChanging: true, resourceClasses: [] })).rejects.toThrow(/regular file/);
   });
 });
 
@@ -171,11 +171,11 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/sleeper"]),
       traits: new Map([["ops/sleeper", { effects: ["process"], resourceClasses: [] }]]),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
       signal: controller.signal,
     });
 
-    const running = entry.run("ops/sleeper", []);
+    const running = entry.run("ops/sleeper", [], { admitsStateChanging: true, resourceClasses: [] });
     controller.abort();
     const result = await running;
 
@@ -199,10 +199,13 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/writer"]),
       traits: new Map([["ops/writer", { effects: ["write"], resourceClasses: ["filesystem"] }]]),
-      scope: { admitsStateChanging: false, resourceClasses: ["filesystem"] },
+      // The catalog's own declaration is not the authority: the scope comes from the execution, which is
+      // the only thing that can hold a narrower grant than the command declares.
+      declaredScope: { admitsStateChanging: true, resourceClasses: ["filesystem"] },
     });
 
-    await expect(entry.run("ops/writer", [])).rejects.toThrow(/state-changing/);
+    await expect(entry.run("ops/writer", [], { admitsStateChanging: false, resourceClasses: ["filesystem"] }))
+      .rejects.toThrow(/state-changing/);
     await expect(readFile(marker, "utf8")).rejects.toThrow();
   });
 
@@ -219,10 +222,10 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/unknown"]),
       traits: new Map(),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
-    await expect(entry.run("ops/unknown", [])).rejects.toThrow(/unavailable/);
+    await expect(entry.run("ops/unknown", [], { admitsStateChanging: true, resourceClasses: [] })).rejects.toThrow(/unavailable/);
   });
 
   it("bounds the child's output and says it was cut", async () => {
@@ -244,11 +247,11 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/chatty"]),
       traits: new Map([["ops/chatty", { effects: ["read"], resourceClasses: [] }]]),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
       outputBytes: 8,
     });
 
-    const result = await entry.run("ops/chatty", []);
+    const result = await entry.run("ops/chatty", [], { admitsStateChanging: true, resourceClasses: [] });
 
     expect(result.stdout).toBe("aaaaaaaa");
     expect(result.truncated).toBe(true);
@@ -268,11 +271,11 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/accented"]),
       traits: new Map([["ops/accented", { effects: ["read"], resourceClasses: [] }]]),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
       outputBytes: 1,
     });
 
-    const result = await entry.run("ops/accented", []);
+    const result = await entry.run("ops/accented", [], { admitsStateChanging: true, resourceClasses: [] });
 
     // Cutting at the byte boundary would produce a replacement character, which
     // is not the child's output.
@@ -304,11 +307,11 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/flood"]),
       traits: new Map([["ops/flood", { effects: ["read"], resourceClasses: [] }]]),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
       outputBytes: 16,
     });
 
-    const result = await entry.run("ops/flood", []);
+    const result = await entry.run("ops/flood", [], { admitsStateChanging: true, resourceClasses: [] });
 
     // The child wrote 20 000 bytes; only the ceiling is retained, and the child
     // still exited rather than blocking on a full pipe.
@@ -339,11 +342,11 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/both"]),
       traits: new Map([["ops/both", { effects: ["read"], resourceClasses: [] }]]),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
       outputBytes: 12,
     });
 
-    const result = await entry.run("ops/both", []);
+    const result = await entry.run("ops/both", [], { admitsStateChanging: true, resourceClasses: [] });
 
     // Twelve bytes total, not twelve per stream.
     expect(Buffer.byteLength(result.stdout, "utf8") + Buffer.byteLength(result.stderr, "utf8")).toBeLessThanOrEqual(12);
@@ -365,11 +368,11 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/exact"]),
       traits: new Map([["ops/exact", { effects: ["read"], resourceClasses: [] }]]),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
       outputBytes: 3,
     });
 
-    const result = await entry.run("ops/exact", []);
+    const result = await entry.run("ops/exact", [], { admitsStateChanging: true, resourceClasses: [] });
 
     expect(result.stdout).toBe("Aé");
     expect(result.truncated).toBe(true);
@@ -398,10 +401,10 @@ describe("InvocationEntry failure reporting", () => {
       categories: new Set(["ops"]),
       executables: new Set(["ops/huge"]),
       traits: new Map([["ops/huge", { effects: ["read"], resourceClasses: [] }]]),
-      scope: { admitsStateChanging: true, resourceClasses: [] },
+      declaredScope: { admitsStateChanging: true, resourceClasses: [] },
     });
 
-    const result = await entry.run("ops/huge", []);
+    const result = await entry.run("ops/huge", [], { admitsStateChanging: true, resourceClasses: [] });
 
     // The child wrote 1 200 000 bytes; the default ceiling bounds what is
     // returned rather than letting the whole output through.

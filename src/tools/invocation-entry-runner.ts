@@ -82,8 +82,14 @@ export interface InvocationEntryOptions extends CatalogView {
    * omits it, and the command then runs with no trait check at all.
    */
   traits: ReadonlyMap<string, CommandTraits>;
-  /** What the execution's scope admits. Required for the same reason. */
-  scope: TraitScope;
+  /**
+   * What the catalog's own entries declare.
+   *
+   * `docs/tool-execution.md` §Capability Scope makes a scope the execution's authority, and a scope the
+   * catalog derived from the traits it checks admits everything those traits declare — so an invocation
+   * passes the execution's scope to `run` and this is only what a caller with no execution has.
+   */
+  declaredScope: TraitScope;
   /**
    * The most bytes of the child's output the entry returns.
    *
@@ -115,7 +121,15 @@ export class InvocationEntry {
    * A category path is a discovery request: it lists children and executes
    * nothing. Declared traits are checked before the child is spawned.
    */
-  async run(path: string, argv: readonly string[]): Promise<InvocationResult> {
+  /**
+   * Resolves and, for an executable, runs it under `scope`.
+   *
+   * The scope is an argument because it belongs to the execution invoking the command, not to the
+   * catalog the command was found in: `docs/tool-execution.md` §Capability Scope makes a scope the
+   * caller's authority, and a scope the catalog derived from the same traits is admitted by
+   * construction. A discovery request executes nothing and needs none.
+   */
+  async run(path: string, argv: readonly string[], scope: TraitScope): Promise<InvocationResult> {
     const resolved = this.resolve(path, argv);
     if (resolved.kind === "category") {
       return { kind: "category", exitCode: 0, stdout: "", stderr: "", children: resolved.children };
@@ -125,7 +139,9 @@ export class InvocationEntry {
     if (traits === undefined) {
       throw new TraitError("unresolved_traits", `the command's traits cannot be resolved; it is unavailable: ${resolved.path}`);
     }
-    checkTraits({ traits, scope: this.#options.scope });
+    // The scope the caller passed, not one derived from this trait: a check against the catalog's own
+    // declaration admits by construction, which is the tautology this seam used to be.
+    checkTraits({ traits, scope });
 
     const executable = executedPathOf(this.#options.root, resolved.path);
 

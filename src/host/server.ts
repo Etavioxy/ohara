@@ -718,7 +718,21 @@ export class HostServer {
     const user: AuthenticatedUser = { kind: "host-user", principalId };
 
     if (request.method === "GET") {
-      const current = inputs.read(kind, user);
+      let current: InputRevision | undefined;
+      try {
+        current = inputs.read(kind, user);
+      } catch (error) {
+        // `docs/host-connection-protocol.md` §HTTP surface: a resource the host cannot read is 404 where
+        // the caller named it, and 503 where the host itself is the one that cannot reach it. The caller
+        // named this one and the host is what cannot read it, so it is the host's inability — not a 500,
+        // which says the host broke, and not an empty 200, which would present an unreadable document as
+        // one with no text.
+        this.#json(response, 503, {
+          code: "input_unreadable",
+          message: `${kind}: ${(error as Error).message}`,
+        });
+        return;
+      }
       // An absent file is not an empty one: `docs/user-guide.md` treats missing input and empty
       // input as different facts, and `revision: null` is what says the reader will create it.
       this.#json(response, 200, current === undefined
