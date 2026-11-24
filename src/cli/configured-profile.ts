@@ -3,7 +3,7 @@
  *
  * `docs/views/app-configuration.md` §Configuration file: "Configuration is one TOML
  * document. The panel edits it; the host reads it. There is no second representation that
- * could disagree with the file." And `docs/onboarding.md` §Result: "A completed onboarding
+ * could disagree with the file." And `docs/onboarding.md` §Observable checks: "A completed onboarding
  * leaves one profile written."
  *
  * Onboarding writes `[profiles.default]` — provider, model and credential reference — and
@@ -20,17 +20,21 @@
 
 import { ConfigurationFileService } from "../host/configuration-service.js";
 import type { ModelProfileRecord } from "../pi/model-profile.js";
-import { providerRegistrationOf, resolvesModelOf } from "../pi/provider-configuration.js";
+import { modelResolutionOf, providerRegistrationOf } from "../pi/provider-configuration.js";
 
 /**
- * The profile a launch resolves when it names none.
+ * The profile onboarding writes, and the one a launch resolves when it names none.
  *
- * `docs/onboarding.md` §Result: "A completed onboarding leaves one profile written", and it is
- * `[profiles.default]`. This reference therefore names that id and no other: a default naming a
- * different id would resolve nothing, so a completed onboarding would be a configuration the first
- * launch never reads. The id is spelled here once, and the host asks for it here.
+ * `docs/onboarding.md` §Observable checks: "A completed onboarding leaves one profile written", and it
+ * is written to `[profiles.default]`. The section id is spelled once here and the reference is derived
+ * from it, so the section the gate judges, the section onboarding writes and the profile a launch
+ * resolves cannot be three different ones. A reference naming a different id would resolve nothing,
+ * which would make a completed onboarding a configuration the first launch never reads.
  */
-export const DEFAULT_PROFILE_REF = "ohara://configuration/default?revision=1";
+export const DEFAULT_PROFILE_ID = "default";
+
+/** The reference a launch uses when it names no profile: the document's `[profiles.default]`. */
+export const DEFAULT_PROFILE_REF = `ohara://configuration/${DEFAULT_PROFILE_ID}?revision=1`;
 
 /** The section `[profiles.<id>]` a profile is written under. */
 export function configuredProfile(
@@ -105,16 +109,23 @@ function profileOf(value: { [key: string]: unknown }, profileId: string): ModelP
  * the catalog's entry", and the launch is where that report happens, naming the variable. Failing
  * startup on it would be a third startup failure, and it would blame the configuration file for a fault
  * in the environment — the file is not what does not read.
+ *
+ * A declaration that reads but that the runtime will not compose is the same kind of fault with the
+ * same owner: the reader accepted it, so nothing about the catalog is in question, and reporting "the
+ * catalog does not serve this name" would be a false statement about the catalog. Only a registration
+ * the runtime composed answers this gate, which is why `modelResolutionOf` reports three facts rather
+ * than a boolean.
  */
 export async function profileRefusalOf(
   value: { [key: string]: unknown },
   environment: Record<string, string | undefined> = {},
 ): Promise<string | undefined> {
-  const profile = profileOf(value, "default");
+  const profile = profileOf(value, DEFAULT_PROFILE_ID);
   if (profile === undefined) return undefined;
   const resolution = providerRegistrationOf(profile.provider, environment);
   if (!resolution.ok && resolution.refusal.source === "unreadable-declaration") return undefined;
-  return await resolvesModelOf(resolution, profile.model)
-    ? undefined
-    : `the model catalog does not serve ${profile.model} on ${profile.provider}`;
+  const answer = await modelResolutionOf(resolution, profile.model);
+  return answer === "unserved"
+    ? `the model catalog does not serve ${profile.model} on ${profile.provider}`
+    : undefined;
 }

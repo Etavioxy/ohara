@@ -1,7 +1,7 @@
 /**
  * The identity a Pi session file carries.
  *
- * `docs/pi-integration.md` §Session creation: the host opens "the deliberately selected file with
+ * `docs/pi-integration.md` §Construction: the host opens "the deliberately selected file with
  * `SessionManager.open`, never an implicit most-recent session", and a Pi session file's header names
  * the session it is. Reading that identity is Pi-specific API knowledge, so it lives here rather than
  * in the command layer that needs the answer.

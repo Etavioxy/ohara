@@ -156,11 +156,13 @@ export async function scriptedModel(options: ScriptedModelOptions = {}): Promise
     profile: JSON.stringify(profile),
     environment: () => ({
       OHARA_PROVIDER_OHARA_SCRIPTED: JSON.stringify(configuration),
-      OHARA_PROFILE_DEFAULT: JSON.stringify(profile),
+      // The scenario names its own profile rather than claiming the host's default one. The seeded
+      // document carries `[profiles.default]` pointing at a real catalogued provider, and the document
+      // wins over an environment variable of the same id — a fixture writing `OHARA_PROFILE_DEFAULT`
+      // would be shadowed by the seed, so this endpoint would never be called.
+      OHARA_PROFILE_SCRIPTED: JSON.stringify(profile),
       OHARA_SECRET_SCRIPTED: "scripted-key",
-      // The host's own default reference names this profile, so a scenario does not have to
-      // know the reference to exercise the ordinary launch path.
-      OHARA_MODEL_PROFILE: "ohara://configuration/default?revision=1",
+      OHARA_MODEL_PROFILE: "ohara://configuration/scripted?revision=1",
     }),
     setText: (next) => {
       text = next;

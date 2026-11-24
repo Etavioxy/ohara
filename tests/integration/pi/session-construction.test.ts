@@ -189,7 +189,7 @@ describe("PiSessionPort construction", () => {
   }, 30_000);
 
   it("resolves the profile onboarding writes through the host's own default reference", async () => {
-    // `docs/onboarding.md` §Result: "A completed onboarding leaves one profile written." The section is
+    // `docs/onboarding.md` §Observable checks: "A completed onboarding leaves one profile written." The section is
     // `[profiles.default]`, and the host's own default reference has to name that same id — a reference
     // naming a different id would resolve nothing, so a completed onboarding would be a configuration
     // the first launch never reads.

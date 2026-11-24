@@ -26,6 +26,13 @@ export interface LoadedCatalogView extends CatalogView {
 }
 
 export class CatalogViewError extends Error {
+  /**
+   * A catalog this host could not read is a rejected action, not an unavailable host: the bytes are
+   * there and retrying re-reads them. Without a code the CLI's classifier fell through to
+   * `unexpected_failure` and advised a retry.
+   */
+  readonly code = "unreadable_catalog";
+
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "CatalogViewError";

@@ -24,6 +24,7 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { CredentialStore } from "../storage/credentials.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
+import { DEFAULT_PROFILE_ID } from "./configured-profile.js";
 
 /** The steps in the order the documented flow asks them. */
 export const ONBOARDING_STEPS = ["data-root", "provider", "credential", "model", "inputs", "verify"] as const;
@@ -109,7 +110,9 @@ export interface OnboardingServiceOptions {
 }
 
 const PROGRESS_FILENAME = "onboarding-progress.json";
-const PROFILE_ID = "default";
+// The section onboarding writes is the one a launch resolves: `DEFAULT_PROFILE_ID` is spelled once,
+// in `configured-profile.ts`, so the document this writes and the profile the host reads agree.
+const PROFILE_ID = DEFAULT_PROFILE_ID;
 
 export class OnboardingService {
   readonly #options: OnboardingServiceOptions;

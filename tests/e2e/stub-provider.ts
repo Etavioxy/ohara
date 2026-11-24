@@ -112,7 +112,10 @@ export function stubProvider(options: StubProviderOptions = {}): StubProvider {
           },
         ],
       }),
-      OHARA_PROFILE_DEFAULT: JSON.stringify(profile),
+      // The seeded document's `[profiles.default]` wins over an environment variable of the same id,
+      // so the fixture names its own profile and points the launch at it.
+      OHARA_PROFILE_STUB: JSON.stringify(profile),
+      OHARA_MODEL_PROFILE: "ohara://configuration/stub?revision=1",
       OHARA_SECRET_STUB: "stub-key",
     }),
     setResponses: (responses) => faux.setResponses(responses),

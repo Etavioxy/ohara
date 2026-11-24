@@ -574,6 +574,8 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
       case "provider_not_configured":
       case "model_unavailable":
       case "configuration_invalid":
+      case "unregistered_path":
+      case "unreadable_catalog":
         // A configuration this host cannot use is a rejected action, not an unavailable host: the file
         // is there and readable, and retrying re-reads the same bytes. `docs/views/app-configuration.md`
         // §Configuration file calls a name the catalog does not serve "an explicit startup failure" —

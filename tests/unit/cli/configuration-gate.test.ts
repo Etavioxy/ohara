@@ -1,8 +1,9 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { startupConfigurationFailure } from "../../../src/cli/configuration-gate.js";
+import { ConfigurationFileService } from "../../../src/host/configuration-service.js";
 
 /**
  * What the host refuses to start on.
@@ -110,16 +111,59 @@ describe("the startup configuration gate", () => {
       .toContain("does not serve house-1");
   });
 
-  it("judges the profile in the document it parsed, not a second read", async () => {
-    // One read, one judgement: a host that re-read the file to judge the profile could start or refuse
-    // on a document different from the one it validated, which is the seam a concurrent edit lands in.
-    // The observable consequence is that a document whose profile is absent passes — the parse result
-    // that had no error is the same one the profile was read from.
+  it("leaves a declaration the runtime will not compose to the launch, not to the catalog", async () => {
+    // The reader accepts this document and the seeded model name is one the catalog serves, so the
+    // catalog is not in question: Pi refuses to compose the declaration itself. Reporting "the catalog
+    // does not serve claude-sonnet-4-5 on anthropic" would assert something false about the catalog and
+    // send the operator to the wrong line, so the answer is deferred to the launch, which names the
+    // environment variable.
     const dataRoot = await root();
-    await document(dataRoot, ["[profiles.other]", 'provider = "anthropic"', 'model = "claude-sonnet-4"']);
+    await document(dataRoot, [
+      "[profiles.default]",
+      'provider = "anthropic"',
+      'model = "claude-sonnet-4-5"',
+      'credential_ref = "ohara://credential/anthropic"',
+    ]);
+    // No `api`: `registerProvider` throws "no api specified" for a chat model, so the runtime never
+    // composes this registration.
+    const declared = { models: [{ id: "claude-sonnet-4-5", name: "claude-sonnet-4-5" }] };
 
-    expect(await gate(dataRoot)).toBeUndefined();
+    expect(await gate(dataRoot, { OHARA_PROVIDER_ANTHROPIC: JSON.stringify(declared) })).toBeUndefined();
   });
+
+  it("refuses a document it cannot read rather than starting on compiled defaults", async () => {
+    // `docs/views/app-configuration.md` §Configuration file: "a file that fails to parse is reported
+    // rather than replaced with defaults". An unreadable file is the same failure with one more cause,
+    // and a document that is a directory is the deterministic version of it: no permission trick, and no
+    // dependence on whether this runner happens to be privileged.
+    const dataRoot = await root();
+    await mkdir(join(dataRoot, "config.toml"), { recursive: true });
+
+    const failure = await gate(dataRoot);
+    expect(failure?.code).toBe("configuration_invalid");
+    expect(failure?.message).toContain("config.toml");
+  });
+
+  it("reads the document once, so the two judgements cannot see different files", async () => {
+    // A gate that parsed once and then re-read the file to judge the profile could start or refuse on a
+    // document other than the one it validated — the seam a concurrent edit lands in. The read is the
+    // fact, so it is what the check counts.
+    const dataRoot = await root();
+    await document(dataRoot, [
+      "[profiles.default]",
+      'provider = "anthropic"',
+      'model = "claude-sonnet-4"',
+      'credential_ref = "ohara://credential/anthropic"',
+    ]);
+    const read = vi.spyOn(ConfigurationFileService.prototype, "read");
+
+    // Refused, so both judgements ran: the parse found no error and the profile named a model the
+    // provider does not serve.
+    expect((await gate(dataRoot))?.message).toContain("does not serve claude-sonnet-4");
+    expect(read, "the gate read the document more than once").toHaveBeenCalledTimes(1);
+    read.mockRestore();
+  });
+
 });
 
 /** The gate as the host calls it, with no declarations in the environment. */

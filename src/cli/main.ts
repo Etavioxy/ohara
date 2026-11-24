@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { providerRegistrationOf } from "../pi/provider-configuration.js";
 import { verificationTargetOf } from "../pi/provider-target.js";
-import { configuredProfile, DEFAULT_PROFILE_REF } from "./configured-profile.js";
+import { configuredProfile, DEFAULT_PROFILE_ID, DEFAULT_PROFILE_REF } from "./configured-profile.js";
 import { startupConfigurationFailure } from "./configuration-gate.js";
 import { resolveWorkspaceAssets } from "./workspace-assets.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
@@ -2569,7 +2569,7 @@ const dependencies: CliDependencies = {
     // run says so instead of blocking on a prompt nobody will see.
     if (!process.stdin.isTTY) {
       return {
-        profileId: "default",
+        profileId: DEFAULT_PROFILE_ID,
         model: "",
         outcome: "failed",
         error: { code: "not_interactive", message: "No terminal is attached; use --non-interactive." },
@@ -2599,7 +2599,7 @@ const dependencies: CliDependencies = {
         const result = await login.waitForCode();
         if (result.accepted !== true) {
           return {
-            profileId: "default",
+            profileId: DEFAULT_PROFILE_ID,
             model: "",
             outcome: "failed",
             error: { code: "browser_login_failed", message: `The sign-in did not complete: ${result.reason}.` },
@@ -2616,7 +2616,7 @@ const dependencies: CliDependencies = {
         // non-interactive mode; here the run says how, rather than showing the value.
         terminal.write("Paste the key on standard input when prompted by your shell, or use --non-interactive.\n");
         return {
-          profileId: "default",
+          profileId: DEFAULT_PROFILE_ID,
           model: "",
           outcome: "interactive_paste_pending",
           error: { code: "paste_needs_non_interactive", message: "Pasting is read from standard input, which this terminal cannot hide." },

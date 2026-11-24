@@ -35,7 +35,7 @@ afterEach(async () => {
  * document. The panel edits it; the host reads it. There is no second representation that
  * could disagree with the file."
  *
- * `docs/onboarding.md` §Result: "A completed onboarding leaves one profile written and
+ * `docs/onboarding.md` §Observable checks: "A completed onboarding leaves one profile written and
  * reports the verification outcome." The profile it writes is `[profiles.default]`, and the
  * serving host used to resolve profiles from a store row or an environment variable only —
  * so onboarding could succeed and the first run then resolve nothing, because its check

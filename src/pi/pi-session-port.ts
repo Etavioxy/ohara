@@ -191,7 +191,14 @@ export class PiSessionPort implements SessionPort {
     modelRuntime.registerProvider(profile.provider, { ...resolution.config, apiKey: credential });
     const model = modelRuntime.getModel(profile.provider, profile.model);
     if (model === undefined) {
-      throw new Error(`model ${profile.model} is not served by provider ${profile.provider}`);
+      // The same fact onboarding's verification reports, so the same code: `docs/pi-integration.md`
+      // §Model profile resolution makes it "an explicit launch failure rather than a fallback to a
+      // neighbouring model", and the CLI classifies by code. A message-only error read as
+      // `unexpected_failure`, which tells the caller to retry a launch that will fail the same way.
+      throw Object.assign(
+        new Error(`model_unavailable: ${profile.model} is not served by ${profile.provider}`),
+        { code: "model_unavailable" },
+      );
     }
 
     // The resolved settings are the session's settings. They are applied after

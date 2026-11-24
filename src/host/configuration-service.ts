@@ -25,6 +25,16 @@ export interface ConfigurationFileView {
   revision: string;
   text: string;
   parseErrors: TomlError[];
+  /**
+   * Why the file could not be read, when it could not be.
+   *
+   * Absent for a file that is not there: "there is nothing yet" is a state the panel shows. Present for
+   * anything else — a path that is a directory, a permission this process does not have — because a
+   * document this host cannot read is not a document with no settings. Reporting the two the same way
+   * would serve compiled defaults over a configuration the user wrote, which is the silent
+   * substitution `docs/views/app-configuration.md` §Configuration file forbids.
+   */
+  unreadable?: string;
 }
 
 export type ConfigurationSaveResult =
@@ -57,10 +67,14 @@ export class ConfigurationFileService {
    */
   read(): ConfigurationFileView & { value: ReturnType<typeof parseToml>["value"] } {
     let text = "";
+    let unreadable: string | undefined;
     try {
       text = readFileSync(this.#path, "utf8");
-    } catch {
+    } catch (error) {
       text = "";
+      // A missing file is the state before anything is written. Every other failure — the path is a
+      // directory, the process may not read it — means there is a document this host cannot use.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") unreadable = (error as Error).message;
     }
     const parsed = parseToml(text);
     return {
@@ -68,6 +82,7 @@ export class ConfigurationFileService {
       revision: configurationRevision(text),
       text,
       parseErrors: parsed.errors,
+      ...(unreadable === undefined ? {} : { unreadable }),
       value: parsed.value,
     };
   }

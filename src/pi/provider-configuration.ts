@@ -116,30 +116,40 @@ export function providerRegistrationOf(
 }
 
 /**
- * Whether this host would resolve `model` on `provider`, asked the way a launch asks.
+ * What this host would make of `model` on `provider`, asked the way a launch asks.
  *
  * The runtime is the answer, not a list of ids: a declared `models` entry can name a model the chat
  * lookup does not serve (`type: "image"` passes an id comparison and fails `getModel`), and `getModel`
  * is the call the port makes before opening a session. So this asks the same library the same question
  * over the same registration, rather than answering it a second way that can drift. Pi-integration
- * §Model profile resolution: "A model
- * name written into configuration must resolve to an entry in the catalog. A name the catalog does not
- * offer is an explicit launch failure rather than a fallback to a neighbouring model."
+ * §Model profile resolution: "A model name written into configuration must resolve to an entry in the
+ * catalog. A name the catalog does not offer is an explicit launch failure rather than a fallback to a
+ * neighbouring model."
+ *
+ * The three answers are told apart because they are three different facts about three different
+ * things, and only one of them is about the catalog. A declaration the runtime will not compose is a
+ * fault in the declaration — it never gets as far as the catalog — so reporting it as "the catalog
+ * does not serve this name" would assert something false about the catalog and send the operator to the
+ * wrong line. That one belongs to the launch, which reports a declaration fault naming the variable.
  *
  * The credential is not part of this: resolution asks what the provider serves, and a launch reads the
  * value at request time. An empty one is enough to register.
  */
-export async function resolvesModelOf(resolution: ProviderResolution, model: string): Promise<boolean> {
-  if (!resolution.ok) return false;
+export type ModelResolution = "resolved" | "unserved" | "unusable-declaration";
+
+export async function modelResolutionOf(
+  resolution: ProviderResolution,
+  model: string,
+): Promise<ModelResolution> {
+  if (!resolution.ok) return "unserved";
   const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
   const runtime = await ModelRuntime.create({ modelsPath: null, refreshOnCreate: false });
   try {
     runtime.registerProvider(resolution.provider, resolution.config);
   } catch {
-    // A declaration the runtime refuses to compose is a provider this host cannot use at all.
-    return false;
+    return "unusable-declaration";
   }
-  return runtime.getModel(resolution.provider, model) !== undefined;
+  return runtime.getModel(resolution.provider, model) === undefined ? "unserved" : "resolved";
 }
 
 /**

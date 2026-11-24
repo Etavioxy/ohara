@@ -47,7 +47,12 @@ export async function verificationTargetOf(
   runtime.registerProvider(profile.provider, { ...resolution.config, apiKey: profile.credential });
   const model = runtime.getModel(profile.provider, profile.model);
   if (model === undefined) {
-    throw new Error(`model_unavailable: ${profile.model} is not served by ${profile.provider}`);
+    // The same sentence and the same code the session port throws for this fact, because a caller
+    // classifies by code and onboarding reads the text before the first colon.
+    throw Object.assign(
+      new Error(`model_unavailable: ${profile.model} is not served by ${profile.provider}`),
+      { code: "model_unavailable" },
+    );
   }
   return { runtime, model };
 }

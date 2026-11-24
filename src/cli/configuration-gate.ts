@@ -37,6 +37,16 @@ export async function startupConfigurationFailure(
   environment: Record<string, string | undefined>,
 ): Promise<ConfigurationFailure | undefined> {
   const document = new ConfigurationFileService(dataRoot).read();
+  // A document this host cannot read is not an empty document. Serving compiled defaults over one the
+  // user wrote is the silent substitution `docs/views/app-configuration.md` §Configuration file forbids
+  // — "a file that fails to parse is reported rather than replaced with defaults" is the same rule with
+  // one more way to fail.
+  if (document.unreadable !== undefined) {
+    return {
+      code: "configuration_invalid",
+      message: `${document.path}: ${document.unreadable}`,
+    };
+  }
   const firstParseError = document.parseErrors[0];
   if (firstParseError !== undefined) {
     return {

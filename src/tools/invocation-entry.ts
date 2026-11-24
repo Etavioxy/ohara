@@ -26,6 +26,16 @@ export type ResolvedInvocation =
   | { kind: "category"; path: string; children: string[] };
 
 export class InvocationEntryError extends Error {
+  /**
+   * The code a CLI classifies this by.
+   *
+   * `docs/tool-execution.md` §Invocation entry: `_` and `ohara tool` "are the same invocation". They
+   * agree on the answer *and* on how a caller sees it fail, so the refusal carries the code the CLI's
+   * classifier groups with the other rejected actions rather than arriving as prose it cannot read —
+   * which reported an unregistered path as an unavailable host and told the caller to retry it.
+   */
+  readonly code = "unregistered_path";
+
   constructor(message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "InvocationEntryError";

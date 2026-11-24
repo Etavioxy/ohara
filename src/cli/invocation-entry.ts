@@ -11,6 +11,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { InvocationEntry } from "../tools/invocation-entry-runner.js";
 import { loadCatalogView } from "../tools/catalog-view.js";
+import { resolveDataRoot } from "../storage/layout.js";
 
 const [path, ...argv] = process.argv.slice(2);
 
@@ -25,8 +26,14 @@ if (path === undefined) {
   // reported. Outside the `try` it would be a bare stack and the interpreter's own exit code, which
   // says nothing about the catalog; inside, it exits 5 with the sentence naming what could not be read.
   try {
+    // The same root `ohara tool` reads — `docs/tool-execution.md` §Invocation entry: the two "are the
+    // same invocation". The root is the data root's `toolset/`, and the data root is resolved here the
+    // way the CLI resolves it, `XDG_DATA_HOME` and `OHARA_DATA_ROOT` included: a second derivation would
+    // let the two entry points address different catalogs, which is what a hard-coded home directory
+    // did.
     const view = loadCatalogView(
-      process.env["OHARA_TOOLSET_ROOT"] ?? join(homedir(), ".local", "share", "ohara", "toolset"),
+      process.env["OHARA_TOOLSET_ROOT"]
+        ?? join(resolveDataRoot(process.env, homedir(), process.env["OHARA_DATA_ROOT"]), "toolset"),
     );
     const entry = new InvocationEntry(view);
     const result = await entry.run(path, argv);
