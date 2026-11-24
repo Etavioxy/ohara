@@ -11,7 +11,7 @@
    * shortcut calls, so the two paths are one implementation.
    */
   import type { ShellCommand } from "../../link/view-model.ts";
-  import { dialogFocusReturn, syncModal } from "../dialog-focus.ts";
+  import { closedOnItsOwn, dialogFocusReturn, syncModal } from "../dialog-focus.ts";
   import { focusReturnTarget } from "../focus-target.ts";
   import { clearsQueryOnOpen, filterCommands } from "../palette.ts";
 
@@ -53,6 +53,9 @@
    * shell is told either way and the focus return happens on both paths.
    */
   function onClosed(): void {
+    // A `close` event queued by an earlier `close()` can arrive after a later `showModal()` has
+    // reopened this dialog; that one is not the reader closing it.
+    if (!closedOnItsOwn(dialog)) return;
     focus.restore();
     onClose?.();
   }

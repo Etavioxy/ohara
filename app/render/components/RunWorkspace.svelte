@@ -7,7 +7,7 @@
    * workspace, so inspecting structure never replaces what the user was reading.
    */
   import type { WorkspaceViewModel } from "../../link/view-model.ts";
-  import { dialogFocusReturn, syncModal } from "../dialog-focus.ts";
+  import { closedOnItsOwn, dialogFocusReturn, syncModal } from "../dialog-focus.ts";
   import { focusReturnTarget } from "../focus-target.ts";
   import TrajectoryList from "./TrajectoryList.svelte";
   import TrajectoryTimeline from "./TrajectoryTimeline.svelte";
@@ -142,6 +142,9 @@
    * shell has to be told either way; the focus return belongs to both paths too.
    */
   function handleClose(): void {
+    // A `close` event queued by an earlier `close()` can arrive after a later `showModal()` has
+    // reopened this dialog; that one is not the reader closing it.
+    if (!closedOnItsOwn(dialog)) return;
     focus.restore();
     onCloseTrajectory?.();
   }

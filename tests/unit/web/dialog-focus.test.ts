@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dialogFocusReturn, syncModal, type ModalDialog } from "../../../app/render/dialog-focus.js";
+import { closedOnItsOwn, dialogFocusReturn, syncModal, type ModalDialog } from "../../../app/render/dialog-focus.js";
 
 /**
  * `docs/app-design-system.md` §Accessibility: "Focus is never trapped outside a
@@ -135,5 +135,34 @@ describe("keeping a modal in step with its visibility", () => {
 
     syncModal(rule, dialog, { open: true, hadFocus: null });
     expect(dialog.opened, "the dialog did not open once it mounted").toBe(1);
+  });
+});
+
+/**
+ * A close event can arrive after the dialog has been reopened.
+ *
+ * `HTMLDialogElement.close()` sets `open` to false synchronously but dispatches the `close` event
+ * later, so a caller that closes and reopens within one task sees the reopen first and the close
+ * event second. The event belongs to the earlier close, and a handler that treats it as the reader
+ * closing the dialog closes what was just opened — the failure this rule names.
+ */
+describe("a close event that outlived its close", () => {
+  it("is not the reader's close while the dialog is open again", () => {
+    const dialog = createModal();
+    dialog.showModal();
+
+    expect(closedOnItsOwn(dialog)).toBe(false);
+  });
+
+  it("is the reader's close when the dialog is closed", () => {
+    const dialog = createModal();
+
+    expect(closedOnItsOwn(dialog)).toBe(true);
+  });
+
+  it("does not answer for a dialog that has not mounted", () => {
+    // The event can only come from an element, so there is nothing to attribute it to; the caller's
+    // own state is then the only account of it.
+    expect(closedOnItsOwn(undefined)).toBe(true);
   });
 });

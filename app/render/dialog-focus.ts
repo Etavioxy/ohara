@@ -78,3 +78,19 @@ export function syncModal(
   if (!visibility.open && dialog.open) dialog.close();
 }
 
+/**
+ * Whether a dialog's own `close` event is the reader closing it.
+ *
+ * `close()` sets `open` to false synchronously and dispatches the `close` event as a later task. A
+ * shell that closes a dialog and reopens it within the same task — Escape followed by the palette
+ * chord, which is exactly what a reader does — therefore sees the reopen first and the close event
+ * second. That event belongs to the earlier close: the dialog is open again, and treating such an
+ * event as the reader's close clears the flag that just opened it, so the dialog shuts between being
+ * opened and the act it was opened for.
+ *
+ * A dialog that has not mounted cannot be the source of an event, so nothing is outlived and the
+ * caller's own state is the only account of it.
+ */
+export function closedOnItsOwn(dialog: { readonly open: boolean } | undefined): boolean {
+  return dialog === undefined || !dialog.open;
+}

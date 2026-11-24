@@ -19,7 +19,7 @@
    *   fix the cause without retyping what they asked for.
    */
   import type { NewRunReadiness } from "../../link/view-model.ts";
-  import { dialogFocusReturn, syncModal } from "../dialog-focus.ts";
+  import { closedOnItsOwn, dialogFocusReturn, syncModal } from "../dialog-focus.ts";
   import { focusReturnTarget } from "../focus-target.ts";
 
   interface Props {
@@ -50,6 +50,9 @@
   });
 
   function onClosed(): void {
+    // A `close` event queued by an earlier `close()` can arrive after a later `showModal()` has
+    // reopened this dialog; that one is not the reader closing it.
+    if (!closedOnItsOwn(dialog)) return;
     focus.restore();
     onClose();
   }
