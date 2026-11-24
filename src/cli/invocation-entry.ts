@@ -18,16 +18,17 @@ if (path === undefined) {
   process.stderr.write("usage: _ <catalog-path> [args...]\n");
   process.exitCode = 2;
 } else {
-  // The catalog and the execution scope are read from the host's configuration. An empty catalog is
-  // the ordinary state of a machine with no managed CLI registered yet — `docs/tool-execution.md`
-  // §Existing tools and CLI discovery — so it is read, and every path is then refused by the entry
-  // point itself with the reason, rather than by this line failing to start.
-  const view = loadCatalogView(
-    process.env["OHARA_TOOLSET_ROOT"] ?? join(homedir(), ".local", "share", "ohara", "toolset"),
-  );
-  const entry = new InvocationEntry(view);
-
+  // The catalog and the execution scope are read from the host's configuration, inside the `try`
+  // because the read can fail. An empty catalog is the ordinary state of a machine with no managed CLI
+  // registered yet — `docs/tool-execution.md` §Existing tools and CLI discovery — but a root or a
+  // category this host cannot read is a catalog it did not see, and that document requires it
+  // reported. Outside the `try` it would be a bare stack and the interpreter's own exit code, which
+  // says nothing about the catalog; inside, it exits 5 with the sentence naming what could not be read.
   try {
+    const view = loadCatalogView(
+      process.env["OHARA_TOOLSET_ROOT"] ?? join(homedir(), ".local", "share", "ohara", "toolset"),
+    );
+    const entry = new InvocationEntry(view);
     const result = await entry.run(path, argv);
     if (result.kind === "category") {
       process.stdout.write(`${(result.children ?? []).join("\n")}\n`);

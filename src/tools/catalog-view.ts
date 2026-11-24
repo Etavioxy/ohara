@@ -36,29 +36,22 @@ export class CatalogViewError extends Error {
  * The traits a command declares, read from its sidecar file.
  *
  * `docs/tool-execution.md` §Command Traits: "A node whose traits cannot be resolved is unavailable
- * rather than defaulted to read-only." So a sidecar that is absent, does not parse or does not have the
- * declared shape answers `undefined` — and a command whose traits cannot be resolved is then listed
- * without traits rather than admitted as harmless.
+ * rather than defaulted to read-only." That sentence puts the consequence on the node, not on the
+ * catalog, so every way of not resolving — an absent sidecar, one that does not parse, one this
+ * process cannot read — answers `undefined` here. The unavailability is then the invocation's to
+ * report: `src/tools/invocation-entry-runner.ts` refuses a command with no resolved traits by name,
+ * which is the node being unavailable and saying so. Discarding the whole catalog instead would
+ * withdraw every other command over one sidecar the contract keeps local.
  */
 function traitsOf(root: string, path: string): CommandTraits | undefined {
-  let raw: string;
   try {
-    raw = readFileSync(join(root, `${path}.traits.json`), "utf8");
-  } catch (error) {
-    // Absence is the ordinary case: a command need not declare traits. A sidecar this process cannot
-    // read is not that absence, and reporting it as one would mark the command unavailable without
-    // saying why — the same rule the walk applies to the catalog itself.
-    if (isAbsent(error)) return undefined;
-    throw new CatalogViewError(`the traits of ${path} cannot be read`, { cause: error });
-  }
-  let parsed: Partial<CommandTraits>;
-  try {
-    parsed = JSON.parse(raw) as Partial<CommandTraits>;
+    const raw = readFileSync(join(root, `${path}.traits.json`), "utf8");
+    const parsed = JSON.parse(raw) as Partial<CommandTraits>;
+    if (!Array.isArray(parsed.effects) || !Array.isArray(parsed.resourceClasses)) return undefined;
+    return { effects: parsed.effects, resourceClasses: parsed.resourceClasses };
   } catch {
     return undefined;
   }
-  if (!Array.isArray(parsed.effects) || !Array.isArray(parsed.resourceClasses)) return undefined;
-  return { effects: parsed.effects, resourceClasses: parsed.resourceClasses };
 }
 
 /**

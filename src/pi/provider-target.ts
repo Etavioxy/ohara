@@ -9,7 +9,7 @@
  */
 
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { providerRegistrationOf, refusalMessageOf } from "./provider-configuration.js";
+import { providerRegistrationOf, refusalErrorOf } from "./provider-configuration.js";
 
 /** What a verification call needs, resolved before anything is sent. */
 export interface VerificationTarget {
@@ -22,7 +22,7 @@ export interface VerificationTarget {
  * Registers `provider` and resolves `model` on it, or throws the failure onboarding reports.
  *
  * `docs/pi-integration.md` §Model profile resolution gives the two refusals this can reach: a
- * provider the host cannot register ("a custom provider needs a provider configuration on the host
+ * provider the host cannot register ("A custom provider needs a provider configuration on the host
  * side"), and a name the catalog does not offer ("an explicit launch failure rather than a fallback
  * to a neighbouring model").
  *
@@ -38,7 +38,7 @@ export async function verificationTargetOf(
     // The sentence comes from the one place that turns a refusal into one: this and the session port
     // both report a refusal, and two copies of the wording would drift. Onboarding's report takes the
     // text before the first colon as the code, which is why the sentence starts with one.
-    throw new Error(refusalMessageOf(resolution.provider, resolution.refusal));
+    throw refusalErrorOf(resolution.provider, resolution.refusal);
   }
   const runtime = await ModelRuntime.create({ modelsPath: null, refreshOnCreate: false });
   // The credential is spread over the registration rather than replacing it: a catalogued

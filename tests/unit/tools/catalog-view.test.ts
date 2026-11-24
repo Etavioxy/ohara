@@ -82,20 +82,25 @@ describe("a toolset root with nothing registered", () => {
     expect(() => loadCatalogView(toolset)).toThrow(/cannot be read/);
   });
 
-  it("reads a sidecar it cannot parse as unresolved traits, not as no traits declared", async () => {
+  it("leaves a command whose sidecar cannot be resolved without traits, without withdrawing the catalog", async () => {
     // `docs/tool-execution.md` §Command Traits: "A node whose traits cannot be resolved is unavailable
-    // rather than defaulted to read-only." An unparseable sidecar is that case, and an absent one is
-    // the ordinary case — a command need not declare traits. Absence is `ENOENT` here too.
+    // rather than defaulted to read-only." The consequence is on that node, so a sidecar that does not
+    // parse or cannot be read leaves the catalog intact and that command unavailable.
     const directory = await root();
     const toolset = join(directory, "toolset");
     await mkdir(join(toolset, "finance"), { recursive: true });
     await writeFile(join(toolset, "finance", "e-tax"), "#!/bin/sh\nexit 0\n");
     await writeFile(join(toolset, "finance", "e-tax.traits.json"), "{ not json\n");
+    // A second command whose sidecar path is a directory, so reading it fails rather than parsing.
+    await writeFile(join(toolset, "finance", "i-tax"), "#!/bin/sh\nexit 0\n");
+    await mkdir(join(toolset, "finance", "i-tax.traits.json"));
 
     const view = loadCatalogView(toolset);
 
-    expect([...view.executables]).toEqual(["finance/e-tax"]);
+    // Both commands are still discovered: one bad sidecar does not withdraw its neighbours.
+    expect([...view.executables].sort()).toEqual(["finance/e-tax", "finance/i-tax"]);
     expect(view.traits.has("finance/e-tax"), "an unparseable sidecar read as declared traits").toBe(false);
+    expect(view.traits.has("finance/i-tax"), "an unreadable sidecar read as declared traits").toBe(false);
   });
 
   it("reports a root whose listing fails for a reason other than absence", async () => {

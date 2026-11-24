@@ -156,11 +156,11 @@ export async function scriptedModel(options: ScriptedModelOptions = {}): Promise
     profile: JSON.stringify(profile),
     environment: () => ({
       OHARA_PROVIDER_OHARA_SCRIPTED: JSON.stringify(configuration),
-      OHARA_PROFILE_MODEL_PROFILE: JSON.stringify(profile),
+      OHARA_PROFILE_DEFAULT: JSON.stringify(profile),
       OHARA_SECRET_SCRIPTED: "scripted-key",
       // The host's own default reference names this profile, so a scenario does not have to
       // know the reference to exercise the ordinary launch path.
-      OHARA_MODEL_PROFILE: "ohara://configuration/model-profile?revision=1",
+      OHARA_MODEL_PROFILE: "ohara://configuration/default?revision=1",
     }),
     setText: (next) => {
       text = next;

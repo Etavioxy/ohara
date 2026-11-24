@@ -20,7 +20,17 @@
 
 import { ConfigurationFileService } from "../host/configuration-service.js";
 import type { ModelProfileRecord } from "../pi/model-profile.js";
-import { providerRegistrationOf, servingModelOf } from "../pi/provider-configuration.js";
+import { providerRegistrationOf, resolvesModelOf } from "../pi/provider-configuration.js";
+
+/**
+ * The profile a launch resolves when it names none.
+ *
+ * `docs/onboarding.md` §Result: "A completed onboarding leaves one profile written", and it is
+ * `[profiles.default]`. This reference therefore names that id and no other: a default naming a
+ * different id would resolve nothing, so a completed onboarding would be a configuration the first
+ * launch never reads. The id is spelled here once, and the host asks for it here.
+ */
+export const DEFAULT_PROFILE_REF = "ohara://configuration/default?revision=1";
 
 /** The section `[profiles.<id>]` a profile is written under. */
 export function configuredProfile(
@@ -86,24 +96,25 @@ function profileOf(value: { [key: string]: unknown }, profileId: string): ModelP
  * A section missing one of the three values is not a profile (`configuredProfile` says so), and that is
  * not one of the two startup failures the contract names: `docs/pi-integration.md` §Model profile
  * resolution puts "an unresolvable reference" in the launch lane, where the reference is what fails.
- * Reporting it here would be a third startup failure no document owns.
+ * Reporting it here would be a third startup failure no document owns. The rule is the same whichever
+ * of the three is missing, which is why the judgement goes through `profileOf` rather than over the
+ * raw section: a section with a model and no provider is as much not-a-profile as one with no model.
  *
- * A declaration that is present and does not read is its own answer, not a catalog miss: the operator
- * wrote where that provider points, and telling them a model name is wrong sends them to the wrong line.
+ * A declaration that is present and does not read is not this gate's answer either, and for the same
+ * reason: `docs/pi-integration.md` §Model profile resolution has it "reported rather than replaced by
+ * the catalog's entry", and the launch is where that report happens, naming the variable. Failing
+ * startup on it would be a third startup failure, and it would blame the configuration file for a fault
+ * in the environment — the file is not what does not read.
  */
-export function profileRefusalOf(
+export async function profileRefusalOf(
   value: { [key: string]: unknown },
   environment: Record<string, string | undefined> = {},
-): string | undefined {
+): Promise<string | undefined> {
   const profile = profileOf(value, "default");
   if (profile === undefined) return undefined;
   const resolution = providerRegistrationOf(profile.provider, environment);
-  if (!resolution.ok) {
-    return resolution.refusal.source === "unreadable-declaration"
-      ? `${resolution.refusal.variable} is set but does not read as a provider configuration`
-      : `the model catalog does not serve ${profile.model} on ${profile.provider}`;
-  }
-  return servingModelOf(resolution, profile.model)
+  if (!resolution.ok && resolution.refusal.source === "unreadable-declaration") return undefined;
+  return await resolvesModelOf(resolution, profile.model)
     ? undefined
     : `the model catalog does not serve ${profile.model} on ${profile.provider}`;
 }

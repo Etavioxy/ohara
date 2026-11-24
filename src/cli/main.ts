@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { providerRegistrationOf } from "../pi/provider-configuration.js";
 import { verificationTargetOf } from "../pi/provider-target.js";
-import { configuredProfile } from "./configured-profile.js";
+import { configuredProfile, DEFAULT_PROFILE_REF } from "./configured-profile.js";
 import { startupConfigurationFailure } from "./configuration-gate.js";
 import { resolveWorkspaceAssets } from "./workspace-assets.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
@@ -47,8 +47,8 @@ import {
   type ResolvedChildResult,
 } from "../run/resume-input.js";
 import { CredentialStore } from "../storage/credentials.js";
+import { sessionFileIdentity } from "../pi/session-file.js";
 import { publishStoredEvents } from "../host/observation-events.js";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
 
 function dataRoot(): string {
   return resolveDataRoot(process.env, homedir(), process.env["OHARA_DATA_ROOT"]);
@@ -79,25 +79,6 @@ function providerAuthorizeUrl(provider: string, redirectUrl: string): string {
   // The redirect is what ties the provider's callback to this attempt's listener; without
   // it the user signs in somewhere the host is not listening.
   return `${page}?redirect_uri=${encodeURIComponent(redirectUrl)}`;
-}
-
-/**
- * The session identity a branch file carries.
- *
- * The branch is a session file, and its header names the session it is. Reading that
- * rather than reusing the source session's id is what makes the resumed generation a
- * new identity: two generations sharing one session id would make every event,
- * cursor and native entry ambiguous between them.
- */
-function sessionManagerSessionIdOf(sessionFile: string): string {
-  try {
-    return SessionManager.open(sessionFile).getSessionId();
-  } catch {
-    // The file was just written by the branch constructor, so a failure here is a
-    // corrupt file rather than a stale path. An empty identity is the honest answer
-    // and the row is written as unusable rather than as a working generation.
-    return "";
-  }
 }
 
 /**
@@ -190,7 +171,7 @@ const dependencies: CliDependencies = {
     // Both startup failures are one judgement about one document, so they are decided in one place:
     // `configuration-gate.ts` reads the file once and reports the parser's own line and column, or the
     // model name the catalog does not serve.
-    const configurationFailure = startupConfigurationFailure(dataRoot(), process.env);
+    const configurationFailure = await startupConfigurationFailure(dataRoot(), process.env);
     if (configurationFailure !== undefined) {
       throw Object.assign(new Error(configurationFailure.message), { code: configurationFailure.code });
     }
@@ -1243,7 +1224,7 @@ const dependencies: CliDependencies = {
       rlmTool({
         runtime: rlm,
         childProfileRef:
-          process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
+          process.env["OHARA_MODEL_PROFILE"] ?? DEFAULT_PROFILE_REF,
         // `docs/rlm-runtime.md` §Invocation Interface: "A `finish` that carries a
         // report, sources, a brief and tags also publishes a Probe Record ... the
         // host owns IDs, publication time, producer and effective policy." The
@@ -1492,7 +1473,7 @@ const dependencies: CliDependencies = {
           callerExecutionId: request.callerExecutionId,
           task: request.task,
           modelProfileRef:
-            process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
+            process.env["OHARA_MODEL_PROFILE"] ?? DEFAULT_PROFILE_REF,
           selectedMaterialRefs: [],
           requestedScopeRef: request.requestedScopeRef,
           parentToolCallId: requestId,
@@ -1840,7 +1821,7 @@ const dependencies: CliDependencies = {
               cwd: dataRoot(),
               agentDir: join(dataRoot(), "agent"),
               modelProfileRef:
-                process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
+                process.env["OHARA_MODEL_PROFILE"] ?? DEFAULT_PROFILE_REF,
               scopeRef: "ohara://scope/main?revision=1",
               configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
             },
@@ -1949,7 +1930,7 @@ const dependencies: CliDependencies = {
           generation,
           // The branch file is the identity the new generation continues from, so the
           // row names it rather than the source session the branch was cut out of.
-          sessionId: sessionManagerSessionIdOf(branch.branchSessionPath),
+          sessionId: sessionFileIdentity(branch.branchSessionPath),
           scopeRef: "ohara://scope/main?revision=1",
           configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
           readPolicies: [],
@@ -1972,7 +1953,7 @@ const dependencies: CliDependencies = {
               cwd: dataRoot(),
               agentDir: join(dataRoot(), "agent"),
               modelProfileRef:
-                process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
+                process.env["OHARA_MODEL_PROFILE"] ?? DEFAULT_PROFILE_REF,
               scopeRef: "ohara://scope/main?revision=1",
               configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
               // The branch is the session: opening it by path is what continues the
@@ -2022,7 +2003,7 @@ const dependencies: CliDependencies = {
               cwd: dataRoot(),
               agentDir: join(dataRoot(), "agent"),
               modelProfileRef:
-                process.env["OHARA_MODEL_PROFILE"] ?? "ohara://configuration/model-profile?revision=1",
+                process.env["OHARA_MODEL_PROFILE"] ?? DEFAULT_PROFILE_REF,
               scopeRef: "ohara://scope/main?revision=1",
               configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
               // A continuation fork continues the branch; an initial fork starts a fresh

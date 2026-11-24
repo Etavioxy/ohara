@@ -553,7 +553,7 @@ async function restoreConfiguration(host: ScenarioHost, page: BrowserLane["page"
     "",
     "[profiles.default]",
     'provider = "anthropic"',
-    'model = "claude-sonnet-4"',
+    'model = "claude-sonnet-4-5"',
     'credential_ref = "ohara://credential/anthropic"',
     "",
   ].join("\n"), "sidebar-01-restored");

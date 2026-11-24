@@ -10,7 +10,9 @@ import { ApplicationToolRegistry } from "../../../src/pi/application-tools.js";
 import { Type } from "typebox";
 import type { SessionLaunch } from "../../../src/pi/session-host.js";
 import type { ModelProfileRecord } from "../../../src/pi/model-profile.js";
-import { configuredProfile } from "../../../src/cli/configured-profile.js";
+import { StoredProfileSource } from "../../../src/pi/stored-profile-source.js";
+import { ExecutionStore } from "../../../src/storage/execution-store.js";
+import { configuredProfile, DEFAULT_PROFILE_REF } from "../../../src/cli/configured-profile.js";
 
 const temporaryRoots: string[] = [];
 
@@ -184,6 +186,36 @@ describe("PiSessionPort construction", () => {
     const port = portFor(root, { readCredential: () => undefined });
 
     await expect(port.open(launch)).rejects.toThrow(/credential/);
+  }, 30_000);
+
+  it("resolves the profile onboarding writes through the host's own default reference", async () => {
+    // `docs/onboarding.md` §Result: "A completed onboarding leaves one profile written." The section is
+    // `[profiles.default]`, and the host's own default reference has to name that same id — a reference
+    // naming a different id would resolve nothing, so a completed onboarding would be a configuration
+    // the first launch never reads.
+    const root = await temporaryRoot();
+    await writeFile(
+      join(root, "config.toml"),
+      [
+        "[profiles.default]",
+        'provider = "ohara-stub"',
+        'model = "stub-model"',
+        'credential_ref = "credential://stub"',
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const source = new StoredProfileSource({
+      store: await ExecutionStore.open(root),
+      readPayload: () => undefined,
+      readFromDocument: (id: string) => configuredProfile(root, id),
+    });
+
+    // The reference is read from the source, not written into the check: a literal here would agree
+    // with a host that asks for something else.
+    const record = source.readProfile(DEFAULT_PROFILE_REF);
+    expect(record?.provider).toBe("ohara-stub");
+    expect(record?.model).toBe("stub-model");
   }, 30_000);
 
   it("fails before a session exists when the provider is not configured", async () => {

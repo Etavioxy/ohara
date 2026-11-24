@@ -19,7 +19,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { ApplicationToolRegistry } from "./application-tools.js";
 import { ModelProfileResolver, type ModelProfileSource } from "./model-profile.js";
-import { refusalMessageOf, type ProviderResolution } from "./provider-configuration.js";
+import { refusalErrorOf, type ProviderResolution } from "./provider-configuration.js";
 import { ResourcePolicyResolver, type ResolvedResourcePolicy, type ResourceRequest } from "./resource-policy.js";
 import type { ControllableSession, SessionLaunch, SessionPort } from "./session-host.js";
 
@@ -176,7 +176,7 @@ export class PiSessionPort implements SessionPort {
 
     const resolution = this.#options.providers.read(profile.provider);
     if (!resolution.ok) {
-      throw new Error(refusalMessageOf(resolution.provider, resolution.refusal));
+      throw refusalErrorOf(resolution.provider, resolution.refusal);
     }
     const credential = this.#options.readCredential(profile.credentialRef);
     if (credential === undefined) {

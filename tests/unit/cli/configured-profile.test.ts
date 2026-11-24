@@ -92,7 +92,7 @@ describe("the default profile against the catalog", () => {
     const dataRoot = await root();
     await document(dataRoot, profileDocument("anthropic", "claude-sonnet-4-5", "ohara://credential/anthropic"));
 
-    expect(refusalOf(dataRoot)).toBeUndefined();
+    expect(await refusalOf(dataRoot)).toBeUndefined();
   });
 
   it("names the model and the provider when the catalog does not serve it", async () => {
@@ -102,7 +102,7 @@ describe("the default profile against the catalog", () => {
     const dataRoot = await root();
     await document(dataRoot, profileDocument("anthropic", "claude-sonnet-4", "ohara://credential/anthropic"));
 
-    expect(refusalOf(dataRoot)).toBe("the model catalog does not serve claude-sonnet-4 on anthropic");
+    expect(await refusalOf(dataRoot)).toBe("the model catalog does not serve claude-sonnet-4 on anthropic");
   });
 
   it("accepts a dated snapshot under its own name", async () => {
@@ -113,7 +113,7 @@ describe("the default profile against the catalog", () => {
     const dataRoot = await root();
     await document(dataRoot, profileDocument("anthropic", "claude-sonnet-4-5-20250929", "ohara://credential/anthropic"));
 
-    expect(refusalOf(dataRoot)).toBeUndefined();
+    expect(await refusalOf(dataRoot)).toBeUndefined();
   });
 
   it("accepts a custom provider the host was told about", async () => {
@@ -128,7 +128,7 @@ describe("the default profile against the catalog", () => {
       models: [{ id: "house-1", name: "house-1", input: ["text"], cost: { input: 0, output: 0 } }],
     };
 
-    expect(refusalOf(dataRoot, { OHARA_PROVIDER_IN_HOUSE: JSON.stringify(declared) })).toBeUndefined();
+    expect(await refusalOf(dataRoot, { OHARA_PROVIDER_IN_HOUSE: JSON.stringify(declared) })).toBeUndefined();
   });
 
   it("refuses a custom provider the host was not told about", async () => {
@@ -137,18 +137,33 @@ describe("the default profile against the catalog", () => {
     const dataRoot = await root();
     await document(dataRoot, profileDocument("in-house", "house-1", "ohara://credential/in-house"));
 
-    expect(refusalOf(dataRoot)).toBe("the model catalog does not serve house-1 on in-house");
+    expect(await refusalOf(dataRoot)).toBe("the model catalog does not serve house-1 on in-house");
   });
 
-  it("says nothing about a section that is not a profile", async () => {
+  it("says nothing about a declaration that is present and does not read", async () => {
+    // `docs/pi-integration.md` §Model profile resolution has such a declaration "reported rather than
+    // replaced by the catalog's entry", and the launch reports it, naming the variable. The gate's own
+    // failure names the configuration file, which is not what does not read, so this is not its answer.
+    const dataRoot = await root();
+    await document(dataRoot, profileDocument("anthropic", "claude-sonnet-4-5", "ohara://credential/anthropic"));
+
+    expect(await refusalOf(dataRoot, { OHARA_PROVIDER_ANTHROPIC: "not json" })).toBeUndefined();
+  });
+
+  it("says nothing about a section that is missing any one of the three values", async () => {
     // `configuredProfile` requires provider, model and credential reference together; a section missing
     // one is not a profile, and `docs/pi-integration.md` §Model profile resolution puts an unresolvable
-    // reference in the launch lane. Reporting it at startup would be a third startup failure that no
-    // document names.
-    const dataRoot = await root();
-    await document(dataRoot, ["[profiles.default]", 'provider = "anthropic"', 'model = "claude-sonnet-4-5"']);
-
-    expect(refusalOf(dataRoot)).toBeUndefined();
+    // reference in the launch lane. The rule has to hold for each of the three, or a section the launch
+    // would not resolve could still be refused at startup as though it were one.
+    for (const lines of [
+      ['[profiles.default]', 'provider = "anthropic"', 'model = "claude-sonnet-4-5"'],
+      ['[profiles.default]', 'provider = "anthropic"', 'credential_ref = "ohara://credential/anthropic"'],
+      ['[profiles.default]', 'model = "claude-sonnet-4-5"', 'credential_ref = "ohara://credential/anthropic"'],
+    ]) {
+      const dataRoot = await root();
+      await document(dataRoot, lines);
+      expect(await refusalOf(dataRoot), `refused a section that is not a profile: ${lines.join(" ")}`).toBeUndefined();
+    }
   });
 
   it("says nothing about a data root with no profile at all", async () => {
@@ -156,14 +171,14 @@ describe("the default profile against the catalog", () => {
     const dataRoot = await root();
     await document(dataRoot, ["[connection]", "port = 4511"]);
 
-    expect(refusalOf(dataRoot)).toBeUndefined();
+    expect(await refusalOf(dataRoot)).toBeUndefined();
   });
 });
 
 /** Parses `dataRoot`'s document and asks the question the host asks at startup. */
-function refusalOf(
+async function refusalOf(
   dataRoot: string,
   environment: Record<string, string | undefined> = {},
-): string | undefined {
+): Promise<string | undefined> {
   return profileRefusalOf(parseToml(readFileSync(join(dataRoot, "config.toml"), "utf8")).value, environment);
 }

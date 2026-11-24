@@ -20,7 +20,7 @@
  */
 
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
-import { cataloguedProviders, servesModel } from "./model-catalog.js";
+import { cataloguedProviders } from "./model-catalog.js";
 
 /** The environment variable a provider's declaration is read from. */
 export function providerVariable(providerId: string): string {
@@ -116,22 +116,30 @@ export function providerRegistrationOf(
 }
 
 /**
- * Whether a provider serves `model`, given the resolution the host would register.
+ * Whether this host would resolve `model` on `provider`, asked the way a launch asks.
  *
- * One rule, two readers: the startup gate asks whether the default profile would launch, and the launch
- * asks the same question of the same resolution, so they cannot disagree. The catalog is not the whole
- * answer once a declaration exists — a declared `models` list replaces the catalog's for that provider
- * (`docs/pi-integration.md` §Model profile resolution: "the host resolves the model by that name",
- * whatever the registration ends up holding).
+ * The runtime is the answer, not a list of ids: a declared `models` entry can name a model the chat
+ * lookup does not serve (`type: "image"` passes an id comparison and fails `getModel`), and `getModel`
+ * is the call the port makes before opening a session. So this asks the same library the same question
+ * over the same registration, rather than answering it a second way that can drift. Pi-integration
+ * §Model profile resolution: "A model
+ * name written into configuration must resolve to an entry in the catalog. A name the catalog does not
+ * offer is an explicit launch failure rather than a fallback to a neighbouring model."
+ *
+ * The credential is not part of this: resolution asks what the provider serves, and a launch reads the
+ * value at request time. An empty one is enough to register.
  */
-export function servingModelOf(resolution: ProviderResolution, model: string): boolean {
+export async function resolvesModelOf(resolution: ProviderResolution, model: string): Promise<boolean> {
   if (!resolution.ok) return false;
-  const declared = resolution.config.models;
-  // A declaration that names no models is a declaration about the endpoint and request shape only, so
-  // the provider serves what the runtime serves for it.
-  return declared === undefined
-    ? servesModel(resolution.provider, model)
-    : declared.some((entry) => entry.id === model);
+  const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
+  const runtime = await ModelRuntime.create({ modelsPath: null, refreshOnCreate: false });
+  try {
+    runtime.registerProvider(resolution.provider, resolution.config);
+  } catch {
+    // A declaration the runtime refuses to compose is a provider this host cannot use at all.
+    return false;
+  }
+  return runtime.getModel(resolution.provider, model) !== undefined;
 }
 
 /**
@@ -145,4 +153,16 @@ export function refusalMessageOf(providerId: string, refusal: ProviderRefusal): 
   return refusal.source === "unreadable-declaration"
     ? `provider_not_configured: ${refusal.variable} is set but does not read as a provider configuration`
     : `provider_not_configured: ${providerId} is not configured on this host`;
+}
+
+/**
+ * The error a reporter throws for a refusal.
+ *
+ * The `code` is set as well as the prefixed message, because the two audiences are different: the CLI
+ * classifies a failure by `code` (`src/cli/run-executable.ts`) and never parses prose, while
+ * onboarding's report takes the text before the first colon. A message-only error would be classified
+ * as `unexpected_failure` by the first and read correctly by the second.
+ */
+export function refusalErrorOf(providerId: string, refusal: ProviderRefusal): Error & { code: string } {
+  return Object.assign(new Error(refusalMessageOf(providerId, refusal)), { code: "provider_not_configured" });
 }

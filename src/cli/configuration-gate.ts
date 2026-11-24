@@ -5,7 +5,7 @@
  * same failure to the reader: a document this host cannot use. "a file that fails to parse is reported
  * rather than replaced with defaults" — serving defaults silently is the same silent substitution as
  * clamping — and a model name the catalog does not serve "is an explicit startup failure".
- * `docs/pi-integration.md` §Model profile resolution adds that "nothing exempts a default".
+ * `docs/pi-integration.md` §Model profile resolution adds that "Nothing exempts a default".
  *
  * The document is read once here. Reading it again to judge the profile would let the two checks see
  * different files if the user is editing while the host starts, and the second check would discard the
@@ -32,10 +32,10 @@ export interface ConfigurationFailure {
  * provider declarations in it, and a check of this must be able to state them without mutating the
  * process it runs in.
  */
-export function startupConfigurationFailure(
+export async function startupConfigurationFailure(
   dataRoot: string,
   environment: Record<string, string | undefined>,
-): ConfigurationFailure | undefined {
+): Promise<ConfigurationFailure | undefined> {
   const document = new ConfigurationFileService(dataRoot).read();
   const firstParseError = document.parseErrors[0];
   if (firstParseError !== undefined) {
@@ -44,9 +44,10 @@ export function startupConfigurationFailure(
       message: `${document.path}:${firstParseError.line}:${firstParseError.column}: ${firstParseError.message}`,
     };
   }
-  // The second startup failure, and only that one: a section that is not a profile is not this
-  // document's default, and its reference fails in the launch lane where the contract puts it.
-  const refusal = profileRefusalOf(document.value, environment);
+  // The second startup failure, and only that one. Every other profile fault belongs to the launch
+  // lane, where the contract puts it and where the sentence can name what actually failed: a section
+  // that is not a profile, and a provider declaration that does not read, are both that kind.
+  const refusal = await profileRefusalOf(document.value, environment);
   return refusal === undefined
     ? undefined
     : { code: "configuration_invalid", message: `${document.path}: ${refusal}` };

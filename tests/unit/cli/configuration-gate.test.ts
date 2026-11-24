@@ -10,7 +10,7 @@ import { startupConfigurationFailure } from "../../../src/cli/configuration-gate
  * `docs/views/app-configuration.md` §Configuration file gives two startup failures: "a file that fails
  * to parse is reported rather than replaced with defaults", and a model name the catalog does not
  * serve "is an explicit startup failure", per `docs/pi-integration.md` §Model profile resolution,
- * which adds that "nothing exempts a default". Both are `configuration_invalid` and both name the
+ * which adds that "Nothing exempts a default". Both are `configuration_invalid` and both name the
  * file, because the reader's next act is to open it.
  */
 const roots: string[] = [];
@@ -36,14 +36,14 @@ describe("the startup configuration gate", () => {
     const dataRoot = await root();
     seedConfiguration(dataRoot);
 
-    expect(gate(dataRoot)).toBeUndefined();
+    expect(await gate(dataRoot)).toBeUndefined();
   });
 
   it("reports a parse error with the file, line and column", async () => {
     const dataRoot = await root();
     await document(dataRoot, ["[connection]", 'port = "4511']);
 
-    const failure = gate(dataRoot);
+    const failure = await gate(dataRoot);
 
     expect(failure?.code).toBe("configuration_invalid");
     expect(failure?.message).toMatch(/config\.toml:2:\d+: /);
@@ -60,7 +60,7 @@ describe("the startup configuration gate", () => {
       'credential_ref = "ohara://credential/anthropic"',
     ]);
 
-    const failure = gate(dataRoot);
+    const failure = await gate(dataRoot);
 
     expect(failure?.code).toBe("configuration_invalid");
     expect(failure?.message).toContain("config.toml");
@@ -84,9 +84,30 @@ describe("the startup configuration gate", () => {
     };
 
     // Without the declaration the catalog decides, and it does not serve that name.
-    expect(gate(dataRoot)?.message).toContain("does not serve house-1");
+    expect((await gate(dataRoot))?.message).toContain("does not serve house-1");
     // With it, the launch would have worked, so startup lets it through.
-    expect(gate(dataRoot, { OHARA_PROVIDER_ANTHROPIC: JSON.stringify(declared) })).toBeUndefined();
+    expect(await gate(dataRoot, { OHARA_PROVIDER_ANTHROPIC: JSON.stringify(declared) })).toBeUndefined();
+  });
+
+  it("asks the runtime, so a declared model it will not serve is still refused", async () => {
+    // A declared `models` entry whose `type` is not chat passes any check that compares ids, and
+    // `getModel` — the call the port makes before opening a session — returns nothing for it. The gate
+    // registers the same declaration with the same runtime, so the two answers cannot differ.
+    const dataRoot = await root();
+    await document(dataRoot, [
+      "[profiles.default]",
+      'provider = "in-house"',
+      'model = "house-1"',
+      'credential_ref = "ohara://credential/in-house"',
+    ]);
+    const declared = {
+      api: "openai-completions",
+      baseUrl: "http://127.0.0.1:1/v1",
+      models: [{ type: "image", id: "house-1", name: "house-1", api: "openai-completions" }],
+    };
+
+    expect((await gate(dataRoot, { OHARA_PROVIDER_IN_HOUSE: JSON.stringify(declared) }))?.message)
+      .toContain("does not serve house-1");
   });
 
   it("judges the profile in the document it parsed, not a second read", async () => {
@@ -97,7 +118,7 @@ describe("the startup configuration gate", () => {
     const dataRoot = await root();
     await document(dataRoot, ["[profiles.other]", 'provider = "anthropic"', 'model = "claude-sonnet-4"']);
 
-    expect(gate(dataRoot)).toBeUndefined();
+    expect(await gate(dataRoot)).toBeUndefined();
   });
 });
 

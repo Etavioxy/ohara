@@ -112,7 +112,7 @@ export function stubProvider(options: StubProviderOptions = {}): StubProvider {
           },
         ],
       }),
-      OHARA_PROFILE_MODEL_PROFILE: JSON.stringify(profile),
+      OHARA_PROFILE_DEFAULT: JSON.stringify(profile),
       OHARA_SECRET_STUB: "stub-key",
     }),
     setResponses: (responses) => faux.setResponses(responses),
