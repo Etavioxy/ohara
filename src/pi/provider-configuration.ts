@@ -20,7 +20,7 @@
  */
 
 import type { ProviderConfig } from "@earendil-works/pi-coding-agent";
-import { cataloguedProviders } from "../pi/model-catalog.js";
+import { cataloguedProviders, servesModel } from "./model-catalog.js";
 
 /** The environment variable a provider's declaration is read from. */
 export function providerVariable(providerId: string): string {
@@ -30,9 +30,11 @@ export function providerVariable(providerId: string): string {
 /**
  * The declaration for one provider, or `undefined`.
  *
- * `undefined` covers three cases on purpose, and they are one answer: the variable is
- * absent, it does not parse, or what it parses to is not a provider. A caller that could
- * tell them apart would be tempted to register the third.
+ * `undefined` covers three cases: the variable is absent, it does not parse, or what it parses to is
+ * not a provider. Absence is a different fact from the other two, and `providerRegistrationOf` asks
+ * about the variable first so that a declaration which is present and unreadable is reported rather
+ * than read as "nothing was declared" — `docs/views/app-configuration.md` §Credentials and
+ * permissions requires exactly that distinction.
  */
 export function providerConfigurationOf(
   providerId: string,
@@ -91,7 +93,7 @@ export type ProviderRefusal =
  * - a provider the catalog does not serve and the host was not given is `unknown-provider`.
  */
 export type ProviderResolution =
-  | { ok: true; config: ProviderConfig }
+  | { ok: true; config: ProviderConfig; source: "declared" | "catalogued" }
   | { ok: false; refusal: ProviderRefusal };
 
 export function providerRegistrationOf(
@@ -103,12 +105,49 @@ export function providerRegistrationOf(
     const config = providerConfigurationOf(providerId, environment);
     return config === undefined
       ? { ok: false, refusal: { source: "unreadable-declaration", variable } }
-      : { ok: true, config };
+      : { ok: true, config, source: "declared" };
   }
   // `docs/pi-integration.md` §Model profile resolution: a built-in provider "resolves without any
   // extra declaration", and the catalog is read in the integration module
   // (`src/pi/model-catalog.ts`) rather than here.
   return cataloguedProviders().includes(providerId)
-    ? { ok: true, config: {} }
+    ? { ok: true, config: {}, source: "catalogued" }
     : { ok: false, refusal: { source: "unknown-provider" } };
+}
+
+/**
+ * Whether `provider` serves `model`, as this host would register it.
+ *
+ * The catalog is not the whole answer once a declaration exists: a declared `models` list replaces the
+ * catalog's for that provider, so `docs/pi-integration.md` §Model profile resolution's "the host
+ * resolves the model by that name" is true of whatever the registration ends up holding. Judging a
+ * declared provider by the catalog alone would refuse a launch the host would have accepted — the
+ * second copy of the catalog rule, this time on the other side.
+ */
+export function servesDeclaredModel(
+  provider: string,
+  model: string,
+  environment: Record<string, string | undefined>,
+): boolean {
+  const resolution = providerRegistrationOf(provider, environment);
+  if (!resolution.ok) return false;
+  if (resolution.source === "catalogued") return servesModel(provider, model);
+  const declared = resolution.config.models;
+  // A declaration that names no models is a declaration about the endpoint and request shape only, so
+  // the provider serves what the runtime serves for it.
+  if (declared === undefined) return servesModel(provider, model);
+  return declared.some((entry) => entry.id === model);
+}
+
+/**
+ * The sentence a refusal becomes, for the two places that report one.
+ *
+ * Onboarding's report takes the text before the first colon as the error code
+ * (`src/cli/onboarding.ts`), so the prefix is a code and not decoration; the port prints the whole
+ * sentence. Both name what to fix, which is the difference the refusal type exists to keep.
+ */
+export function refusalMessageOf(providerId: string, refusal: ProviderRefusal): string {
+  return refusal.source === "unreadable-declaration"
+    ? `provider_not_configured: ${refusal.variable} is set but does not read as a provider configuration`
+    : `provider_not_configured: ${providerId} is not configured on this host`;
 }

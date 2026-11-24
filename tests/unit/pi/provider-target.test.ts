@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { cataloguedProviders } from "../../../src/pi/model-catalog.js";
-import { verificationTargetOf } from "../../../src/cli/provider-verification.js";
+import { verificationTargetOf } from "../../../src/pi/provider-target.js";
 
 /**
  * The provider a verification call is sent to.

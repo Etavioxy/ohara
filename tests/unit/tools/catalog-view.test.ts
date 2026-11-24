@@ -69,6 +69,19 @@ describe("a toolset root with nothing registered", () => {
     expect(view.commandPaths).toContain("finance/tax/*");
   });
 
+  it("reports a toolset path that is a regular file, rather than calling it empty", async () => {
+    // `ENOTDIR` is not absence: something on the path is a file, so the root is not a directory at all.
+    // `docs/tool-execution.md` §Existing tools and CLI discovery counts "a path the filesystem will not
+    // address" as a catalog the host did not see — a host that read it as "no entries" would start on a
+    // data root whose toolset path is a file.
+    const directory = await root();
+    const toolset = join(directory, "toolset");
+    await writeFile(toolset, "not a directory\n");
+
+    expect(() => loadCatalogView(toolset)).toThrow(CatalogViewError);
+    expect(() => loadCatalogView(toolset)).toThrow(/cannot be read/);
+  });
+
   it("reports a root whose listing fails for a reason other than absence", async () => {
     // The failure has to be one this process reaches whatever privileges it runs with. Permission bits
     // are not that: a privileged runner reads a `0000` directory happily and the "unreadable" branch is

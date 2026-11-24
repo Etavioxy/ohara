@@ -19,8 +19,8 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
-import { providerRegistrationOf } from "./provider-configuration.js";
-import { verificationTargetOf } from "./provider-verification.js";
+import { providerRegistrationOf } from "../pi/provider-configuration.js";
+import { verificationTargetOf } from "../pi/provider-target.js";
 import { configuredProfile } from "./configured-profile.js";
 import { startupConfigurationFailure } from "./configuration-gate.js";
 import { resolveWorkspaceAssets } from "./workspace-assets.js";
@@ -190,7 +190,7 @@ const dependencies: CliDependencies = {
     // Both startup failures are one judgement about one document, so they are decided in one place:
     // `configuration-gate.ts` reads the file once and reports the parser's own line and column, or the
     // model name the catalog does not serve.
-    const configurationFailure = startupConfigurationFailure(dataRoot());
+    const configurationFailure = startupConfigurationFailure(dataRoot(), process.env);
     if (configurationFailure !== undefined) {
       throw Object.assign(new Error(configurationFailure.message), { code: configurationFailure.code });
     }
@@ -570,13 +570,9 @@ const dependencies: CliDependencies = {
       // session on is a provider onboarding can verify against. A second copy of the variable
       // convention would let the two disagree on the next provider — and so would a second copy of
       // the catalog rule, which is why a built-in provider resolves here without a declaration too.
-      // The port takes the config alone: which source produced it is the caller's business.
-      providers: {
-        read: (providerId) => {
-          const resolution = providerRegistrationOf(providerId, process.env);
-          return resolution.ok ? resolution.config : undefined;
-        },
-      },
+      // The resolution, not the config alone: the port has to name the variable when a declaration is
+      // set and unreadable, and only the refusal says which of the two absences it is.
+      providers: { read: (providerId) => providerRegistrationOf(providerId, process.env) },
       resolveResources: (launch) => ({
         cwd: launch.cwd,
         agentDir: launch.agentDir,
@@ -2542,7 +2538,7 @@ const dependencies: CliDependencies = {
       // ordinary session uses. The credential the run was handed; a resumed run was not handed one,
       // so the step that needs it is skipped and the store's value is used instead.
       //
-      // Which provider and model the completion goes to is decided in `provider-verification.ts`,
+      // Which provider and model the completion goes to is decided in `provider-target.ts`,
       // and that is where a check belongs: the refusals a launch can reach are facts about
       // resolution, and a check of them there never reaches this network call.
       verify: async (profile) => {

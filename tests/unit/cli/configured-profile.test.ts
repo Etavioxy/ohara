@@ -116,13 +116,28 @@ describe("the default profile against the catalog", () => {
     expect(refusalOf(dataRoot)).toBeUndefined();
   });
 
-  it("leaves a custom provider to the operator", async () => {
-    // A provider the catalog does not serve has models the catalog knows nothing about, so judging its
-    // model names here would refuse every custom provider a person configured.
+  it("accepts a custom provider the host was told about", async () => {
+    // A provider the catalog does not serve has models the catalog knows nothing about, so the answer
+    // comes from the declaration — the same resolution the launch uses, which is why the two cannot
+    // disagree about whether a launch would have worked.
+    const dataRoot = await root();
+    await document(dataRoot, profileDocument("in-house", "house-1", "ohara://credential/in-house"));
+    const declared = {
+      baseUrl: "http://127.0.0.1:1/v1",
+      api: "openai-completions",
+      models: [{ id: "house-1", name: "house-1", input: ["text"], cost: { input: 0, output: 0 } }],
+    };
+
+    expect(refusalOf(dataRoot, { OHARA_PROVIDER_IN_HOUSE: JSON.stringify(declared) })).toBeUndefined();
+  });
+
+  it("refuses a custom provider the host was not told about", async () => {
+    // Nothing serves it: the catalog does not list it and no declaration names it, so the first Run
+    // would fail at the provider. Refusing at startup is the same failure with the file named.
     const dataRoot = await root();
     await document(dataRoot, profileDocument("in-house", "house-1", "ohara://credential/in-house"));
 
-    expect(refusalOf(dataRoot)).toBeUndefined();
+    expect(refusalOf(dataRoot)).toBe("the model catalog does not serve house-1 on in-house");
   });
 
   it("says nothing about a data root with no profile at all", async () => {
@@ -135,6 +150,9 @@ describe("the default profile against the catalog", () => {
 });
 
 /** Parses `dataRoot`'s document and asks the question the host asks at startup. */
-function refusalOf(dataRoot: string): string | undefined {
-  return profileRefusalOf(parseToml(readFileSync(join(dataRoot, "config.toml"), "utf8")).value);
+function refusalOf(
+  dataRoot: string,
+  environment: Record<string, string | undefined> = {},
+): string | undefined {
+  return profileRefusalOf(parseToml(readFileSync(join(dataRoot, "config.toml"), "utf8")).value, environment);
 }

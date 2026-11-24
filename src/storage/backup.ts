@@ -134,8 +134,8 @@ export class BackupError extends Error {
 /**
  * What a bundle never carries, in the four names the manifest publishes.
  *
- * Two are data-root directories and two are kinds, and the manifest's reader needs no more than what
- * `docs/storage.md` §Storage Extension and backup states: "Runtime locks, browser sessions and
+ * Two are data-root directories and two are kinds; `docs/storage.md` §Storage Extension and backup
+ * states the whole list, including which is which: "Runtime locks, browser sessions and
  * provider credentials are not restored as live authority; credentials are reprovisioned and client
  * cursors reset under the new host", with `toolset/` added there by §Layout and ownership — "a bundle
  * migrates between machines, and an executable filing describes only the machine it was written on".

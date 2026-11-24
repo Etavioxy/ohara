@@ -64,7 +64,7 @@ For automation:
 
 ```bash
 ohara onboard --non-interactive --accept-risk \
-  --provider anthropic --model claude-sonnet-4-20250514 \
+  --provider anthropic --model claude-sonnet-4-5 \
   --credential-stdin
 ```
 

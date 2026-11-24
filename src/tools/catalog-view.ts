@@ -66,7 +66,7 @@ export function loadCatalogView(root: string): LoadedCatalogView {
       // may have been removed while this walk was running. Anything else — permission denied, a name
       // the filesystem will not address — is a catalog this host did not read, and answering with the
       // part it managed to see would report a complete catalog over an incomplete one.
-      if (isMissing(error)) return;
+      if (isAbsent(error)) return;
       throw new CatalogViewError(`the toolset catalog cannot be read at ${relative || "."}`, { cause: error });
     }
     for (const entry of entries) {
@@ -80,7 +80,7 @@ export function loadCatalogView(root: string): LoadedCatalogView {
         // The same rule the listing above follows, applied to the same entry: an entry that is gone
         // between the listing and this call is not a catalog failure, and anything else — an entry this
         // process may not stat — is the incomplete catalog this walk refuses to serve.
-        if (isMissing(error)) continue;
+        if (isAbsent(error)) continue;
         throw new CatalogViewError(`the toolset entry cannot be read at ${child}`, { cause: error });
       }
       if (stats.isDirectory()) {
@@ -118,11 +118,11 @@ export function loadCatalogView(root: string): LoadedCatalogView {
 /**
  * Whether a directory read failed because the path is not there.
  *
- * `ENOENT` and `ENOTDIR` are both "no directory at this path": the first is the root not created yet,
- * the second is a component of the path that is a file. Neither says the host lacks permission or
- * that the disk is failing, which are the cases this module still reports.
+ * Only `ENOENT`: the path does not exist, which is the normal starting state. `ENOTDIR` is a different
+ * fact — something on the path is a file, so the `toolset` root is not a directory at all — and
+ * `docs/tool-execution.md` §Existing tools and CLI discovery counts "a path the filesystem will not
+ * address" as a catalog the host did not see rather than one with no entries.
  */
-function isMissing(error: unknown): boolean {
-  const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
+function isAbsent(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
 }

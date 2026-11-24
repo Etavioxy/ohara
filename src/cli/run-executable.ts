@@ -573,6 +573,11 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
       case "unknown_hook":
       case "provider_not_configured":
       case "model_unavailable":
+      case "configuration_invalid":
+        // A configuration this host cannot use is a rejected action, not an unavailable host: the file
+        // is there and readable, and retrying re-reads the same bytes. `docs/views/app-configuration.md`
+        // §Configuration file calls a name the catalog does not serve "an explicit startup failure" —
+        // reporting it as "unavailable" would tell the caller to try again.
         return fail(EXIT_CODES.rejected, code, message);
       default:
         // Every scenario rejection is a rejected command, not an unavailable

@@ -36,14 +36,14 @@ describe("the startup configuration gate", () => {
     const dataRoot = await root();
     seedConfiguration(dataRoot);
 
-    expect(startupConfigurationFailure(dataRoot)).toBeUndefined();
+    expect(gate(dataRoot)).toBeUndefined();
   });
 
   it("reports a parse error with the file, line and column", async () => {
     const dataRoot = await root();
     await document(dataRoot, ["[connection]", 'port = "4511']);
 
-    const failure = startupConfigurationFailure(dataRoot);
+    const failure = gate(dataRoot);
 
     expect(failure?.code).toBe("configuration_invalid");
     expect(failure?.message).toMatch(/config\.toml:2:\d+: /);
@@ -60,11 +60,45 @@ describe("the startup configuration gate", () => {
       'credential_ref = "ohara://credential/anthropic"',
     ]);
 
-    const failure = startupConfigurationFailure(dataRoot);
+    const failure = gate(dataRoot);
 
     expect(failure?.code).toBe("configuration_invalid");
     expect(failure?.message).toContain("config.toml");
     expect(failure?.message).toContain("the model catalog does not serve claude-sonnet-4 on anthropic");
+  });
+
+  it("refuses a section that names a provider and a model but no credential reference", async () => {
+    // `configuredProfile` treats that section as no profile, which would let the host start and fail at
+    // the reference on the first Run — the outcome the gate exists to prevent.
+    const dataRoot = await root();
+    await document(dataRoot, ["[profiles.default]", 'provider = "anthropic"', 'model = "claude-sonnet-4-5"']);
+
+    const failure = gate(dataRoot);
+
+    expect(failure?.code).toBe("configuration_invalid");
+    expect(failure?.message).toContain("no credential_ref");
+  });
+
+  it("judges a declared provider by its own model list, not the catalog's", async () => {
+    // A declared `models` list replaces the catalog's for that provider, so a name the catalog does not
+    // serve can still launch. Judging by the catalog alone would refuse a launch the host would accept.
+    const dataRoot = await root();
+    await document(dataRoot, [
+      "[profiles.default]",
+      'provider = "anthropic"',
+      'model = "house-1"',
+      'credential_ref = "ohara://credential/anthropic"',
+    ]);
+    const declared = {
+      api: "openai-completions",
+      baseUrl: "http://127.0.0.1:1/v1",
+      models: [{ id: "house-1", name: "house-1", input: ["text"], cost: { input: 0, output: 0 } }],
+    };
+
+    // Without the declaration the catalog decides, and it does not serve that name.
+    expect(gate(dataRoot)?.message).toContain("does not serve house-1");
+    // With it, the launch would have worked, so startup lets it through.
+    expect(gate(dataRoot, { OHARA_PROVIDER_ANTHROPIC: JSON.stringify(declared) })).toBeUndefined();
   });
 
   it("judges the profile in the document it parsed, not a second read", async () => {
@@ -75,6 +109,11 @@ describe("the startup configuration gate", () => {
     const dataRoot = await root();
     await document(dataRoot, ["[profiles.other]", 'provider = "anthropic"', 'model = "claude-sonnet-4"']);
 
-    expect(startupConfigurationFailure(dataRoot)).toBeUndefined();
+    expect(gate(dataRoot)).toBeUndefined();
   });
 });
+
+/** The gate as the host calls it, with no declarations in the environment. */
+function gate(dataRoot: string, environment: Record<string, string | undefined> = {}) {
+  return startupConfigurationFailure(dataRoot, environment);
+}

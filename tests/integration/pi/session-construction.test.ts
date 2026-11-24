@@ -63,23 +63,29 @@ function portFor(root: string, overrides: Partial<PiSessionPortOptions> = {}): P
       read: (providerId) =>
         providerId === "ohara-stub"
           ? {
-              name: "O'Hara stub",
-              api: "openai-completions",
-              apiKey: "stub-key",
-              baseUrl: "http://127.0.0.1:1/v1",
-              models: [
-                {
-                  id: "stub-model",
-                  name: "Stub Model",
-                  input: ["text"],
-                  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-                  reasoning: false,
-                  contextWindow: 8192,
-                  maxTokens: 1024,
-                },
-              ],
+              ok: true as const,
+              // A declaration names the endpoint, the request shape and the model list, which is what
+              // makes the stub a provider this host can open a session on.
+              source: "declared" as const,
+              config: {
+                name: "O'Hara stub",
+                api: "openai-completions",
+                apiKey: "stub-key",
+                baseUrl: "http://127.0.0.1:1/v1",
+                models: [
+                  {
+                    id: "stub-model",
+                    name: "Stub Model",
+                    input: ["text"],
+                    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+                    reasoning: false,
+                    contextWindow: 8192,
+                    maxTokens: 1024,
+                  },
+                ],
+              },
             }
-          : undefined,
+          : { ok: false as const, refusal: { source: "unknown-provider" as const } },
     },
     resolveResources: () => ({ cwd: root, agentDir: join(root, "agent"), tools: ["read"] }),
     sessionsDir: join(root, "sessions"),
@@ -180,7 +186,7 @@ describe("PiSessionPort construction", () => {
 
   it("fails before a session exists when the provider is not configured", async () => {
     const root = await temporaryRoot();
-    const port = portFor(root, { providers: { read: () => undefined } });
+    const port = portFor(root, { providers: { read: () => ({ ok: false, refusal: { source: "unknown-provider" } }) } });
 
     await expect(port.open(launch)).rejects.toThrow(/not configured/);
   }, 30_000);

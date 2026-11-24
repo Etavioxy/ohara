@@ -27,8 +27,15 @@ export interface ConfigurationFailure {
  * Both branches report `configuration_invalid`: a host that started on either would serve a data root
  * whose first Run fails somewhere else, and the point of reporting at startup is that the message can
  * name the file.
+ *
+ * The environment is a parameter rather than `process.env` because the profile is judged against the
+ * provider declarations in it, and a check of this must be able to state them without mutating the
+ * process it runs in.
  */
-export function startupConfigurationFailure(dataRoot: string): ConfigurationFailure | undefined {
+export function startupConfigurationFailure(
+  dataRoot: string,
+  environment: Record<string, string | undefined>,
+): ConfigurationFailure | undefined {
   const document = new ConfigurationFileService(dataRoot).read();
   const firstParseError = document.parseErrors[0];
   if (firstParseError !== undefined) {
@@ -37,7 +44,7 @@ export function startupConfigurationFailure(dataRoot: string): ConfigurationFail
       message: `${document.path}:${firstParseError.line}:${firstParseError.column}: ${firstParseError.message}`,
     };
   }
-  const refusal = profileRefusalOf(document.value);
+  const refusal = profileRefusalOf(document.value, environment);
   return refusal === undefined
     ? undefined
     : { code: "configuration_invalid", message: `${document.path}: ${refusal}` };

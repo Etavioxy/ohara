@@ -19,12 +19,20 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { ApplicationToolRegistry } from "./application-tools.js";
 import { ModelProfileResolver, type ModelProfileSource } from "./model-profile.js";
+import { refusalMessageOf, type ProviderResolution } from "./provider-configuration.js";
 import { ResourcePolicyResolver, type ResolvedResourcePolicy, type ResourceRequest } from "./resource-policy.js";
 import type { ControllableSession, SessionLaunch, SessionPort } from "./session-host.js";
 
 /** Host-private provider configuration, keyed by the provider id a profile names. */
 export interface ProviderConfiguration {
-  read(providerId: string): ProviderConfig | undefined;
+  /**
+   * The registration for one provider, or why there is none.
+   *
+   * The reason is carried rather than collapsed to `undefined` because the two absences read
+   * differently to the person who has to fix them: a declaration that is set and unreadable names the
+   * variable, and one that was never written names the provider.
+   */
+  read(providerId: string): ProviderResolution;
 }
 
 export interface PiSessionPortOptions {
@@ -166,9 +174,9 @@ export class PiSessionPort implements SessionPort {
     const profile = this.#profiles.resolve(launch.modelProfileRef);
     const policy = this.resolveResourceRequest(launch);
 
-    const providerConfig = this.#options.providers.read(profile.provider);
-    if (providerConfig === undefined) {
-      throw new Error(`provider ${profile.provider} is not configured on this host`);
+    const resolution = this.#options.providers.read(profile.provider);
+    if (!resolution.ok) {
+      throw new Error(refusalMessageOf(profile.provider, resolution.refusal));
     }
     const credential = this.#options.readCredential(profile.credentialRef);
     if (credential === undefined) {
@@ -180,7 +188,7 @@ export class PiSessionPort implements SessionPort {
     // the provider is built in. Guarding on `getProvider(...) === undefined` would
     // skip both for every builtin id, and the session would then authenticate from
     // Pi's global auth file instead of the protected host configuration.
-    modelRuntime.registerProvider(profile.provider, { ...providerConfig, apiKey: credential });
+    modelRuntime.registerProvider(profile.provider, { ...resolution.config, apiKey: credential });
     const model = modelRuntime.getModel(profile.provider, profile.model);
     if (model === undefined) {
       throw new Error(`model ${profile.model} is not served by provider ${profile.provider}`);

@@ -408,14 +408,14 @@ describe("the provider configuration a host reads", () => {
   it("refuses a value whose fields are the wrong type", async () => {
     // A number where the SDK declares a string is not a provider, and registering it
     // would fail later inside the runtime rather than here.
-    const { providerConfigurationOf } = await import("../../../src/cli/provider-configuration.js");
+    const { providerConfigurationOf } = await import("../../../src/pi/provider-configuration.js");
     expect(providerConfigurationOf("stub", { OHARA_PROVIDER_STUB: '{"api": 7}' })).toBeUndefined();
     expect(providerConfigurationOf("stub", { OHARA_PROVIDER_STUB: '["not an object"]' })).toBeUndefined();
     expect(providerConfigurationOf("stub", { OHARA_PROVIDER_STUB: "not json" })).toBeUndefined();
   });
 
   it("accepts a declaration the SDK would take", async () => {
-    const { providerConfigurationOf } = await import("../../../src/cli/provider-configuration.js");
+    const { providerConfigurationOf } = await import("../../../src/pi/provider-configuration.js");
     const declared = { name: "Stub", baseUrl: "http://127.0.0.1:1/v1", apiKey: "k", api: "openai-completions" };
 
     expect(providerConfigurationOf("stub", { OHARA_PROVIDER_STUB: JSON.stringify(declared) })).toEqual(declared);

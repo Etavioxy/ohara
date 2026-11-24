@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { providerConfigurationOf, providerRegistrationOf } from "../../../src/cli/provider-configuration.js";
+import { providerConfigurationOf, providerRegistrationOf } from "../../../src/pi/provider-configuration.js";
 import { cataloguedProviders } from "../../../src/pi/model-catalog.js";
 
 /**
@@ -20,7 +20,7 @@ describe("registering a provider", () => {
   it("takes the host's declaration when there is one", () => {
     const declared = { baseUrl: "https://example.invalid/v1", api: "openai-completions" };
     expect(providerRegistrationOf("stub", { OHARA_PROVIDER_STUB: JSON.stringify(declared) }))
-      .toEqual({ ok: true, config: declared });
+      .toEqual({ ok: true, config: declared, source: "declared" });
   });
 
   it("registers a built-in provider with no declaration, adding only the credential", () => {
@@ -29,7 +29,7 @@ describe("registering a provider", () => {
     // the providers Pi itself serves.
     expect(cataloguedProviders()).toContain("anthropic");
     expect(providerConfigurationOf("anthropic", {})).toBeUndefined();
-    expect(providerRegistrationOf("anthropic", {})).toEqual({ ok: true, config: {} });
+    expect(providerRegistrationOf("anthropic", {})).toEqual({ ok: true, config: {}, source: "catalogued" });
   });
 
   it("reports a custom provider that is not declared as unknown, not as unreadable", () => {
@@ -48,10 +48,11 @@ describe("registering a provider", () => {
   });
 
   it("keeps a catalogued registration apart from one the host declared", () => {
-    // Both answer with a `ProviderConfig`; only the refusal shape says which is which, and a caller
-    // that read a declared empty object as "the catalog's" would report an operator statement it does
-    // not have. The distinction is visible in what the host will accept for a name it does not serve.
-    expect(providerRegistrationOf("stub", { OHARA_PROVIDER_STUB: "{}" })).toEqual({ ok: true, config: {} });
-    expect(providerRegistrationOf("in-house", {})).not.toEqual({ ok: true, config: {} });
+    // Both answer with a `ProviderConfig`, and an empty one is a real answer on each side. The source is
+    // what tells them apart, and it decides which model list the host consults: a declared `models`
+    // list replaces the catalog's for that provider.
+    expect(providerRegistrationOf("stub", { OHARA_PROVIDER_STUB: "{}" }))
+      .toEqual({ ok: true, config: {}, source: "declared" });
+    expect(providerRegistrationOf("anthropic", {})).toEqual({ ok: true, config: {}, source: "catalogued" });
   });
 });

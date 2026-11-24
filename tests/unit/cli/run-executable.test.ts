@@ -98,6 +98,26 @@ describe("runExecutable", () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ accepted: false, reason: "terminal_execution" });
   });
 
+  it("exits 5, not 3, when the host refuses to start on its configuration", async () => {
+    // `docs/views/app-configuration.md` §Configuration file calls a model name the catalog does not
+    // serve "an explicit startup failure". Reporting it as an unavailable host would print exit 3,
+    // whose meaning is "retry": the file is there and readable, and a retry reads the same bytes.
+    const result = await runExecutable(
+      ["serve"],
+      dependencies({
+        async serve() {
+          throw Object.assign(
+            new Error("/tmp/root/config.toml: the model catalog does not serve claude-nonesuch-9 on anthropic"),
+            { code: "configuration_invalid" },
+          );
+        },
+      }),
+    );
+
+    expect(result.exitCode).toBe(5);
+    expect(JSON.parse(result.stdout)).toMatchObject({ code: "configuration_invalid" });
+  });
+
   it("reports the revision it used when --expected-revision is omitted", async () => {
     const result = await runExecutable(
       ["stop", "execution-1"],
