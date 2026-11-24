@@ -27,39 +27,42 @@ export type ResolvedInvocation =
 
 export class InvocationEntryError extends Error {
   /**
-   * The code a CLI classifies this by.
+   * The code a CLI classifies this by, or none when the caller decides.
    *
-   * `docs/tool-execution.md` §Invocation entry: `_` and `ohara tool` "are the same invocation". They
-   * agree on the answer *and* on how a caller sees it fail, so the refusal carries the code the CLI's
-   * classifier groups with the other rejected actions rather than arriving as prose it cannot read —
-   * which reported an unregistered path as an unavailable host and told the caller to retry it.
+   * `docs/tool-execution.md` §Invocation entry: `_` and `ohara tool` "are the same invocation", so a
+   * refusal reaches a caller the same way from either — it carries a code instead of arriving as prose
+   * the classifier cannot read. Which code is the refusal's own fact, not this class's: a path that is
+   * not in the catalog is a rejected action (`docs/run-lifecycle.md` §Run Executable, 5), and an
+   * argument that cannot be a catalog path at all is a malformed one (2), so the two throwers name
+   * their own.
    */
-  readonly code = "unregistered_path";
+  readonly code: string;
 
-  constructor(message: string, options?: ErrorOptions) {
+  constructor(code: string, message: string, options?: ErrorOptions) {
     super(message, options);
     this.name = "InvocationEntryError";
+    this.code = code;
   }
 }
 
 /** Splits a classification path, rejecting empty segments and escapes. */
 export function splitCatalogPath(path: string): string[] {
   if (path.length === 0) {
-    throw new InvocationEntryError("a catalog path is required");
+    throw new InvocationEntryError("malformed_arguments", "a catalog path is required");
   }
   if (isAbsolute(path)) {
-    throw new InvocationEntryError(`a catalog path is not an absolute path: ${path}`);
+    throw new InvocationEntryError("malformed_arguments", `a catalog path is not an absolute path: ${path}`);
   }
   const segments = path.split("/");
   if (segments.some((segment) => segment.length === 0)) {
-    throw new InvocationEntryError(`a catalog path has an empty segment: ${path}`);
+    throw new InvocationEntryError("malformed_arguments", `a catalog path has an empty segment: ${path}`);
   }
   if (segments.some((segment) => segment === "." || segment === "..")) {
-    throw new InvocationEntryError(`a catalog path escapes the toolset root: ${path}`);
+    throw new InvocationEntryError("malformed_arguments", `a catalog path escapes the toolset root: ${path}`);
   }
   const normalized = normalize(path);
   if (normalized.startsWith("..") || normalized.includes(`..${sep}`)) {
-    throw new InvocationEntryError(`a catalog path escapes the toolset root: ${path}`);
+    throw new InvocationEntryError("malformed_arguments", `a catalog path escapes the toolset root: ${path}`);
   }
   return segments;
 }
@@ -124,7 +127,7 @@ function admittedChildrenOf(catalog: CatalogView, category: string): string[] {
  * catalog's contents from everything else.
  */
 function unavailable(path: string): InvocationEntryError {
-  return new InvocationEntryError(`the catalog path is unavailable: ${path}`);
+  return new InvocationEntryError("unregistered_path", `the catalog path is unavailable: ${path}`);
 }
 
 /**

@@ -39,6 +39,17 @@ export function traitScopeOf(granted: {
 }
 
 export class TraitError extends Error {
+  /**
+   * The code a CLI classifies this by.
+   *
+   * `docs/run-lifecycle.md` §Run Executable gives 3 to "an unavailable host" and 5 to "a rejected
+   * action". A command whose traits are unresolved or whose scope does not admit it is the second: the
+   * host answered, and the answer was no — retrying runs the same refused command. Without a code the
+   * refusal arrived as prose the classifier could not read, and `ohara tool` reported an unavailable
+   * host while `_` reported the same refusal as a rejected action.
+   */
+  readonly code = "unresolved_traits";
+
   constructor(message: string) {
     super(message);
     this.name = "TraitError";

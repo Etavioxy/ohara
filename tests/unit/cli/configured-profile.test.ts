@@ -131,13 +131,15 @@ describe("the default profile against the catalog", () => {
     expect(await refusalOf(dataRoot, { OHARA_PROVIDER_IN_HOUSE: JSON.stringify(declared) })).toBeUndefined();
   });
 
-  it("refuses a custom provider the host was not told about", async () => {
-    // Nothing serves it: the catalog does not list it and no declaration names it, so the first Run
-    // would fail at the provider. Refusing at startup is the same failure with the file named.
+  it("says nothing about a custom provider the host was not told about", async () => {
+    // `docs/pi-integration.md` §Model profile resolution: "A custom provider needs a provider
+    // configuration on the host side" — a fact about the provider, not about the model name. The launch
+    // reports it as `provider_not_configured: in-house is not configured on this host`, naming the
+    // provider; the gate's sentence would name the model and never the missing declaration.
     const dataRoot = await root();
     await document(dataRoot, profileDocument("in-house", "house-1", "ohara://credential/in-house"));
 
-    expect(await refusalOf(dataRoot)).toBe("the model catalog does not serve house-1 on in-house");
+    expect(await refusalOf(dataRoot)).toBeUndefined();
   });
 
   it("says nothing about a declaration that is present and does not read", async () => {

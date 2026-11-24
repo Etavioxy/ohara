@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -214,6 +214,27 @@ describe("the configuration route", () => {
       const body = (await response.json()) as { parseErrors?: { line: number; message: string }[] };
       // The second occurrence is the one that is wrong: the first defined the key.
       expect(body.parseErrors?.[0]?.line).toBe(3);
+    } finally {
+      await host.close();
+    }
+  });
+
+  it("reports a document it cannot read instead of answering with an empty one", async () => {
+    // `docs/views/app-configuration.md` §Configuration file: "a file that fails to parse is reported
+    // rather than replaced with defaults". A file that cannot be read at all is the same failure with
+    // one more cause, and answering 200 with empty text would hand the panel a blank document it can
+    // save over the file the host could not read.
+    const host = await start();
+    try {
+      await rm(join(host.dataRoot, CONFIGURATION_FILENAME));
+      await mkdir(join(host.dataRoot, CONFIGURATION_FILENAME));
+
+      const response = await request(host);
+
+      expect(response.status).toBe(503);
+      const body = (await response.json()) as { code?: string; message?: string };
+      expect(body.code).toBe("configuration_unreadable");
+      expect(body.message).toContain(CONFIGURATION_FILENAME);
     } finally {
       await host.close();
     }

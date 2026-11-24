@@ -9,7 +9,7 @@
  */
 
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { providerRegistrationOf, refusalErrorOf } from "./provider-configuration.js";
+import { providerRegistrationOf, providerVariable, refusalErrorOf } from "./provider-configuration.js";
 
 /** What a verification call needs, resolved before anything is sent. */
 export interface VerificationTarget {
@@ -44,14 +44,35 @@ export async function verificationTargetOf(
   // The credential is spread over the registration rather than replacing it: a catalogued
   // registration carries no configuration, so only the value is added and the runtime's own endpoint
   // and request shape stay in place.
-  runtime.registerProvider(profile.provider, { ...resolution.config, apiKey: profile.credential });
+  //
+  // Pi's own refusal is reported as the host misconfiguration it is, naming the variable: the reader
+  // accepted this declaration, so the fault is what the operator wrote, and Pi's message alone ("no
+  // \"api\" specified") does not say which variable to edit. Onboarding splits its report at the first
+  // colon to recover a code, so the sentence starts with one rather than with Pi's prose.
+  try {
+    runtime.registerProvider(profile.provider, { ...resolution.config, apiKey: profile.credential });
+  } catch (error) {
+    const variable = providerVariable(profile.provider);
+    throw Object.assign(
+      new Error(
+        `provider_not_configured: ${variable} is set but does not read as a provider configuration: `
+        + (error instanceof Error ? error.message : String(error)),
+      ),
+      { code: "provider_not_configured" },
+    );
+  }
   const model = runtime.getModel(profile.provider, profile.model);
   if (model === undefined) {
-    // The same sentence and the same code the session port throws for this fact, because a caller
-    // classifies by code and onboarding reads the text before the first colon.
+    // A different fact from the launch's `model_unavailable`, and a different code. `docs/onboarding.md`
+    // §Verification defines this report as "the provider's own error"; no provider spoke here, so the
+    // honest report is that the verification could not be attempted and which name to change. A caller
+    // that read `model_unavailable` would treat it as a launch refusal and try the same launch again.
     throw Object.assign(
-      new Error(`model_unavailable: ${profile.model} is not served by ${profile.provider}`),
-      { code: "model_unavailable" },
+      new Error(
+        `verification_unavailable: ${profile.model} is not served by ${profile.provider}, so no `
+        + "completion could be sent",
+      ),
+      { code: "verification_unavailable" },
     );
   }
   return { runtime, model };

@@ -56,17 +56,18 @@ describe("the target of an onboarding verification", () => {
     expect(failure?.message).toContain("OHARA_PROVIDER_ANTHROPIC");
   });
 
-  it("refuses a model name the provider does not serve", async () => {
-    // "A name the catalog does not offer is an explicit launch failure rather than a fallback to a
-    // neighbouring model." The provider is one it can register, so the refusal that comes back is the
-    // one about the name.
+  it("refuses a model name the provider does not serve, as a verification that could not be sent", async () => {
+    // `docs/onboarding.md` §Verification defines the recorded error as "the provider's own error", and
+    // no provider was reached here: the name did not resolve, so no completion could go out. A caller
+    // that read this as the launch's `model_unavailable` would retry the same launch.
     const failure = await verificationTargetOf(
       { provider: "anthropic", model: "claude-nonesuch-9", credential: "sk-probe" },
       {},
     ).then(() => undefined, (error: unknown) => error as Error);
 
-    expect(failure?.message.split(":")[0]).toBe("model_unavailable");
+    expect(failure?.message.split(":")[0]).toBe("verification_unavailable");
     expect(failure?.message).toContain("claude-nonesuch-9");
     expect(failure?.message).toContain("is not served by anthropic");
+    expect(failure?.message).toContain("no completion could be sent");
   });
 });

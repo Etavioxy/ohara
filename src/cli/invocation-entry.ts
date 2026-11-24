@@ -5,6 +5,13 @@
  * A single executable on `PATH`, equivalent to `ohara tool`. It takes the
  * classification path as its first argument, so the shell never parses the path
  * and a file placed at a matching relative path is never executed.
+ *
+ * `docs/tool-execution.md` §Invocation entry makes the two "the same invocation", so this entry point
+ * answers the same way the subcommand does: the same catalog, the same refusals, and the same exit
+ * status for each. The status comes from the refusal's own code rather than from a constant here,
+ * because a constant would say one thing about every kind of failure — a path that cannot be parsed
+ * reported as a rejected action, when `docs/run-lifecycle.md` §Run Executable gives malformed
+ * arguments their own status.
  */
 
 import { homedir } from "node:os";
@@ -12,25 +19,42 @@ import { join } from "node:path";
 import { InvocationEntry } from "../tools/invocation-entry-runner.js";
 import { loadCatalogView } from "../tools/catalog-view.js";
 import { resolveDataRoot } from "../storage/layout.js";
+import { EXIT_CODES } from "./run-executable.js";
+
+/**
+ * The status a refusal is reported with, from the code it carries.
+ *
+ * The two the `ohara tool` classifier also names are mirrored here; anything else is a rejected action,
+ * which is what an escaping path, an unreadable catalog or an unresolved trait is: the host answered,
+ * and the answer was no.
+ */
+function statusOf(error: unknown): number {
+  switch ((error as { code?: string } | undefined)?.code) {
+    case "malformed_arguments":
+      return EXIT_CODES.malformed;
+    case "host_unavailable":
+      return EXIT_CODES.hostUnavailable;
+    default:
+      return EXIT_CODES.rejected;
+  }
+}
 
 const [path, ...argv] = process.argv.slice(2);
 
 if (path === undefined) {
   process.stderr.write("usage: _ <catalog-path> [args...]\n");
-  process.exitCode = 2;
+  process.exitCode = EXIT_CODES.malformed;
 } else {
   // The catalog and the execution scope are read from the host's configuration, inside the `try`
   // because the read can fail. An empty catalog is the ordinary state of a machine with no managed CLI
   // registered yet — `docs/tool-execution.md` §Existing tools and CLI discovery — but a root or a
   // category this host cannot read is a catalog it did not see, and that document requires it
   // reported. Outside the `try` it would be a bare stack and the interpreter's own exit code, which
-  // says nothing about the catalog; inside, it exits 5 with the sentence naming what could not be read.
+  // says nothing about the catalog.
   try {
-    // The same root `ohara tool` reads — `docs/tool-execution.md` §Invocation entry: the two "are the
-    // same invocation". The root is the data root's `toolset/`, and the data root is resolved here the
-    // way the CLI resolves it, `XDG_DATA_HOME` and `OHARA_DATA_ROOT` included: a second derivation would
-    // let the two entry points address different catalogs, which is what a hard-coded home directory
-    // did.
+    // The same root `ohara tool` reads: the data root's `toolset/`, resolved the way the CLI resolves
+    // it — `XDG_DATA_HOME` and `OHARA_DATA_ROOT` included — because a second derivation would let the
+    // two entry points address different catalogs, which is what a hard-coded home directory did.
     const view = loadCatalogView(
       process.env["OHARA_TOOLSET_ROOT"]
         ?? join(resolveDataRoot(process.env, homedir(), process.env["OHARA_DATA_ROOT"]), "toolset"),
@@ -53,6 +77,6 @@ if (path === undefined) {
     }
   } catch (error) {
     process.stderr.write(`${(error as Error).message}\n`);
-    process.exitCode = 5;
+    process.exitCode = statusOf(error);
   }
 }

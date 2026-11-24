@@ -783,6 +783,17 @@ export class HostServer {
 
     if (request.method === "GET") {
       const view = configuration.read();
+      // A document this host cannot read is not a document with no text. Answering 200 with empty text
+      // would hand the panel a blank document it can save, which would overwrite the file it could not
+      // read — the replacement-with-defaults that `docs/views/app-configuration.md` §Configuration file
+      // forbids, one surface further along.
+      if (view.unreadable !== undefined) {
+        this.#json(response, 503, {
+          code: "configuration_unreadable",
+          message: `${view.path}: ${view.unreadable}`,
+        });
+        return;
+      }
       this.#json(response, 200, {
         path: view.path,
         revision: view.revision,

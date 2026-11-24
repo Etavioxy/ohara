@@ -569,6 +569,11 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         // unavailable host: telling a caller to retry would tell them to run the same
         // refused command again.
         return fail(EXIT_CODES.rejected, "installation_grant_required", message);
+      case "malformed_arguments":
+        // `docs/run-lifecycle.md` §Run Executable gives 2 to "malformed arguments", and a catalog path
+        // this entry point refuses to parse is one: `_` already answered 2 for it, and `ohara tool`
+        // reported an unavailable host instead — "retry", for a path that will never parse.
+        return fail(EXIT_CODES.malformed, "malformed_arguments", message);
       case "unknown_extension":
       case "unknown_hook":
       case "provider_not_configured":
@@ -576,6 +581,8 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
       case "configuration_invalid":
       case "unregistered_path":
       case "unreadable_catalog":
+      case "unresolved_traits":
+      case "verification_unavailable":
         // A configuration this host cannot use is a rejected action, not an unavailable host: the file
         // is there and readable, and retrying re-reads the same bytes. `docs/views/app-configuration.md`
         // §Configuration file calls a name the catalog does not serve "an explicit startup failure" —

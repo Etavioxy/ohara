@@ -33,13 +33,13 @@ function executedPathOf(root: string, path: string): string {
     realRoot = realpathSync(root);
     real = realpathSync(rooted);
   } catch (error) {
-    throw new InvocationEntryError(`the catalog entry is not reachable: ${path}`, { cause: error });
+    throw new InvocationEntryError("unregistered_path", `the catalog entry is not reachable: ${path}`, { cause: error });
   }
   if (real !== realRoot && !real.startsWith(`${realRoot}${sep}`)) {
-    throw new InvocationEntryError(`the catalog entry resolves outside the toolset root: ${path}`);
+    throw new InvocationEntryError("unregistered_path", `the catalog entry resolves outside the toolset root: ${path}`);
   }
   if (!lstatSync(rooted).isFile() || !statSync(real).isFile()) {
-    throw new InvocationEntryError(`the catalog entry is not a regular file: ${path}`);
+    throw new InvocationEntryError("unregistered_path", `the catalog entry is not a regular file: ${path}`);
   }
   return real;
 }

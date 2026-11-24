@@ -123,7 +123,11 @@ export async function profileRefusalOf(
   const profile = profileOf(value, DEFAULT_PROFILE_ID);
   if (profile === undefined) return undefined;
   const resolution = providerRegistrationOf(profile.provider, environment);
-  if (!resolution.ok && resolution.refusal.source === "unreadable-declaration") return undefined;
+  // Only a provider this host can register says anything about the catalog. A declaration that does not
+  // read, and a provider this host was never told about, are both facts about the declaration rather
+  // than about the name — `docs/pi-integration.md` §Model profile resolution puts both in the launch
+  // lane, where the sentence can name the variable or the provider instead of the model.
+  if (!resolution.ok) return undefined;
   const answer = await modelResolutionOf(resolution, profile.model);
   return answer === "unserved"
     ? `the model catalog does not serve ${profile.model} on ${profile.provider}`
