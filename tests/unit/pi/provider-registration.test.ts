@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { providerConfigurationOf, providerRegistrationOf } from "../../../src/pi/provider-configuration.js";
+import { providerConfigurationOf, providerRegistrationOf, registerProviderWith } from "../../../src/pi/provider-configuration.js";
 import { cataloguedProviders } from "../../../src/pi/model-catalog.js";
 
 /**
@@ -54,5 +54,36 @@ describe("registering a provider", () => {
     expect(providerRegistrationOf("stub", { OHARA_PROVIDER_STUB: "{}" }))
       .toEqual({ ok: true, provider: "stub", config: {}, source: "declared" });
     expect(providerRegistrationOf("anthropic", {})).toEqual({ ok: true, provider: "anthropic", config: {}, source: "catalogued" });
+  });
+
+  it("reports a declaration the runtime will not compose, naming the variable", () => {
+    // The reader accepts this: it parses, and every field it names has the right type. Pi then refuses
+    // to build a provider out of it because a chat model needs an `api`. Registering unchecked threw Pi's
+    // own sentence with no code, which the CLI classified as an unavailable host — "retry" for a launch
+    // that cannot succeed.
+    const resolution = providerRegistrationOf("in-house", {
+      OHARA_PROVIDER_IN_HOUSE: JSON.stringify({ models: [{ id: "house-1", name: "house-1" }] }),
+    });
+    expect(resolution.ok).toBe(true);
+
+    const runtime = {
+      registerProvider() {
+        throw new Error('Provider in-house, model house-1: no "api" specified. Set it at model level.');
+      },
+    };
+    if (!resolution.ok) throw new Error("the reader refused a declaration this check needs it to accept");
+    const attempt = (): unknown => registerProviderWith(runtime, "in-house", resolution.config, "key");
+
+    let failure: (Error & { code?: string }) | undefined;
+    try {
+      attempt();
+    } catch (error) {
+      failure = error as Error & { code?: string };
+    }
+    // The code is what the CLI classifies by; the variable is what the operator edits; Pi's reason
+    // travels with it, because "no api specified" is what says which line to add.
+    expect(failure?.code).toBe("provider_declaration_unusable");
+    expect(failure?.message).toContain("OHARA_PROVIDER_IN_HOUSE");
+    expect(failure?.message).toContain('no "api" specified');
   });
 });
