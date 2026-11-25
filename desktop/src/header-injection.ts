@@ -41,7 +41,7 @@ export interface AttachAuthorizationInput {
 export async function attachAuthorization(input: AttachAuthorizationInput): Promise<RequestHeaders> {
   let origin: string;
   try {
-    origin = new URL(input.url).origin;
+    origin = hostOriginOfUrl(input.url);
   } catch {
     // A filter sees every request the session makes, and a malformed one is not the host. Throwing here
     // would fail a request for a reason this decision knows nothing about.
@@ -52,6 +52,27 @@ export async function attachAuthorization(input: AttachAuthorizationInput): Prom
   const token = await input.sessionToken(origin).catch(() => undefined);
   if (token === undefined || token === "") return headers;
   return { ...headers, authorization: `Bearer ${token}` };
+}
+
+/**
+ * The host origin a request URL belongs to, with `ws` mapped to `http`.
+ *
+ * A WebSocket URL's origin is its own scheme: `new URL("ws://127.0.0.1:4511/x").origin` is
+ * `ws://127.0.0.1:4511`, while the broker is bound to the `http://127.0.0.1:4511` that published the
+ * credential. Comparing the raw values matches nothing, so the upgrade carried no bearer and the live
+ * connection sat in `connecting` until the host's authentication window closed it — with no error for the
+ * window to show.
+ *
+ * `ws` and `http` are the same host and port, and so are `wss` and `https`; the upgrade request itself is
+ * an HTTP request, which is why the host's origin check sees it as one. Nothing else is rewritten: a
+ * `file:` or `data:` URL keeps its own origin and therefore gets no bearer.
+ */
+function hostOriginOfUrl(url: string): string {
+  const parsed = new URL(url);
+  const origin = parsed.origin;
+  if (parsed.protocol === "ws:") return origin.replace(/^ws:/, "http:");
+  if (parsed.protocol === "wss:") return origin.replace(/^wss:/, "https:");
+  return origin;
 }
 
 /**

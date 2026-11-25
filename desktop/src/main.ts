@@ -37,6 +37,7 @@ import { attachAuthorization } from "./header-injection.js";
 import { registerWorkspaceProtocol, WORKSPACE_ORIGIN } from "./protocol.js";
 import { dataRootOf, runtimeDirectoryOf } from "./data-root.js";
 import { homedir } from "node:os";
+import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 
 /** The packaged application's own origin. A host origin is a data connection, never a document. */
@@ -235,6 +236,11 @@ async function start(): Promise<void> {
     // endpoint. `docs/storage.md` §Runtime directory has a discoverer read "the endpoint record and this
     // file together".
     runtimeDirectory: runtimeDirectory(),
+    // The data root and the bundled binary the `owned` path launches: §Desktop bundle puts the host at
+    // `Resources/ohara/ohara`, and it must run against the root this shell's discovery reads.
+    dataRoot: homeDataRoot(),
+    hostBinaryPath: join(process.resourcesPath, "ohara", "ohara"),
+    spawnHost: (command, args, options) => spawn(command, args, { env: options.env, stdio: "ignore" }),
     clampBounds,
     viewStateStore,
     sessionToken: async (origin) => sessionTokenFrom({ origin, broker }),

@@ -139,8 +139,9 @@ export class ObservationEndpoint {
     this.#options = options;
     this.#server = new WebSocketServer({ noServer: true, maxPayload: options.limits.maxFrameBytes });
     this.#onUpgrade = (request, socket, head) => {
-      if (!this.#acceptUpgrade(request)) {
-        socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+      const refusal = this.#refuseUpgrade(request);
+      if (refusal !== undefined) {
+        socket.write(`HTTP/1.1 ${refusal === "unauthorized" ? "401 Unauthorized" : "403 Forbidden"}\r\n\r\n`);
         socket.destroy();
         return;
       }
@@ -149,7 +150,10 @@ export class ObservationEndpoint {
       });
     };
     options.server.on("upgrade", this.#onUpgrade);
-    this.#server.on("connection", (ws) => this.#onConnection(ws));
+    // The request travels with the connection because the upgrade is where a native client proves
+    // itself: it carries `Authorization`, and the renderer behind the desktop shell never holds the token
+    // a frame would need.
+    this.#server.on("connection", (ws: WebSocket, request: IncomingMessage) => this.#onConnection(ws, request));
   }
 
   /**
@@ -299,7 +303,26 @@ export class ObservationEndpoint {
     });
   }
 
-  #acceptUpgrade(request: IncomingMessage): boolean {
+  /**
+   * Whether this upgrade may become a connection, and if not, why.
+   *
+   * `docs/desktop-app.md` §Credentials on ordinary requests: "Every HTTP request and observation
+   * connection between it and the host has Authorization attached by the shell." The renderer behind the
+   * shell therefore holds no token to send in an `authenticate` frame, so the header is where it proves
+   * itself — and a presented credential that cannot be honoured refuses the upgrade rather than opening a
+   * connection every later frame is rejected on. A request with no header is admitted and waits for its
+   * frame, which is what the browser lane does.
+   */
+  #refuseUpgrade(request: IncomingMessage): "forbidden" | "unauthorized" | undefined {
+    if (!this.#originAdmits(request)) return "forbidden";
+    const header = request.headers.authorization;
+    if (header === undefined) return undefined;
+    const [scheme, token] = header.split(" ");
+    if (scheme !== "Bearer" || token === undefined) return "unauthorized";
+    return this.#options.authenticate(token) === undefined ? "unauthorized" : undefined;
+  }
+
+  #originAdmits(request: IncomingMessage): boolean {
     // The same decision the HTTP surface makes, when the host shared one: an enrolled client
     // origin was admitted there, so refusing its upgrade here would be a different answer to the
     // same question. `docs/host-connection-protocol.md` §Discovery and trust has a refused upgrade
@@ -317,7 +340,16 @@ export class ObservationEndpoint {
     return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]";
   }
 
-  #onConnection(ws: WebSocket): void {
+  #onConnection(ws: WebSocket, request: IncomingMessage): void {
+    // The upgrade's own bearer, when it carried one. Resolved here rather than in the frame path so a
+    // connection that proved itself at the upgrade is usable at once: the client that sent the header
+    // holds the credential for the request, not for a frame it would have to compose.
+    const header = request.headers.authorization;
+    const [scheme, presented] = (header ?? "").split(" ");
+    const headerPrincipal = scheme === "Bearer" && presented !== undefined
+      ? this.#options.authenticate(presented)
+      : undefined;
+
     const connection: Connection = {
       // Random rather than sequential: an identity a caller may have kept is
       // never handed to a later session, so a draft published after a host
@@ -326,16 +358,23 @@ export class ObservationEndpoint {
       buffer: [],
       bufferedBytes: 0,
       attached: false,
+      ...(headerPrincipal === undefined ? {} : { principalId: headerPrincipal }),
     };
     this.#connections.set(ws, connection);
 
     // A socket that never authenticates is closed on the liveness window: it is
     // the same interval a live connection has to answer within, so an
     // unidentified socket cannot outlive the proof a live one must give.
-    connection.authenticationTimer = setTimeout(() => {
-      if (connection.principalId === undefined) ws.close();
-    }, this.#options.limits.heartbeatMs);
-    connection.authenticationTimer.unref();
+    if (headerPrincipal === undefined) {
+      connection.authenticationTimer = setTimeout(() => {
+        if (connection.principalId === undefined) ws.close();
+      }, this.#options.limits.heartbeatMs);
+      connection.authenticationTimer.unref();
+    } else {
+      // The identity is stated to the client, because a client that authenticated with a header has sent
+      // no frame and would otherwise wait for an `authenticated` that only the frame path sends.
+      ws.send(JSON.stringify({ type: "authenticated", principalId: headerPrincipal }));
+    }
 
     ws.on("message", (raw) => {
       let parsed: unknown;

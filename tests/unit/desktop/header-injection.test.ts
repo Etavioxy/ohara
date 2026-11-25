@@ -65,17 +65,34 @@ describe("attaching the bearer to a renderer's request", () => {
     expect(headers["Authorization"]).toBeUndefined();
   });
 
-  it("attaches to the observation socket's upgrade request too", async () => {
-    // "Every HTTP request and observation connection": the upgrade is an HTTP request until it is not, so
-    // it goes through the same filter and the same decision.
+  it("attaches to the observation socket's upgrade request, which is a ws URL", async () => {
+    // "Every HTTP request and observation connection": the upgrade goes through the same filter and the
+    // same decision. Its URL scheme is `ws`, so `new URL(url).origin` is `ws://host` while the broker is
+    // bound to the `http://host` that published the credential — comparing them raw attaches nothing, and
+    // the live connection then dies in `connecting` with no error to read.
     const headers = await attachAuthorization({
-      url: "http://127.0.0.1:4511/api/observe",
+      url: "ws://127.0.0.1:4511/api/observe",
       headers: { upgrade: "websocket" },
       sessionToken: session,
     });
-
     expect(headers["authorization"]).toBe("Bearer local-credential");
-    expect(headers["upgrade"]).toBe("websocket");
+    expect(headers["upgrade"], "an existing header was dropped").toBe("websocket");
+
+    // `wss` is `https`, not `http`: mapping it to the http origin would present the credential to a
+    // different origin than the one the broker bound it to.
+    const secure = await attachAuthorization({
+      url: "wss://127.0.0.1:4511/api/observe",
+      headers: {},
+      sessionToken: session,
+    });
+    expect(secure["authorization"], "wss was treated as http").toBeUndefined();
+
+    const otherPort = await attachAuthorization({
+      url: "ws://127.0.0.1:4512/api/observe",
+      headers: {},
+      sessionToken: session,
+    });
+    expect(otherPort["authorization"], "a ws URL for another port was given the bearer").toBeUndefined();
   });
 
   it("does nothing for a request it cannot parse", async () => {

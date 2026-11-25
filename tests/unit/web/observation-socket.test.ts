@@ -288,4 +288,28 @@ describe("ObservationSocket reconnection", () => {
     ]);
     socket.close();
   });
+  it("connects without a token when the shell attaches the bearer itself", () => {
+    // `docs/desktop-app.md` §Credentials on ordinary requests: the renderer holds no credential, and the
+    // shell attaches the bearer to its observation connection. A socket that required a token would
+    // report "connecting" forever under the desktop, because there is no token for the renderer to pass.
+    const transport = new ScriptedObservationTransport();
+    const opened: string[] = [];
+    const socket = new ObservationSocket({
+      open: (origin) => {
+        opened.push(origin);
+        return transport;
+      },
+      reconnectDelayMs: 1_000,
+    });
+    socket.connect("http://host.test");
+
+    // No `authenticate` frame: the host resolves the identity from the upgrade's own header and states it.
+    expect(transport.sent).toEqual([]);
+    transport.receive({ type: "authenticated", principalId: "host-user" });
+    socket.attach("run-1");
+
+    expect(opened).toEqual(["http://host.test"]);
+    expect(transport.sent.filter((frame) => frame["type"] === "attach")).toHaveLength(1);
+    socket.close();
+  });
 });

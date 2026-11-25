@@ -16,6 +16,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { discoverHost as discover, type HostHello, type PublishedEndpoint } from "./host-discovery.js";
+import { startHost, type HostChild } from "./host-start.js";
 import type { ShellRuntime } from "./shell.js";
 import type { Display, Rectangle } from "./window-bounds.js";
 
@@ -43,6 +44,14 @@ export interface HostRuntimeInput {
   runtimeDirectory: string;
   /** Restored window bounds, read from the persisted layout. */
   restoredBounds?: Rectangle;
+  /** The bundled host binary, `Resources/ohara/ohara` per §Desktop bundle. */
+  hostBinaryPath: string;
+  /** The data root this shell's discovery reads, so the host it starts publishes into it. */
+  dataRoot: string;
+  /** Starts a process; injected so a test does not launch a host. */
+  spawnHost(command: string, args: string[], options: { env: Record<string, string | undefined> }): HostChild;
+  /** How long a start may take to publish, for a test that cannot wait for a real one. */
+  startHostWaitMs?: number;
   /** The layout store behind `viewState.read` and `viewState.write`. */
   viewStateStore?: { read(scope: string): Promise<unknown>; write(scope: string, value: unknown): Promise<void> };
   /** Brings a window forward, for a notification activation. */
@@ -156,10 +165,21 @@ export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellR
     },
     hello: async (origin) => helloAt(origin, await sessionToken?.(origin)),
     startHost: async () => {
-      // Starting a host is an explicit action the application performs by launching the CLI; this
-      // module does not spawn a process, so a caller that has not wired one gets a clear failure
-      // rather than a silent second host.
-      throw new Error("startHost: this build starts no host; launch the CLI and let discovery find it");
+      // `docs/desktop-app.md` §Host discovery and ownership's `owned` path: launch the bundled binary and
+      // wait for what it publishes. `desktop/src/host-start.ts` owns it, because the facts to get right
+      // (which data root, the liveness check before starting, a bounded wait, a failed start answering
+      // nothing) are more than this assembly should be re-deriving.
+      const started = await startHost({
+        binaryPath: input.hostBinaryPath,
+        dataRoot: input.dataRoot,
+        spawn: input.spawnHost,
+        readPublished: () => readPublishedFrom(directory),
+        ...(input.startHostWaitMs === undefined ? {} : { waitMs: input.startHostWaitMs }),
+      });
+      // A start that failed is a workspace with no data. Throwing here is what `attachPlanOf` reads as
+      // `none`; an origin nothing listens on would read as a broken host instead.
+      if (started === undefined) throw new Error("startHost: the host did not publish an endpoint");
+      return started;
     },
     // §Windows and layout: a restored window brings back "its own tab groups, view state and
     // sidebar visibility". These were no-ops, so every layout was lost on the next launch while

@@ -27,7 +27,7 @@ export interface ServerFrame {
 
 export interface ObservationSocketOptions {
   /** Opens a WebSocket for `origin`; injected so tests drive frames without a network. */
-  open(origin: string, token: string): ObservationTransport;
+  open(origin: string, token: string | undefined): ObservationTransport;
   /** Reconnect delay in milliseconds, taken from connection configuration. */
   reconnectDelayMs: number;
 }
@@ -74,8 +74,16 @@ export class ObservationSocket {
     this.#options = options;
   }
 
-  /** Connects and authenticates. The token is never placed in a URL. */
-  connect(origin: string, token: string): void {
+  /**
+   * Connects, and authenticates when there is a token to present.
+   *
+   * `docs/desktop-app.md` §Credentials on ordinary requests: the desktop's renderer "holds no credential
+   * and reads no token from its own storage" — the shell attaches the bearer to the request, so there is
+   * no token here and no frame to compose. A missing token is therefore not a refused connection: the host
+   * resolves the identity from the upgrade's own header and states it, and this socket reads that
+   * `authenticated` frame like any other. The token is never placed in a URL in either lane.
+   */
+  connect(origin: string, token?: string): void {
     this.#origin = origin;
     this.#token = token;
     this.#closed = false;
@@ -187,7 +195,9 @@ export class ObservationSocket {
   #openTransport(): void {
     const origin = this.#origin;
     const token = this.#token;
-    if (origin === undefined || token === undefined) return;
+    // Only the origin is required: under the shell there is no token, and a socket that treated its
+    // absence as "nothing to connect to" would never open the live connection at all.
+    if (origin === undefined) return;
 
     const transport = this.#options.open(origin, token);
     this.#transport = transport;
@@ -234,7 +244,9 @@ export class ObservationSocket {
       this.#setState("offline");
     });
 
-    transport.send({ type: "authenticate", token });
+    // A token-bearing frame is the browser's lane. The desktop has none, and the host answers an
+    // `authenticate` with an empty token by closing the connection.
+    if (token !== undefined) transport.send({ type: "authenticate", token });
   }
 
   /**

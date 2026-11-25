@@ -1008,6 +1008,75 @@ describe("ObservationEndpoint", () => {
     }
   });
 
+  it("authenticates a native client from the bearer on its upgrade request", async () => {
+    // `docs/desktop-app.md` §Credentials on ordinary requests: "Every HTTP request and observation
+    // connection between it and the host has Authorization attached by the shell", and
+    // `docs/host-connection-protocol.md` §Pairing and session lifetime sends a non-browser client through
+    // the published host-only credential rather than through a frame. The desktop renderer therefore has
+    // no token to put in an `authenticate` frame — a host that only read the frame would leave every such
+    // client connecting until the authentication window closed it, with nothing to show.
+    const h = await harness();
+    try {
+      const url = new URL("/api/observe", h.origin);
+      url.protocol = "ws:";
+      const ws = new WebSocket(url, { origin: h.origin, headers: { authorization: "Bearer good-token" } });
+      const nextFrame = frameQueue(ws);
+      await new Promise((resolve, reject) => {
+        ws.once("open", resolve);
+        ws.once("error", reject);
+      });
+
+      // The host states the identity it resolved, so the connection is usable without a frame the client
+      // cannot fill in.
+      const authenticated = await nextFrame();
+      expect(authenticated["type"]).toBe("authenticated");
+      expect(authenticated["principalId"]).toBe("user-1");
+
+      ws.send(JSON.stringify({ type: "attach", requestId: "r1", runId: "execution-1" }));
+      expect((await nextFrame())["type"]).toBe("snapshot");
+      ws.close();
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("still admits a connection with no bearer, which is the browser lane", async () => {
+    // The header path must not become the only path: a browser obtains its session by exchanging a pairing
+    // token and sends it in the `authenticate` frame, with no `Authorization` on the upgrade it can
+    // construct. A host that required a header would refuse every browser session.
+    const h = await harness();
+    try {
+      const ws = await connect(h.origin);
+      const nextFrame = frameQueue(ws);
+      ws.send(JSON.stringify({ type: "authenticate", token: "good-token" }));
+
+      expect((await nextFrame())["type"]).toBe("authenticated");
+      ws.close();
+    } finally {
+      await h.close();
+    }
+  });
+
+  it("refuses the upgrade when the bearer it carries is not the host's", async () => {
+    // A presented credential that cannot be honoured does not establish a connection: accepting it and
+    // then refusing every frame would leave the client holding a connection the host agreed to, which is
+    // the silence the origin check already refuses to produce.
+    const h = await harness();
+    try {
+      const url = new URL("/api/observe", h.origin);
+      url.protocol = "ws:";
+      const outcome = await new Promise<string>((resolve) => {
+        const ws = new WebSocket(url, { origin: h.origin, headers: { authorization: "Bearer bad-token" } });
+        ws.once("open", () => resolve("upgraded"));
+        ws.once("error", (error) => resolve(error.message));
+      });
+
+      expect(outcome).toContain("401");
+    } finally {
+      await h.close();
+    }
+  });
+
   it("does not deliver an event to a connection that has not attached", async () => {
     const h = await harness();
     const ws = await connect(h.origin);

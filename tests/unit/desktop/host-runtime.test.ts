@@ -41,6 +41,11 @@ describe("createHostRuntime", () => {
       displays: () => [],
       discoverHost: async () => undefined,
       runtimeDirectory: directory,
+      // The start path is exercised in `host-start.test.ts`; this module only has to hand it the three
+      // facts it cannot derive.
+      dataRoot: "/data/ohara",
+      hostBinaryPath: "/bundle/ohara",
+      spawnHost: () => ({ pid: 1, on: () => undefined, kill: () => undefined }),
     });
 
     expect(await runtime.readPublished()).toEqual({
@@ -57,6 +62,11 @@ describe("createHostRuntime", () => {
       displays: () => [],
       discoverHost: async () => undefined,
       runtimeDirectory: directory,
+      // The start path is exercised in `host-start.test.ts`; this module only has to hand it the three
+      // facts it cannot derive.
+      dataRoot: "/data/ohara",
+      hostBinaryPath: "/bundle/ohara",
+      spawnHost: () => ({ pid: 1, on: () => undefined, kill: () => undefined }),
     });
 
     expect(await runtime.readPublished()).toBeUndefined();
@@ -72,6 +82,11 @@ describe("createHostRuntime", () => {
       displays: () => [],
       discoverHost: async () => undefined,
       runtimeDirectory: directory,
+      // The start path is exercised in `host-start.test.ts`; this module only has to hand it the three
+      // facts it cannot derive.
+      dataRoot: "/data/ohara",
+      hostBinaryPath: "/bundle/ohara",
+      spawnHost: () => ({ pid: 1, on: () => undefined, kill: () => undefined }),
     });
 
     expect(await runtime.readPublished()).toBeUndefined();
@@ -85,6 +100,11 @@ describe("createHostRuntime", () => {
       displays: () => [],
       discoverHost: async () => undefined,
       runtimeDirectory: directory,
+      // The start path is exercised in `host-start.test.ts`; this module only has to hand it the three
+      // facts it cannot derive.
+      dataRoot: "/data/ohara",
+      hostBinaryPath: "/bundle/ohara",
+      spawnHost: () => ({ pid: 1, on: () => undefined, kill: () => undefined }),
     });
 
     expect(await runtime.readPublished()).toBeUndefined();
@@ -105,6 +125,11 @@ describe("createHostRuntime", () => {
       displays: () => [],
       discoverHost: async () => undefined,
       runtimeDirectory: directory,
+      // The start path is exercised in `host-start.test.ts`; this module only has to hand it the three
+      // facts it cannot derive.
+      dataRoot: "/data/ohara",
+      hostBinaryPath: "/bundle/ohara",
+      spawnHost: () => ({ pid: 1, on: () => undefined, kill: () => undefined }),
     });
 
     expect(await runtime.leaseIsLive()).toBe(false);
@@ -121,21 +146,66 @@ describe("createHostRuntime", () => {
       displays: () => [],
       discoverHost: async () => undefined,
       runtimeDirectory: directory,
+      // The start path is exercised in `host-start.test.ts`; this module only has to hand it the three
+      // facts it cannot derive.
+      dataRoot: "/data/ohara",
+      hostBinaryPath: "/bundle/ohara",
+      spawnHost: () => ({ pid: 1, on: () => undefined, kill: () => undefined }),
     });
 
     expect(await runtime.leaseIsLive()).toBe(true);
   });
 
-  it("refuses to start a host, so a silent second one cannot happen", async () => {
-    // Starting a host is an explicit action this build does not perform; a caller that has not
-    // wired one gets a failure rather than an execution that looks like it started something.
+  it("starts a host through the module that owns launching one", async () => {
+    // The `owned` path of `docs/desktop-app.md` §Host discovery and ownership. What this asserts is the
+    // handing-over: the binary, the data root, and the published record are the three things the runtime
+    // has and the launcher needs, and a runtime that answered `startHost` itself would be a second set of
+    // rules for starting a host.
+    const directory = await root();
+    const spawned: { command: string; args: string[]; environment: Record<string, string | undefined> }[] = [];
+    const runtime = await createHostRuntime({
+      clampBounds: clamp,
+      displays: () => [],
+      discoverHost: async () => undefined,
+      runtimeDirectory: directory,
+      dataRoot: "/data/ohara",
+      hostBinaryPath: "/bundle/ohara",
+      spawnHost: (command, args, options) => {
+        spawned.push({ command, args, environment: options.env });
+        // The real binary publishes as it binds; this answers the publication the moment it is asked,
+        // which is the state the runtime has to recognise rather than a shortcut around it.
+        void writeFile(
+          join(directory, "endpoint.json"),
+          JSON.stringify({ pid: process.pid, instanceId: "instance-started", origin: "http://127.0.0.1:4600", port: 4600 }),
+        );
+        return { pid: process.pid, on: () => undefined, kill: () => undefined };
+      },
+      startHostWaitMs: 500,
+    });
+
+    await expect(runtime.startHost()).resolves.toEqual({
+      origin: "http://127.0.0.1:4600",
+      instanceId: "instance-started",
+    });
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0]!.command).toBe("/bundle/ohara");
+    expect(spawned[0]!.environment["OHARA_DATA_ROOT"]).toBe("/data/ohara");
+  });
+
+  it("reports nothing when the started host never publishes, rather than an address nothing listens on", async () => {
+    // The binary may exit at once — a missing data root, a lease another host holds. A start that answered
+    // an origin anyway would present a broken host instead of no host.
     const runtime = await createHostRuntime({
       clampBounds: clamp,
       displays: () => [],
       discoverHost: async () => undefined,
       runtimeDirectory: await root(),
+      dataRoot: "/data/ohara",
+      hostBinaryPath: "/bundle/ohara",
+      spawnHost: () => ({ pid: process.pid, on: () => undefined, kill: () => undefined }),
+      startHostWaitMs: 60,
     });
 
-    await expect(runtime.startHost()).rejects.toThrow(/starts no host/);
+    await expect(runtime.startHost()).rejects.toThrow(/did not publish/);
   });
 });

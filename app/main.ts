@@ -2541,10 +2541,12 @@ void app.then(async () => {
   // no shell and keeps its own session, exchanged from the link's fragment.
   const token = inShell() ? undefined : await exchangePairingToken();
   if (token !== undefined) sessionToken = token;
-  // The socket takes its token in an authentication frame rather than a header, and under the shell the
-  // renderer never sees one — so it attaches without a token and the shell's filter supplies the header
-  // on the upgrade. That is the same decision applied to the one connection headers cannot finish.
-  if (!inShell()) socket.connect(servingHost(), token);
+  // Both lanes connect. The web build's token travels in the socket's `authenticate` frame; under the
+  // shell there is no token here and none is needed, because the shell attaches the bearer to the upgrade
+  // request and the host states the identity it resolved. Skipping the connection under the shell left the
+  // window with no live updates and no error — the one failure the connection indicator cannot name.
+  const host = servingHost();
+  if (host !== "null") socket.connect(host, token);
   // The sidebar's rows come from the host's own list rather than from the projection, so the identity
   // the query is scoped by and the capability that permits it are read before the first page is asked
   // for. Asking earlier would be an unauthenticated read whose refusal the sidebar would show as a
