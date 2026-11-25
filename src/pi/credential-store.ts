@@ -12,8 +12,8 @@
  * expired.
  *
  * The mapping is the reference: a credential reference is `ohara://credential/<provider>`, so the provider
- * id Pi asks about is the reference's own last segment. That is the same derivation `credentialProviderId`
- * makes, and it is stated once, there.
+ * id Pi asks about is the reference's own last segment: `credentialFileName` strips the prefix and the `.secret`
+ * suffix, and `credentialRefOfProvider` puts them back. The derivation is stated once, in `src/storage`.
  *
  * Serialization is per provider and in-process. Pi's contract asks for "mutual exclusion per provider id,
  * cross-process too where the backing store supports it"; the host is the one process that writes, and a
@@ -28,7 +28,6 @@ import type { Credential, CredentialStore } from "@earendil-works/pi-ai";
 import {
   credentialOfDocument,
   credentialFileName,
-  credentialProviderId,
   documentOfCredential,
   type StoredCredential,
 } from "../storage/credentials.js";
@@ -146,5 +145,3 @@ export function piCredentialStoreOf(dataRoot: string): CredentialStore {
     },
   };
 }
-
-export { credentialProviderId };

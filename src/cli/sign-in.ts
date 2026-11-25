@@ -23,7 +23,7 @@
  */
 
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import type { AuthEvent, AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
+import type { AuthEvent, AuthInteraction } from "@earendil-works/pi-ai";
 import { providerRegistrationOf } from "../pi/provider-configuration.js";
 import { piCredentialStoreOf } from "../pi/credential-store.js";
 import { hostIdentity } from "../host/host-identity.js";
