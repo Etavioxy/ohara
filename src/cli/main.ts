@@ -49,7 +49,6 @@ import {
   type ResolvedChildResult,
 } from "../run/resume-input.js";
 import { CredentialStore } from "../storage/credentials.js";
-import { HiddenInputCancelled, readHiddenLine } from "./hidden-input.js";
 import { sessionFileIdentity } from "../pi/session-file.js";
 import { publishStoredEvents } from "../host/observation-events.js";
 
@@ -81,20 +80,6 @@ async function readStandardInput(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8").trim();
 }
 
-/** The provider's authorization page, with this attempt's callback as its redirect. */
-function providerAuthorizeUrl(provider: string, redirectUrl: string): string {
-  // One table rather than a template at the call site: a provider whose page moves is a
-  // one-line change here, and an unknown provider gets a URL that fails loudly.
-  const known: Record<string, string> = {
-    anthropic: "https://console.anthropic.com/oauth/authorize",
-    openai: "https://platform.openai.com/oauth/authorize",
-  };
-  const page = known[provider] ?? `https://${provider}.example/oauth/authorize`;
-  // The redirect is what ties the provider's callback to this attempt's listener; without
-  // it the user signs in somewhere the host is not listening.
-  return `${page}?redirect_uri=${encodeURIComponent(redirectUrl)}`;
-}
-
 /**
  * The provider configuration the host holds for one provider id.
  *
@@ -116,6 +101,9 @@ async function post(origin: string, credential: string, path: string, body: unkn
 }
 
 const dependencies: CliDependencies = {
+  // `docs/run-lifecycle.md` §Output mode decides the two output forms by where stdout goes. This is the
+  // process that owns stdout, so the answer is taken here once rather than guessed again downstream.
+  stdoutIsTerminal: process.stdout.isTTY === true,
   async submit(request: CliRequest) {
     const { endpoint, credential } = await discoverHost(runtimeDirectory());
     const response = await post(endpoint.origin, credential, "/api/requests", request);
@@ -2587,7 +2575,6 @@ const dependencies: CliDependencies = {
 
   async onboard(options: OnboardOptions): Promise<Record<string, unknown>> {
     const { OnboardingService } = await import("./onboarding.js");
-    const { createInterface } = await import("node:readline/promises");
 
     const service = new OnboardingService({
       dataRoot: dataRoot(),
@@ -2656,71 +2643,21 @@ const dependencies: CliDependencies = {
         nextCommand: "ohara onboard --non-interactive --accept-risk --provider <id> --model <id> --credential-stdin",
       };
     }
-    let terminal = createInterface({ input: process.stdin, output: process.stdout });
-    try {
-      // §Flow: seven steps, one question at a time. The data root is shown and confirmed
-      // rather than asked for as a path, because a user who has just installed O'Hara does
-      // not know where it should live.
-      terminal.write(`Data root: ${dataRoot()}\n`);
-      const provider = (await terminal.question("Provider: ")).trim();
-      // §Credential gives two ways to obtain one, and the run offers both.
-      const choice = (await terminal.question("Credential — [b]rowser sign-in or [p]aste a key? ")).trim().toLowerCase();
-      let credential: string;
-      if (choice.startsWith("b")) {
-        const { BrowserLogin } = await import("./browser-login.js");
-        const login = new BrowserLogin({ timeoutMs: 120_000 });
-        const { redirectUrl } = await login.listen();
-        // "opens the provider's authorization page on a loopback listener": the page the
-        // provider serves is what the user opens, and the listener is only where the
-        // provider redirects back to. Printing the loopback URL alone would ask the user
-        // to complete a sign-in at a page that has no authorization on it.
-        terminal.write(`Open this page to sign in:\n  ${providerAuthorizeUrl(provider, redirectUrl)}\n`);
-        const result = await login.waitForCode();
-        if (result.accepted !== true) {
-          return {
-            profileId: DEFAULT_PROFILE_ID,
-            model: "",
-            outcome: "failed",
-            error: { code: "browser_login_failed", message: `The sign-in did not complete: ${result.reason}.` },
-            latencyMs: 0,
-            nextCommand: "ohara onboard",
-          };
-        }
-        // The code is exchanged by this process and never printed: "the provider
-        // redirects back to the loopback address with a code, and onboarding exchanges
-        // it for a token".
-        credential = result.code;
-      } else {
-        // §Credential: "Pasting a key reads without echo." `readline` echoes, so the paste
-        // cannot be asked through it: the interface is closed for the read and reopened
-        // after, because a terminal left in raw mode would swallow the next question's
-        // echo and its line editing. The prompt goes to the stream rather than through the
-        // closed interface, which refuses to write once it is closed.
-        terminal.close();
-        process.stdout.write("Paste the key: ");
-        try {
-          credential = await readHiddenLine({ input: process.stdin, output: process.stdout });
-        } catch (error) {
-          if (!(error instanceof HiddenInputCancelled)) throw error;
-          return {
-            profileId: DEFAULT_PROFILE_ID,
-            model: "",
-            outcome: "failed",
-            error: { code: "credential_cancelled", message: "The credential was not entered." },
-            latencyMs: 0,
-            nextCommand: "ohara onboard",
-          };
-        }
-        terminal = createInterface({ input: process.stdin, output: process.stdout });
-      }
-      const model = (await terminal.question("Model: ")).trim();
-      terminal.write("Inputs: About Me and Whither are files you can edit at any time.\n");
-      return {
-        ...await service.complete({ provider, model, credential, mode: options.mode }),
-      };
-    } finally {
-      terminal.close();
-    }
+    // `docs/run-lifecycle.md` §Output mode: the report is text when stdout is a terminal and one object when
+    // it is not, and "the prompts a piped run still needs go to the terminal's stderr". So the session writes
+    // to whichever stream the person is reading, and a redirected stdout carries nothing but the object.
+    const { runOnboardingSession } = await import("./onboarding-session.js");
+    const { createStyle, colourWanted } = await import("./terminal-style.js");
+    const toTerminal = process.stdout.isTTY === true ? process.stdout : process.stderr;
+    return {
+      ...await runOnboardingSession({
+        service,
+        terminal: { input: process.stdin, output: toTerminal },
+        dataRoot: dataRoot(),
+        environment: process.env,
+        style: createStyle({ colour: colourWanted(toTerminal, process.env) }),
+      }),
+    };
   },
 
   async scenario(options: { packId: string; seed: string; port?: number }) {

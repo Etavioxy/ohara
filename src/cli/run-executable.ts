@@ -31,6 +31,18 @@ export interface OnboardOptions {
   mode: OnboardingMode;
   verifyOnly: boolean;
   nonInteractive: boolean;
+  /**
+   * Whether this run is talking to a person rather than to a caller.
+   *
+   * `docs/run-lifecycle.md` §Output mode: "Which of the two each run prints is decided by where stdout goes,
+   * not by a flag." The decision is made where the stream is — in `main.ts`, which sees `process.stdout` —
+   * and travels here as the answer, because this function receives no streams and a second guess about the
+   * terminal would be a second answer.
+   *
+   * When set, the run has already printed its text and `stdout` stays empty: printing the object as well
+   * would put a JSON document after a report written for a person to read.
+   */
+  interactiveOutput?: boolean;
   /** Present for a non-interactive run, which cannot prompt for them. */
   provider?: string;
   model?: string;
@@ -42,6 +54,14 @@ export interface OnboardOptions {
 }
 
 export interface CliDependencies {
+  /**
+   * Whether stdout is a terminal, as the caller that owns the stream sees it.
+   *
+   * `docs/run-lifecycle.md` §Output mode decides the two output forms by where stdout goes. This function is
+   * handed no streams, so the answer travels to it: a second guess about the terminal here would be a second
+   * answer, and the two would disagree on exactly the runs that matter — a pipe, a redirect, a test.
+   */
+  stdoutIsTerminal?: boolean;
   submit(request: CliRequest): Promise<Record<string, unknown>>;
   /**
    * Runs one operation of the `ohara pi` family.
@@ -465,10 +485,16 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
           }
         }
 
+        // §Output mode: "Which of the two each run prints is decided by where stdout goes, not by a flag."
+        // The answer arrives from the caller that holds the stream. A flag here would be a third way to ask
+        // the same question, and the one a script could set to make a person read JSON.
+        const interactiveOutput = !nonInteractive && !verifyOnly && dependencies.stdoutIsTerminal === true;
+
         const outcome = await dependencies.onboard({
           mode,
           verifyOnly,
           nonInteractive,
+          ...(interactiveOutput ? { interactiveOutput: true } : {}),
           ...(provider === undefined ? {} : { provider }),
           ...(model === undefined ? {} : { model }),
           ...(credentialStdin ? { credentialStdin: true } : {}),
@@ -479,6 +505,10 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         // discovers the problem on their first real run." A failed verification is a
         // rejected action, not an accepted one with a sad field inside.
         const exitCode = outcome["outcome"] === "failed" ? EXIT_CODES.rejected : EXIT_CODES.accepted;
+        // §Output mode: a run whose stdout is a terminal has already printed its report, and the object is
+        // what a redirected run prints instead. One of the two, never both: a person who read the report
+        // would otherwise get a JSON line appended to it.
+        if (interactiveOutput) return { exitCode, stdout: "" };
         return { exitCode, stdout: JSON.stringify(outcome) };
       }
       case "scenario": {

@@ -47,6 +47,15 @@ export interface OnboardingAnswers {
   provider: string;
   model: string;
   credential: string;
+  /**
+   * Set when the credential step already wrote one — the browser sign-in path.
+   *
+   * `docs/onboarding.md` §Credential makes browser sign-in "the provider's own flow", and that flow persists
+   * the credential through the store before it resolves: a refresh token, an access token and an expiry.
+   * Writing `credential` over it would replace the refresh token with whichever access token happened to be
+   * current, and the session would then stop at the first expiry with nothing to renew from.
+   */
+  credentialAlreadyStored?: boolean;
   /** The mode this run was asked for; `local` when none was named. */
   mode?: OnboardingMode;
   /**
@@ -163,6 +172,20 @@ export class OnboardingService {
     return verification;
   }
 
+  /**
+   * The profile the configuration already names, or `undefined` when it names none.
+   *
+   * `docs/onboarding.md` §Failure and recovery: "Existing profile | Shows the current value and asks before
+   * replacing". The session needs the current value to show it, and it asks this rather than reading the
+   * document itself: a second reader would eventually disagree with the writer about which fields make a
+   * profile, and the disagreement would land on the one question a re-running user is most afraid of.
+   */
+  currentProfile(): { provider: string; model: string; credentialRef: string } | undefined {
+    const document = this.#configuration.read();
+    if (document.unreadable !== undefined) return undefined;
+    return readProfileFrom(document.value);
+  }
+
   #lastReport: OnboardingVerification | undefined;
 
   async complete(answers: OnboardingAnswers): Promise<OnboardingVerification> {
@@ -232,11 +255,22 @@ export class OnboardingService {
     // would make the run stop at a question it already answered.
     const credentialRef = `ohara://credential/${answers.provider}`;
     if (!stepIds.includes("credential")) {
-      if (answers.credential.length === 0) {
-        // "An empty value fails the step; a value is never echoed back."
-        return this.#failed("credential_empty", "The credential was empty.");
+      if (answers.credentialAlreadyStored === true) {
+        // §Credential: browser sign-in is "the provider's own flow", and that flow wrote the credential
+        // already — a refresh token, an access token and an expiry. Re-writing the access token over it would
+        // drop the refresh token, and the session would stop at the first expiry with nothing to renew from.
+        // What is checked instead is that a credential is there: a flow that reported success and left
+        // nothing on disk is a failure at this step, not a profile to write.
+        if (this.#credentials.resolve(credentialRef, this.#options.environment) === undefined) {
+          return this.#failed("credential_unavailable", "The sign-in finished without storing a credential.");
+        }
+      } else {
+        if (answers.credential.length === 0) {
+          // "An empty value fails the step; a value is never echoed back."
+          return this.#failed("credential_empty", "The credential was empty.");
+        }
+        await this.#credentials.write(credentialRef, answers.credential);
       }
-      await this.#credentials.write(credentialRef, answers.credential);
       record("credential");
       if (answers.stopAfter === "credential") return this.#interrupted("credential");
     }
