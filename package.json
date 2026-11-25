@@ -3,8 +3,7 @@
   "version": "0.0.0",
   "type": "module",
   "bin": {
-    "ohara": "./dist/cli/main.js",
-    "_": "./dist/cli/invocation-entry.js"
+    "ohara": "./dist/cli/main.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

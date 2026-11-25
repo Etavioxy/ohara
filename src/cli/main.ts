@@ -24,6 +24,7 @@ import { verificationTargetOf } from "../pi/provider-target.js";
 import { configuredProfile, DEFAULT_PROFILE_ID, DEFAULT_PROFILE_REF } from "./configured-profile.js";
 import { startupConfigurationFailure } from "./configuration-gate.js";
 import { resolveWorkspaceAssets } from "./workspace-assets.js";
+import { prepareAgentPathEntry } from "./agent-path-entry.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
 import type { ExtensionOperation } from "../pi/extensions.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
@@ -153,6 +154,23 @@ const dependencies: CliDependencies = {
     if (existing !== undefined) {
       return { origin: existing.endpoint.origin, port: existing.endpoint.port, alreadyRunning: true };
     }
+
+    // `docs/tool-execution.md` §Invocation entry: "`_` is a single executable… It is on the
+    // Agent's `PATH` and never on the user's: the host prepares the entry inside the session
+    // environment the Agent's shell commands run in." That environment is this process's own —
+    // the SDK's bash tool spawns with `getShellEnv()`, which is `process.env` plus its own `bin`
+    // — so prefixing here reaches every Agent shell command and nothing else on the machine.
+    // The entry is not a manifest `bin`, which is what would have put it on the user's `PATH`.
+    //
+    // `process.argv[1]` is the compiled entry point only when it is a file: a compiled binary
+    // resolves it inside the archive it was compiled into, where no interpreter could read it.
+    const mainScript = process.argv[1] !== undefined && existsSync(process.argv[1]) ? process.argv[1] : undefined;
+    prepareAgentPathEntry({
+      runtimeDirectory: runtimeDirectory(),
+      executablePath: process.execPath,
+      mainScript,
+      environment: process.env,
+    });
 
     const { HostServer } = await import("../host/server.js");
     const { ObservationEndpoint } = await import("../host/observation.js");
