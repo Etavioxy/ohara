@@ -16,7 +16,14 @@ async function root(): Promise<string> {
   return dir;
 }
 
-/** Starts a host and registers it for teardown before it can fail. */
+/**
+ * Starts a host and registers it for teardown before it can fail.
+ *
+ * The only way a host is started in this file: a case that constructs one directly closes it at the end of its
+ * body, so any failed expectation above that line leaves a listening socket behind, and `afterEach` deletes the
+ * runtime directory underneath it. Registering first means the close happens on every exit path, which is
+ * `docs/testing/AGENTS.md` §Fixtures own their resources.
+ */
 async function startTracked(
   options: ConstructorParameters<typeof HostServer>[0],
 ): Promise<{ server: HostServer; published: Awaited<ReturnType<HostServer["listen"]>> }> {
@@ -151,8 +158,7 @@ describe("HostServer", () => {
     const dir = await root();
     await writeFile(join(dir, "index.html"), "<!doctype html><title>O'Hara</title>");
     const control = new ControlService({ readInput: () => "input" });
-    const server = new HostServer({ port: 0, control, assetsDirectory: dir });
-    const published = await server.listen();
+    const { server, published } = await startTracked({ port: 0, control, assetsDirectory: dir });
 
     const response = await fetch(`${published.origin}/`);
 
@@ -164,8 +170,7 @@ describe("HostServer", () => {
   it("writes its endpoint record so a CLI client does not assume the port", async () => {
     const dir = await root();
     const control = new ControlService({ readInput: () => "input" });
-    const server = new HostServer({ port: 0, control, runtimeDirectory: dir });
-    const published = await server.listen();
+    const { server, published } = await startTracked({ port: 0, control, runtimeDirectory: dir });
 
     const record = JSON.parse(await readFile(join(dir, "endpoint.json"), "utf8")) as { origin: string };
 
@@ -204,8 +209,7 @@ describe("HostServer action validation", () => {
 
   it("returns 404 when the action names an unreadable input", async () => {
     const control = new ControlService({ readInput: () => undefined });
-    const server = new HostServer({ port: 0, control });
-    const published = await server.listen();
+    const { server, published } = await startTracked({ port: 0, control });
 
     const response = await fetch(`${published.origin}/api/requests`, {
       method: "POST",
@@ -250,8 +254,7 @@ describe("HostServer authentication", () => {
   it("publishes the local credential beside the endpoint record", async () => {
     const dir = await root();
     const control = new ControlService({ readInput: () => "input" });
-    const server = new HostServer({ port: 0, control, runtimeDirectory: dir });
-    await server.listen();
+    const { server } = await startTracked({ port: 0, control, runtimeDirectory: dir });
 
     expect((await readFile(join(dir, "credential"), "utf8")).trim()).toBe(server.credential);
     await server.close();
