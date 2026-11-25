@@ -144,7 +144,8 @@ export function configuredDiagnosticRetention(dataRoot: string): number | undefi
  * The client origins the document enrols, or none.
  *
  * `docs/views/app-configuration.md` §Sections puts "trusted origins" in the Connection section:
- * `server.trustedClientOrigins` in the payload, `[connection] trusted_client_origins` in the file.
+ * `server.trustedClientOrigins` in the payload, `[connection] trusted_client_origins` in the file. Both
+ * the list's shape and each entry's shape are checked; `enrolmentRefusalOf` says what an entry may be.
  *
  * Each entry is used as written and matched exactly: `docs/host-connection-protocol.md`
  * §Discovery and trust has an enrolment be "a whole origin, scheme and port included, and the
@@ -191,12 +192,16 @@ export function configuredTrustedClientOriginsOf(value: { [key: string]: unknown
 /**
  * Why `value` cannot be an enrolled origin, or `undefined` if it can.
  *
- * What is checked is that the string *is* an `Origin` header's own value, not that it would match a
- * normalized form of one: the comparison downstream is exact and the value is used as written, so a value
- * a browser would never send can never match, and accepting it means the client is refused with nothing
- * to see. An `Origin` is a scheme and an authority and nothing else — no path, query, fragment,
- * credentials or trailing separator — and its host is serialized lower-case, which is why an upper-case
- * host is refused rather than lower-cased.
+ * What is checked is that the string is exactly what an `Origin` header would carry, because the
+ * comparison downstream is exact and the value is used as written: a value a browser would never send can
+ * never match, and accepting it leaves the client refused with nothing to see.
+ *
+ * The reference for "what a browser sends" is the URL parser's own serialization rather than a grammar
+ * written here. It decides the default port — `https://reader.example:443` serializes to
+ * `https://reader.example`, so the explicit form can never match — refuses a non-numeric or out-of-range
+ * port, lower-cases a special scheme's host, and drops a trailing separator. Comparing the value against
+ * what the parser produces is therefore the check: anything the parser rewrites is a value an `Origin`
+ * header will not contain.
  *
  * `null` is refused by name: `docs/host-connection-protocol.md` §Discovery and trust says "`Origin: null`
  * is not a trusted desktop identity", so a document that lists it asked for something the host will never
@@ -204,20 +209,27 @@ export function configuredTrustedClientOriginsOf(value: { [key: string]: unknown
  */
 function enrolmentRefusalOf(value: string): string | undefined {
   if (value === "null") return "is the null origin, which is not a trusted identity";
-  const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/([^/?#]+)$/.exec(value);
-  if (match === null) return "is not an origin";
-  const scheme = match[1] ?? "";
-  const authority = match[2] ?? "";
-  if (authority === "" || authority.includes("@")) return "carries credentials";
-  const host = authority.replace(/:\d+$/, "");
-  if (host === "") return "names no host";
-  if (host !== host.toLowerCase()) {
-    // A browser serializes the host it sends in an Origin header, so an enrolment differing in case can
-    // never be matched; lower-casing it here would enroll a value the reader did not write.
-    return "names a host in mixed case, which an Origin header never carries";
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    return "is not an origin";
   }
-  const port = authority.slice(host.length);
-  if (port !== "" && !/^:\d+$/.test(port)) return "names something after the host that is not a port";
-  if (scheme !== scheme.toLowerCase()) return "names a scheme in mixed case";
+  // A `file:`, `data:` or `blob:` document reports `Origin: null`, which this host refuses, so enrolling
+  // one names an origin that never arrives.
+  if (["file:", "data:", "blob:"].includes(parsed.protocol)) {
+    return "is a scheme whose documents report the null origin, which is not trusted";
+  }
+  if (parsed.username !== "" || parsed.password !== "") return "carries credentials";
+  if (parsed.search !== "" || parsed.hash !== "") return "carries a query or fragment";
+  const authority = parsed.host;
+  if (authority === "") return "names no host";
+  // The parser's own answer for the same input. If it differs from what the reader wrote, the reader wrote
+  // something a browser cannot send: a default port, an upper-case host, an out-of-range port, a path, or a
+  // trailing separator.
+  const serialized = `${parsed.protocol}//${authority}`;
+  if (value !== serialized) {
+    return `is not the form a browser sends, which is ${JSON.stringify(serialized)}`;
+  }
   return undefined;
 }

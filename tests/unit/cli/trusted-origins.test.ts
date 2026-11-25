@@ -71,7 +71,7 @@ describe("the enrolled client origins", () => {
     // `docs/host-connection-protocol.md` §Discovery and trust names one of them directly: "`Origin:
     // null` is not a trusted desktop identity", so a document that lists it asked for something the host
     // will never do.
-    for (const value of ["not-an-origin", "https://reader.example/path", "null", "app://ohara/"]) {
+    for (const value of ["not-an-origin", "https://reader.example/path", "null", "app://ohara/", "file://x"]) {
       const dataRoot = await document(["[connection]", `trusted_client_origins = [${JSON.stringify(value)}]`]);
       expect(() => configuredTrustedClientOrigins(dataRoot), `${value} was accepted as an enrolment`).toThrow(
         /trusted_client_origins/,
@@ -79,18 +79,37 @@ describe("the enrolled client origins", () => {
     }
   });
 
-  it("accepts an origin without a port and one with it, both as written", async () => {
-    // A default port is not something to add: `https://reader.example` and `https://reader.example:443`
-    // are different strings, and the comparison is exact, so a reader who wrote the first has enrolled
-    // the first.
+  it("refuses a port the browser would not send", async () => {
+    // A browser serializes the origin it reports, and serialization drops the scheme's default port:
+    // a page served at `https://reader.example:443` sends `https://reader.example`. Enrolling the
+    // explicit form would therefore be an enrolment that can never match, which is the failure this
+    // validator exists to prevent.
+    for (const value of ["https://reader.example:443", "http://reader.example:80"]) {
+      const dataRoot = await document(["[connection]", `trusted_client_origins = [${JSON.stringify(value)}]`]);
+      expect(() => configuredTrustedClientOrigins(dataRoot), `${value} was accepted`).toThrow(/trusted_client_origins/);
+    }
+  });
+
+  it("refuses an authority that is not a host and an optional port", async () => {
+    // `new URL` refuses a non-numeric port, but a validator that only strips a trailing `:digits` and
+    // then compares the rest as a host lets `reader.example:abc` through as a host name.
+    for (const value of ["https://reader.example:abc", "https://reader.example:", "https://:443", "https://reader.example:99999"]) {
+      const dataRoot = await document(["[connection]", `trusted_client_origins = [${JSON.stringify(value)}]`]);
+      expect(() => configuredTrustedClientOrigins(dataRoot), `${value} was accepted`).toThrow(/trusted_client_origins/);
+    }
+  });
+
+  it("accepts an origin without a port, and one on a port the browser keeps", async () => {
+    // A non-default port survives serialization, so `:8443` is a real origin a browser can report. A
+    // non-special scheme has no default port either, so `app://ohara` is kept as written.
     const dataRoot = await document([
       "[connection]",
-      'trusted_client_origins = ["https://reader.example", "https://reader.example:443", "app://ohara"]',
+      'trusted_client_origins = ["https://reader.example", "https://reader.example:8443", "app://ohara"]',
     ]);
 
     expect(configuredTrustedClientOrigins(dataRoot)).toEqual([
       "https://reader.example",
-      "https://reader.example:443",
+      "https://reader.example:8443",
       "app://ohara",
     ]);
   });
