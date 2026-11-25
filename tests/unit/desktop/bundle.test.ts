@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -12,10 +12,12 @@ const root = join(import.meta.dirname, "..", "..", "..");
  * resolves `app/dist` beside its executable and the shell serves the same directory — so flattening it breaks
  * the two readers at once, and the failure presents as a blank window rather than as a startup error.
  *
- * These assertions read the configuration rather than the built artifact: building a `.app` needs a Bun
- * compile and electron-builder's download step, which a unit lane cannot depend on. What they can establish is
- * that the configuration names the right files at the right level, and that the build command produces them
- * first.
+ * These assertions read the configuration, not the built artifact, and that is a limit rather than a preference:
+ * `electron-builder` needs a Bun compile and a download step, and `docs/testing/AGENTS.md` §Evidence is per lane
+ * keeps a unit lane off anything a prior build has to produce. What the configuration can be held to is that it
+ * names the right files at the right level, excludes what the bundle must not carry, and is reachable from the
+ * repository's own commands. Whether the resulting `.app` has those properties is the launch scenario's question,
+ * and it is the only lane that can answer it.
  */
 /**
  * The scalar a YAML line holds, without its quoting.
@@ -123,15 +125,6 @@ describe("the desktop bundle", () => {
     expect(ignore).toMatch(/^desktop\/release\/?$/m);
   });
 
-  it("produces the artifacts the configuration copies", async () => {
-    // The two `from` paths have to be real build outputs, not names that radius nothing. This is the check the
-    // `.app` assertions cannot make in a unit lane: that the sources exist at the configured level.
-    const host = await stat(join(root, "dist", "ohara"));
-    const workspace = await readFile(join(root, "app", "dist", "index.html"), "utf8");
-
-    expect(host.isFile()).toBe(true);
-    expect(workspace).toContain("ohara-host-origin");
-  });
 });
 
 describe("the exclusion check itself", () => {

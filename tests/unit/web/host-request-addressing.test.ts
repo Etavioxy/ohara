@@ -29,24 +29,28 @@ const configPath = join(repoRoot, "app", "tsconfig.json");
  * promise, `fetch(...)` missed `globalThis.fetch(...)`, and an AST walk missed `window.fetch(...)`. Which binding a
  * call resolves to does not have spellings.
  *
- * A limit worth naming: an address assembled into a variable first — `const path = "/api/x"; fetch(path)` — is not
- * readable here. That is the same trade every source-level check makes, and the scenario is where the renderer's
- * actual addresses are exercised.
+ * Two limits, named because the check would otherwise claim more than it does. An address assembled into a variable
+ * first — `const url = …; fetch(url)` — is not readable here, so only literal addresses are compared. And an
+ * absolute address naming a *different* host passes: which origin is the right one is a fact about the running
+ * shell, `docs/desktop-app.md` §Host discovery and ownership makes the published origin the authority, and the
+ * launch scenario is the lane that can hold it. What is asserted here is the one shape that was wrong six times —
+ * an address that stays on the workspace scheme.
  */
 describe("renderer request addresses", () => {
-  it("never hands fetch a path that has no origin", async () => {
-    // The defect, stated as the defect: a request addressed by a bare path. It is a property of the argument, not of
-    // the function that produced it — `fetch(hostUrlOf(path, pageAddress()))` passes because its argument is a call,
-    // and so would any other correctly built absolute URL. That is the difference between this and requiring a
-    // particular helper: a right answer by another route still passes.
+  it("is not addressed to the document's own origin", async () => {
+    // The defect with its true name: a path — with or without a leading scheme-less form — that resolves against
+    // `app://ohara`. Rejecting only what `new URL` refuses would be the mirror of an earlier mistake, asserting
+    // parseability instead of addressing.
     const requests = requestsIn(await rendererProgram());
-    const bare = requests.filter((request) => request.address !== undefined && !isAbsolute(request.address));
+    const misdirected = requests.filter((request) => request.address !== undefined && !targetsHost(request.address));
 
     // The resolver has to be finding the renderer's requests at all, or this passes by seeing nothing.
     expect(requests.length).toBeGreaterThan(0);
 
-    expect(bare, `addressed by path alone: ${bare.map((request) => `${request.site} ${request.address}`).join(", ")}`)
-      .toEqual([]);
+    expect(
+      misdirected,
+      `addressed away from the host: ${misdirected.map((request) => `${request.site} ${request.address}`).join(", ")}`,
+    ).toEqual([]);
   });
 
   it("finds every request whatever the call is written as", async () => {
@@ -210,16 +214,18 @@ function destructuresFetch(element: ts.BindingElement, checker: ts.TypeChecker):
 }
 
 /**
- * Whether `address` is absolute.
+ * Whether `address` names something other than the workspace scheme.
  *
- * A scheme is what makes it absolute, and the URL parser decides that rather than this file: a leading `/` is a
- * path, and `new URL("/api/x")` throws exactly as the browser refuses to give it an origin of its own.
+ * The contract is not "the URL parses". It is that a request does not go to the origin the document was served from
+ * — `app://ohara`, which serves documents and answers no API. An absolute address for the wrong host is a different
+ * question and belongs to the scenario; an address with no scheme at all resolves against the document's origin,
+ * which is this one exactly.
  */
-function isAbsolute(address: string): boolean {
+function targetsHost(address: string): boolean {
   try {
-    new URL(address);
-    return true;
+    return new URL(address).protocol !== "app:";
   } catch {
+    // No scheme: a path, resolved by the browser against `app://ohara`.
     return false;
   }
 }
