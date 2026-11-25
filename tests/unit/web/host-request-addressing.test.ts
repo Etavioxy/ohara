@@ -200,35 +200,9 @@ function resolvesTo(
     if (initializer !== undefined && resolvesTo(checker, initializer, matches, seen)) return true;
     // `const { fetch: send } = globalThis` — the property the binding takes, resolved on the initializer's type.
     if (ts.isBindingElement(declaration) && destructuresMember(declaration, checker, matches)) return true;
-    // A function that only forwards: the renderer keeps one local `hostUrlOf` that supplies the two facts only the
-    // page has, and its body is a call to the seam. Following the return keeps the call sites honest without
-    // requiring every caller to spell the seam's full argument list.
-    if (ts.isFunctionDeclaration(declaration) && returnsMatch(declaration, checker, matches, seen)) return true;
   }
 
   return false;
-}
-
-/** Whether every `return` in a function body resolves to a symbol the predicate accepts. */
-function returnsMatch(
-  declaration: ts.FunctionDeclaration,
-  checker: ts.TypeChecker,
-  matches: (symbol: ts.Symbol) => boolean,
-  seen: Set<ts.Symbol>,
-): boolean {
-  const body = declaration.body;
-  if (body === undefined) return false;
-
-  const returns: ts.Expression[] = [];
-  const visit = (node: ts.Node): void => {
-    // A nested function has its own returns; only this body's count.
-    if (node !== body && ts.isFunctionLike(node)) return;
-    if (ts.isReturnStatement(node) && node.expression !== undefined) returns.push(node.expression);
-    ts.forEachChild(node, visit);
-  };
-  visit(body);
-
-  return returns.length > 0 && returns.every((expression) => resolvesTo(checker, expression, matches, seen));
 }
 
 /** Whether a destructured binding takes a property the predicate accepts, as `{ fetch: send }` does. */
