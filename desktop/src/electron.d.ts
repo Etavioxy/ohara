@@ -96,6 +96,23 @@ declare module "electron" {
    * `registerSchemesAsPrivileged` has to run before `whenReady` resolves into anything that creates a
    * window; `handle` registers the responder for the scheme's requests.
    */
+  /**
+   * The session whose requests a filter sees.
+   *
+   * `onBeforeSendHeaders` is the only place a request exists before it leaves the process, which is why
+   * §Credentials puts the bearer there rather than in renderer storage.
+   */
+  export const session: {
+    defaultSession: {
+      webRequest: {
+        onBeforeSendHeaders(listener: (
+          details: { url: string; requestHeaders: Record<string, string> },
+          callback: (response: { requestHeaders: Record<string, string> }) => void,
+        ) => void): void;
+      };
+    };
+  };
+
   export const protocol: {
     registerSchemesAsPrivileged(schemes: {
       scheme: string;

@@ -17,7 +17,7 @@
  * HTTP and WebSocket contracts as the web build and never loads a remote document.
  */
 
-import { app, BrowserWindow, dialog, ipcMain, Notification, protocol, screen, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Notification, protocol, screen, session, shell } from "electron";
 import { join } from "node:path";
 
 import { assembleShell, type ElectronShell, type ShellRuntime } from "./shell.js";
@@ -33,6 +33,7 @@ import { discoverHost } from "./host-discovery.js";
 import { createHostRuntime } from "./host-runtime.js";
 import { brokerFor, sessionTokenFrom as tokenFor } from "./session-credential.js";
 import { attachPlanOf } from "./host-runtime.js";
+import { attachAuthorization } from "./header-injection.js";
 import { registerWorkspaceProtocol, WORKSPACE_ORIGIN } from "./protocol.js";
 import { readFile } from "node:fs/promises";
 
@@ -255,6 +256,26 @@ async function start(): Promise<void> {
   // The window the shell returned is the one a notification activation brings forward. It was a
   // no-op placeholder created before the window existed, so a click focused nothing.
   mainWindow = shell.window;
+
+  // `docs/desktop-app.md` §Credentials on ordinary requests: "Every HTTP request and observation connection
+  // between it and the host has Authorization attached by the shell." Attached here, in the main process,
+  // because that is the only place a request exists before it leaves — and the renderer therefore never
+  // holds the token, which is what makes an injected script unable to read one out of its storage.
+  session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
+    void attachAuthorization({
+      url: details.url,
+      headers: details.requestHeaders,
+      sessionToken: async (origin) => sessionTokenFrom({ origin, broker }),
+    }).then((headers) => {
+      // Electron's header map has no `undefined` in it; omitting a key is how a header is left out.
+      const requestHeaders: Record<string, string | string[]> = {};
+      for (const [name, value] of Object.entries(headers)) {
+        if (value !== undefined) requestHeaders[name] = value;
+      }
+      callback({ requestHeaders });
+    });
+  });
+
   shell.window.show();
 
   // §System tray: "When the tray is unavailable, the same entries remain reachable in the main
