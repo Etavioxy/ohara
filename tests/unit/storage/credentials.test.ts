@@ -121,4 +121,44 @@ describe("the credential store", () => {
     expect(store.resolve("ohara://credential/openai", {})).toBe("two");
     expect(await readdir(join(dataRoot, "secrets"))).toHaveLength(2);
   });
+
+  /**
+   * `docs/onboarding.md` §Credential gives browser sign-in as one of the two ways to obtain a credential, and
+   * `docs/storage.md` makes `secrets/` the only place one lives. An OAuth credential is a refresh token, an
+   * access token and an expiry, so it cannot be stored as the one opaque string a key is.
+   */
+  it("stores an OAuth credential as a document, and reads the access token as the request value", async () => {
+    const dataRoot = await root();
+    const store = new CredentialStore(dataRoot);
+
+    await store.write("ohara://credential/anthropic", {
+      type: "oauth",
+      refresh: "refresh-token",
+      access: "access-token",
+      expires: 1_900_000_000_000,
+    });
+
+    // `resolve` answers with what a request carries, which is the access token. The refresh token stays on
+    // disk for the runtime, which renews it from the same file.
+    expect(store.resolve("ohara://credential/anthropic", {})).toBe("access-token");
+    expect(store.read("ohara://credential/anthropic", {})).toEqual({
+      type: "oauth",
+      refresh: "refresh-token",
+      access: "access-token",
+      expires: 1_900_000_000_000,
+    });
+    // The document is JSON, so a refresh token is in a file whose mode is what keeps it private.
+    const path = join(dataRoot, "secrets", "anthropic.secret");
+    expect(((await stat(path)).mode & 0o777).toString(8)).toBe("600");
+  });
+
+  it("reads an environment override as a key, whichever shape the store holds", async () => {
+    const dataRoot = await root();
+    const store = new CredentialStore(dataRoot);
+
+    // An environment variable is one string, so it can only ever be a key. A host that read it as an OAuth
+    // document would refuse every container that configures itself this way.
+    expect(store.read("ohara://credential/anthropic", { OHARA_SECRET_ANTHROPIC: "sk-from-env" }))
+      .toEqual({ type: "api_key", key: "sk-from-env" });
+  });
 });
