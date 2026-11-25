@@ -11,10 +11,12 @@ import { keepWorkspaceAlive } from "../../../desktop/src/window-lifetime.js";
  * and watching the process count drop to zero while the host kept running. The rule was in the
  * document and the surface was built to read it; the entry point registered nothing.
  *
- * So these cases drive the seam the entry point uses: a window that reports `close`, an
- * application that reports `activate`, and a `quit` that must not be called. They assert the
- * effects on those surfaces, because that is where the behaviour lives — a check that read a
- * handler's source would pass for a handler that was never registered.
+ * So these cases drive the seam the entry point uses: a window that reports `close` and an
+ * application that reports `activate` and `before-quit`. They assert the effects on those surfaces,
+ * because that is where the behaviour lives — a check that read a handler's source would pass for a
+ * handler that was never registered. Whether an explicit quit exists at all is not among them: that
+ * is a fact about the shell's menu, and a `quit` input here once stood in for it while nothing
+ * called it.
  */
 describe("keepWorkspaceAlive", () => {
   function harness() {
@@ -47,7 +49,6 @@ describe("keepWorkspaceAlive", () => {
     // `close` nobody intervenes in, and a destroyed window cannot be shown again.
     expect(prevented).toBe(true);
     expect(calls).toContain("hide");
-    expect(calls).not.toContain("quit");
   });
 
   it("brings the same window back when the application is activated", () => {

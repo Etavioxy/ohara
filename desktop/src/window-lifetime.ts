@@ -51,11 +51,10 @@ export interface WindowLifetimeInput {
  * and it is the only reason this module watches two surfaces instead of one.
  *
  * There is deliberately no `quit` callback among the inputs. One was here, "exposed so a check can
- * observe that nothing asked to quit", and nothing ever called it: the menu and the tray entry are
- * the quit paths, and a seam whose only caller is a check that asserts it stays uncalled is one that
- * reports a rule as held and proves nothing about where quitting actually happens. Whether an
- * explicit quit is reachable at all is a question about the shell's surfaces, and
- * `desktop/src/shell-actions.ts` answers it.
+ * observe that nothing asked to quit", and nothing ever called it: a seam whose only caller is a
+ * check asserting it stays uncalled reports a rule as held and proves nothing about where quitting
+ * happens. Whether an explicit quit is reachable at all is a question about the shell's menu and
+ * window surfaces, which this module does not build.
  */
 export function keepWorkspaceAlive(input: WindowLifetimeInput): void {
   let quitting = false;
