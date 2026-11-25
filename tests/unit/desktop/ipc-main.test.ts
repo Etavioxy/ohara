@@ -23,7 +23,7 @@ describe("registerBridgeChannels", () => {
     "external.open": noop,
     "host.discover": async (): Promise<null> => null,
     "host.start": async (): Promise<{ origin: string; instanceId: string }> => ({ origin: "o", instanceId: "i" }),
-    "host.ownedLifecycle": async (): Promise<"attached"> => "attached",
+    "host.ownedLifecycle": async (): Promise<"none"> => "none",
     "files.pickOpen": async (): Promise<string[]> => [],
     "notifications.publish": noop,
   };

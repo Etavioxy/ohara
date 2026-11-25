@@ -275,7 +275,7 @@ async function start(): Promise<void> {
     runtime,
     preloadPath,
     workspaceUrl: WORKSPACE_URL,
-    ownership: ownership === "none" ? "attached" : ownership,
+    ownership,
   });
 
   // The window the shell returned is the one a notification activation brings forward. It was a

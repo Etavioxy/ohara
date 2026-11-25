@@ -18,7 +18,14 @@ export interface SessionRef {
   title: string;
 }
 
-export type Ownership = "owned" | "attached";
+/**
+ * Who started the host, when there is one.
+ *
+ * `none` is a launch that found no host and started none. It is a value rather than an absent argument
+ * because the quit path reads it: `offeredStop` is false for it by the same rule that makes it false for
+ * `attached`, and stating it keeps that from being a borrowed word.
+ */
+export type Ownership = "owned" | "attached" | "none";
 
 export interface QuitInput {
   ownership: Ownership;
@@ -55,6 +62,8 @@ export interface StopHostPlan {
  * host: this application did not start an attached one, and another client may be using it.
  */
 export function planQuit(input: QuitInput): QuitPlan {
+  // `owned` is the only case where stopping is this application's to offer. `none` is not `attached` in
+  // disguise: there is no host at all, so there is nothing to explain and nothing to stop.
   const offered = input.ownership === "owned";
   return {
     stopHost: false,

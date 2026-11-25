@@ -81,4 +81,16 @@ describe("planStopHost", () => {
   it("proceeds on an owned host with nothing running", () => {
     expect(planStopHost({ ownership: "owned", running: [] }).proceed).toBe(true);
   });
+  it("neither stops nor offers to stop anything when no host exists", () => {
+    // `none` is not `attached` in disguise: there is no host, so the quit path has no explanation to give and
+    // the stop action has nothing to name. It is the third answer rather than a borrowed one, per
+    // `docs/desktop-app.md` §Host discovery and ownership.
+    const plan = planQuit({ ownership: "none", running });
+
+    expect(plan.stopHost).toBe(false);
+    expect(plan.stopExecutions).toEqual([]);
+    expect(plan.offeredStop).toBe(false);
+    expect(plan.interrupted).toEqual([]);
+    expect(() => planStopHost({ ownership: "none", running })).toThrow(/not owned/);
+  });
 });

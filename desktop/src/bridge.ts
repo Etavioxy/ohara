@@ -38,7 +38,7 @@ export interface BridgeDependencies {
   host: {
     discover(): Promise<{ origin: string; instanceId: string } | null>;
     start(): Promise<{ origin: string; instanceId: string }>;
-    ownedLifecycle(): Promise<"owned" | "attached">;
+    ownedLifecycle(): Promise<"owned" | "attached" | "none">;
   };
 }
 
@@ -63,7 +63,7 @@ export interface DesktopBridge {
   host: {
     discover(): Promise<{ origin: string; instanceId: string } | null>;
     start(): Promise<{ origin: string; instanceId: string }>;
-    ownedLifecycle(): Promise<"owned" | "attached">;
+    ownedLifecycle(): Promise<"owned" | "attached" | "none">;
   };
   files: { pickOpen(options: { extensions: string[] }): Promise<string[]> };
   notifications: { publish(input: NotificationRequest): Promise<void> };

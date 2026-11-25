@@ -32,7 +32,7 @@ describe("buildBridge", () => {
     host: {
       discover: async (): Promise<{ origin: string; instanceId: string } | null> => null,
       start: async (): Promise<{ origin: string; instanceId: string }> => ({ origin: "o", instanceId: "i" }),
-      ownedLifecycle: async (): Promise<"owned" | "attached"> => "attached",
+      ownedLifecycle: async (): Promise<"owned" | "attached" | "none"> => "attached",
     },
   };
 

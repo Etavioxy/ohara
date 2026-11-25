@@ -139,9 +139,11 @@ export async function assembleShell(input: AssembleInput): Promise<AssembledShel
         const started = await runtime.startHost();
         return { origin: started.origin, instanceId: started.instanceId };
       },
-      // The ownership decided at startup, not a constant: it was `"attached"` unconditionally, which
-      // said this application never owns a host while `start` existed one line above.
-      ownedLifecycle: async () => (input.ownership === "owned" ? "owned" : "attached"),
+      // The ownership decided at startup, including `none` for a launch that found no host and started none:
+      // `docs/desktop-app.md` §Host discovery and ownership keeps the three apart, because the window reads
+      // the answer as a fact about a host. Borrowing `attached` for it said another client's host was
+      // running; borrowing `owned` offered to stop one that does not exist.
+      ownedLifecycle: async () => input.ownership ?? "none",
     },
   });
 
