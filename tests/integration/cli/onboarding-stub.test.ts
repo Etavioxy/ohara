@@ -41,10 +41,10 @@ describe("onboarding against a stub provider", () => {
         // configuration names, and the call is the one a real run would make.
         calls.push({ provider: profile.provider, model: profile.model, hasCredential: profile.credential.length > 0 });
       },
-    }).complete({ provider: "anthropic", model: "claude-sonnet-4", credential: "sk-test" });
+    }).complete({ provider: "anthropic", model: "claude-sonnet-4-5", credential: "sk-test" });
 
     expect(result.outcome).toBe("succeeded");
-    expect(calls).toEqual([{ provider: "anthropic", model: "claude-sonnet-4", hasCredential: true }]);
+    expect(calls).toEqual([{ provider: "anthropic", model: "claude-sonnet-4-5", hasCredential: true }]);
   });
 
   it("does not report success when the stub provider refuses the credential", async () => {
@@ -57,7 +57,7 @@ describe("onboarding against a stub provider", () => {
       verify: async () => {
         throw new Error("invalid_api_key: the provider rejected the credential");
       },
-    }).complete({ provider: "anthropic", model: "claude-sonnet-4", credential: "sk-wrong" });
+    }).complete({ provider: "anthropic", model: "claude-sonnet-4-5", credential: "sk-wrong" });
 
     expect(result.outcome).toBe("failed");
     // The credential is still stored: the profile stays written and inactive, so a
@@ -77,7 +77,7 @@ describe("onboarding against a stub provider", () => {
       verify: async () => undefined,
     });
 
-    const result = await service.complete({ provider: "anthropic", model: "m", credential: "sk-secret-value" });
+    const result = await service.complete({ provider: "anthropic", model: "claude-sonnet-4-5", credential: "sk-secret-value" });
 
     // §Observable checks: "A credential is never present in the written configuration
     // file, in stdout, or in the progress record."
@@ -90,7 +90,7 @@ describe("onboarding against a stub provider", () => {
     await writeFile(join(dataRoot, "AboutMe.md"), "# About Me\n\nMine.\n", "utf8");
 
     const first = new OnboardingService({ dataRoot, environment: {}, verify: async () => undefined });
-    await first.complete({ provider: "anthropic", model: "m", credential: "sk-one", stopAfter: "model" });
+    await first.complete({ provider: "anthropic", model: "claude-sonnet-4-5", credential: "sk-one", stopAfter: "model" });
 
     const second = new OnboardingService({ dataRoot, environment: {}, verify: async () => undefined });
     expect(second.resumeStep()).toBe("inputs");

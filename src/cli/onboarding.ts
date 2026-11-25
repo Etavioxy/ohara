@@ -25,6 +25,8 @@ import { join } from "node:path";
 import { CredentialStore } from "../storage/credentials.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
 import { DEFAULT_PROFILE_ID } from "./configured-profile.js";
+import { nearestCataloguedModel, nearestCataloguedProvider } from "../pi/model-catalog.js";
+import { modelResolutionOf, providerRegistrationOf } from "../pi/provider-configuration.js";
 
 /** The steps in the order the documented flow asks them. */
 export const ONBOARDING_STEPS = ["data-root", "provider", "credential", "model", "inputs", "verify"] as const;
@@ -203,6 +205,23 @@ export class OnboardingService {
     if (answers.provider.trim().length === 0) {
       return this.#failed("provider_missing", "A provider is required.");
     }
+    // §Ones the catalog does not serve: "Step 2 refuses a provider id the catalog does not contain...
+    // before any credential is read, so a mistyped provider never leaves a credential file behind."
+    //
+    // The question is the one a launch asks — could this provider be registered — rather than "does
+    // Pi's catalog list it": a host-side declaration is the supported way to reach a provider the
+    // catalog does not carry, and refusing one here would make that escape hatch unreachable through
+    // the very command that configures it.
+    const registration = providerRegistrationOf(answers.provider, this.#options.environment);
+    if (!registration.ok) {
+      const nearest = nearestCataloguedProvider(answers.provider);
+      return this.#failed(
+        "provider_not_catalogued",
+        nearest === undefined
+          ? `The host does not know the provider ${answers.provider}.`
+          : `The host does not know the provider ${answers.provider}; did you mean ${nearest}?`,
+      );
+    }
     record("provider");
     if (answers.stopAfter === "provider") return this.#interrupted("provider");
 
@@ -225,6 +244,21 @@ export class OnboardingService {
     // 4. The model, written into the one configuration document.
     if (answers.model.trim().length === 0) {
       return this.#failed("model_missing", "A model is required.");
+    }
+    // §Ones the catalog does not serve: a name the runtime does not resolve "never advances:
+    // written into configuration it fails at host startup, where nobody is watching for it."
+    //
+    // Asked the way a launch asks — the runtime registers the provider and resolves the name — rather
+    // than by comparing against a list, because a declared model entry can pass an id comparison and
+    // still fail the lookup the session makes.
+    if ((await modelResolutionOf(registration, answers.model)) !== "resolved") {
+      const nearest = nearestCataloguedModel(answers.provider, answers.model);
+      return this.#failed(
+        "model_not_served",
+        nearest === undefined
+          ? `${answers.provider} does not serve ${answers.model}.`
+          : `${answers.provider} does not serve ${answers.model}; did you mean ${nearest}?`,
+      );
     }
     const saved = this.#writeProfile({
       provider: answers.provider,

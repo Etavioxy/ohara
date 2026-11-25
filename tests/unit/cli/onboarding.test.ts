@@ -20,7 +20,11 @@ afterEach(async () => {
 
 const answers: OnboardingAnswers = {
   provider: "anthropic",
-  model: "claude-sonnet-4",
+  // A name the catalog serves. It used to be `claude-sonnet-4`, which is not served at all: every
+  // check in this file ran against a profile the host would refuse to launch, so they were proving
+  // the flow works on input that never reaches a launch. The refusal of that name is exercised in
+  // `onboarding-catalog.test.ts`; here the name has to be one a run can carry all the way through.
+  model: "claude-sonnet-4-5",
   credential: "sk-test-value",
 };
 
