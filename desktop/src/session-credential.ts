@@ -90,17 +90,37 @@ export function brokerFor(input: {
  *
  * Reading the record here is not a second discovery: it answers which origin the credential beside it belongs
  * to, and a session for any other origin is refused by `sessionTokenFrom` as before.
+ *
+ * Two files read as two files is a race with a credential in it. A host restarting on a different port
+ * rewrites the record and then the credential; a reader that took the old record and the new credential would
+ * bind the new bearer to the old origin, and whatever listens at that port next would be handed a credential
+ * published for a different host. So the pair is read the way `docs/storage.md` §Runtime directory says it must
+ * be — together: record, credential, record again. A record that changed in between means this read cannot say
+ * which publication the credential belongs to, so nothing is answered.
+ *
+ * The one interleaving that remains is a credential written later than the record it sits beside, which would
+ * bind the previous host's credential to the new origin. That direction is not a leak — the new host rejects a
+ * credential it did not issue — and it closes itself: the credential is re-read on the next request. The other
+ * direction is the leak, and the second read is what closes it.
  */
 export function brokerOfPublishedHost(input: {
-  readPublished(): Promise<{ origin: string } | undefined>;
+  readPublished(): Promise<{ origin: string; instanceId: string } | undefined>;
   readCredential(): Promise<string | undefined>;
 }): SessionBroker {
   return {
     async read() {
-      const published = await input.readPublished();
+      const before = await input.readPublished();
       // No record is no host: there is nothing this credential could be bound to.
-      if (published === undefined) return undefined;
-      return brokerFor({ origin: published.origin, readCredential: input.readCredential }).read();
+      if (before === undefined) return undefined;
+      const session = await brokerFor({ origin: before.origin, readCredential: input.readCredential }).read();
+      if (session === undefined) return undefined;
+      const after = await input.readPublished();
+      // A publication that changed while the credential was read is one the credential may not belong to.
+      // Answering nothing is the fail-closed half: a stale token presented to a moved origin is the leak.
+      if (after === undefined || after.instanceId !== before.instanceId || after.origin !== before.origin) {
+        return undefined;
+      }
+      return session;
     },
   };
 }

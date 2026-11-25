@@ -19,7 +19,7 @@ describe("the broker during startup", () => {
     // Without this the first handshake has no bearer, so neither a found host nor a started one is ever
     // confirmed.
     const broker = brokerOfPublishedHost({
-      readPublished: async () => ({ origin: "http://127.0.0.1:4520" }),
+      readPublished: async () => ({ origin: "http://127.0.0.1:4520", instanceId: "instance-1" }),
       readCredential: async () => "local-credential",
     });
 
@@ -31,7 +31,7 @@ describe("the broker during startup", () => {
     // and a captured origin would present the new credential to the old one — which is another host's.
     let origin = "http://127.0.0.1:4520";
     const broker = brokerOfPublishedHost({
-      readPublished: async () => ({ origin }),
+      readPublished: async () => ({ origin, instanceId: "instance-1" }),
       readCredential: async () => `credential-for-${origin}`,
     });
 
@@ -62,25 +62,59 @@ describe("the broker during startup", () => {
     // A record appears before the credential does. That is a host still starting rather than a host without
     // authentication, and the caller's next step is the same as no session.
     const broker = brokerOfPublishedHost({
-      readPublished: async () => ({ origin: "http://127.0.0.1:4520" }),
+      readPublished: async () => ({ origin: "http://127.0.0.1:4520", instanceId: "instance-1" }),
       readCredential: async () => undefined,
     });
 
     await expect(broker.read()).resolves.toBeUndefined();
   });
 
-  it("re-reads the record per request, so a stale token is never paired with a new origin", async () => {
-    // Caching the first publication would present an old origin's credential beside a new host's record.
+  it("answers nothing when the publication changes while the credential is read", async () => {
+    // The race this exists for: a host restarting on another port rewrites the record and then the credential.
+    // Reading the old record and the new credential would bind the new bearer to the old origin, and whatever
+    // listens there next would be handed a credential published for a different host. The record is therefore
+    // read on both sides of the credential, and a change between them is not a session at all.
+    let record = { origin: "http://127.0.0.1:4520", instanceId: "instance-before" };
+    const broker = brokerOfPublishedHost({
+      readPublished: async () => record,
+      readCredential: async () => {
+        // The restart lands between the two reads.
+        record = { origin: "http://127.0.0.1:4521", instanceId: "instance-after" };
+        return "credential-of-the-new-host";
+      },
+    });
+
+    await expect(broker.read()).resolves.toBeUndefined();
+  });
+
+  it("answers nothing when the publication disappears while the credential is read", async () => {
+    // A host that exited has removed its record; the credential beside it is no longer attributable.
+    let present = { origin: "http://127.0.0.1:4520", instanceId: "instance-1" } as
+      | { origin: string; instanceId: string }
+      | undefined;
+    const broker = brokerOfPublishedHost({
+      readPublished: async () => present,
+      readCredential: async () => {
+        present = undefined;
+        return "orphaned-credential";
+      },
+    });
+
+    await expect(broker.read()).resolves.toBeUndefined();
+  });
+
+  it("answers the same origin when the publication did not change", async () => {
+    // The comparison must not be so cautious that a stable host answers nothing: reading twice is normal.
     let reads = 0;
     const broker = brokerOfPublishedHost({
       readPublished: async () => {
         reads += 1;
-        return { origin: `http://127.0.0.1:45${20 + reads}` };
+        return { origin: "http://127.0.0.1:4520", instanceId: "instance-1" };
       },
       readCredential: async () => "credential",
     });
 
-    await expect(broker.read()).resolves.toEqual({ token: "credential", origin: "http://127.0.0.1:4521" });
-    await expect(broker.read()).resolves.toEqual({ token: "credential", origin: "http://127.0.0.1:4522" });
+    await expect(broker.read()).resolves.toEqual({ token: "credential", origin: "http://127.0.0.1:4520" });
+    expect(reads).toBe(2);
   });
 });
