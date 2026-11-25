@@ -61,7 +61,9 @@ import { promptOf, newRunReadiness as readinessOf, type NewRunReadiness } from "
 import { canSubmit, isUnsettled, submitNewRun, type NewRunSubmission } from "./link/new-run-submission.ts";
 import { compareRevisions, isRefusal } from "./link/memory-diff.ts";
 import type { MemoryComparisonViewModel } from "./link/view-model.ts";
-import { editorPanelStateOf, type InputAnswer } from "./link/input-editor.ts";
+import { editorPanelStateOf, type EditorPanel, type InputAnswer } from "./link/input-editor.ts";
+import { openInputEditing, InputUnavailable, type InputOwner } from "./link/input-editing.ts";
+import { EditorRevisionConflict } from "./link/editor-session.ts";
 import { inputRouteOf, readInputAnswer, type EditableInputKind } from "./link/input-transport.ts";
 import type { TagSelection } from "./link/tag-selection.ts";
 import { hostTargetOf, type HostTargetInput } from "../desktop/src/host-target.ts";
@@ -82,7 +84,42 @@ const unreadable = new Set<string>();
  */
 const inputAnswers = new Map<string, InputAnswer>();
 /** The text the reader has typed, before any save. Kept apart from the answer above. */
-const inputDrafts = new Map<string, { text: string; publishedText: string; revision?: string }>();
+/**
+ * The editor's drafts and published text.
+ *
+ * Assignable rather than a bare `let` because it is opened asynchronously during restore, and because a window
+ * whose store failed still has to draw an editor.
+ */
+let inputEditing: Awaited<ReturnType<typeof openInputEditing>> | undefined;
+
+/** The editor panels as the store last answered them, by view id. */
+const editorStates = new Map<string, EditorPanel>();
+
+/**
+ * Re-reads one editor's state from the store and redraws.
+ *
+ * A draft that still matches the published text is not an edit: reporting it as `dirty` would tell a reader who has
+ * typed nothing that their work is unpublished, which is the opposite of what the panel's status line exists to say.
+ */
+async function refreshEditors(viewId: string): Promise<void> {
+  if (inputEditing !== undefined) {
+    try {
+      const state = await inputEditing.open(viewId);
+      editorStates.set(viewId, {
+        kind: "document",
+        text: state.text,
+        publishedText: state.published.text,
+        status: state.text === state.published.text ? "clean" : state.status,
+        ...(state.published.revision === "" ? {} : { revision: state.published.revision }),
+      });
+    } catch (error) {
+      if (!(error instanceof InputUnavailable)) throw error;
+      editorStates.delete(viewId);
+      inputAnswers.set(viewId, { kind: "unavailable", reason: error.message });
+    }
+  }
+  refresh();
+}
 
 /**
  * The host this document was loaded from.
@@ -800,8 +837,8 @@ async function startRun(): Promise<void> {
 
 /** The input one editor view edits, read from the view id the shell opens it under. */
 function inputKindOfView(viewId: string): EditableInputKind | undefined {
-  if (viewId === "editor-about-me") return "about-me";
-  if (viewId === "editor-whither") return "whither";
+  if (viewId === "editor-about-me" || viewId === "editor-about-me-split") return "about-me";
+  if (viewId === "editor-whither" || viewId === "editor-whither-split") return "whither";
   return undefined;
 }
 
@@ -812,6 +849,49 @@ function inputKindOfView(viewId: string): EditableInputKind | undefined {
  * published content. A read therefore does not overwrite a draft the reader has already typed —
  * the answer is recorded, and the draft stays what the editor shows.
  */
+/**
+ * The host's side of an editor target, over the same request seam every other call uses.
+ *
+ * A non-success is thrown rather than returned as an answer: `openEditorSession` reports a conflict as a decision
+ * and everything else as "the host could not be asked", so the distinction is made here once.
+ */
+function inputOwner(): InputOwner {
+  return {
+    async read(recordRef) {
+      const kind = inputKindOf(recordRef);
+      const response = await hostRequest(pageAddress(), inputRouteOf(kind));
+      const answer = await readInputAnswer(response);
+      if (answer.kind !== "loaded" || answer.revision === null) {
+        throw new Error(answer.kind === "loaded" ? "this host does not publish its inputs" : answer.reason);
+      }
+      return { revision: answer.revision, text: answer.text ?? "" };
+    },
+    async save({ recordRef, text, expectedRevision }) {
+      const kind = inputKindOf(recordRef);
+      const response = await hostRequest(pageAddress(), inputRouteOf(kind), {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ expectedRevision, text }),
+      });
+      if (response.status === 409) {
+        const body = (await response.json()) as { current?: { text: string; revision: string } | null };
+        if (body.current === null || body.current === undefined) throw new EditorRevisionConflict({ revision: "", text: "" });
+        throw new EditorRevisionConflict(body.current);
+      }
+      const answer = await readInputAnswer(response);
+      if (answer.kind !== "loaded" || answer.revision === null) {
+        throw new Error(answer.kind === "loaded" ? "the host answered a save without a revision" : answer.reason);
+      }
+      return { revision: answer.revision, text: answer.text ?? "" };
+    },
+  };
+}
+
+/** The input a target reference names. */
+function inputKindOf(recordRef: string): EditableInputKind {
+  return recordRef.endsWith("/whither") ? "whither" : "about-me";
+}
+
 async function loadInput(viewId: string, kind: EditableInputKind): Promise<void> {
   try {
     const response = await hostRequest(pageAddress(), inputRouteOf(kind), {
@@ -822,14 +902,6 @@ async function loadInput(viewId: string, kind: EditableInputKind): Promise<void>
     // A transport failure is not "the host cannot do this": it is "we could not ask". Both draw
     // as unavailable, and the reason is what tells the reader which happened.
     inputAnswers.set(viewId, { kind: "unavailable", reason: (error as Error).message });
-  }
-  const answer = inputAnswers.get(viewId);
-  if (answer?.kind === "loaded" && !inputDrafts.has(viewId)) {
-    inputDrafts.set(viewId, {
-      text: answer.text ?? "",
-      publishedText: answer.text ?? "",
-      ...(answer.revision === null ? {} : { revision: answer.revision }),
-    });
   }
   refresh();
 }
@@ -842,34 +914,24 @@ async function loadInput(viewId: string, kind: EditableInputKind): Promise<void>
  * revision and offers a diff between the draft and the current content."
  */
 async function saveInput(viewId: string): Promise<void> {
-  const kind = inputKindOfView(viewId);
-  const draft = inputDrafts.get(viewId);
-  if (kind === undefined || draft === undefined) return;
+  if (inputEditing === undefined) return;
   try {
-    const response = await hostRequest(pageAddress(), inputRouteOf(kind), {
-      method: "PUT",
-      headers: {
-        "content-type": "application/json",
-        ...(sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` }),
-      },
-      body: JSON.stringify({ expectedRevision: draft.revision ?? "", text: draft.text }),
-    });
-    if (response.status === 409) {
-      const body = (await response.json()) as { current?: { text: string; revision: string } | null };
-      inputAnswers.set(viewId, { kind: "conflict", draft: draft.text, current: body.current ?? null });
-      refresh();
-      return;
-    }
-    const answer = await readInputAnswer(response);
-    inputAnswers.set(viewId, answer);
-    if (answer.kind === "loaded") {
-      draft.publishedText = answer.text ?? "";
-      draft.text = answer.text ?? "";
-      if (answer.revision === null) delete draft.revision;
-      else draft.revision = answer.revision;
+    if (await inputEditing.publish(viewId)) {
+      inputAnswers.delete(viewId);
+      void loadInput(viewId, inputKindOfView(viewId) ?? "about-me");
+    } else {
+      // The session answers "no" for a stale base and keeps the draft; the panel shows the conflict, and the
+      // current revision is what the reader diffs against.
+      const state = await inputEditing.open(viewId);
+      inputAnswers.set(viewId, {
+        kind: "conflict",
+        draft: state.text,
+        current: state.published.revision === "" ? null : state.published,
+      });
     }
   } catch (error) {
-    inputAnswers.set(viewId, { kind: "save-failed", draft: draft.text, error: (error as Error).message });
+    if (!(error instanceof InputUnavailable)) throw error;
+    inputAnswers.set(viewId, { kind: "save-failed", draft: "", error: error.message });
   }
   refresh();
 }
@@ -1955,6 +2017,14 @@ async function restoreWorkspace(): Promise<void> {
       persistence.close();
       throw error;
     }
+    // The same handle the workspace uses: a draft and a layout that disagree about which revision they were
+    // written against would each be a separate lie about the same store.
+    inputEditing = await openInputEditing({
+      profileId: workspace.profileId,
+      persistence,
+      host: inputOwner(),
+      now: () => new Date().toISOString(),
+    });
   } catch {
     markWorkspaceUnsaved();
   }
@@ -2053,31 +2123,16 @@ const app = restoreWorkspace().then(() => mount(App, {
      * work, not the file, and the published text stays beside it as the diff base.
      */
     inputEditorState: (viewId: string) => {
-      const draft = inputDrafts.get(viewId);
-      if (draft === undefined) {
-        const answer = inputAnswers.get(viewId);
-        return answer === undefined ? undefined : editorPanelStateOf(answer);
-      }
-      // A draft that still matches the published text is not an edit. Reporting it as `edited`
-      // would tell a reader who has typed nothing that their work is unpublished, which is the
-      // opposite of what the panel's status line exists to say.
+      // The store holds the draft, so the panel is a view of what is on disk rather than of a map that dies with
+      // the window. A session that cannot be opened reports the host's reason instead of an empty document.
+      const state = editorStates.get(viewId);
+      if (state !== undefined) return state;
       const answer = inputAnswers.get(viewId);
-      if (answer?.kind === "conflict") return editorPanelStateOf(answer);
-      const state = editorPanelStateOf({
-        kind: "edited",
-        text: draft.text,
-        publishedText: draft.publishedText,
-        ...(draft.revision === undefined ? {} : { revision: draft.revision }),
-      });
-      return draft.text === draft.publishedText && state.kind === "document"
-        ? { ...state, status: "clean" as const }
-        : state;
+      return answer === undefined ? undefined : editorPanelStateOf(answer);
     },
     onInputEdit: (viewId: string, text: string) => {
-      const draft = inputDrafts.get(viewId);
-      if (draft === undefined) return;
-      draft.text = text;
-      refresh();
+      if (inputEditing === undefined) return;
+      void inputEditing.edit(viewId, text).then(() => refreshEditors(viewId));
     },
     onInputRetry: (viewId: string) => {
       const kind = inputKindOfView(viewId);
@@ -2088,8 +2143,8 @@ const app = restoreWorkspace().then(() => mount(App, {
     onInputDiscard: (viewId: string) => {
       // "Discarding a draft requires an explicit action" — the component asks before calling this,
       // and the published text is what the editor returns to afterwards.
-      inputDrafts.delete(viewId);
-      refresh();
+      if (inputEditing === undefined) return;
+      void inputEditing.discard(viewId).then(() => refreshEditors(viewId));
     },
     onInputSave: (viewId: string) => void saveInput(viewId),
     onOpenSearchHit: openSearchHit,
