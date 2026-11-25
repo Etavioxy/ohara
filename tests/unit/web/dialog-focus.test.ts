@@ -213,8 +213,9 @@ describe("a close event that outlived its close", () => {
   });
 
   it("does not answer for a dialog that has not mounted", () => {
-    // The event can only come from an element, so there is nothing to attribute it to; the caller's own
-    // state is then the only account of it.
+    // The event can only come from an element, so there is nothing to attribute it to and the caller's own
+    // state is the only account of it. There is no browser to drive here — a queued close cannot arrive
+    // for an element that does not exist — so what is stated is the reading the callers depend on.
     expect(closedOnItsOwn(undefined)).toBe(true);
   });
 });

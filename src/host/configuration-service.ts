@@ -32,10 +32,10 @@ export interface ConfigurationFileView {
    * anything else — a path that is a directory, a permission this process does not have — because a
    * document this host cannot read is not a document with no settings, and
    * `docs/views/app-configuration.md` §Configuration file makes reporting it a startup failure rather
-   * than a start on compiled defaults. The three readers that refuse — the startup gate, the panel's
-   * GET, and onboarding's profile write — consult it. The others read `value`, which is the empty
-   * document; they run after the gate has already refused, so a host this reaches is one whose
-   * document it could read.
+   * than a start on compiled defaults. Every reader that would act on it consults it: the startup gate,
+   * the panel's GET and PUT, onboarding's profile write and its `--verify-only`. The remaining readers
+   * take `value`, which is the empty document, and each runs inside a host whose gate has already
+   * refused — the gate is the reason they are unreachable rather than an assumption they rely on.
    */
   unreadable?: string;
 }
@@ -43,7 +43,8 @@ export interface ConfigurationFileView {
 export type ConfigurationSaveResult =
   | { ok: true; revision: string }
   | { ok: false; code: "configuration_conflict"; currentRevision: string }
-  | { ok: false; code: "configuration_invalid"; parseErrors: TomlError[] };
+  | { ok: false; code: "configuration_invalid"; parseErrors: TomlError[] }
+  | { ok: false; code: "configuration_unreadable"; message: string };
 
 /** The revision of one document, as a value a client can compare and send back. */
 export function configurationRevision(text: string): string {
@@ -99,6 +100,13 @@ export class ConfigurationFileService {
    */
   save(expectedRevision: string, text: string): ConfigurationSaveResult {
     const current = this.read();
+    // A document this host cannot read has a revision derived from empty text — a fixed, guessable
+    // string — so a save that matched it would replace a file nobody read. That is the replacement
+    // `docs/views/app-configuration.md` §Configuration file forbids, and this is the write that would
+    // perform it.
+    if (current.unreadable !== undefined) {
+      return { ok: false, code: "configuration_unreadable", message: current.unreadable };
+    }
     if (expectedRevision !== current.revision) {
       return { ok: false, code: "configuration_conflict", currentRevision: current.revision };
     }

@@ -884,6 +884,16 @@ export class HostServer {
       });
       return;
     }
+    if (result.code === "configuration_unreadable") {
+      // The same answer the GET gives the same document: the host cannot read it, so it is not a
+      // document this save can compare a revision against or write over.
+      this.#json(response, 503, {
+        code: "configuration_unreadable",
+        message: `${configuration.read().path}: ${result.message}`,
+        requestId,
+      });
+      return;
+    }
     this.#json(response, 422, { code: "configuration_invalid", message: "The configuration does not parse.", parseErrors: result.parseErrors });
   }
 

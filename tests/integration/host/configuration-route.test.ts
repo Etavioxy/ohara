@@ -240,6 +240,34 @@ describe("the configuration route", () => {
     }
   });
 
+  it("refuses to write over a document it cannot read", async () => {
+    // `docs/views/app-configuration.md` §Configuration file: an existing file "is never overwritten", and
+    // an unreadable one is not replaced with defaults. The saved revision is the hash of empty text, so a
+    // save that matched it would replace a file nobody had read — and the GET already refuses the same
+    // document, which would make the two methods disagree about one resource.
+    const host = await start();
+    try {
+      const view = (await (await request(host)).json()) as { revision: string };
+      await rm(join(host.dataRoot, CONFIGURATION_FILENAME));
+      await mkdir(join(host.dataRoot, CONFIGURATION_FILENAME));
+
+      const response = await request(host, {
+        method: "PUT",
+        body: JSON.stringify({
+          requestId: "request-unreadable",
+          expectedRevision: view.revision,
+          text: "[connection]\nport = 4599\n",
+        }),
+      });
+
+      expect(response.status).toBe(503);
+      const body = (await response.json()) as { code?: string };
+      expect(body.code).toBe("configuration_unreadable");
+    } finally {
+      await host.close();
+    }
+  });
+
   it("requires a request ID, so a retried save is the same save", async () => {
     const host = await start();
     try {

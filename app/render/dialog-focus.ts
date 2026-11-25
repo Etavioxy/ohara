@@ -88,8 +88,9 @@ export function syncModal(
  * event as the reader's close clears the flag that just opened it, so the dialog shuts between being
  * opened and the act it was opened for.
  *
- * A dialog that has not mounted cannot be the source of an event, so nothing is outlived and the
- * caller's own state is the only account of it.
+ * A dialog that has not mounted cannot be the source of an event, so nothing has outlived anything; the
+ * answer for it is "closed", because there is no element to keep open and a caller told otherwise would
+ * wait for a close that cannot arrive.
  *
  * What this answers is whether the dialog is closed now, which is the observable fact the event is
  * attributed by — not who closed it. A `close` a caller issued itself (`syncModal` above, when the
