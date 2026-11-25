@@ -7,6 +7,8 @@ import { HostServer } from "../../../src/host/server.js";
 import { ControlService } from "../../../src/run/control.js";
 
 const roots: string[] = [];
+/** Every host this file started, so a failed expectation cannot leave a socket open. */
+const servers: HostServer[] = [];
 
 async function root(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "ohara-host-"));
@@ -14,7 +16,19 @@ async function root(): Promise<string> {
   return dir;
 }
 
+/** Starts a host and registers it for teardown before it can fail. */
+async function startTracked(
+  options: ConstructorParameters<typeof HostServer>[0],
+): Promise<{ server: HostServer; published: Awaited<ReturnType<HostServer["listen"]>> }> {
+  const server = new HostServer(options);
+  servers.push(server);
+  const published = await server.listen();
+  return { server, published };
+}
+
 afterEach(async () => {
+  // Closing before deleting the root: a host still holding the directory would make the removal race it.
+  await Promise.all(servers.splice(0).map((server) => server.close()));
   await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -25,8 +39,7 @@ async function startServer(): Promise<{
   credential: string;
 }> {
   const control = new ControlService({ readInput: () => "input" });
-  const server = new HostServer({ port: 0, control });
-  const published = await server.listen();
+  const { server, published } = await startTracked({ port: 0, control });
   return { server, origin: published.origin, control, credential: server.credential };
 }
 
@@ -251,28 +264,35 @@ describe("HostServer authentication", () => {
     // so it is asserted where it can be observed: a bearer read from the file a stopped host left behind, sent
     // to the host that replaced it on the same runtime directory.
     const dir = await root();
-    const first = new HostServer({ port: 0, control: new ControlService({ readInput: () => "input" }), runtimeDirectory: dir });
-    const firstPublished = await first.listen();
+    const { server: first } = await startTracked({
+      port: 0,
+      control: new ControlService({ readInput: () => "input" }),
+      runtimeDirectory: dir,
+    });
     const staleCredential = (await readFile(join(dir, "credential"), "utf8")).trim();
     await first.close();
 
-    const second = new HostServer({ port: 0, control: new ControlService({ readInput: () => "input" }), runtimeDirectory: dir });
-    const secondPublished = await second.listen();
+    // Adopted onto the port the first host released would be the ordinary case, not an edge one: the runtime
+    // directory and the credential are what make this a restart, and the origin need not differ for that.
+    await startTracked({
+      port: 0,
+      control: new ControlService({ readInput: () => "input" }),
+      runtimeDirectory: dir,
+    });
+    // The origin comes from the record rather than from the object that started the host: the record is what a
+    // discoverer reads, and pinning the test to it means the test fails if the two ever disagree.
+    const serving = JSON.parse(await readFile(join(dir, "endpoint.json"), "utf8")) as { origin: string };
     const current = (await readFile(join(dir, "credential"), "utf8")).trim();
 
     // The file was replaced, and the new host answers only to its own value.
     expect(current).not.toBe(staleCredential);
-    const stale = await fetch(`${secondPublished.origin}/api/host`, {
-      headers: { origin: secondPublished.origin, authorization: `Bearer ${staleCredential}` },
+    const stale = await fetch(`${serving.origin}/api/host`, {
+      headers: { origin: serving.origin, authorization: `Bearer ${staleCredential}` },
     });
     expect(stale.status).toBe(401);
-    const fresh = await fetch(`${secondPublished.origin}/api/host`, {
-      headers: { origin: secondPublished.origin, authorization: `Bearer ${current}` },
+    const fresh = await fetch(`${serving.origin}/api/host`, {
+      headers: { origin: serving.origin, authorization: `Bearer ${current}` },
     });
     expect(fresh.status).toBe(200);
-    // The old origin is not serving: the record names the new one, so nothing can be addressed there by accident.
-    expect(firstPublished.origin).not.toBe(secondPublished.origin);
-
-    await second.close();
   });
 });

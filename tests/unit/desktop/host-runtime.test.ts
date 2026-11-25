@@ -115,7 +115,8 @@ describe("createHostRuntime", () => {
     // file whose process is gone is not a live lease; answering `true` for it would turn the
     // sentence into "never start one at all".
     const directory = await root();
-    // A pid that cannot be running: the maximum on most systems, and `kill(pid, 0)` fails for it.
+    // A pid outside the range either supported platform allocates (Linux `kernel.pid_max` tops out at 4194304,
+    // macOS `PID_MAX` is 99999), so `kill(pid, 0)` fails for it on this machine and on any other.
     await writeFile(
       join(directory, "endpoint.json"),
       JSON.stringify({ pid: 2147483647, instanceId: "instance-a", origin: "http://127.0.0.1:39271", port: 39271 }),

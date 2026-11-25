@@ -92,7 +92,10 @@ describe("whether a published process is still there", () => {
     expect(processIsAlive(process.pid)).toBe(true);
   });
 
-  it("does not see a pid no process can hold", () => {
+  it("does not see a pid above the range the platform allocates", () => {
+    // Not "a large number, probably free": both supported platforms cap pids below this value — Linux's
+    // `kernel.pid_max` tops out at 4194304 and macOS's `PID_MAX` is 99999 — so no live process can hold it on
+    // either, and the assertion does not depend on what happens to be running.
     expect(processIsAlive(2147483647)).toBe(false);
   });
 
@@ -106,6 +109,7 @@ describe("whether a published process is still there", () => {
 
   it("answers for a record through the same predicate", () => {
     expect(publicationIsLive({ origin: "http://127.0.0.1:1", instanceId: "i", pid: process.pid })).toBe(true);
+    // The same value as above, for the same reason: it is outside the range either platform can allocate.
     expect(publicationIsLive({ origin: "http://127.0.0.1:1", instanceId: "i", pid: 2147483647 })).toBe(false);
   });
 });
