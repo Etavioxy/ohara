@@ -5,50 +5,62 @@ import { describe, expect, it } from "vitest";
 const mainPath = fileURLToPath(new URL("../../../app/main.ts", import.meta.url));
 
 /**
- * Every request the workspace sends has to name the host.
+ * No HTTP request in the entry point bypasses the address seam.
  *
- * `docs/desktop-app.md` §Workspace origin puts the document on `app://ohara` and the data on the host origin,
- * so a relative request resolves against a scheme that serves documents and answers no API. §Credentials on
- * ordinary requests makes the second half worse: the shell attaches the bearer to requests bound for the host,
- * and a request that never leaves the workspace origin is not one of them — it is answered 404 by the scheme
- * handler, with no clue that the address was the problem.
+ * The contract — a host path comes back absolute against the host — is established at the seam by
+ * `tests/unit/web/host-address.test.ts`. What that cannot cover is a call site written afterwards that addresses
+ * itself: the seam stays correct and is simply not consulted.
  *
- * This is why the check is mechanical rather than a test per call site. `docs/testing/AGENTS.md` §Assert the
- * contract, not the implementation would rather have each caller exercise its own URL, and four of these call
- * sites have no test at all — search, the two record reads and the two input routes are reached through a
- * rendered surface, not through a function a unit lane can call. The shape was also already found once in this
- * entry point: `http.request` resolves against `servingHost()` and was moved to `requestUrlOf` for exactly this
- * reason, while six other `fetch` calls kept the relative form.
+ * That happened here. `bc22a84` fixed six relative `fetch` calls that had sat beside a correct `requestUrlOf`, and
+ * what let them survive is that nothing said a call site may not choose its own address. So this asserts the one
+ * structural fact that would have caught them: every `await fetch` in this file passes the seam's answer.
  *
- * What it can establish: that no request in this file is addressed relatively. What it cannot: that the origin
- * the request resolves to is the live host — that is a fact about a running shell, and belongs to the scenario.
+ * Scoped to HTTP. The observation socket is a different transport — it rewrites the URL's protocol to `ws:` —
+ * and its origin argument is already the host the caller resolved.
  */
-describe("host request addressing", () => {
-  it("sends no request to a path relative to the workspace's own origin", async () => {
+describe("host request call sites", () => {
+  it("addresses every await fetch through the seam", async () => {
     const source = await readFile(mainPath, "utf8");
-    const calls = [...source.matchAll(/\bfetch\(/g)].map((match) => match.index ?? 0);
+    const arguments_ = [...source.matchAll(/\bawait fetch\(\s*([\s\S]{0,40})/g)].map((match) => match[1] ?? "");
 
     // If this drops to zero the check has stopped meaning anything.
-    expect(calls.length).toBeGreaterThan(0);
+    expect(arguments_.length).toBeGreaterThan(0);
 
-    for (const at of calls) {
-      /**
-       * The argument as written, up to the first comma at the top level. A call whose argument starts with a
-       * quote or a backtick is a literal path, and a literal path beginning with `/` is the defect: it resolves
-       * against `app://ohara`. A call that passes a variable is fine — the two transports compute one.
-       */
-      const argument = source.slice(at + "fetch(".length, at + "fetch(".length + 80);
-      expect(argument, `fetch near offset ${at} starts with a quoted relative path`).not.toMatch(/^[`"']\//);
+    for (const argument of arguments_) {
+      expect(argument, "a fetch addresses itself instead of using hostUrlOf").toMatch(/^hostUrlOf\(/);
     }
   });
 
-  it("resolves the origin it sends to through the module that owns that decision", async () => {
-    // The other half of the same rule, and the reason a call passing a variable is acceptable above: the
-    // variable has to have come from `requestUrlOf`, which throws rather than falling back to the page origin.
-    const source = await readFile(mainPath, "utf8");
+  it("is the only place in the renderer that fetches", async () => {
+    // A second module with its own `fetch` would need its own copy of the address decision, which is how the six
+    // relative calls came to exist beside a correct one.
+    const others = await rendererModulesThatFetch();
 
-    expect(source).toContain("requestUrlOf");
-    // A `fetch` that rebuilds the address itself would pass the first case and still be wrong.
-    expect(source, "a fetch appends a path to the host by hand").not.toMatch(/fetch\(\s*`\$\{[^}]*host[^}]*\}/i);
+    expect(others).toEqual([]);
   });
 });
+
+/** Every module under `app/` other than the entry point that calls the global `fetch`. */
+async function rendererModulesThatFetch(): Promise<string[]> {
+  const { readdir } = await import("node:fs/promises");
+  const { join, relative } = await import("node:path");
+  const appRoot = fileURLToPath(new URL("../../../app/", import.meta.url));
+
+  const found: string[] = [];
+  const walk = async (directory: string): Promise<void> => {
+    for (const entry of await readdir(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        await walk(path);
+        continue;
+      }
+      if (!entry.name.endsWith(".ts") || entry.name.endsWith(".d.ts")) continue;
+      if (path === mainPath) continue;
+      const source = await readFile(path, "utf8");
+      // The seam's own module and a type-only declaration are not call sites; a bare `fetch(` is.
+      if (/\bawait fetch\(/.test(source)) found.push(relative(appRoot, path));
+    }
+  };
+  await walk(appRoot);
+  return found;
+}

@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { hostUrlOf } from "../../../app/link/host-address.js";
+
+/**
+ * The address a request leaves for, as a seam.
+ *
+ * `docs/desktop-app.md` §Workspace origin: the shell loads the workspace from a fixed application origin "not
+ * from the host origin", so a page's own origin is the document's and never the host's. §Credentials on ordinary
+ * requests then makes the consequence a hard one — the shell attaches the bearer "to every request ... between it
+ * and the host", and a request that never leaves the workspace origin is not one of them.
+ *
+ * So the contract these cases establish is the one every call site depends on: a path handed to this function
+ * comes back absolute, against the host, whatever the document's own origin is. `tests/unit/web/` also holds the
+ * mechanical check that no call site bypasses it.
+ */
+describe("the address a host request leaves for", () => {
+  it("is absolute against the host the shell supplied, not the document's origin", () => {
+    // The shell's case, and the one that was broken: the document is `app://ohara`, the data is elsewhere.
+    const url = hostUrlOf("/api/search", { hostOrigin: "http://127.0.0.1:4511", pageOrigin: "app://ohara" });
+
+    expect(url).toBe("http://127.0.0.1:4511/api/search");
+    // Stated separately because it is the property, not the spelling: the path did not stay on the page's origin.
+    expect(new URL(url).origin).not.toBe("app://ohara");
+  });
+
+  it("carries a query string without losing it to the origin", () => {
+    const url = hostUrlOf("/api/records/r-1?revision=rev-2", { hostOrigin: "http://127.0.0.1:4511", pageOrigin: "app://ohara" });
+
+    expect(url).toBe("http://127.0.0.1:4511/api/records/r-1?revision=rev-2");
+  });
+
+  it("is the page's own origin when the host served the page", () => {
+    // The web build, where the host serves the documents too: there is one origin and it is both.
+    expect(hostUrlOf("/api/host", { pageOrigin: "http://127.0.0.1:4511" })).toBe("http://127.0.0.1:4511/api/host");
+  });
+
+  it("throws when there is no host to address", () => {
+    // A packet opened with no shell and no host: a workspace with no data is the honest answer, and the throw
+    // says which fault it is. A relative path would have been answered 404 by the scheme handler.
+    expect(() => hostUrlOf("/api/host", { pageOrigin: "app://ohara" })).toThrow(/no host/);
+  });
+});

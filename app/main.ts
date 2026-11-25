@@ -64,7 +64,8 @@ import type { MemoryComparisonViewModel } from "./link/view-model.ts";
 import { editorPanelStateOf, type InputAnswer } from "./link/input-editor.ts";
 import { inputRouteOf, readInputAnswer, type EditableInputKind } from "./link/input-transport.ts";
 import type { TagSelection } from "./link/tag-selection.ts";
-import { hostTargetOf, requestUrlOf } from "../desktop/src/host-target.ts";
+import { hostTargetOf } from "../desktop/src/host-target.ts";
+import { hostUrlOf as addressOf } from "./link/host-address.ts";
 import "./render/app.css";
 
 const store = new InMemoryProjectionStore();
@@ -120,19 +121,14 @@ function servingHost(): string {
 }
 
 /**
- * A host path as an absolute URL, or a throw when there is no host.
+ * A host path as an absolute URL.
  *
- * Every request in this entry point goes through here. A relative path would resolve against the document's
- * origin, which under the shell is the workspace scheme — it serves documents and answers no API, so the call
- * fails as a 404 from a handler that has no idea a host was meant. The shell's bearer is attached only to
- * requests bound for the host, so such a request is also the one it cannot authenticate.
- *
- * The throw is `requestUrlOf`'s: reaching here with no host is a wiring fault, and it says so where a `fetch` to
- * the page origin would say "not found".
+ * Every request in this entry point goes through here. `app/link/host-address.ts` owns the composition and
+ * `tests/unit/web/host-address.test.ts` establishes it; this supplies the two facts only the page has — the host
+ * origin the shell injected, and the origin the document was loaded from.
  */
 function hostUrlOf(path: string): string {
-  const host = servingHost();
-  return requestUrlOf(path, host === "null" ? undefined : host);
+  return addressOf(path, { hostOrigin: suppliedHostOrigin(), pageOrigin: window.location.origin });
 }
 
 /**
