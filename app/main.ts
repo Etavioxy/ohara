@@ -120,6 +120,22 @@ function servingHost(): string {
 }
 
 /**
+ * A host path as an absolute URL, or a throw when there is no host.
+ *
+ * Every request in this entry point goes through here. A relative path would resolve against the document's
+ * origin, which under the shell is the workspace scheme — it serves documents and answers no API, so the call
+ * fails as a 404 from a handler that has no idea a host was meant. The shell's bearer is attached only to
+ * requests bound for the host, so such a request is also the one it cannot authenticate.
+ *
+ * The throw is `requestUrlOf`'s: reaching here with no host is a wiring fault, and it says so where a `fetch` to
+ * the page origin would say "not found".
+ */
+function hostUrlOf(path: string): string {
+  const host = servingHost();
+  return requestUrlOf(path, host === "null" ? undefined : host);
+}
+
+/**
  * The host origin the shell supplied, when this build has a shell.
  *
  * Read from the preload's own object at call time rather than captured at load: the preload runs before
@@ -403,7 +419,7 @@ async function runSearch(viewId: string, criteria?: SearchCriteria): Promise<voi
   if (session === undefined) {
     session = createSearchSession(async (request) => {
       if (sessionToken === undefined) throw new Error("search_unauthenticated");
-      const response = await fetch("/api/search", { method: "POST", headers: {
+      const response = await fetch(hostUrlOf("/api/search"), { method: "POST", headers: {
         authorization: `Bearer ${sessionToken}`, "content-type": "application/json",
       }, body: JSON.stringify(request) });
       if (response.status === 409) throw new SearchRestart();
@@ -572,9 +588,10 @@ async function loadUsage(): Promise<void> {
     try {
       const reference_id = new URL(reference);
       const id = decodeURIComponent(reference_id.pathname.slice(1));
-      const response = await fetch(`/api/records/${encodeURIComponent(id)}?revision=${encodeURIComponent(revision)}`, {
-        headers: sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` },
-      });
+      const response = await fetch(
+        hostUrlOf(`/api/records/${encodeURIComponent(id)}?revision=${encodeURIComponent(revision)}`),
+        { headers: sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` } },
+      );
       if (!response.ok) throw new Error("usage_unavailable");
       const payload = (await response.json()) as { body?: unknown };
       // The body of a record is the published payload; some transports hand it back as
@@ -607,9 +624,10 @@ const records = new QueryCache({
   async fetch(key) {
     const reference = new URL(key.recordRef);
     const id = decodeURIComponent(reference.pathname.slice(1));
-    const response = await fetch(`/api/records/${encodeURIComponent(id)}?revision=${encodeURIComponent(key.revision)}`, {
-      headers: sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` },
-    });
+    const response = await fetch(
+      hostUrlOf(`/api/records/${encodeURIComponent(id)}?revision=${encodeURIComponent(key.revision)}`),
+      { headers: sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` } },
+    );
     if (!response.ok) throw new Error("record_unavailable");
     const body = (await response.json()) as { body?: string };
     if (typeof body.body !== "string") throw new Error("record_unavailable");
@@ -631,7 +649,10 @@ async function exchangePairingToken(): Promise<string | undefined> {
   }
   window.history.replaceState(null, "", window.location.pathname + window.location.search);
 
-  const response = await fetch("/auth/exchange", {
+  // The pairing handshake is answered by the host, which is the page's own origin only when the host served the
+  // document. Under the shell the fragment is never read (the token lane is the shell's), but a relative call
+  // here would still be a request to the workspace scheme, so it is addressed the same way as every other.
+  const response = await fetch(hostUrlOf("/auth/exchange"), {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ token: pairing }),
@@ -795,7 +816,7 @@ function inputKindOfView(viewId: string): EditableInputKind | undefined {
  */
 async function loadInput(viewId: string, kind: EditableInputKind): Promise<void> {
   try {
-    const response = await fetch(inputRouteOf(kind), {
+    const response = await fetch(hostUrlOf(inputRouteOf(kind)), {
       headers: sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` },
     });
     inputAnswers.set(viewId, await readInputAnswer(response));
@@ -827,7 +848,7 @@ async function saveInput(viewId: string): Promise<void> {
   const draft = inputDrafts.get(viewId);
   if (kind === undefined || draft === undefined) return;
   try {
-    const response = await fetch(inputRouteOf(kind), {
+    const response = await fetch(hostUrlOf(inputRouteOf(kind)), {
       method: "PUT",
       headers: {
         "content-type": "application/json",
@@ -1259,12 +1280,9 @@ void (async () => {
  */
 const http: { request(path: string, init: { method: string; body?: string }): Promise<{ status: number; body: unknown }> } = {
   async request(path, init) {
-    // Absolute against the host, not relative: a relative request resolves against the document's
-    // origin, which under the desktop is the workspace scheme — a scheme that serves documents and
-    // answers no API. `requestUrlOf` is where that is decided, and it throws rather than falling back.
-    const host = servingHost();
-    const url = requestUrlOf(path, host === "null" ? undefined : host);
-    const response = await fetch(url, {
+    // Absolute against the host, through the same helper every other request in this file uses, so there is one
+    // place that decides which origin a request leaves for.
+    const response = await fetch(hostUrlOf(path), {
       method: init.method,
       headers: {
         ...(sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` }),

@@ -49,10 +49,14 @@ describe("check coverage", () => {
 
   it("gives the package root a script that builds the desktop", async () => {
     // A build config nobody invokes is the same blind spot with an extra file: the fix has to be
-    // reachable from the repository's own commands, or it is documentation.
+    // reachable from the repository's own commands, or it is documentation. The root command delegates to the
+    // desktop package's own build, because that build is two steps now — the TypeScript emit and the preload
+    // bundle — and a root command that reimplemented it would silently produce only the first.
     const root = await readJson<{ scripts: Record<string, string> }>("package.json");
+    const desktop = await readJson<{ scripts: Record<string, string> }>("desktop/package.json");
 
-    expect(Object.values(root.scripts).some((script) => script.includes("desktop/tsconfig"))).toBe(true);
+    expect(Object.values(root.scripts).some((script) => script.includes("desktop run build"))).toBe(true);
+    expect(desktop.scripts["build"]).toContain("tsconfig.build.json");
   });
 
   it("runs the desktop tests in the unit lane", async () => {
