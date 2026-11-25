@@ -1,0 +1,130 @@
+/**
+ * Editing an input target: the draft, and the published text it is against.
+ *
+ * `docs/views/workspace-editor.md` §Drafts makes the division this module exists for. "A draft is written locally as
+ * the reader types, keyed by target identity and base revision" — locally, so it survives the window, and by target
+ * identity, so two views of one target share it. §Save and conflict sends the expected revision with the text and
+ * treats a stale one as a conflict rather than a lost edit.
+ *
+ * Both halves were implemented and neither was wired: `app/link/editor-session.ts` had the whole draft protocol and
+ * `app/link/workspace-persistence.ts` had the store, while the entry point kept drafts in a `Map` that died with the
+ * window. A restart therefore showed the published text as if nothing had been typed. This module is the join — it
+ * takes the store and a host, so a caller has nothing left to assemble, and a check can reopen it against the same
+ * store and see what a reader would see.
+ */
+
+import { EditorRevisionConflict, openEditorSession } from "./editor-session.js";
+import type { WorkspacePersistence } from "./workspace-persistence.js";
+
+/** The host an editor target is published by. */
+export interface InputOwner {
+  read(recordRef: string): Promise<{ revision: string; text: string }>;
+  save(request: { recordRef: string; text: string; expectedRevision: string }): Promise<{ revision: string; text: string }>;
+}
+
+export interface InputEditingOptions {
+  /** The device profile whose drafts these are. */
+  profileId: string;
+  /** The store the drafts live in. Passed in so the entry point's one handle and a check's both work. */
+  persistence: WorkspacePersistence;
+  /** The host the targets are published by. */
+  host: InputOwner;
+  /** A timestamp source, so a stored draft is reproducible. */
+  now(): string;
+}
+
+/** The host could not be asked, so there is no editing state to report. */
+export class InputUnavailable extends Error {}
+
+/** One target's editing state, as the editor panel reads it. */
+export interface InputEditingState {
+  text: string;
+  status: "clean" | "dirty" | "unsaved" | "conflicted";
+  published: { revision: string; text: string };
+}
+
+const RECORD_REFS: Readonly<Record<string, string>> = {
+  "editor-about-me": "ohara://input/about-me",
+  "editor-about-me-split": "ohara://input/about-me",
+  "editor-whither": "ohara://input/whither",
+};
+
+/**
+ * Opens the editor sessions one window needs.
+ *
+ * A session is created on demand and kept, because a view is edited repeatedly and `openEditorSession` reads the
+ * published revision once — reopening it per keystroke would re-read the host and could report a conflict the reader
+ * had already resolved.
+ */
+export async function openInputEditing(options: InputEditingOptions): Promise<{
+  open(viewId: string): Promise<InputEditingState>;
+  edit(viewId: string, text: string): Promise<boolean>;
+  publish(viewId: string): Promise<boolean>;
+  discard(viewId: string): Promise<boolean>;
+}> {
+  const persistence = options.persistence;
+  const sessions = new Map<string, Awaited<ReturnType<typeof openEditorSession>>>();
+
+  async function sessionOf(viewId: string) {
+    const recordRef = RECORD_REFS[viewId];
+    if (recordRef === undefined) throw new Error(`no input target for ${viewId}`);
+
+    // Keyed by target, not by view: §Drafts keys a draft by target identity, so a split that shows the same
+    // editor shows the same draft. Keying by view gave each one its own session over one stored draft, and the
+    // second read the published text because the first had not written yet.
+    const existing = sessions.get(recordRef);
+    if (existing !== undefined) return existing;
+
+    const owner = {
+      read: async () => {
+        try {
+          return await options.host.read(recordRef);
+        } catch (error) {
+          throw new InputUnavailable((error as Error).message);
+        }
+      },
+      save: async (request: { text: string; expectedRevision: string }) => {
+        try {
+          return await options.host.save({ recordRef, text: request.text, expectedRevision: request.expectedRevision });
+        } catch (error) {
+          if (error instanceof EditorRevisionConflict) throw error;
+          throw new InputUnavailable((error as Error).message);
+        }
+      },
+    };
+    const session = await openEditorSession({
+      document: { hostId: "http://127.0.0.1:4511", recordRef },
+      profileId: options.profileId,
+      owner: {
+        read: owner.read,
+        save: async (request) => {
+          try {
+            return await owner.save(request);
+          } catch {
+            // The host answered the conflict, and the session carries it as a decision rather than a failure.
+            throw new EditorRevisionConflict(await owner.read());
+          }
+        },
+      },
+      persistence,
+      now: options.now,
+    });
+    sessions.set(recordRef, session);
+    return session;
+  }
+
+  return {
+    async open(viewId) {
+      return (await sessionOf(viewId)).state();
+    },
+    async edit(viewId, text) {
+      return await (await sessionOf(viewId)).edit(text);
+    },
+    async publish(viewId) {
+      return await (await sessionOf(viewId)).publish();
+    },
+    async discard(viewId) {
+      return await (await sessionOf(viewId)).discardDraft();
+    },
+  };
+}
