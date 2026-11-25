@@ -10,8 +10,9 @@ import { hostUrlOf } from "../../../app/link/host-address.js";
  * and the host", and a request that never leaves the workspace origin is not one of them.
  *
  * So the contract these cases establish is the one every call site depends on: a path handed to this function
- * comes back absolute, against the host, whatever the document's own origin is. `tests/unit/web/` also holds the
- * mechanical check that no call site bypasses it.
+ * comes back absolute, against the host, whatever the document's own origin is. That call sites in fact go through
+ * it is `app/link/host-request.ts`'s job, and `tests/unit/web/host-request.test.ts` establishes it by replacing
+ * `fetch` and reading the URL it was given.
  */
 describe("the address a host request leaves for", () => {
   it("is absolute against the host the shell supplied, not the document's origin", () => {

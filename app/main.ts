@@ -65,7 +65,7 @@ import { editorPanelStateOf, type InputAnswer } from "./link/input-editor.ts";
 import { inputRouteOf, readInputAnswer, type EditableInputKind } from "./link/input-transport.ts";
 import type { TagSelection } from "./link/tag-selection.ts";
 import { hostTargetOf, type HostTargetInput } from "../desktop/src/host-target.ts";
-import { hostUrlOf } from "./link/host-address.ts";
+import { hostRequest } from "./link/host-request.ts";
 import "./render/app.css";
 
 const store = new InMemoryProjectionStore();
@@ -123,9 +123,9 @@ function servingHost(): string {
 /**
  * The two facts only the page has, for the address seam.
  *
- * A value rather than a function that builds the URL: a local wrapper would be one more thing between a call site
- * and `hostUrlOf`, and the check that every request goes through the seam would have to follow it. Handing the
- * facts to the seam directly is the shorter path and the one the check can state.
+ * A value rather than a function that builds the URL: the address is built where the request is made, and this
+ * supplies only the two facts that are the page's to know. Handing them over as a value keeps the decision in
+ * `app/link/host-request.ts`, which is the only module in the renderer that calls `fetch`.
  */
 function pageAddress(): HostTargetInput {
   return { hostOrigin: suppliedHostOrigin(), pageOrigin: window.location.origin };
@@ -415,7 +415,7 @@ async function runSearch(viewId: string, criteria?: SearchCriteria): Promise<voi
   if (session === undefined) {
     session = createSearchSession(async (request) => {
       if (sessionToken === undefined) throw new Error("search_unauthenticated");
-      const response = await fetch(hostUrlOf("/api/search", pageAddress()), { method: "POST", headers: {
+      const response = await hostRequest(pageAddress(), "/api/search", { method: "POST", headers: {
         authorization: `Bearer ${sessionToken}`, "content-type": "application/json",
       }, body: JSON.stringify(request) });
       if (response.status === 409) throw new SearchRestart();
@@ -584,8 +584,9 @@ async function loadUsage(): Promise<void> {
     try {
       const reference_id = new URL(reference);
       const id = decodeURIComponent(reference_id.pathname.slice(1));
-      const response = await fetch(
-        hostUrlOf(`/api/records/${encodeURIComponent(id)}?revision=${encodeURIComponent(revision)}`, pageAddress()),
+      const response = await hostRequest(
+        pageAddress(),
+        `/api/records/${encodeURIComponent(id)}?revision=${encodeURIComponent(revision)}`,
         { headers: sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` } },
       );
       if (!response.ok) throw new Error("usage_unavailable");
@@ -620,8 +621,9 @@ const records = new QueryCache({
   async fetch(key) {
     const reference = new URL(key.recordRef);
     const id = decodeURIComponent(reference.pathname.slice(1));
-    const response = await fetch(
-      hostUrlOf(`/api/records/${encodeURIComponent(id)}?revision=${encodeURIComponent(key.revision)}`, pageAddress()),
+    const response = await hostRequest(
+      pageAddress(),
+      `/api/records/${encodeURIComponent(id)}?revision=${encodeURIComponent(key.revision)}`,
       { headers: sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` } },
     );
     if (!response.ok) throw new Error("record_unavailable");
@@ -648,7 +650,7 @@ async function exchangePairingToken(): Promise<string | undefined> {
   // The pairing handshake is answered by the host, which is the page's own origin only when the host served the
   // document. Under the shell the fragment is never read (the token lane is the shell's), but a relative call
   // here would still be a request to the workspace scheme, so it is addressed the same way as every other.
-  const response = await fetch(hostUrlOf("/auth/exchange", pageAddress()), {
+  const response = await hostRequest(pageAddress(), "/auth/exchange", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ token: pairing }),
@@ -812,7 +814,7 @@ function inputKindOfView(viewId: string): EditableInputKind | undefined {
  */
 async function loadInput(viewId: string, kind: EditableInputKind): Promise<void> {
   try {
-    const response = await fetch(hostUrlOf(inputRouteOf(kind), pageAddress()), {
+    const response = await hostRequest(pageAddress(), inputRouteOf(kind), {
       headers: sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` },
     });
     inputAnswers.set(viewId, await readInputAnswer(response));
@@ -844,7 +846,7 @@ async function saveInput(viewId: string): Promise<void> {
   const draft = inputDrafts.get(viewId);
   if (kind === undefined || draft === undefined) return;
   try {
-    const response = await fetch(hostUrlOf(inputRouteOf(kind), pageAddress()), {
+    const response = await hostRequest(pageAddress(), inputRouteOf(kind), {
       method: "PUT",
       headers: {
         "content-type": "application/json",
@@ -1278,7 +1280,7 @@ const http: { request(path: string, init: { method: string; body?: string }): Pr
   async request(path, init) {
     // Absolute against the host, through the same helper every other request in this file uses, so there is one
     // place that decides which origin a request leaves for.
-    const response = await fetch(hostUrlOf(path, pageAddress()), {
+    const response = await hostRequest(pageAddress(), path, {
       method: init.method,
       headers: {
         ...(sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` }),
