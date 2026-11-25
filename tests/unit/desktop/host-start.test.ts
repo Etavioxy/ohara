@@ -76,10 +76,7 @@ describe("starting a host", () => {
 
     const started = await startHost({ binaryPath: "/bundle/ohara", dataRoot: "/data/ohara", process: host, identify });
 
-    expect(started).toMatchObject({ origin: "http://127.0.0.1:4520", instanceId: "i-1" });
-    // The result carries the one action `owned` permits: the child handle is the only thing that can
-    // end this process, and a caller that had to look it up again could stop a host it never started.
-    expect(typeof started?.stop).toBe("function");
+    expect(started).toEqual({ origin: "http://127.0.0.1:4520", instanceId: "i-1" });
     expect(host.launched).toHaveLength(1);
     expect(host.child.killed).toBe(false);
     // The handshake is at the published origin: that is the only place a host can be asked.

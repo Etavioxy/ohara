@@ -33,7 +33,6 @@ describe("a shell that found no host", () => {
       viewState: { read: async () => undefined, write: async () => undefined },
       focusWindow: async () => undefined,
       closeWindow: async () => undefined,
-      stopHost: async () => false,
     };
     return assembleShell({
       electron,

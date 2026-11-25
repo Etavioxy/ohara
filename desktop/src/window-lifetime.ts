@@ -30,6 +30,7 @@ export interface WorkspaceWindow {
 /** The part of the application it touches. */
 export interface WorkspaceApplication {
   on(event: "activate", listener: () => void): void;
+  on(event: "before-quit", listener: () => void): void;
 }
 
 export interface WindowLifetimeInput {
@@ -45,9 +46,22 @@ export interface WindowLifetimeInput {
  * The `close` handler prevents the default and hides: the window is kept, so `activate` can show
  * it again. Quitting is still reachable — it is the menu's action and the `quit` entry, both of
  * which arrive as an explicit request and neither of which passes through here.
+ *
+ * The `before-quit` flag is what keeps that true. A quit closes the windows on its way out, so a
+ * `close` handler that hid unconditionally would cancel every quit as well: the window would come
+ * back and the application would never end. The distinction is "is this close a quit in progress",
+ * and it is the only reason this module watches two surfaces instead of one.
  */
 export function keepWorkspaceAlive(input: WindowLifetimeInput): void {
+  let quitting = false;
+  input.app.on("before-quit", () => {
+    quitting = true;
+  });
+
   input.window.on("close", (event) => {
+    // A close that is part of a quit is the quit's own step, and cancelling it would leave the
+    // application unable to exit at all.
+    if (quitting) return;
     event.preventDefault();
     input.window.hide();
   });

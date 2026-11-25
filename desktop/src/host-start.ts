@@ -89,26 +89,6 @@ export interface StartHostInput extends HostLaunchInput {
 }
 
 /**
- * A host this call started, and the one action its ownership permits.
- *
- * `stop` is part of the result rather than a second lookup because the child handle is the only
- * thing that can end this process, and `docs/desktop-app.md` §Host discovery and ownership gives
- * that action to the application that started it. A caller that could reach the child without
- * going through the start result could stop a host whose identity was never confirmed.
- */
-export interface StartedHost {
-  origin: string;
-  instanceId: string;
-  /**
-   * Ends the child, answering `false` when there is nothing left to end.
-   *
-   * Answering `true` twice would let a caller report a stop that did not happen — and on a second
-   * call it would signal a pid the operating system may have reused.
-   */
-  stop(): boolean;
-}
-
-/**
  * Starts a host, or answers `undefined`.
  *
  * Two facts establish that this host is the child's, and both are needed. The record has to name the child's
@@ -123,7 +103,7 @@ export interface StartedHost {
  * step is the same for all three. The child is stopped on that path: a process nobody can reach is worse
  * than no host.
  */
-export async function startHost(input: StartHostInput): Promise<StartedHost | undefined> {
+export async function startHost(input: StartHostInput): Promise<{ origin: string; instanceId: string } | undefined> {
   let child: HostChild;
   try {
     child = input.process.launch(hostLaunchOf(input));
@@ -162,17 +142,5 @@ export async function startHost(input: StartHostInput): Promise<StartedHost | un
     child.kill();
     return undefined;
   }
-
-  // Reached only after both facts held, so this is the one child in this module a caller may stop.
-  let stopped = false;
-  return {
-    origin: published.origin,
-    instanceId: published.instanceId,
-    stop: () => {
-      if (stopped) return false;
-      stopped = true;
-      child.kill();
-      return true;
-    },
-  };
+  return { origin: published.origin, instanceId: published.instanceId };
 }

@@ -54,15 +54,6 @@ export interface ShellRuntime {
   hello(origin: string): Promise<HostHello | undefined>;
 
   startHost(): Promise<{ origin: string; instanceId: string }>;
-
-  /**
-   * Ends the host this shell started, answering whether it ended one.
-   *
-   * §Host discovery and ownership: the stop action belongs to the application that started the host, so
-   * the only case that answers `true` is the `owned` one. `false` is not a failure — it is a shell with
-   * nothing of its own to stop, and a caller that reported it as a stop would be inventing one.
-   */
-  stopHost(): Promise<boolean>;
   viewState: { read(scope: string): Promise<unknown>; write(scope: string, value: unknown): Promise<void> };
   focusWindow(windowId: string): Promise<void>;
   closeWindow(windowId: string): Promise<void>;

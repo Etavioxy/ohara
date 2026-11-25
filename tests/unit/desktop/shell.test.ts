@@ -49,7 +49,6 @@ describe("assembleShell", () => {
       viewState: { read: async () => undefined, write: async () => undefined },
       focusWindow: async (): Promise<void> => undefined,
       closeWindow: async (): Promise<void> => undefined,
-      stopHost: async (): Promise<boolean> => false,
     };
 
     return { electron, runtime, registered, windows };

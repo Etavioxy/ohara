@@ -32,8 +32,7 @@ describe("keepWorkspaceAlive", () => {
       on: (event: string, listener: () => void): void => {
         appListeners.set(event, listener);
       },
-    };
-    const quit = (): void => void calls.push("quit");
+    };    const quit = (): void => void calls.push("quit");
 
     keepWorkspaceAlive({ app, window, quit });
     return { calls, windowListeners, appListeners };
@@ -70,6 +69,21 @@ describe("keepWorkspaceAlive", () => {
     // the bridge on the second one rather than showing anything.
     const { appListeners } = harness();
 
-    expect([...appListeners.keys()].sort()).toEqual(["activate"]);
+    expect([...appListeners.keys()].sort()).toEqual(["activate", "before-quit"]);
+  });
+
+  it("lets a quit close the window it just hid", () => {
+    // Quitting closes the windows on the way out. A `close` handler that hid unconditionally would
+    // cancel that too, so the window would reappear and the application would never end — the
+    // opposite failure to the one this module was written for, and the one a check for "close
+    // prevents the default" cannot see.
+    const { calls, windowListeners, appListeners } = harness();
+
+    appListeners.get("before-quit")?.();
+    let prevented = false;
+    windowListeners.get("close")?.({ preventDefault: () => (prevented = true) });
+
+    expect(prevented).toBe(false);
+    expect(calls).not.toContain("hide");
   });
 });
