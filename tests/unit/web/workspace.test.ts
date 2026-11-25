@@ -560,6 +560,48 @@ describe("Recent", () => {
   });
 });
 
+describe("the snapshot an intent produces", () => {
+  it("keeps no reference to the objects the caller passed", () => {
+    /**
+     * `docs/app-workspace.md` §State and meaningful operations persists snapshots in IndexedDB, and a
+     * store takes a value rather than a reference. Handing the caller's own objects back inside the
+     * snapshot therefore makes the saved workspace whatever the caller does next: a view state edited
+     * after the open would rewrite a revision the device already committed.
+     */
+    const view = { hostId: "host-1", kind: "run" as const, target: { recordRef: "ohara://execution/run-1" }, viewState: { anchor: "finding-1" } };
+    const { snapshot } = openView(emptyWorkspace("profile-1"), {
+      kind: "open", viewId: "view-run", view, placement: "tab",
+    }, { at: "2026-01-02T09:00:00.000Z", operationId: "op-1" });
+
+    view.target.recordRef = "ohara://execution/something-else";
+    view.viewState.anchor = "finding-2";
+
+    const stored = snapshot.views.find((candidate) => candidate.viewId === "view-run");
+    expect(stored?.target.recordRef).toBe("ohara://execution/run-1");
+    expect(stored?.viewState).toEqual({ anchor: "finding-1" });
+  });
+
+  it("stays storable when the caller's objects are proxies", () => {
+    /**
+     * The render layer passes the view model's own values, and `app/app-state.svelte.ts` holds that
+     * model in `$state`, so what arrives here is a reactive proxy. A proxy cannot be structured-cloned
+     * — `IDBObjectStore.put` throws `DataCloneError` — and the write that failed is the whole
+     * snapshot, not the one field. The snapshot therefore has to be made of plain objects, whatever
+     * it was built from.
+     */
+    const view = new Proxy({
+      hostId: "host-1", kind: "run" as const,
+      target: { recordRef: "ohara://execution/run-1" },
+      viewState: {},
+    }, {});
+    const { snapshot } = openView(emptyWorkspace("profile-1"), {
+      kind: "open", viewId: "view-run", view, placement: "tab",
+    }, { at: "2026-01-02T09:00:00.000Z", operationId: "op-1" });
+
+    expect(() => structuredClone(snapshot)).not.toThrow();
+  });
+});
+
 describe("opening a report in a tab", () => {
   it("reuses a matching view and separates one revision from another", () => {
     /**

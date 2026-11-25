@@ -386,7 +386,7 @@ export function openView(snapshot: WorkspaceSnapshot, intent: Extract<ViewIntent
   }
 
   const viewId = uniquePageId(snapshot, intent.viewId);
-  const descriptor: ViewDescriptor = { viewId, ...intent.view };
+  const descriptor: ViewDescriptor = { viewId, ...descriptorOf(intent.view) };
 
   if (intent.placement === "current") {
     const window = activeWindow(snapshot);
@@ -444,7 +444,30 @@ function withRecent(
   if (hostId === null) return snapshot.recent;
   const entries = (snapshot.recent ?? []).filter((entry) =>
     !(entry.kind === kind && entry.targetId === targetId && entry.hostId === hostId));
-  return [...entries, { hostId, kind, targetId, open: view, openedAt: context.at }];
+  return [...entries, { hostId, kind, targetId, open: descriptorOf(view), openedAt: context.at }];
+}
+
+/**
+ * A view descriptor's contents as the snapshot keeps them.
+ *
+ * The snapshot is what a device profile persists — `docs/app-workspace.md` §State and meaningful
+ * operations stores it in IndexedDB — and a store records a value, not a reference. Keeping the
+ * caller's objects inside it makes the saved layout depend on what the caller does next, and the
+ * render layer's objects are not storable at all: Svelte's `$state` proxy fails `structuredClone`,
+ * so `IDBObjectStore.put` threw on every save after a session was opened from the sidebar and the
+ * workspace stopped persisting without naming the write that failed.
+ *
+ * Copied field by field rather than cloned wholesale: `structuredClone` refuses a proxy instead of
+ * reading through it, and a proxy is the input whose safety this exists to establish.
+ */
+function descriptorOf(view: Omit<ViewDescriptor, "viewId">): Omit<ViewDescriptor, "viewId"> {
+  return {
+    hostId: view.hostId,
+    kind: view.kind,
+    target: { ...view.target },
+    viewState: { ...view.viewState },
+    ...(view.draftRef === undefined ? {} : { draftRef: view.draftRef }),
+  };
 }
 
 /** The Recent category a view belongs to, or nothing when it is not a Recent object. */
