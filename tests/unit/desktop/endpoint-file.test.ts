@@ -93,9 +93,9 @@ describe("whether a published process is still there", () => {
   });
 
   it("does not see a pid above the range the platform allocates", () => {
-    // Not "a large number, probably free": both supported platforms cap pids below this value — Linux's
-    // `kernel.pid_max` tops out at 4194304 and macOS's `PID_MAX` is 99999 — so no live process can hold it on
-    // either, and the assertion does not depend on what happens to be running.
+    // The bound is a platform fact the assertion depends on, stated rather than assumed: Linux's
+    // `kernel.pid_max` tops out at 4194304 and macOS's `PID_MAX` is 99999, so neither can allocate this value.
+    // A kernel configured past it would defeat the case, which is why it is named here.
     expect(processIsAlive(2147483647)).toBe(false);
   });
 
