@@ -38,6 +38,24 @@ describe("HostEndpoint", () => {
     await endpoint.close();
   });
 
+  it("issues a credential per process, so a value from a previous host authenticates nothing", async () => {
+    // `docs/storage.md` §Runtime directory: the credential "is regenerated with the host process: a value read
+    // from an older copy is no longer valid". This is what bounds the interval a local client cannot close —
+    // between the broker's liveness check and the request reaching the wire, a host may exit, and a bearer
+    // attached afterwards must not authenticate anything at the origin it names.
+    const first = new HostEndpoint({ port: 0 });
+    await first.listen();
+    const second = new HostEndpoint({ port: 0 });
+    await second.listen();
+
+    expect(first.credential).not.toBe(second.credential);
+    // A bearer is 32 random bytes, base64url: the shape the published file holds.
+    expect(first.credential).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+    await second.close();
+    await first.close();
+  });
+
   it("fails startup on a bind error other than an occupied port", async () => {
     const endpoint = new HostEndpoint({ port: 0, host: "203.0.113.1" });
 
