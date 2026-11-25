@@ -8,6 +8,8 @@ import { ExecutionStore } from "../../../src/storage/execution-store.js";
 import { DiagnosticStore } from "../../../src/storage/diagnostics.js";
 
 const roots: string[] = [];
+/** Every host this file started, so a failed expectation cannot leave a socket open. */
+const servers: HostServer[] = [];
 
 async function root(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "ohara-host-diagnostics-"));
@@ -16,6 +18,8 @@ async function root(): Promise<string> {
 }
 
 afterEach(async () => {
+  // Closing before deleting the root: a host still holding the directory would make the removal race it.
+  await Promise.all(servers.splice(0).map((server) => server.close()));
   await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -40,6 +44,7 @@ async function startServer(): Promise<{
       throw new Error("the record object is missing from the content store");
     },
   });
+  servers.push(server);
   const published = await server.listen();
   return {
     origin: published.origin,

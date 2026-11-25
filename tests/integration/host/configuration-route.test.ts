@@ -8,6 +8,8 @@ import { ConfigurationFileService } from "../../../src/host/configuration-servic
 import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
 
 const roots: string[] = [];
+/** Every host this file started, so a failed expectation cannot leave a socket open. */
+const servers: HostServer[] = [];
 
 async function root(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "ohara-config-route-"));
@@ -16,6 +18,8 @@ async function root(): Promise<string> {
 }
 
 afterEach(async () => {
+  // Closing before deleting the root: a host still holding the directory would make the removal race it.
+  await Promise.all(servers.splice(0).map((server) => server.close()));
   await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -33,6 +37,7 @@ async function start(audit?: { revision: string; previousRevision: string }[]): 
     configuration: new ConfigurationFileService(dataRoot),
     ...(audit === undefined ? {} : { auditConfigurationSave: (input) => { audit.push(input); } }),
   });
+  servers.push(server);
   const published = await server.listen();
   return {
     origin: published.origin,

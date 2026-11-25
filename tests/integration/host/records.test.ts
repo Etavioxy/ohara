@@ -12,8 +12,12 @@ import { afterEach, describe, expect, it } from "vitest";
 
 /** Roots created by a fixture; a failed setup must not leak one. */
 const roots: string[] = [];
+/** Every host this file started, so a failed expectation cannot leave a socket open. */
+const servers: HostServer[] = [];
 
 afterEach(async () => {
+  // Closing before deleting the root: a host still holding the directory would make the removal race it.
+  await Promise.all(servers.splice(0).map((server) => server.close()));
   await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -33,6 +37,7 @@ async function harness() {
       return { id, revision, kind: record.kind, encoding: "utf8", body: body.toString("utf8") };
     },
   });
+  servers.push(server);
   const endpoint = await server.listen();
   return {
     origin: endpoint.origin, server, records,
@@ -87,6 +92,7 @@ describe("authorized concrete record HTTP reads", () => {
 
   it("reports an unavailable record capability instead of returning an empty successful body", async () => {
     const server = new HostServer({ port: 0, control: new ControlService({ readInput: () => undefined }) });
+    servers.push(server);
     const endpoint = await server.listen();
     try {
       const response = await fetch(`${endpoint.origin}/api/records/report-1?revision=1`, {

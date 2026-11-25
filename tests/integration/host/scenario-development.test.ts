@@ -8,14 +8,19 @@ import { afterEach, describe, expect, it } from "vitest";
 
 /** Roots created by a fixture; a failed setup must not leak one. */
 const roots: string[] = [];
+/** Every host this file started, so a failed expectation cannot leave a socket open. */
+const servers: HostServer[] = [];
 
 afterEach(async () => {
+  // Closing before deleting the root: a host still holding the directory would make the removal race it.
+  await Promise.all(servers.splice(0).map((server) => server.close()));
   await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
 describe("optional local scenario control over normal host authentication", () => {
   it("does not install a hidden scenario on an ordinary host", async () => {
     const server = new HostServer({ port: 0, control: new ControlService({ readInput: () => undefined }) });
+    servers.push(server);
     const endpoint = await server.listen();
     try {
       const response = await fetch(`${endpoint.origin}/api/development/scenario`, {
@@ -43,6 +48,7 @@ describe("optional local scenario control over normal host authentication", () =
         },
       },
     });
+    servers.push(server);
     const endpoint = await server.listen();
     try {
       const url = `${endpoint.origin}/api/development/scenario`;

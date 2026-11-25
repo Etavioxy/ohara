@@ -16,6 +16,8 @@ import { viewInputs } from "../../support/view-inputs.js";
 import type { ServerFrame } from "../../../app/link/observation-socket.js";
 
 const roots: string[] = [];
+/** Every host this file started, so a failed expectation cannot leave a socket open. */
+const servers: HostServer[] = [];
 
 async function root(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "ohara-observe-"));
@@ -24,6 +26,8 @@ async function root(): Promise<string> {
 }
 
 afterEach(async () => {
+  // Closing before deleting the root: a host still holding the directory would make the removal race it.
+  await Promise.all(servers.splice(0).map((server) => server.close()));
   await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
@@ -76,6 +80,7 @@ async function harness(options: {
 
   const control = new ControlService({ readInput: () => "input" });
   const server = new HostServer({ port: 0, control });
+  servers.push(server);
   const published = await server.listen();
   const cursors = await CursorCodec.open(join(dir, "runtime"));
   let snapshotsRefused = 0;
