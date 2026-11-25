@@ -18,9 +18,10 @@ describe("the address a host request leaves for", () => {
     // The shell's case, and the one that was broken: the document is `app://ohara`, the data is elsewhere.
     const url = hostUrlOf("/api/search", { hostOrigin: "http://127.0.0.1:4511", pageOrigin: "app://ohara" });
 
+    // The whole URL, because the property is the address: a path left on the page's origin, a missing host and a
+    // wrong port all differ from this string. Comparing origins instead says less — an `app:` origin serializes as
+    // `"null"`, so `origin !== "app://ohara"` would pass even with the request still on the workspace scheme.
     expect(url).toBe("http://127.0.0.1:4511/api/search");
-    // Stated separately because it is the property, not the spelling: the path did not stay on the page's origin.
-    expect(new URL(url).origin).not.toBe("app://ohara");
   });
 
   it("carries a query string without losing it to the origin", () => {

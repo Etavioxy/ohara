@@ -11,6 +11,13 @@
  * `requestUrlOf` builds the absolute URL or throws. It lives in its own module so the composition can be
  * exercised without an entry point that creates a DOM and a projection store — the entry point then has one
  * place to call and nothing to decide.
+ *
+ * It is a thin function, and that is deliberate rather than unfinished. What it holds is not a new rule but the
+ * *only* place the two rules are joined, and the defect it exists for was precisely a call site joining them
+ * differently — or not at all. A caller that reads `servingHost()` and builds a URL itself still has a correct
+ * origin and a wrong address; this way there is one join to check, and `tests/unit/web/host-request-addressing.ts`
+ * can hold every call site to it. Merging it into either owner would put the composition back at the edges,
+ * where six of them had already drifted.
  */
 
 import { hostTargetOf, requestUrlOf, type HostTargetInput } from "../../desktop/src/host-target.js";
