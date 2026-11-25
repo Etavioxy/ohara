@@ -168,6 +168,41 @@ export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellR
   };
 }
 
+/** What the shell does about a host at startup. */
+export interface AttachPlan {
+  ownership: "owned" | "attached" | "none";
+  origin?: string;
+  instanceId?: string;
+}
+
+/**
+ * Attaching to a running host, or starting one, decided from what discovery found.
+ *
+ * `docs/desktop-app.md` §Host discovery and ownership: "A host started by this application is `owned`; a
+ * host discovered already running is `attached`." The order is discovery first, start only on nothing —
+ * a shell that started a host beside a live one would have two writers on one database, which
+ * `docs/storage.md` forbids by lease, and the second would refuse. Deciding from the discovery result
+ * rather than from which button was pressed is what makes the two rows of that table the same rule.
+ *
+ * A start that fails reports `none`: the workspace then has no data, which is the truth, and an origin
+ * that nothing listens on would read as a broken host instead.
+ */
+export async function attachPlanOf(input: {
+  discover(): Promise<{ origin: string; instanceId: string } | undefined>;
+  start(): Promise<{ origin: string; instanceId: string }>;
+}): Promise<AttachPlan> {
+  const found = await input.discover();
+  if (found !== undefined) {
+    return { ownership: "attached", origin: found.origin, instanceId: found.instanceId };
+  }
+  try {
+    const started = await input.start();
+    return { ownership: "owned", origin: started.origin, instanceId: started.instanceId };
+  } catch {
+    return { ownership: "none" };
+  }
+}
+
 /** The private runtime directory the host publishes into. */
 function defaultRuntimeDirectory(): string {
   const base = process.env["XDG_RUNTIME_DIR"] ?? process.env["TMPDIR"] ?? "/tmp";

@@ -65,6 +65,14 @@ export interface AssembleInput {
   preloadPath: string;
   /** The packaged application's own origin, which is the only one that loads as a document. */
   workspaceUrl: string;
+  /**
+   * Whether this application started the host it is attached to.
+   *
+   * `docs/desktop-app.md` §Host discovery and ownership: only an `owned` host may be stopped by this
+   * application, and the quit path stops nothing either way. The answer is decided once, before the
+   * window, and read here rather than re-derived — a second derivation is a second answer.
+   */
+  ownership?: "owned" | "attached" | "none";
 }
 
 export interface AssembledShell {
@@ -131,9 +139,9 @@ export async function assembleShell(input: AssembleInput): Promise<AssembledShel
         const started = await runtime.startHost();
         return { origin: started.origin, instanceId: started.instanceId };
       },
-      // Discovery only ever finds a host that was already running, so what it reports is attached.
-      // `owned` belongs to `start`, and the shell tracks which one it took.
-      ownedLifecycle: async () => "attached",
+      // The ownership decided at startup, not a constant: it was `"attached"` unconditionally, which
+      // said this application never owns a host while `start` existed one line above.
+      ownedLifecycle: async () => (input.ownership === "owned" ? "owned" : "attached"),
     },
   });
 

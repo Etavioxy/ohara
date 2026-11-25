@@ -32,6 +32,7 @@ import { clampBounds } from "./window-bounds.js";
 import { discoverHost } from "./host-discovery.js";
 import { createHostRuntime } from "./host-runtime.js";
 import { brokerFor, sessionTokenFrom as tokenFor } from "./session-credential.js";
+import { attachPlanOf } from "./host-runtime.js";
 import { registerWorkspaceProtocol, WORKSPACE_ORIGIN } from "./protocol.js";
 import { readFile } from "node:fs/promises";
 
@@ -73,6 +74,15 @@ let mainWindow: { show(): void; isFocused(): boolean } | undefined;
 
 /** Told to open a session by identity when the user activates a notification. */
 let onActivateNotification: ((sessionId: string) => void) | undefined;
+
+/**
+ * Whether this application started the host it is attached to.
+ *
+ * `docs/desktop-app.md` §Host discovery and ownership: an `owned` host may be stopped by an explicit
+ * action, an `attached` one is another client's. It is decided once at startup, from the discovery
+ * result, and the quit path reads it — stopping is a separate action either way.
+ */
+let ownership: "owned" | "attached" | "none" = "none";
 
 function focusMainWindow(): void {
   // A window that stays behind because the session was gone is a click that reads as broken, so
@@ -219,15 +229,27 @@ async function start(): Promise<void> {
   });
 
 
-  // The host this window will address, found before the window is built so the served document can
-  // carry it: the page cannot ask, because its own origin is the workspace scheme.
-  hostOrigin = (await runtime.readPublished())?.origin;
+  // Attaching or owning is decided once, before the window: `docs/desktop-app.md` §Host discovery and
+  // ownership makes the two rows differ only in whether this application may stop the host, and that
+  // answer is what the quit path reads. The published origin is what the page is told — it cannot ask,
+  // because its own origin is the workspace scheme.
+  const plan = await attachPlanOf({
+    discover: () => discoverHost({
+      readPublished: () => runtime.readPublished(),
+      leaseIsLive: () => runtime.leaseIsLive(),
+      hello: (origin) => runtime.hello(origin),
+    }),
+    start: () => runtime.startHost(),
+  });
+  hostOrigin = plan.origin;
+  ownership = plan.ownership;
 
   const shell = await assembleShell({
     electron: electronShell(),
     runtime,
     preloadPath,
     workspaceUrl: WORKSPACE_URL,
+    ownership: ownership === "none" ? "attached" : ownership,
   });
 
   // The window the shell returned is the one a notification activation brings forward. It was a
