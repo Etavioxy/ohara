@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { cataloguedProviders } from "../../../src/pi/model-catalog.js";
 import { verificationTargetOf } from "../../../src/pi/provider-target.js";
 
@@ -27,6 +28,32 @@ describe("the target of an onboarding verification", () => {
     // The model is the one the configuration chose, not a neighbouring model picked on its behalf.
     expect(target.model.id).toBe("claude-sonnet-4-5");
     expect(target.model.provider).toBe("anthropic");
+  });
+
+  it("registers the provider it resolved before asking for the model", async () => {
+    // Every refusal case below passes for an implementation that registers nothing: Pi's catalog serves a
+    // built-in provider unaided. What the registration adds is the host's own configuration and the
+    // credential, so a verification that skipped it would send the completion from the runtime's
+    // defaults — and the recorded error would then be about a call the host did not configure.
+    const registered: { provider: string; config: Record<string, unknown> }[] = [];
+    const spy = vi.spyOn(ModelRuntime.prototype, "registerProvider").mockImplementation(
+      function (this: unknown, provider: string, config: Record<string, unknown>) {
+        registered.push({ provider, config });
+      } as never,
+    );
+    try {
+      await verificationTargetOf(
+        { provider: "anthropic", model: "claude-sonnet-4-5", credential: "sk-probe" },
+        {},
+      );
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(registered).toHaveLength(1);
+    expect(registered[0]?.provider).toBe("anthropic");
+    // The credential is what a registration adds to the catalog entry.
+    expect(registered[0]?.config["apiKey"]).toBe("sk-probe");
   });
 
   it("refuses a custom provider the host was not told about, as a code", async () => {

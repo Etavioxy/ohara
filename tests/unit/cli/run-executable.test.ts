@@ -118,6 +118,31 @@ describe("runExecutable", () => {
     expect(JSON.parse(result.stdout)).toMatchObject({ code: "configuration_invalid" });
   });
 
+  it("still reports an unreachable host as exit 3, so the two are not one status", async () => {
+    // The pair, because either alone is satisfied by a classifier that answers one constant. An
+    // unavailable host is the case 3 exists for: the bytes are not there to re-read.
+    const result = await runExecutable(
+      ["serve"],
+      dependencies({
+        async serve() {
+          throw Object.assign(new Error("the host is not running"), { code: "host_unavailable" });
+        },
+      }),
+    );
+
+    expect(result.exitCode).toBe(3);
+    expect(JSON.parse(result.stdout)).toMatchObject({ code: "host_unavailable" });
+  });
+
+  it("reports a malformed argument as exit 2, not as a rejected action", async () => {
+    // `docs/run-lifecycle.md` §Run Executable gives 2 to malformed arguments and 5 to a rejected action;
+    // a classifier that sent every code to 5 would pass the configuration case and fail here.
+    const result = await runExecutable(["tool"], dependencies({}));
+
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({ code: "malformed_arguments" });
+  });
+
   it("reports the revision it used when --expected-revision is omitted", async () => {
     const result = await runExecutable(
       ["stop", "execution-1"],

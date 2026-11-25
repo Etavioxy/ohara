@@ -3,8 +3,10 @@
  *
  * The catalog is the set of classification paths the host has registered: a
  * directory under the root is a category, an executable file is an executable.
- * The scope is what this invocation may reach, read from the same root so the two
- * cannot disagree.
+ * What the catalog's own entries declare about their effects and resource classes
+ * is read from the same root, so a listing and an invocation cannot disagree about
+ * what a command says of itself. It is not an authorization: an execution's scope
+ * comes from the scope record, which is a different source on purpose.
  *
  * A missing root and an empty one both read as no registered entries, because
  * `docs/tool-execution.md` §Existing tools and CLI discovery makes that a normal
@@ -69,10 +71,11 @@ function traitsOf(root: string, path: string): CommandTraits | undefined {
 }
 
 /**
- * Walks the toolset root and returns the catalog, the traits and the scope.
+ * Walks the toolset root and returns the catalog, the traits and what they declare.
  *
- * The scope admits exactly what the catalog contains: a command is reachable only
- * when it is registered, and its traits decide whether the scope admits it.
+ * `declaredScope` is the union of what the entries declare, and it is not what an invocation is
+ * authorized by: a scope derived from the traits it will check admits everything those traits declare,
+ * so a caller with an execution passes the execution's scope to the entry point instead.
  */
 export function loadCatalogView(root: string): LoadedCatalogView {
   const categories = new Set<string>();

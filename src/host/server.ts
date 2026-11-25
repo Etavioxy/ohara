@@ -780,7 +780,20 @@ export class HostServer {
       });
       return;
     }
-    const result = inputs.save(kind, user, expectedRevision, text);
+    let result: ReturnType<InputEditor["save"]>;
+    try {
+      result = inputs.save(kind, user, expectedRevision, text);
+    } catch (error) {
+      // The read above succeeded, so what failed here is the write: a permission the host does not have,
+      // or a filesystem that refused it. `docs/host-connection-protocol.md` §HTTP surface gives 503 to the
+      // host's own inability to reach a resource, and answering "could not read" would name the wrong
+      // cause for the same status.
+      this.#json(response, 503, {
+        code: "input_unwritable",
+        message: `${kind}: ${(error as Error).message}`,
+      });
+      return;
+    }
     if (result.kind === "saved") {
       this.#json(response, 200, { kind, revision: result.current.revision, text: result.current.text });
       return;

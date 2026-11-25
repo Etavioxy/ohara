@@ -1953,16 +1953,16 @@ const dependencies: CliDependencies = {
         // The row and the file have to agree: an event names its generation, and a
         // generation row that pointed at a session the branch did not produce would
         // make every later observation disagree with the file on disk.
-        // The identity was checked in `resumeCheckpoint`, before the execution moved: a refusal here
-        // would leave a `running` row for a generation with no session, which is the partial activation
-        // the lifecycle forbids.
-        const branchSessionIdentity = sessionFileIdentity(branch.branchSessionPath);
+        // The identity is read once more and recorded unchecked, which is safe only because
+        // `resumeCheckpoint` already refused an empty one before the execution moved: a refusal here would
+        // leave a `running` row for a generation with no session, which is the partial activation the
+        // lifecycle forbids.
         store.recordGeneration({
           executionId,
           generation,
           // The branch file is the identity the new generation continues from, so the
           // row names it rather than the source session the branch was cut out of.
-          sessionId: branchSessionIdentity,
+          sessionId: sessionFileIdentity(branch.branchSessionPath),
           scopeRef: "ohara://scope/main?revision=1",
           configurationRef: `ohara://configuration/runtime?revision=${runtimeDocument.revision}`,
           readPolicies: [],
@@ -2547,8 +2547,10 @@ const dependencies: CliDependencies = {
     const service = new OnboardingService({
       dataRoot: dataRoot(),
       environment: process.env,
-      // "One real completion on the chosen model", through the same runtime an
-      // ordinary session uses. The credential the run was handed; a resumed run was not handed one,
+      // "One real completion on the chosen model", through the runtime `provider-target.ts` builds from
+      // the same registration a launch makes — the same library, its own instance, because the session
+      // port owns the runtime its sessions run on and a verification must not open one on it. The
+      // credential the run was handed; a resumed run was not handed one,
       // so the step that needs it is skipped and the store's value is used instead.
       //
       // Which provider and model the completion goes to is decided in `provider-target.ts`,

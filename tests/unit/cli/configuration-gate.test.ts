@@ -91,24 +91,31 @@ describe("the startup configuration gate", () => {
   });
 
   it("asks the runtime, so a declared model it will not serve is still refused", async () => {
-    // A declared `models` entry whose `type` is not chat passes any check that compares ids, and
-    // `getModel` — the call the port makes before opening a session — returns nothing for it. The gate
-    // registers the same declaration with the same runtime, so the two answers cannot differ.
+    // The provider is one the catalog carries and the name is one the catalog serves — so a check that
+    // compared catalog ids answers "served" and lets the launch fail later. The declaration replaces that
+    // provider's model list with an entry whose `type` is not chat, and `getModel` — the call the port
+    // makes before opening a session — returns nothing for it. Measured: this declaration registers
+    // cleanly and resolves nothing, which is what makes the two answers differ.
     const dataRoot = await root();
     await document(dataRoot, [
       "[profiles.default]",
-      'provider = "in-house"',
-      'model = "house-1"',
-      'credential_ref = "ohara://credential/in-house"',
+      'provider = "anthropic"',
+      'model = "claude-sonnet-4-5"',
+      'credential_ref = "ohara://credential/anthropic"',
     ]);
     const declared = {
       api: "openai-completions",
       baseUrl: "http://127.0.0.1:1/v1",
-      models: [{ type: "image", id: "house-1", name: "house-1", api: "openai-completions" }],
+      models: [{ type: "image", id: "claude-sonnet-4-5", name: "claude-sonnet-4-5", api: "openai-completions" }],
     };
+    // The premise, so a change in Pi's behaviour turns this red instead of silently passing.
+    await expect(modelResolutionOf(
+      providerRegistrationOf("anthropic", { OHARA_PROVIDER_ANTHROPIC: JSON.stringify(declared) }),
+      "claude-sonnet-4-5",
+    )).resolves.toBe("unserved");
 
-    expect((await gate(dataRoot, { OHARA_PROVIDER_IN_HOUSE: JSON.stringify(declared) }))?.message)
-      .toContain("does not serve house-1");
+    expect((await gate(dataRoot, { OHARA_PROVIDER_ANTHROPIC: JSON.stringify(declared) }))?.message)
+      .toContain("does not serve claude-sonnet-4-5");
   });
 
   it("leaves a declaration the runtime will not compose to the launch, not to the catalog", async () => {

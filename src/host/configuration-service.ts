@@ -32,10 +32,12 @@ export interface ConfigurationFileView {
    * anything else — a path that is a directory, a permission this process does not have — because a
    * document this host cannot read is not a document with no settings, and
    * `docs/views/app-configuration.md` §Configuration file makes reporting it a startup failure rather
-   * than a start on compiled defaults. Every reader that would act on it consults it: the startup gate,
-   * the panel's GET and PUT, onboarding's profile write and its `--verify-only`. The remaining readers
-   * take `value`, which is the empty document, and each runs inside a host whose gate has already
-   * refused — the gate is the reason they are unreachable rather than an assumption they rely on.
+   * than a start on compiled defaults. Every reader that would act on a host's authority consults it: the
+   * startup gate, the panel's GET and PUT, onboarding's profile write and its `--verify-only`. The readers
+   * that take `value` are the ones that answer a command which runs no host — `ohara extension`, whose
+   * fetch policy is read per command — or that run inside a `serve` the gate has already refused; for the
+   * first, an absent document and an unreadable one give the same conservative answer, because the empty
+   * allowlist denies every host.
    */
   unreadable?: string;
 }

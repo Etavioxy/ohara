@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { providerConfigurationOf, providerRegistrationOf, registerProviderWith } from "../../../src/pi/provider-configuration.js";
 import { cataloguedProviders } from "../../../src/pi/model-catalog.js";
 
@@ -56,7 +57,7 @@ describe("registering a provider", () => {
     expect(providerRegistrationOf("anthropic", {})).toEqual({ ok: true, provider: "anthropic", config: {}, source: "catalogued" });
   });
 
-  it("reports a declaration the runtime will not compose, naming the variable", () => {
+  it("reports a declaration the runtime will not compose, naming the variable", async () => {
     // The reader accepts this: it parses, and every field it names has the right type. Pi then refuses
     // to build a provider out of it because a chat model needs an `api`. Registering unchecked threw Pi's
     // own sentence with no code, which the CLI classified as an unavailable host — "retry" for a launch
@@ -66,12 +67,10 @@ describe("registering a provider", () => {
     });
     expect(resolution.ok).toBe(true);
 
-    const runtime = {
-      registerProvider() {
-        throw new Error('Provider in-house, model house-1: no "api" specified. Set it at model level.');
-      },
-    };
     if (!resolution.ok) throw new Error("the reader refused a declaration this check needs it to accept");
+    // Pi's own runtime, not a double restating its message: the wording quoted below is what Pi says, and
+    // a double would keep the check green after Pi changed it.
+    const runtime = await ModelRuntime.create({ modelsPath: null, refreshOnCreate: false });
     const attempt = (): unknown => registerProviderWith(runtime, "in-house", resolution.config, "key");
 
     let failure: (Error & { code?: string }) | undefined;
