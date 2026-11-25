@@ -32,9 +32,8 @@ describe("keepWorkspaceAlive", () => {
       on: (event: string, listener: () => void): void => {
         appListeners.set(event, listener);
       },
-    };    const quit = (): void => void calls.push("quit");
-
-    keepWorkspaceAlive({ app, window, quit });
+    };
+    keepWorkspaceAlive({ app, window });
     return { calls, windowListeners, appListeners };
   }
 

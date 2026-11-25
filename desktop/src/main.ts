@@ -300,7 +300,7 @@ async function start(): Promise<void> {
   // §System tray: "Closing the main window neither stops execution nor quits the application."
   // Electron's default is the opposite — the last window closing ends the application — so the
   // rule holds only if something says so. Nothing did, and the packaged build quit on close.
-  keepWorkspaceAlive({ app, window: shell.window, quit: () => app.quit() });
+  keepWorkspaceAlive({ app, window: shell.window });
 
   // `docs/desktop-app.md` §Credentials on ordinary requests: "Every HTTP request and observation connection
   // between it and the host has Authorization attached by the shell." Attached here, in the main process,

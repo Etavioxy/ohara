@@ -36,8 +36,6 @@ export interface WorkspaceApplication {
 export interface WindowLifetimeInput {
   app: WorkspaceApplication;
   window: WorkspaceWindow;
-  /** Exposed so a check can observe that nothing asked to quit. */
-  quit(): void;
 }
 
 /**
@@ -51,6 +49,13 @@ export interface WindowLifetimeInput {
  * `close` handler that hid unconditionally would cancel every quit as well: the window would come
  * back and the application would never end. The distinction is "is this close a quit in progress",
  * and it is the only reason this module watches two surfaces instead of one.
+ *
+ * There is deliberately no `quit` callback among the inputs. One was here, "exposed so a check can
+ * observe that nothing asked to quit", and nothing ever called it: the menu and the tray entry are
+ * the quit paths, and a seam whose only caller is a check that asserts it stays uncalled is one that
+ * reports a rule as held and proves nothing about where quitting actually happens. Whether an
+ * explicit quit is reachable at all is a question about the shell's surfaces, and
+ * `desktop/src/shell-actions.ts` answers it.
  */
 export function keepWorkspaceAlive(input: WindowLifetimeInput): void {
   let quitting = false;
