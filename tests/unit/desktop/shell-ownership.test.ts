@@ -14,7 +14,13 @@ describe("a shell that found no host", () => {
   function shellWith(ownership: "owned" | "attached" | "none" | undefined) {
     const electron = {
       ipcMain: { handle: () => undefined },
-      createWindow: () => ({ load: async () => undefined, show: () => undefined, isFocused: () => false }),
+      createWindow: () => ({
+        load: async () => undefined,
+        show: () => undefined,
+        hide: () => undefined,
+        isFocused: () => false,
+        on: () => undefined,
+      }),
       shell: { openExternal: async () => undefined },
       dialog: { pickFiles: async () => [] as string[] },
       notification: { show: async () => undefined },
@@ -27,6 +33,7 @@ describe("a shell that found no host", () => {
       viewState: { read: async () => undefined, write: async () => undefined },
       focusWindow: async () => undefined,
       closeWindow: async () => undefined,
+      stopHost: async () => false,
     };
     return assembleShell({
       electron,

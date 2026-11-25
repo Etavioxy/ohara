@@ -30,7 +30,17 @@ export interface ElectronShell {
   createWindow(options: MainWindowOptions): {
     load(url: string): Promise<void>;
     show(): void;
+    /**
+     * Hides the window instead of destroying it.
+     *
+     * `docs/desktop-app.md` §System tray makes closing the window and quitting the application two
+     * different things, and a destroyed window cannot be shown again — so the assembly's window has
+     * to be able to disappear without ceasing to exist.
+     */
+    hide(): void;
     isFocused(): boolean;
+    /** The window's own events; `close` is the one the lifetime rule intervenes in. */
+    on(event: "close", listener: (event: { preventDefault(): void }) => void): void;
   };
   shell: { openExternal(url: string): Promise<void> };
   dialog: { pickFiles(options: { extensions: string[] }): Promise<string[]> };
@@ -44,6 +54,15 @@ export interface ShellRuntime {
   hello(origin: string): Promise<HostHello | undefined>;
 
   startHost(): Promise<{ origin: string; instanceId: string }>;
+
+  /**
+   * Ends the host this shell started, answering whether it ended one.
+   *
+   * §Host discovery and ownership: the stop action belongs to the application that started the host, so
+   * the only case that answers `true` is the `owned` one. `false` is not a failure — it is a shell with
+   * nothing of its own to stop, and a caller that reported it as a stop would be inventing one.
+   */
+  stopHost(): Promise<boolean>;
   viewState: { read(scope: string): Promise<unknown>; write(scope: string, value: unknown): Promise<void> };
   focusWindow(windowId: string): Promise<void>;
   closeWindow(windowId: string): Promise<void>;

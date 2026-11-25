@@ -30,7 +30,9 @@ describe("assembleShell", () => {
         return {
           load: async (url: string): Promise<void> => void (record.url = url),
           show: (): void => undefined,
+          hide: (): void => undefined,
           isFocused: (): boolean => false,
+          on: (): void => undefined,
         };
       },
       shell: { openExternal: async (): Promise<void> => undefined },
@@ -47,6 +49,7 @@ describe("assembleShell", () => {
       viewState: { read: async () => undefined, write: async () => undefined },
       focusWindow: async (): Promise<void> => undefined,
       closeWindow: async (): Promise<void> => undefined,
+      stopHost: async (): Promise<boolean> => false,
     };
 
     return { electron, runtime, registered, windows };

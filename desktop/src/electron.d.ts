@@ -32,7 +32,17 @@ declare module "electron" {
     constructor(options?: BrowserWindowOptions);
     loadURL(url: string): Promise<void>;
     show(): void;
+    hide(): void;
     isFocused(): boolean;
+    /**
+     * A window's events, of which the shell uses `close`.
+     *
+     * `close` is the one Electron lets a listener intervene in: without `preventDefault` the
+     * window is destroyed, and a destroyed window cannot be shown again — which is what makes
+     * `docs/desktop-app.md` §System tray's "closing the main window neither stops execution nor
+     * quits the application" a decision the shell has to make rather than a default it inherits.
+     */
+    on(event: "close", listener: (event: { preventDefault(): void }) => void): void;
   }
 
   export interface IpcMain {
@@ -88,7 +98,13 @@ declare module "electron" {
   }
 
   export const screen: Screen;
-  export const app: { whenReady(): Promise<void>; getPath(name: "userData" | "temp" | "home"): string };
+  export const app: {
+    whenReady(): Promise<void>;
+    getPath(name: "userData" | "temp" | "home"): string;
+    /** Application events, of which the shell uses `activate`. */
+    on(event: "activate", listener: () => void): void;
+    quit(): void;
+  };
 
   /**
    * The fixed-origin scheme, and the privileges that make it usable as an application origin.

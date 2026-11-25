@@ -36,6 +36,7 @@ import { attachPlanOf } from "./host-runtime.js";
 import { attachAuthorization } from "./header-injection.js";
 import { WORKSPACE_ORIGIN, declareWorkspaceScheme, serveWorkspaceAssets } from "./protocol.js";
 import { startupInOrder } from "./startup-order.js";
+import { keepWorkspaceAlive } from "./window-lifetime.js";
 import { dataRootOf, runtimeDirectoryOf } from "./data-root.js";
 import { homedir } from "node:os";
 import { spawn } from "node:child_process";
@@ -137,7 +138,12 @@ function electronShell(): ElectronShell {
       return {
         load: async (url) => window.loadURL(url),
         show: () => window.show(),
+        hide: () => window.hide(),
         isFocused: () => window.isFocused(),
+        // Forwarded as the window's own signature rather than re-shaped: `window-lifetime.ts` owns
+        // the decision about a close, and a wrapper that dropped `preventDefault` would leave the
+        // caller able to hide a window Electron then destroyed anyway.
+        on: (event, listener) => window.on(event, listener),
       };
     },
     shell: { openExternal: (url) => shell.openExternal(url) },
@@ -290,6 +296,11 @@ async function start(): Promise<void> {
   // The window the shell returned is the one a notification activation brings forward. It was a
   // no-op placeholder created before the window existed, so a click focused nothing.
   mainWindow = shell.window;
+
+  // §System tray: "Closing the main window neither stops execution nor quits the application."
+  // Electron's default is the opposite — the last window closing ends the application — so the
+  // rule holds only if something says so. Nothing did, and the packaged build quit on close.
+  keepWorkspaceAlive({ app, window: shell.window, quit: () => app.quit() });
 
   // `docs/desktop-app.md` §Credentials on ordinary requests: "Every HTTP request and observation connection
   // between it and the host has Authorization attached by the shell." Attached here, in the main process,

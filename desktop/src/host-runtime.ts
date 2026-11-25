@@ -139,6 +139,17 @@ export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellR
       ? undefined
       : input.clampBounds(restored, { displays: input.displays(), primaryDisplayId: input.displays()[0]?.id ?? "" });
 
+  /**
+   * Ends the host this shell started, when it started one.
+   *
+   * Held here rather than looked up again: the child handle from a successful start is the only thing
+   * that can end that process, and `docs/desktop-app.md` §Host discovery and ownership gives the action
+   * to the application that started it. A host this shell attached to was never started by this call, so
+   * `stop` is absent and `stopHost` answers `false` — a stop that did not happen must not be reported as
+   * one.
+   */
+  let ownedStop: (() => boolean) | undefined;
+
   return {
     readPublished: () => readPublishedFrom(directory),
     leaseIsLive: async () => {
@@ -176,7 +187,17 @@ export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellR
       // A start that failed is a workspace with no data. Throwing here is what `attachPlanOf` reads as
       // `none`; an origin nothing listens on would read as a broken host instead.
       if (started === undefined) throw new Error("startHost: the host did not publish an endpoint");
-      return started;
+      ownedStop = started.stop;
+      return { origin: started.origin, instanceId: started.instanceId };
+    },
+    stopHost: async () => {
+      // Only the child this shell started has a handle. An attached host belongs to another client, and
+      // a shell that "stopped" it would be ending work it never began.
+      const stop = ownedStop;
+      if (stop === undefined) return false;
+      const stopped = stop();
+      if (stopped) ownedStop = undefined;
+      return stopped;
     },
     // §Windows and layout: a restored window brings back "its own tab groups, view state and
     // sidebar visibility". These were no-ops, so every layout was lost on the next launch while
