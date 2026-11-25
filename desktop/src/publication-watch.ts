@@ -69,6 +69,11 @@ export async function waitForPublicationOf(
 
     const open = input.watchDirectory ?? defaultWatch;
     const watcher = open(input.directory, look, () => finish(undefined));
+    // Read once more, after the watch exists. The read above the promise and this one are not the same read:
+    // a record written between them would be in neither — the first read missed it and the change it caused
+    // happened before there was a watch to report it. With the watch in place, a later write is an event and an
+    // earlier one is found here, so the pair has no gap between them.
+    look();
   });
 }
 

@@ -63,20 +63,47 @@ describe("the publication a start waits for", () => {
         directory: "/runtime",
         readPublished: async () => {
           reads += 1;
-          return reads === 1 ? undefined : child;
+          // Nothing before the watch exists, then the record, so only a read taken after it can find it.
+          return reads <= 2 ? undefined : child;
         },
         watchDirectory: watched.watchDirectory,
       },
       77,
     );
 
-    // The first read finds nothing; the change releases the latch.
+    // The read taken before the promise and the one taken with the watch in place both find nothing.
+    await Promise.resolve();
     await Promise.resolve();
     watched.change();
 
     await expect(published).resolves.toEqual(child);
     // The watch is released once the wait settles, or the directory stays open for the process's lifetime.
     expect(watched.watching).toBe(false);
+  });
+
+  it("finds a record written before the watch existed", async () => {
+    // The case the second read closes: a host that bound between the read above the promise and the watch
+    // being opened. Its record is written, and the change it caused belongs to the interval before a watcher
+    // could report it — so a wait that only listened would sit there until the deadline with the answer on
+    // disk.
+    const watched = watcher();
+    let reads = 0;
+    const published = waitForPublicationOf(
+      {
+        directory: "/runtime",
+        readPublished: async () => {
+          reads += 1;
+          // The first read is the one above the promise; the record is already there when the watch is opened.
+          return reads === 1 ? undefined : child;
+        },
+        watchDirectory: watched.watchDirectory,
+        timeoutMs: 30_000,
+      },
+      77,
+    );
+
+    // No change is ever reported: only the read taken after the watch is opened can settle this.
+    await expect(published).resolves.toEqual(child);
   });
 
   it("never settles on another process's record", async () => {
