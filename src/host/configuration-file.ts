@@ -35,6 +35,14 @@ export const CONFIGURATION_FILENAME = "config.toml";
  * from. Values are the documented defaults: the port the executable prints, the
  * heartbeat the observation endpoint enforces, and a shortcut table matching
  * [app-design-system §Keyboard](docs/app-design-system.md).
+ *
+ * `trusted_client_origins` seeds the desktop shell's fixed application origin.
+ * `docs/desktop-app.md` §Credentials on ordinary requests makes the shell's origin
+ * one the host has to be told about, and the first run is the only moment a fresh
+ * data root has: a seed without it opens the packaged window on an endpoint that
+ * refuses every request, which reads as a broken host rather than as a missing
+ * enrolment. Only that origin — an enrolment is a claim on the user's behalf, and
+ * a second entry would be one they did not make.
  */
 const DEFAULT_CONFIGURATION = `# O'Hara configuration.
 #
@@ -60,6 +68,7 @@ goal_round_ceiling = 12
 port = 4511
 heartbeat_ms = 15000
 reconnect_delay_ms = 1000
+trusted_client_origins = ["app://ohara"]
 
 [appearance]
 theme = "system"

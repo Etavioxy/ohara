@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
+import { configuredTrustedClientOrigins } from "../../../src/cli/host-settings.js";
 import { parseToml } from "../../../src/host/toml.js";
 import { modelResolutionOf, providerRegistrationOf } from "../../../src/pi/provider-configuration.js";
 
@@ -130,5 +131,29 @@ describe("the first-run configuration file", () => {
     // in `YYYYMMDD`; the undated one is a prefix of it, so a "starts with" check would call the seed
     // dated merely because a dated snapshot exists beside it.
     expect(String(model), "the seed is a dated identifier, which pins one snapshot").not.toMatch(/-\d{8}$/);
+  });
+  it("enrols the desktop shell's fixed origin", async () => {
+    // `docs/desktop-app.md` §Credentials on ordinary requests: "The desktop build serves packaged assets from
+    // a fixed application origin, so that origin is enrolled in the host's `trustedClientOrigins`... Without
+    // enrollment the host refuses ordinary requests and observation upgrades." A fresh data root is exactly
+    // where a user first opens the packaged application, so a seed that omitted the origin would make the
+    // first launch show a workspace that is present but unusable — every request answered 403.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    const text = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
+    expect(text).toMatch(/trusted_client_origins\s*=\s*\[\s*"app:\/\/ohara"\s*\]/);
+    // The value has to be one the host accepts, not merely present: the same shape check runs at startup.
+    expect(configuredTrustedClientOrigins(dataRoot)).toEqual(["app://ohara"]);
+  });
+
+  it("enrols no other origin", async () => {
+    // An enrolled origin is trusted for ordinary requests by any process that can claim it. `app://ohara`
+    // is a scheme only the shell registers; a second entry would be a second claim this file makes on the
+    // user's behalf.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    expect(configuredTrustedClientOrigins(dataRoot)).toEqual(["app://ohara"]);
   });
 });
