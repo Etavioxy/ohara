@@ -95,6 +95,17 @@ const inputDrafts = new Map<string, { text: string; publishedText: string; revis
  * identity arrives there is one place to change.
  */
 /**
+ * Whether this build runs under the desktop shell.
+ *
+ * The shell serves the document from the workspace scheme and supplies the host origin; a host-served
+ * build has neither. That is the whole difference, and it is read from what actually arrived rather
+ * than from a build flag, so a web build opened in a browser is not mistaken for a shell.
+ */
+function inShell(): boolean {
+  return window.location.origin.startsWith("app://") || suppliedHostOrigin() !== undefined;
+}
+
+/**
  * The host this workspace sends its requests to.
  *
  * `docs/desktop-app.md` §Workspace origin: the desktop loads the workspace from a fixed application
@@ -2524,10 +2535,16 @@ const app = restoreWorkspace().then(() => mount(App, {
 }));
 
 void app.then(async () => {
-  const token = await exchangePairingToken();
-  if (token === undefined) return;
-  sessionToken = token;
-  socket.connect(servingHost(), token);
+  // Two lanes, decided by whether a shell is present. `docs/desktop-app.md` §Credentials on ordinary
+  // requests: the shell attaches the bearer to every request and the renderer "holds no credential",
+  // because it takes the published host-only credential rather than a pairing token. The web build has
+  // no shell and keeps its own session, exchanged from the link's fragment.
+  const token = inShell() ? undefined : await exchangePairingToken();
+  if (token !== undefined) sessionToken = token;
+  // The socket takes its token in an authentication frame rather than a header, and under the shell the
+  // renderer never sees one — so it attaches without a token and the shell's filter supplies the header
+  // on the upgrade. That is the same decision applied to the one connection headers cannot finish.
+  if (!inShell()) socket.connect(servingHost(), token);
   // The sidebar's rows come from the host's own list rather than from the projection, so the identity
   // the query is scoped by and the capability that permits it are read before the first page is asked
   // for. Asking earlier would be an unauthenticated read whose refusal the sidebar would show as a
