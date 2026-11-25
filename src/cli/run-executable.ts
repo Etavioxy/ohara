@@ -10,6 +10,7 @@
  */
 
 import type { ExtensionOperation } from "../pi/extensions.js";
+import { helpRequestOf, subcommandHelp, subcommandHelpFor } from "./subcommand-help.js";
 
 export interface CliRequest {
   requestId: string;
@@ -156,6 +157,17 @@ function expectedRevisionOf(argv: readonly string[]): number | undefined {
 }
 
 export async function runExecutable(argv: readonly string[], dependencies: CliDependencies): Promise<CliResult> {
+  // Help is settled before anything else, for the whole argv: a caller who asked for help named no
+  // work, so no dependency is reached and nothing is read or written. Checking it per subcommand
+  // instead let `onboard --help` start an onboarding and `serve --help` start a host.
+  const help = helpRequestOf(argv);
+  if (help !== undefined) {
+    return {
+      exitCode: EXIT_CODES.accepted,
+      stdout: help.kind === "surface" ? subcommandHelp() : subcommandHelpFor(help.name),
+    };
+  }
+
   const [subcommand, ...rest] = argv;
   if (subcommand === undefined) {
     return fail(EXIT_CODES.malformed, "malformed_arguments", "a subcommand is required");
