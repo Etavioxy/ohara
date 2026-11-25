@@ -196,12 +196,18 @@ export function configuredTrustedClientOriginsOf(value: { [key: string]: unknown
  * comparison downstream is exact and the value is used as written: a value a browser would never send can
  * never match, and accepting it leaves the client refused with nothing to see.
  *
- * The reference for "what a browser sends" is the URL parser's own serialization rather than a grammar
+ * The reference for the value's *shape* is the URL parser's own serialization rather than a grammar
  * written here. It decides the default port — `https://reader.example:443` serializes to
  * `https://reader.example`, so the explicit form can never match — refuses a non-numeric or out-of-range
- * port, lower-cases a special scheme's host, and drops a trailing separator. Comparing the value against
- * what the parser produces is therefore the check: anything the parser rewrites is a value an `Origin`
- * header will not contain.
+ * port, lower-cases a special scheme's host, and drops a trailing separator. Anything the parser rewrites
+ * is therefore a value an `Origin` header cannot contain.
+ *
+ * What this does not decide is whether the platform's browsers send that scheme at all. A non-special
+ * scheme sends an `Origin` header only where it is registered as an origin-bearing scheme — `app://` for a
+ * packaged application, an extension scheme, a loopback scheme a deployment registered — and no list of
+ * those is knowable from here. So an enrolment of a scheme nothing on this machine sends is accepted and
+ * matches nothing, which is the reader's own statement about their deployment rather than a fault this
+ * check can find. An unsupported scheme is not a malformed value.
  *
  * `null` is refused by name: `docs/host-connection-protocol.md` §Discovery and trust says "`Origin: null`
  * is not a trusted desktop identity", so a document that lists it asked for something the host will never

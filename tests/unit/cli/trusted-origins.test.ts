@@ -114,6 +114,17 @@ describe("the enrolled client origins", () => {
     ]);
   });
 
+  it("accepts a scheme's shape without vouching for the scheme", async () => {
+    // What the check decides is the value's shape, which the parser is the reference for. Whether a
+    // platform's browsers send that scheme's origin at all is not knowable here — a packaged application,
+    // an extension and a deployment's own scheme all send `Origin`, and none of them is on a list this
+    // host could hold. So an enrolment of a scheme nothing on this machine sends is the reader's statement
+    // about their deployment, not a malformed value: it is accepted and simply matches nothing.
+    const dataRoot = await document(["[connection]", 'trusted_client_origins = ["mailto://reader.example"]']);
+
+    expect(configuredTrustedClientOrigins(dataRoot)).toEqual(["mailto://reader.example"]);
+  });
+
   it("refuses a value that is not a list of origins", async () => {
     // `docs/views/app-configuration.md` §Configuration file: "A value outside its declared range
     // is rejected rather than clamped." An enrolment that silently did nothing would leave the
