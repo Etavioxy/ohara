@@ -24,7 +24,7 @@ import { verificationTargetOf } from "../pi/provider-target.js";
 import { configuredProfile, DEFAULT_PROFILE_ID, DEFAULT_PROFILE_REF } from "./configured-profile.js";
 import { startupConfigurationFailure } from "./configuration-gate.js";
 import { resolveWorkspaceAssets } from "./workspace-assets.js";
-import { prepareAgentPathEntry } from "./agent-path-entry.js";
+import { prepareAgentPathEntry, interpreterScriptOf } from "./agent-path-entry.js";
 import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
 import type { ExtensionOperation } from "../pi/extensions.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
@@ -162,9 +162,15 @@ const dependencies: CliDependencies = {
     // — so prefixing here reaches every Agent shell command and nothing else on the machine.
     // The entry is not a manifest `bin`, which is what would have put it on the user's `PATH`.
     //
-    // `process.argv[1]` is the compiled entry point only when it is a file: a compiled binary
-    // resolves it inside the archive it was compiled into, where no interpreter could read it.
-    const mainScript = process.argv[1] !== undefined && existsSync(process.argv[1]) ? process.argv[1] : undefined;
+    // `process.argv[1]` is the script only when an interpreter is what runs this entry. A
+    // compiled binary reports the script inside the archive it was compiled into — a path that
+    // resolves for the binary itself and nowhere else — so passing it on would make the entry
+    // fail with `unknown subcommand: /$bunfs/root/ohara`.
+    const mainScript = interpreterScriptOf({
+      argv0: process.argv[0],
+      argv1: process.argv[1],
+      executablePath: process.execPath,
+    });
     prepareAgentPathEntry({
       runtimeDirectory: runtimeDirectory(),
       executablePath: process.execPath,

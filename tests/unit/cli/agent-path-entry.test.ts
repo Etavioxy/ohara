@@ -15,7 +15,7 @@ import { mkdtemp, readFile, rm, stat, writeFile, chmod } from "node:fs/promises"
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { prepareAgentPathEntry } from "../../../src/cli/agent-path-entry.js";
+import { interpreterScriptOf, prepareAgentPathEntry } from "../../../src/cli/agent-path-entry.js";
 
 const roots: string[] = [];
 
@@ -42,13 +42,11 @@ async function recordingExecutable(directory: string): Promise<string> {
 }
 
 /** Runs the prepared entry the way a shell would, with `PATH` as the host left it. */
-async function runEntry(
-  entryDirectory: string,
-  environment: NodeJS.ProcessEnv,
-  args: string[],
-): Promise<{ code: number | null; stdout: string }> {
+async function runEntry(environment: NodeJS.ProcessEnv, args: string[]): Promise<{ code: number | null; stdout: string }> {
   const { spawn } = await import("node:child_process");
   return new Promise((resolve) => {
+    // `_` by bare name: the point of the check is that the shell finds it on the `PATH` the host
+    // prepared, not that a path this test already knows works.
     const child = spawn("_", args, { env: environment, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     child.stdout.on("data", (chunk: Buffer) => {
@@ -56,7 +54,6 @@ async function runEntry(
     });
     child.on("error", () => resolve({ code: null, stdout: "" }));
     child.on("close", (code) => resolve({ code, stdout }));
-    void entryDirectory;
   });
 }
 
@@ -75,7 +72,7 @@ describe("prepareAgentPathEntry", () => {
       environment,
     });
 
-    const run = await runEntry(entryDirectory, environment, ["finance/tax/e-tax", "submit", "return.csv"]);
+    const run = await runEntry(environment, ["finance/tax/e-tax", "submit", "return.csv"]);
 
     // The entry is on the PATH this environment carries, and it reaches the host as `tool`.
     expect(run.stdout).toBe("tool\nfinance/tax/e-tax\nsubmit\nreturn.csv\n");
@@ -117,7 +114,7 @@ describe("prepareAgentPathEntry", () => {
       environment,
     });
 
-    const run = await runEntry(entryDirectory, environment, ["law/copyright/article-15"]);
+    const run = await runEntry(environment, ["law/copyright/article-15"]);
 
     expect(run.stdout).toBe("tool\nlaw/copyright/article-15\n");
   });
@@ -145,7 +142,7 @@ describe("prepareAgentPathEntry", () => {
       environment,
     });
 
-    const run = await runEntry(entryDirectory, environment, ["money/accounts", "list"]);
+    const run = await runEntry(environment, ["money/accounts", "list"]);
 
     // The stub drops its first argument the way `node <script>` consumes one, so what comes back
     // is the argv the host would see: `tool` and the caller's own arguments, with the script
@@ -198,5 +195,43 @@ describe("prepareAgentPathEntry", () => {
     const written = await readFile(join(entryDirectory, "_"), "utf8");
     expect(written).toContain("/opt/newer/ohara");
     expect(written).not.toContain("/opt/older/ohara");
+  });
+});
+
+/**
+ * Which script an interpreter was asked to run, from the two names it reports.
+ *
+ * A compiled executable is its own program: it reports `process.argv[0]` as the name it was
+ * invoked under and its own path as `process.execPath`. An interpreter running a script reports
+ * the interpreter for both, and the script in `process.argv[1]`.
+ *
+ * Getting this wrong is not cosmetic. Bun's compiled mode puts the script inside a virtual
+ * archive (`/$bunfs/root/ohara`) that exists only to that process, so an entry that passed it to
+ * the compiled binary would make it read the archive path as its subcommand:
+ * `{"code":"malformed_arguments","message":"unknown subcommand: /$bunfs/root/ohara"}`.
+ */
+describe("interpreterScriptOf", () => {
+  it("names no script when the executable is the program itself", () => {
+    // The observed names of a compiled binary: the launcher, its archive-internal script, and the
+    // real file it is running from.
+    expect(
+      interpreterScriptOf({ argv0: "bun", argv1: "/$bunfs/root/ohara", executablePath: "/Applications/O'Hara.app/Contents/Resources/ohara/ohara" }),
+    ).toBeUndefined();
+  });
+
+  it("names the script when an interpreter is what runs the entry", () => {
+    // The npm channel: `node .../dist/cli/main.js`, where the interpreter is both names.
+    expect(
+      interpreterScriptOf({
+        argv0: "/opt/homebrew/bin/node",
+        argv1: "/opt/homebrew/lib/node_modules/ohara/dist/cli/main.js",
+        executablePath: "/opt/homebrew/bin/node",
+      }),
+    ).toBe("/opt/homebrew/lib/node_modules/ohara/dist/cli/main.js");
+  });
+
+  it("names no script when the host was started with no arguments at all", () => {
+    expect(interpreterScriptOf({ argv0: "/usr/local/bin/ohara", argv1: undefined, executablePath: "/usr/local/bin/ohara" }))
+      .toBeUndefined();
   });
 });

@@ -53,6 +53,25 @@ function quote(argument: string): string {
 }
 
 /**
+ * The script an interpreter was asked to run, or undefined when the executable is the program.
+ *
+ * A compiled executable is its own program and reports its own path as `process.execPath`, with
+ * the name it was invoked under in `process.argv[0]`; an interpreter reports itself in both and
+ * puts the script in `process.argv[1]`. The two channels are told apart by that difference and
+ * not by "is `argv[1]` a file", because a compiled binary's `argv[1]` resolves *inside the
+ * archive it was compiled into* — it answers `true` to `existsSync`, and passing it on would make
+ * the binary read the archive path as its subcommand.
+ */
+export function interpreterScriptOf(names: {
+  argv0: string | undefined;
+  argv1: string | undefined;
+  executablePath: string;
+}): string | undefined {
+  if (names.argv1 === undefined) return undefined;
+  return names.argv0 === names.executablePath ? names.argv1 : undefined;
+}
+
+/**
  * Writes the entry and prefixes its directory onto `environment.PATH`.
  *
  * The rewrite is unconditional. A host that kept what an earlier one wrote would leave the entry
