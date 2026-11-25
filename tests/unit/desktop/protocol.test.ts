@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   HOST_ORIGIN_PLACEHOLDER,
@@ -5,6 +8,7 @@ import {
   WORKSPACE_ORIGIN,
   WORKSPACE_SCHEME,
   contentTypeOf,
+  readWithin,
   registerWorkspaceProtocol,
   assetPathOf,
 } from "../../../desktop/src/protocol.js";
@@ -111,6 +115,44 @@ describe("the file a request names", () => {
   });
 });
 
+describe("the file a request actually reaches", () => {
+  it("refuses a path that is a symlink out of the directory", async () => {
+    // Lexical containment decides where the path points; it does not decide what the file at that path
+    // is. A symlink inside the served directory turns `app://ohara/thing` into a read of whatever it
+    // names, which is the whole check undone by a file rather than by a path. The bundle is signed, so
+    // planting one is not a remote attack — but the handler is a file reader whose path a page chooses,
+    // and "resolved" is not the same claim as "inside".
+    const base = await mkdtemp(join(tmpdir(), "ohara-protocol-"));
+    try {
+      const served = join(base, "dist");
+      const outside = join(base, "secret.txt");
+      await mkdir(served);
+      await writeFile(outside, "not yours");
+      await writeFile(join(served, "index.html"), "document");
+      await symlink(outside, join(served, "link.html"));
+
+      await expect(readWithin(served, "app://ohara/link.html")).rejects.toThrow(/escapes/);
+      await expect(readWithin(served, "app://ohara/index.html")).resolves.toBe("document");
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a link that resolves to a directory, rather than reading it as bytes", async () => {
+    const base = await mkdtemp(join(tmpdir(), "ohara-protocol-"));
+    try {
+      const served = join(base, "dist");
+      await mkdir(served);
+      await writeFile(join(base, "x.txt"), "not yours");
+      await symlink(base, join(served, "up"));
+
+      await expect(readWithin(served, "app://ohara/up/x.txt")).rejects.toThrow(/escapes/);
+    } finally {
+      await rm(base, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("the host origin the page is told", () => {
   const directory = "/bundle/Resources/ohara/app/dist";
 
@@ -124,6 +166,7 @@ describe("the host origin the page is told", () => {
         },
       },
       assetsDirectory: directory,
+      realpath: async (path: string) => path,
       readFile: async (path: string) => Buffer.from(
         path.endsWith(".html")
           ? `<meta name="ohara-host-origin" content="${HOST_ORIGIN_PLACEHOLDER}" />`

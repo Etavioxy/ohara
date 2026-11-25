@@ -14,7 +14,7 @@
  * that resolves no document.
  */
 
-import { readFile } from "node:fs/promises";
+import { readFile, realpath } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 
 /**
@@ -95,6 +95,62 @@ export function assetPathOf(assetsDirectory: string, url: string): string {
   return target;
 }
 
+/**
+ * Reads the file a request names, refusing one that resolves out of the directory.
+ *
+ * Lexical containment and "the bytes are inside the directory" are two different claims, and
+ * `assetPathOf` only makes the first. A symlink inside the served directory makes the second false while
+ * the path looks contained, so the check is on the resolved target: `realpath` both sides and compare
+ * again. The bundle is signed, so planting a link in it is not a remote attack — but this handler is a
+ * file reader whose path a page chooses, and "resolved" is the claim worth making.
+ *
+ * Comparison happens on the real paths, not the requested one: comparing a real target against a
+ * lexical directory would refuse every legitimately-linked bundle and admit nothing.
+ */
+export async function resolvedAssetPathOf(
+  assetsDirectory: string,
+  url: string,
+  options: { realpath?(path: string): Promise<string> } = {},
+): Promise<string> {
+  const target = assetPathOf(assetsDirectory, url);
+  const resolveReal = options.realpath ?? realpath;
+  let resolvedDirectory: string;
+  let resolvedTarget: string;
+  try {
+    [resolvedDirectory, resolvedTarget] = await Promise.all([resolveReal(assetsDirectory), resolveReal(target)]);
+  } catch {
+    // Nothing to resolve is nothing to serve. It is not an escape: a missing file answers 404 through the
+    // same path as one whose link is broken, and reporting either as a refusal would say the request named
+    // something the origin will not serve.
+    throw new MissingAsset(target);
+  }
+  if (resolvedTarget !== resolvedDirectory && !resolvedTarget.startsWith(`${resolvedDirectory}${sep}`)) {
+    throw new Error(`${url} escapes the workspace asset directory`);
+  }
+  return resolvedTarget;
+}
+
+/**
+ * The bytes of the file a request names.
+ *
+ * One function for the check and the read, so the two cannot disagree about which file was checked —
+ * `readWithin` is what the tests call, and the handler calls the same resolution before reading.
+ */
+export async function readWithin(
+  assetsDirectory: string,
+  url: string,
+  options: { realpath?(path: string): Promise<string> } = {},
+): Promise<string> {
+  return readFile(await resolvedAssetPathOf(assetsDirectory, url, options), "utf8");
+}
+
+/** A request for a file that is not there, which the handler answers as 404 rather than as a refusal. */
+export class MissingAsset extends Error {
+  constructor(readonly path: string) {
+    super(`no asset at ${path}`);
+  }
+}
+
 /** The part of Electron's `protocol` this module uses. */
 export interface ProtocolSurface {
   registerSchemesAsPrivileged(schemes: {
@@ -110,6 +166,13 @@ export interface WorkspaceProtocolInput {
   assetsDirectory: string;
   /** Reads a file, so a test can answer without a bundle on disk. */
   readFile?(path: string): Promise<Uint8Array>;
+  /**
+   * Resolves a real path, so a test can answer without a bundle on disk.
+   *
+   * Paired with `readFile`: a harness that stubs the read and not this would be checked against whatever
+   * happens to exist at the stubbed path, which is a different bundle from the one the test describes.
+   */
+  realpath?(path: string): Promise<string>;
   /**
    * The host this window should address, read when a document is served.
    *
@@ -154,8 +217,13 @@ export function registerWorkspaceProtocol(input: WorkspaceProtocolInput): void {
   input.protocol.handle(WORKSPACE_SCHEME, async (request) => {
     let target: string;
     try {
-      target = assetPathOf(input.assetsDirectory, request.url);
+      // The path a request names, resolved and then checked again on the real target: a symlink inside
+      // the directory is the difference between "the path is inside" and "the bytes are inside".
+      target = await resolvedAssetPathOf(input.assetsDirectory, request.url, input.realpath === undefined ? {} : { realpath: input.realpath });
     } catch (error) {
+      if (error instanceof MissingAsset) {
+        return new Response(error.message, { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+      }
       // A refusal is a 400 rather than a 404: the request named something this origin will not serve,
       // and answering "not found" would say the file might exist under a path that does.
       return new Response((error as Error).message, { status: 400, headers: { "content-type": "text/plain; charset=utf-8" } });
