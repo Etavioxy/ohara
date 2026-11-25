@@ -6,20 +6,30 @@ import { ScenarioHost } from "../../../src/scenarios/scenario-host.js";
  *
  * The enrollment URL carries the pairing token in its fragment, so the token is read there and
  * exchanged like a browser does; nothing here mints a bearer the product would not.
+ *
+ * The host is closed on the setup path too. Everything after `open` is setup — the exchange can fail,
+ * and a host nobody holds afterwards is a listening socket the rest of this file cannot close, which is
+ * `docs/testing/AGENTS.md` §Fixtures own their resources. The caller's `finally` covers only what runs
+ * after this returns.
  */
 async function enrolled() {
   const host = await ScenarioHost.open({ packId: "recursive-work", seed: "fixed", port: 0 });
-  const enrollment = new URL(host.workspaceUrl());
-  const pairingToken = new URLSearchParams(enrollment.hash.slice(1)).get("pair");
-  const paired = await fetch(`${host.origin}/auth/exchange`, {
-    method: "POST", headers: { origin: host.origin, "content-type": "application/json" },
-    body: JSON.stringify({ token: pairingToken }),
-  });
-  const session = await paired.json() as { token: string };
-  const get = (path: string) => fetch(`${host.origin}${path}`, {
-    headers: { authorization: `Bearer ${session.token}`, origin: host.origin },
-  });
-  return { host, get };
+  try {
+    const enrollment = new URL(host.workspaceUrl());
+    const pairingToken = new URLSearchParams(enrollment.hash.slice(1)).get("pair");
+    const paired = await fetch(`${host.origin}/auth/exchange`, {
+      method: "POST", headers: { origin: host.origin, "content-type": "application/json" },
+      body: JSON.stringify({ token: pairingToken }),
+    });
+    const session = await paired.json() as { token: string };
+    const get = (path: string) => fetch(`${host.origin}${path}`, {
+      headers: { authorization: `Bearer ${session.token}`, origin: host.origin },
+    });
+    return { host, get };
+  } catch (error) {
+    await host.close();
+    throw error;
+  }
 }
 
 describe("factory-owned isolated scenario host", () => {
