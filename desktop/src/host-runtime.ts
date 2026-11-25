@@ -33,8 +33,14 @@ export interface HostRuntimeInput {
   displays(): readonly Display[];
   /** The identity-checked discovery, passed in so this module does not re-implement it. */
   discoverHost: typeof discover;
-  /** Where the host publishes. Defaults to the application's private runtime directory. */
-  runtimeDirectory?: string;
+  /**
+   * Where the host publishes its endpoint and credential.
+   *
+   * Required, and passed in by the caller that knows the data root: this module used to derive its own
+   * (`$XDG_RUNTIME_DIR` or `/tmp`), which is not a directory the host ever writes, so discovery read
+   * nothing while every stub agreed. `desktop/src/data-root.ts` is the one derivation.
+   */
+  runtimeDirectory: string;
   /** Restored window bounds, read from the persisted layout. */
   restoredBounds?: Rectangle;
   /** The layout store behind `viewState.read` and `viewState.write`. */
@@ -128,7 +134,7 @@ async function helloAt(origin: string, token: string | undefined): Promise<HostH
  * when it says the bridge does not define a second view model.
  */
 export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellRuntime> {
-  const directory = input.runtimeDirectory ?? defaultRuntimeDirectory();
+  const directory = input.runtimeDirectory;
   const sessionToken = input.sessionToken;
 
   const restored = input.restoredBounds;
@@ -203,11 +209,7 @@ export async function attachPlanOf(input: {
   }
 }
 
-/** The private runtime directory the host publishes into. */
-function defaultRuntimeDirectory(): string {
-  const base = process.env["XDG_RUNTIME_DIR"] ?? process.env["TMPDIR"] ?? "/tmp";
-  return join(base, "ohara");
-}
+
 
 /** Re-exported so the entry point does not import two modules for one concept. */
 export { discover as discoverHostIdentity };

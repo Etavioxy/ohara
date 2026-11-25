@@ -35,6 +35,8 @@ import { brokerFor, sessionTokenFrom as tokenFor } from "./session-credential.js
 import { attachPlanOf } from "./host-runtime.js";
 import { attachAuthorization } from "./header-injection.js";
 import { registerWorkspaceProtocol, WORKSPACE_ORIGIN } from "./protocol.js";
+import { dataRootOf, runtimeDirectoryOf } from "./data-root.js";
+import { homedir } from "node:os";
 import { readFile } from "node:fs/promises";
 
 /** The packaged application's own origin. A host origin is a data connection, never a document. */
@@ -52,9 +54,22 @@ function workspaceAssetsDirectory(): string {
   return join(process.resourcesPath, "ohara", "app", "dist");
 }
 
-/** The host's private runtime directory, where it publishes its endpoint and credential. */
+/**
+ * The host's private runtime directory, where it publishes its endpoint and credential.
+ *
+ * Derived from the data root rather than from Electron's `userData`: the host is a separate process that
+ * resolves its own root (`$OHARA_DATA_ROOT`, `$XDG_DATA_HOME`, or the home directory), and a shell that
+ * guessed a different one would read a directory nothing writes. `desktop/src/host-runtime.ts` had its own
+ * answer — `$XDG_RUNTIME_DIR` or `/tmp` — so discovery and the credential looked in two places, and the
+ * parent is not a place the host publishes into at all.
+ */
 function runtimeDirectory(): string {
-  return join(app.getPath("userData"), "runtime");
+  return runtimeDirectoryOf(homeDataRoot());
+}
+
+/** The data root this shell's host uses. */
+function homeDataRoot(): string {
+  return dataRootOf(process.env, homedir());
 }
 
 // The name the build actually emits. It was `preload.cjs` while the build wrote `preload.js`, so
@@ -215,6 +230,11 @@ async function start(): Promise<void> {
   const viewStateStore = await openViewStateStore(join(app.getPath("userData"), "view-state"));
 
   const runtime: ShellRuntime = await createHostRuntime({
+    // The one runtime directory, handed in rather than derived twice: `desktop/src/data-root.ts` derives
+    // it from the data root, and the broker reads the credential from the same place discovery reads the
+    // endpoint. `docs/storage.md` §Runtime directory has a discoverer read "the endpoint record and this
+    // file together".
+    runtimeDirectory: runtimeDirectory(),
     clampBounds,
     viewStateStore,
     sessionToken: async (origin) => sessionTokenFrom({ origin, broker }),
