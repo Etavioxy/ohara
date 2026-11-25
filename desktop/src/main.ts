@@ -35,6 +35,7 @@ import { readPublishedFrom } from "./endpoint-file.js";
 import { attachPlanOf } from "./host-runtime.js";
 import { attachAuthorization } from "./header-injection.js";
 import { registerWorkspaceProtocol, WORKSPACE_ORIGIN } from "./protocol.js";
+import { startupInOrder } from "./startup-order.js";
 import { dataRootOf, runtimeDirectoryOf } from "./data-root.js";
 import { homedir } from "node:os";
 import { spawn } from "node:child_process";
@@ -200,17 +201,22 @@ async function start(): Promise<void> {
   // one the window loads with.
   let hostOrigin: string | undefined;
 
-  // `docs/desktop-app.md` §Workspace origin: the scheme is registered "before any window is created",
-  // and registering after a window exists is equally ineffective — web storage is unavailable to the
-  // render layer under a non-standard scheme, so the failure is a workspace with nowhere to keep a
-  // draft.
-  registerWorkspaceProtocol({
-    protocol,
-    assetsDirectory: workspaceAssetsDirectory(),
-    hostOriginOf: () => hostOrigin,
+  // `docs/desktop-app.md` §Workspace origin: the scheme is registered "before any window is created", and
+  // registering after a window exists is equally ineffective — web storage is unavailable to the render layer
+  // under a non-standard scheme, so the failure is a workspace with nowhere to keep a draft.
+  // `startupInOrder` owns that sequence, so it is not a rule this function has to remember.
+  await startupInOrder({
+    registerScheme: () =>
+      registerWorkspaceProtocol({
+        protocol,
+        assetsDirectory: workspaceAssetsDirectory(),
+        hostOriginOf: () => hostOrigin,
+      }),
+    whenReady: () => app.whenReady(),
+    start: startAfterReady,
   });
 
-  await app.whenReady();
+  async function startAfterReady(): Promise<void> {
 
   // §Credentials on ordinary requests: the shell reads the host-only credential the host publishes in
   // its runtime directory, because "a native local client authenticates with it directly rather than
@@ -316,6 +322,7 @@ async function start(): Promise<void> {
     trayAvailable: false,
   });
   await viewStateStore.write(SHELL_SURFACE_SCOPE, { trayFallback: trayPlan.windowFallback });
+  }
 }
 
 void start();
