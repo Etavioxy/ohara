@@ -26,10 +26,11 @@ import {
  * `docs/build-and-distribution.md` §Desktop bundle fixes: `Resources/ohara/app/dist/`.
  */
 describe("the workspace scheme", () => {
-  it("is registered before anything can create a window", () => {
-    // The order is the rule. A registrar that returned a promise and let the caller `await` it after
-    // creating the window would satisfy "it is registered" and not "before any window exists", so the
-    // registration is synchronous and this asserts the call happened at all.
+  it("registers the scheme synchronously, as the only form the rule allows", () => {
+    // What this checks is that the registration is a call, not a promise: `registerWorkspaceProtocol` returns
+    // nothing, so no caller can `await` it after creating a window. The ordering itself — registration before
+    // any window — is a fact about `desktop/src/main.ts`, which that entry point's own check reads; asserting
+    // it here would need a window this module never creates.
     const registered: string[] = [];
     const protocol = {
       registerSchemesAsPrivileged(schemes: { scheme: string }[]) {
@@ -38,8 +39,7 @@ describe("the workspace scheme", () => {
       handle: () => undefined,
     };
 
-    registerWorkspaceProtocol({ protocol, assetsDirectory: "/bundle/app/dist" });
-
+    expect(registerWorkspaceProtocol({ protocol, assetsDirectory: "/bundle/app/dist" })).toBeUndefined();
     expect(registered).toEqual([WORKSPACE_SCHEME]);
   });
 

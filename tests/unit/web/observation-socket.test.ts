@@ -42,14 +42,31 @@ class ScriptedObservationTransport implements ObservationTransport {
   }
 }
 
+/**
+ * Every socket this file opened, so a failed expectation cannot leave one connected.
+ *
+ * `docs/testing/AGENTS.md` §Fixtures own their resources: removal happens "on every exit path, including setup
+ * failure". A socket closed after the assertions is closed only when the case reaches that line, and a socket
+ * left live keeps its reconnection timer — under fake timers that is a timer the next case inherits.
+ */
+const sockets: ObservationSocket[] = [];
+
+function openSocket(options: ConstructorParameters<typeof ObservationSocket>[0]): ObservationSocket {
+  const socket = new ObservationSocket(options);
+  sockets.push(socket);
+  return socket;
+}
+
 afterEach(() => {
+  // `close()` is idempotent, so a case that already closed its socket is unaffected.
+  for (const socket of sockets.splice(0)) socket.close();
   vi.useRealTimers();
 });
 
 describe("ObservationSocket reconnection", () => {
   it("sends an attachment requested during authentication exactly once", () => {
     const transport = new ScriptedObservationTransport();
-    const socket = new ObservationSocket({
+    const socket = openSocket({
       open: () => transport,
       reconnectDelayMs: 1_000,
     });
@@ -70,7 +87,7 @@ describe("ObservationSocket reconnection", () => {
     // the reader reading an execution it is no longer a recipient for.
     vi.useFakeTimers();
     const transports: ScriptedObservationTransport[] = [];
-    const socket = new ObservationSocket({
+    const socket = openSocket({
       open: () => {
         const transport = new ScriptedObservationTransport();
         transports.push(transport);
@@ -109,7 +126,7 @@ describe("ObservationSocket reconnection", () => {
     // the answer would be a refusal of a request the reader never made — the
     // reader attached to the new run would simply have no recipient.
     const transport = new ScriptedObservationTransport();
-    const socket = new ObservationSocket({ open: () => transport, reconnectDelayMs: 1_000 });
+    const socket = openSocket({ open: () => transport, reconnectDelayMs: 1_000 });
     socket.connect("http://host.test", "token");
     transport.receive({ type: "authenticated", principalId: "user-1" });
     socket.attach("run-1");
@@ -129,7 +146,7 @@ describe("ObservationSocket reconnection", () => {
     // reattaches without one. The selection belongs to the subscription that
     // attach restates, and the host has already forgotten the old one.
     const transport = new ScriptedObservationTransport();
-    const socket = new ObservationSocket({ open: () => transport, reconnectDelayMs: 1_000 });
+    const socket = openSocket({ open: () => transport, reconnectDelayMs: 1_000 });
     socket.connect("http://host.test", "token");
     transport.receive({ type: "authenticated", principalId: "user-1" });
     socket.attach("run-1");
@@ -151,7 +168,7 @@ describe("ObservationSocket reconnection", () => {
 
   it("drops a refused cursor and reattaches to the current run", () => {
     const transport = new ScriptedObservationTransport();
-    const socket = new ObservationSocket({
+    const socket = openSocket({
       open: () => transport,
       reconnectDelayMs: 1_000,
     });
@@ -171,7 +188,7 @@ describe("ObservationSocket reconnection", () => {
   it("reattaches with the latest cursor carried by the frame stream", async () => {
     vi.useFakeTimers();
     const transports: ScriptedObservationTransport[] = [];
-    const socket = new ObservationSocket({
+    const socket = openSocket({
       open: () => {
         const transport = new ScriptedObservationTransport();
         transports.push(transport);
@@ -204,7 +221,7 @@ describe("ObservationSocket reconnection", () => {
     // resolving every frame against an identity the host never sends.
     vi.useFakeTimers();
     const transports: ScriptedObservationTransport[] = [];
-    const socket = new ObservationSocket({
+    const socket = openSocket({
       open: () => {
         const transport = new ScriptedObservationTransport();
         transports.push(transport);
@@ -239,7 +256,7 @@ describe("ObservationSocket reconnection", () => {
     // still holding the execution it attached to would compare the two and
     // decide the selection was made elsewhere, restating nothing.
     const transport = new ScriptedObservationTransport();
-    const socket = new ObservationSocket({ open: () => transport, reconnectDelayMs: 1_000 });
+    const socket = openSocket({ open: () => transport, reconnectDelayMs: 1_000 });
     socket.connect("http://host.test", "token");
     transport.receive({ type: "authenticated", principalId: "user-1" });
     socket.attach("child-1");
@@ -263,7 +280,7 @@ describe("ObservationSocket reconnection", () => {
     // instead of scheduling a reconnect, so a caller can tell a transport that
     // failed from a link that was merely dropped.
     const transport = new ScriptedObservationTransport();
-    const socket = new ObservationSocket({ open: () => transport, reconnectDelayMs: 1_000 });
+    const socket = openSocket({ open: () => transport, reconnectDelayMs: 1_000 });
     socket.connect("http://host.test", "token");
     const frames = socket.frames()[Symbol.asyncIterator]();
 
@@ -294,7 +311,7 @@ describe("ObservationSocket reconnection", () => {
     // report "connecting" forever under the desktop, because there is no token for the renderer to pass.
     const transport = new ScriptedObservationTransport();
     const opened: string[] = [];
-    const socket = new ObservationSocket({
+    const socket = openSocket({
       open: (origin) => {
         opened.push(origin);
         return transport;

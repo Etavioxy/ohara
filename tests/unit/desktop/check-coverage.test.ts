@@ -64,6 +64,24 @@ describe("check coverage", () => {
     expect(unit).toContain("tests/unit");
   });
 
+  it("registers the workspace scheme before it awaits readiness or creates a window", async () => {
+    // `docs/desktop-app.md` §Workspace origin: the scheme "is registered as `standard` and `secure` before any
+    // window is created", and registering afterwards is equally ineffective. The order lives in one entry
+    // point, so it is read there: `registerWorkspaceProtocol` must be called before `app.whenReady()` and
+    // before any window exists, and no `createWindow` may precede it.
+    const main = await readFile(join(root, "desktop", "src", "main.ts"), "utf8");
+    const registered = main.indexOf("registerWorkspaceProtocol({");
+    const ready = main.indexOf("await app.whenReady()");
+    // The entry point reaches windows through `assembleShell`, which owns the construction.
+    const assembled = main.indexOf("assembleShell({");
+
+    expect(registered, "main.ts registers no workspace scheme").toBeGreaterThan(-1);
+    expect(ready, "main.ts never awaits readiness").toBeGreaterThan(-1);
+    expect(assembled, "main.ts never assembles the shell").toBeGreaterThan(-1);
+    expect(registered).toBeLessThan(ready);
+    expect(registered).toBeLessThan(assembled);
+  });
+
   it("names a preload file the build actually produces", async () => {
     // This was wrong: `main.ts` pointed at `preload.cjs` while the build emitted `preload.js`, so
     // the window loaded no preload and the renderer received no bridge. Every unit test of the
