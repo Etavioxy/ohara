@@ -1,4 +1,4 @@
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -196,26 +196,25 @@ describe("the publication a start waits for", () => {
 });
 
 describe("a runtime directory that is not there yet", () => {
-  it("creates it rather than failing to watch", async () => {
-    // A data root that was just created has no `runtime/`. `fs.watch` throws `ENOENT` on a path that does not
-    // exist, so watching first would make the ordinary first launch — a fresh profile, no host yet — the one case
-    // where the shell never notices its own host publish. The host creates this directory with the same mode
-    // (`src/host/endpoint.ts`), so either side may be the one that gets there first.
+  it("degrades to the deadline rather than rejecting the start", async () => {
+    // A data root that was just created has no `runtime/` until a host binds into it, and `fs.watch` throws
+    // `ENOENT` there. Provisioning belongs to the caller that owns the data root
+    // (`desktop/src/host-runtime.ts`), so what this module has to do is not turn a missing directory into a
+    // rejected start: the deadline is `undefined`, which the caller reads as a failed start and reports.
     const parent = await mkdtemp(join(tmpdir(), "ohara-watch-"));
     directories.push(parent);
-    const directory = join(parent, "runtime");
     vi.useFakeTimers();
 
-    const published = waitForPublicationOf({ directory, readPublished: async () => undefined, timeoutMs: 1_000 }, 77);
+    const published = waitForPublicationOf(
+      { directory: join(parent, "runtime"), readPublished: async () => undefined, timeoutMs: 1_000 },
+      77,
+    );
     await vi.advanceTimersByTimeAsync(1_000);
 
     await expect(published).resolves.toBeUndefined();
-    expect((await stat(directory)).isDirectory()).toBe(true);
   });
 
   it("still ends the wait when the directory cannot be watched at all", async () => {
-    // The tolerance is not a promise that a watch exists: a directory this process cannot open leaves the wait on
-    // its deadline, which is `undefined` and therefore a failed start rather than a hang.
     vi.useFakeTimers();
     const published = waitForPublicationOf(
       {

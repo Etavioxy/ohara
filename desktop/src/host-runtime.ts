@@ -12,6 +12,7 @@
  * that take their inputs as arguments.
  */
 
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
 import { discoverHost as discover, type HostHello } from "./host-discovery.js";
@@ -113,6 +114,11 @@ async function helloAt(origin: string, token: string | undefined): Promise<HostH
  */
 export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellRuntime> {
   const directory = input.runtimeDirectory;
+  // `docs/storage.md` §Runtime directory: `runtime/` "with mode `0700`" is where a host publishes. The shell
+  // reads it by the same path, and on a first launch nothing has created it yet — `fs.watch` on a missing
+  // directory throws `ENOENT`, so the watch meant to learn about the new host would be the thing that failed.
+  // Creating it here rather than in the watcher keeps the data root with the module that owns it.
+  await mkdir(directory, { recursive: true, mode: 0o700 });
   const sessionToken = input.sessionToken;
   /**
    * One handshake, used by discovery and by the start path.

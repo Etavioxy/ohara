@@ -17,6 +17,35 @@ const root = join(import.meta.dirname, "..", "..", "..");
  * that the configuration names the right files at the right level, and that the build command produces them
  * first.
  */
+/**
+ * The scalar a YAML line holds, without its quoting.
+ *
+ * The configuration quotes anything starting with `!` — `- '!src'` — because the character is a tag indicator.
+ * A reader that compares the raw text against `!src` fails to match, and the check that uses it passes for the
+ * wrong reason: this is exactly how the exclusion assertion was vacuous before.
+ */
+function scalarOf(raw: string): string {
+  const value = raw.replace(/\s+#.*$/, "").trim();
+  const quoted = /^'(.*)'$/.exec(value) ?? /^"(.*)"$/.exec(value);
+  return (quoted?.[1] ?? value).trim();
+}
+
+/** The list items under one top-level key, as the values they name. */
+function entriesUnder(config: string, key: string): string[] {
+  const block = new RegExp(`^${key}:\\s*$`, "m").test(config) ? config.split(new RegExp(`^${key}:\\s*$`, "m"))[1] ?? "" : "";
+  const items: string[] = [];
+  for (const line of block.split("\n")) {
+    const item = /^\s*-\s*(.*)$/.exec(line);
+    if (item === null) {
+      // A blank line or a comment does not end the list; a new top-level key does.
+      if (/^\S/.test(line) && line.trim() !== "") break;
+      continue;
+    }
+    items.push(scalarOf(item[1]!));
+  }
+  return items;
+}
+
 describe("the desktop bundle", () => {
   async function bundleConfiguration(): Promise<string> {
     return await readFile(join(root, "desktop", "electron-builder.yml"), "utf8");
@@ -45,18 +74,19 @@ describe("the desktop bundle", () => {
     );
   });
 
-  it("carries no source, tests or documents into the bundle", async () => {
+  it("excludes source, tests and documents from the bundle", async () => {
     // §Desktop bundle: "the bundle carries no `src/`, `tests/` or `docs/`". The npm package ships them as
     // implementation contracts; the application must not.
-    const config = await bundleConfiguration();
-    const files = /files:\s*\n((?:\s*-\s*.*\n)+)/.exec(config)?.[1] ?? "";
+    //
+    // Asserted as the presence of the exclusions rather than as the absence of the names. The version before this
+    // one looked for a line naming a directory and did not strip YAML's quotes, so `- '!src'` went unmatched and
+    // the check passed whether the exclusion was there or not — the failure shape this repository keeps finding,
+    // a test whose assertion cannot disagree with the code.
+    const entries = entriesUnder(await bundleConfiguration(), "files");
 
-    expect(files, "the bundle declares no file list").not.toBe("");
-    for (const forbidden of ["src", "tests", "docs"]) {
-      // A negation of the form `!...` is how electron-builder excludes a path; a positive entry would include it.
-      expect(new RegExp(`^\\s*-\\s*!?\\s*${forbidden}`, "m").test(files), `the bundle mentions ${forbidden}`).toBe(
-        false,
-      );
+    for (const excluded of ["src", "tests", "docs"]) {
+      // An entry starting with `!` is an exclusion in electron-builder's file list.
+      expect(entries, `the bundle does not exclude ${excluded}`).toContain(`!${excluded}`);
     }
   });
 
@@ -101,5 +131,23 @@ describe("the desktop bundle", () => {
 
     expect(host.isFile()).toBe(true);
     expect(workspace).toContain("ohara-host-origin");
+  });
+});
+
+describe("the exclusion check itself", () => {
+  it("reads a quoted YAML scalar as the value it names", () => {
+    // The reader is part of the check, so it is checked: the version this replaced compared raw text and could
+    // not match `- '!src'`, which is how the bundle assertions passed whether the exclusions were there or not.
+    // The argument is what follows `- `, which is how `entriesUnder` calls it.
+    expect(scalarOf("'!src'")).toBe("!src");
+    expect(scalarOf('"!tests"')).toBe("!tests");
+    expect(scalarOf("dist/**   # the compiled shell")).toBe("dist/**");
+    expect(scalarOf("package.json")).toBe("package.json");
+  });
+
+  it("stops at the next top-level key", () => {
+    const config = ["files:", "  - dist/**", "  - '!src'", "mac:", "  identity: null"].join("\n");
+
+    expect(entriesUnder(config, "files")).toEqual(["dist/**", "!src"]);
   });
 });

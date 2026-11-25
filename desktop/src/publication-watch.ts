@@ -11,7 +11,7 @@
  * extra read and nothing else.
  */
 
-import { mkdirSync, watch } from "node:fs";
+import { watch } from "node:fs";
 import type { PublishedEndpoint } from "./endpoint-file.js";
 
 export interface PublicationWatchInput {
@@ -88,13 +88,12 @@ export async function waitForPublicationOf(
 /**
  * `fs.watch` on the runtime directory, narrowed to the one event this needs.
  *
- * The directory is created first. `fs.watch` throws `ENOENT` on a path that does not exist, and a fresh data root
- * has no `runtime/` until a host binds into it — so the ordinary first launch would otherwise fail to watch the
- * one directory whose changes it is waiting for, and wait out the whole deadline. Creating it is what the host
- * does with the same mode (`src/host/endpoint.ts`), so either side may get there first.
+ * `fs.watch` throws `ENOENT` on a path that does not exist, which a watch opened before the directory is created
+ * reports as the rejected promise rather than as a missed change. The caller provisions the directory — the data
+ * root is its to own — and the throw is caught where the watch is opened, so a directory that is not there yet
+ * degrades the wait to its deadline instead of failing the start.
  */
 function defaultWatch(directory: string, onChange: () => void, onError: () => void): { close(): void } {
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
   const watcher = watch(directory, { persistent: false }, onChange);
   // A directory that disappears under the watch is a data root removed, not a host that will publish.
   watcher.on("error", onError);

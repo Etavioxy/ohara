@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -27,6 +27,30 @@ const clamp = (bounds: { x: number; y: number; width: number; height: number }) 
  * `src/host/server.ts`'s `#handleHostHello` response, not shapes invented here.
  */
 describe("createHostRuntime", () => {
+  it("creates the runtime directory a first launch has not got yet", async () => {
+    // `docs/storage.md` §Runtime directory: `runtime/` "with mode `0700`" is where a host publishes, and on a
+    // fresh data root nothing has created it. The shell watches that directory to learn when its own host
+    // appears, and `fs.watch` throws `ENOENT` on a path that is not there — so a shell that did not create it
+    // would fail to watch the one directory whose changes it is waiting for.
+    const parent = await root();
+    const directory = join(parent, "runtime");
+
+    await createHostRuntime({
+      clampBounds: clamp,
+      displays: () => [],
+      discoverHost: async () => undefined,
+      runtimeDirectory: directory,
+      dataRoot: parent,
+      hostBinaryPath: "/bundle/ohara",
+      spawnHost: () => ({ pid: 1, on: () => undefined, kill: () => undefined }),
+    });
+
+    const created = await stat(directory);
+    expect(created.isDirectory()).toBe(true);
+    // The mode is part of the contract, not a detail: another account on the machine must not read it.
+    expect(created.mode & 0o777).toBe(0o700);
+  });
+
   it("reads the endpoint the host publishes", async () => {
     // `src/host/endpoint.ts` writes `endpoint.json` — not `host.json`, which this module invented
     // and which no host writes. The failure mode is silent: discovery simply finds nothing.
