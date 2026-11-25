@@ -48,6 +48,7 @@ import {
   type ResolvedChildResult,
 } from "../run/resume-input.js";
 import { CredentialStore } from "../storage/credentials.js";
+import { HiddenInputCancelled, readHiddenLine } from "./hidden-input.js";
 import { sessionFileIdentity } from "../pi/session-file.js";
 import { publishStoredEvents } from "../host/observation-events.js";
 
@@ -2631,7 +2632,7 @@ const dependencies: CliDependencies = {
         nextCommand: "ohara onboard --non-interactive --accept-risk --provider <id> --model <id> --credential-stdin",
       };
     }
-    const terminal = createInterface({ input: process.stdin, output: process.stdout });
+    let terminal = createInterface({ input: process.stdin, output: process.stdout });
     try {
       // §Flow: seven steps, one question at a time. The data root is shown and confirmed
       // rather than asked for as a path, because a user who has just installed O'Hara does
@@ -2666,17 +2667,27 @@ const dependencies: CliDependencies = {
         // it for a token".
         credential = result.code;
       } else {
-        // `readline` echoes, so a pasted key is read from standard input in
-        // non-interactive mode; here the run says how, rather than showing the value.
-        terminal.write("Paste the key on standard input when prompted by your shell, or use --non-interactive.\n");
-        return {
-          profileId: DEFAULT_PROFILE_ID,
-          model: "",
-          outcome: "interactive_paste_pending",
-          error: { code: "paste_needs_non_interactive", message: "Pasting is read from standard input, which this terminal cannot hide." },
-          latencyMs: 0,
-          nextCommand: "ohara onboard --non-interactive --accept-risk --provider <id> --model <id> --credential-stdin",
-        };
+        // §Credential: "Pasting a key reads without echo." `readline` echoes, so the paste
+        // cannot be asked through it: the interface is closed for the read and reopened
+        // after, because a terminal left in raw mode would swallow the next question's
+        // echo and its line editing. The prompt goes to the stream rather than through the
+        // closed interface, which refuses to write once it is closed.
+        terminal.close();
+        process.stdout.write("Paste the key: ");
+        try {
+          credential = await readHiddenLine({ input: process.stdin, output: process.stdout });
+        } catch (error) {
+          if (!(error instanceof HiddenInputCancelled)) throw error;
+          return {
+            profileId: DEFAULT_PROFILE_ID,
+            model: "",
+            outcome: "failed",
+            error: { code: "credential_cancelled", message: "The credential was not entered." },
+            latencyMs: 0,
+            nextCommand: "ohara onboard",
+          };
+        }
+        terminal = createInterface({ input: process.stdin, output: process.stdout });
       }
       const model = (await terminal.question("Model: ")).trim();
       terminal.write("Inputs: About Me and Whither are files you can edit at any time.\n");
