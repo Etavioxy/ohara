@@ -24,14 +24,13 @@ import { assembleShell, type ElectronShell, type ShellRuntime } from "./shell.js
 import { activationOf } from "./notification-activation.js";
 import { notificationBody } from "./notifications.js";
 import { planTray } from "./tray-surface.js";
-import { sessionTokenFrom } from "./session-credential.js";
 import type { SessionBroker } from "./session-credential.js";
 import { openViewStateStore } from "./view-state-store.js";
 import { attentionOf } from "./tray.js";
 import { clampBounds } from "./window-bounds.js";
 import { discoverHost } from "./host-discovery.js";
 import { createHostRuntime } from "./host-runtime.js";
-import { brokerFor, sessionTokenFrom as tokenFor } from "./session-credential.js";
+import { brokerFor, sessionTokenFrom } from "./session-credential.js";
 import { attachPlanOf } from "./host-runtime.js";
 import { attachAuthorization } from "./header-injection.js";
 import { registerWorkspaceProtocol, WORKSPACE_ORIGIN } from "./protocol.js";

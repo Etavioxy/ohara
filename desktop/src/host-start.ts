@@ -17,8 +17,6 @@
  *   caller's next step is the same for all three: report no host.
  */
 
-import { spawn as spawnProcess } from "node:child_process";
-
 /** Whether a process with this pid exists. `EPERM` means it exists and belongs to someone else. */
 function processIsAlive(pid: number): boolean {
   try {
