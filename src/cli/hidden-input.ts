@@ -44,13 +44,6 @@ export class HiddenInputCancelled extends Error {
   }
 }
 
-const CARRIAGE_RETURN = 0x0d;
-const LINE_FEED = 0x0a;
-const BACKSPACE = 0x7f;
-const BACKSPACE_ALTERNATE = 0x08;
-const END_OF_TRANSMISSION = 0x04;
-const INTERRUPT = 0x03;
-
 /**
  * Reads one line with the terminal's echo off.
  *
@@ -68,6 +61,9 @@ export function readHiddenLine(terminal: HiddenInputTerminal): Promise<string> {
     setRawMode?.(true);
 
     let value = "";
+    // One decoder per read, and stateful: a character split across two chunks is carried
+    // to the next chunk rather than turned into replacement characters.
+    const decoder = new TextDecoder("utf-8");
 
     const finish = (outcome: "resolve" | "reject"): void => {
       input.off("data", onData);
@@ -81,26 +77,31 @@ export function readHiddenLine(terminal: HiddenInputTerminal): Promise<string> {
     };
 
     const onData = (chunk: Buffer): void => {
-      for (const byte of chunk) {
-        if (byte === CARRIAGE_RETURN || byte === LINE_FEED) {
+      // Decoded rather than read byte by byte: a multi-byte character can be split
+      // across two chunks, and `stream: true` is what carries the partial sequence to the
+      // next one instead of turning it into replacement characters.
+      for (const character of decoder.decode(chunk, { stream: true })) {
+        if (character === "\r" || character === "\n") {
           finish("resolve");
           return;
         }
-        if (byte === INTERRUPT) {
+        if (character === "\u0003") {
           finish("reject");
           return;
         }
         // End of transmission on an empty value is the user saying there is nothing to
         // type, which is a cancellation; anywhere else it ends the line it terminates.
-        if (byte === END_OF_TRANSMISSION) {
+        if (character === "\u0004") {
           finish(value.length === 0 ? "reject" : "resolve");
           return;
         }
-        if (byte === BACKSPACE || byte === BACKSPACE_ALTERNATE) {
-          value = value.slice(0, -1);
+        if (character === "\u007f" || character === "\b") {
+          // By code point, not by code unit: deleting half a character would store a
+          // string the user never typed.
+          value = [...value].slice(0, -1).join("");
           continue;
         }
-        value += String.fromCharCode(byte);
+        value += character;
       }
     };
 
