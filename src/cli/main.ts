@@ -33,6 +33,7 @@ import {
   configuredDiagnosticRetention,
   configuredGoalRoundCeiling,
   configuredPort,
+  configuredTrustedClientOrigins,
   configuredRcloneRemote,
   configuredRecursionLimits,
   DEFAULT_PORT,
@@ -170,6 +171,9 @@ const dependencies: CliDependencies = {
     const { hostIdentity } = await import("../host/host-identity.js");
     const { SessionHistory } = await import("../host/session-history.js");
     const { InMemoryPairingTokens } = await import("../host/pairing.js");
+    // The one issuer this run uses, kept so the address `serve` prints carries a token that
+    // `POST /auth/exchange` will actually consume.
+    const pairing = new InMemoryPairingTokens();
 
     // First run writes the two input placeholders and the configuration file.
     // An existing file is never overwritten: the placeholder is guidance for a
@@ -2090,11 +2094,15 @@ const dependencies: CliDependencies = {
     const server = new HostServer({
       port: options.port ?? configuredPort(dataRoot()) ?? DEFAULT_PORT,
       control,
+      // `docs/views/app-configuration.md` §Sections puts trusted origins in Connection, and the
+      // document is what the host reads. The desktop's fixed application origin is what a user
+      // enrols here; without it the shell reaches an endpoint that is present but refuses it.
+      trustedClientOrigins: configuredTrustedClientOrigins(dataRoot()),
       runtimeDirectory: runtimeDirectory(),
       store,
       // The browser obtains its session token by exchanging a one-time pairing
       // token, so the host must be able to issue and consume them.
-      pairing: new InMemoryPairingTokens(),
+      pairing,
       // `docs/host-connection-protocol.md` §HTTP surface: `POST /api/search` is
       // Unified Search. The composition supplies the same index the CLI search
       // reads, so a client and the CLI do not answer from different projections.
@@ -2152,6 +2160,10 @@ const dependencies: CliDependencies = {
       store,
       cursors,
       origin: published.origin,
+      // The same origin decision the HTTP surface uses: an enrolled client origin that reaches
+      // `/api/requests` must reach its own live connection too, or the workspace loads and then
+      // reports no host.
+      originTrust: server.originTrust,
       // The host's own local credential is the only bearer token it issues, so a
       // token that matches it authenticates as the host user.
       authenticate: (token) => (token === server.credential ? "host-user" : undefined),
@@ -2202,10 +2214,18 @@ const dependencies: CliDependencies = {
     };
     process.once("SIGINT", shutdown);
     process.once("SIGTERM", shutdown);
+    // `docs/run-lifecycle.md` §Run Executable: `workspaceUrl` "carries a pairing token, so a
+    // browser or a command-line user opens the workspace without assembling a pairing itself. It
+    // appears only when this run issued a token." This run issued one, so the address is reported
+    // with it; an endpoint that already existed returns earlier and reports `alreadyRunning`
+    // instead, because it issued none of its own.
+    const { workspaceUrlOf } = await import("./serve-report.js");
+    const workspaceUrl = workspaceUrlOf(published.origin, pairing.issue());
     return {
       origin: published.origin,
       port: published.port,
       instanceId: published.instanceId,
+      ...(workspaceUrl === undefined ? {} : { workspaceUrl }),
     };
   },
 

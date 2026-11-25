@@ -33,6 +33,16 @@ export interface ObservationEndpointOptions {
   cursors: CursorCodec;
   /** The origin the host actually bound, used for the upgrade check. */
   origin: string;
+  /**
+   * The origin decision, when the host has one to share.
+   *
+   * `docs/host-connection-protocol.md` §Discovery and trust: "An observation connection runs
+   * the same decision at upgrade". A host that enrolled a client origin admits its HTTP
+   * requests, so it must admit that origin's upgrade too — otherwise the browser loads the
+   * workspace and its live connection is refused, which reads as a host that broke. Absent
+   * means the endpoint answers for its own origin alone, which is what a harness wants.
+   */
+  originTrust?: { admits(origin: string | undefined): boolean };
   /** Resolves the principal for a bearer token; undefined means unauthenticated. */
   authenticate(token: string): string | undefined;
   /** Reports whether a principal may observe a run. */
@@ -290,7 +300,17 @@ export class ObservationEndpoint {
   }
 
   #acceptUpgrade(request: IncomingMessage): boolean {
-    if (request.headers.origin !== this.#options.origin) return false;
+    // The same decision the HTTP surface makes, when the host shared one: an enrolled client
+    // origin was admitted there, so refusing its upgrade here would be a different answer to the
+    // same question. `docs/host-connection-protocol.md` §Discovery and trust has a refused upgrade
+    // "establish no connection" and return no authentication error — the origin check is not an
+    // authentication failure, so this returns false before any frame is written.
+    const origin = request.headers.origin;
+    if (this.#options.originTrust !== undefined) {
+      if (origin === undefined || !this.#options.originTrust.admits(origin)) return false;
+    } else if (origin !== this.#options.origin) {
+      return false;
+    }
     const host = request.headers.host;
     if (host === undefined) return false;
     const hostname = host.split(":")[0] ?? "";

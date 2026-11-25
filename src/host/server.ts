@@ -11,6 +11,7 @@ import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { extname, join, normalize, resolve } from "node:path";
 import { HostEndpoint, type PublishedEndpoint } from "./endpoint.js";
+import { originTrustOf, type OriginTrust } from "./origin-trust.js";
 import type { ExecutionStore } from "../storage/execution-store.js";
 import type { PolicyStore } from "../storage/policies.js";
 import type { DiagnosticStore, RecordedOutcome } from "../storage/diagnostics.js";
@@ -121,6 +122,15 @@ export interface HostServerOptions {
    */
   configurationRevision?(): string;
   /**
+   * Client origins this host admits besides its own.
+   *
+   * `docs/host-connection-protocol.md` §Discovery and trust: enrolled origins are matched
+   * exactly against `trustedClientOrigins`, and everything else is refused with
+   * `forbidden_origin`. Configuration rather than a flag, because the desktop's fixed
+   * application origin is what a user enrols.
+   */
+  trustedClientOrigins?: readonly string[];
+  /**
    * The configuration document, when the host has one to serve.
    *
    * `docs/host-connection-protocol.md` §HTTP surface lists both the read and the
@@ -198,6 +208,13 @@ export class HostServer {
    * describes outlives any one request; the data root is its home when one is named.
    */
   readonly #hostId: string;
+  /**
+   * The origin decision, built once because the same set answers HTTP and observation.
+   *
+   * It is created in `listen()` rather than in the constructor: the host's own origin is
+   * whatever port it actually bound, which is not known until the socket is open.
+   */
+  #trust: OriginTrust | undefined;
 
   constructor(options: HostServerOptions) {
     this.#options = options;
@@ -210,6 +227,12 @@ export class HostServer {
 
   async listen(): Promise<PublishedEndpoint> {
     const published = await this.#endpoint.listen();
+    this.#trust = originTrustOf({
+      ownOrigin: published.origin,
+      ...(this.#options.trustedClientOrigins === undefined
+        ? {}
+        : { trustedClientOrigins: this.#options.trustedClientOrigins }),
+    });
     const server = this.#endpoint.server!;
     server.on("request", (request, response) => {
       void this.#handle(request, response, published.origin);
@@ -221,6 +244,17 @@ export class HostServer {
   /** The underlying HTTP server, used to install the observation upgrade handler. */
   get server(): Server | undefined {
     return this.#server;
+  }
+
+  /**
+   * The origin decision this host made, for the observation endpoint.
+   *
+   * The upgrade runs the same decision as an HTTP request; handing the endpoint this object
+   * rather than its own copy is what makes "the same decision" literally true.
+   */
+  get originTrust(): OriginTrust {
+    if (this.#trust === undefined) throw new Error("the host has not bound yet, so it has no origin to trust");
+    return this.#trust;
   }
 
   /** The host-only local credential a CLI client authenticates with. */
@@ -241,11 +275,46 @@ export class HostServer {
       return;
     }
 
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      if (request.headers.origin !== origin) {
-        this.#json(response, 403, { code: "forbidden_origin", message: "the request origin does not match" });
+    // `docs/host-connection-protocol.md` §Discovery and trust: the host's own origin is
+    // always allowed, an enrolled client origin is matched exactly, anything else is refused.
+    // A request that carries no Origin is not a browser request — the CLI sends none and
+    // authenticates with the host-only credential — so it is admitted to the same
+    // authentication the rest of the surface applies, not treated as a trusted origin.
+    const requestOrigin = request.headers.origin;
+    if (requestOrigin !== undefined && requestOrigin !== "null" && !this.originTrust.admits(requestOrigin)) {
+      this.#json(response, 403, { code: "forbidden_origin", message: "the request origin is not enrolled" });
+      return;
+    }
+    // A mutation must come from an origin this host trusts. `null` is not one: a sandboxed
+    // frame and a `file://` page both send it, and the document says it is not a desktop
+    // identity.
+    if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS") {
+      if (requestOrigin === undefined || requestOrigin === "null") {
+        this.#json(response, 403, { code: "forbidden_origin", message: "a mutation requires a trusted origin" });
         return;
       }
+    }
+    // The reply an enrolled origin receives names it, because a browser will not hand the body
+    // back without this header. Set before any route so every answer carries it, including the
+    // refusals — a 403 with no header is what a browser reports as a network failure rather than
+    // as the refusal the host meant.
+    if (requestOrigin !== undefined && requestOrigin !== "null") {
+      for (const [name, value] of Object.entries(this.originTrust.responseHeadersFor(requestOrigin))) {
+        response.setHeader(name, value);
+      }
+    }
+    if (request.method === "OPTIONS") {
+      // A preflight is answered for an enrolled origin and is not a request of its own: it
+      // carries no bearer token, has no effect, and is answered before any routing.
+      const headers = this.originTrust.preflightHeadersFor(requestOrigin);
+      if (Object.keys(headers).length === 0) {
+        this.#json(response, 403, { code: "forbidden_origin", message: "the request origin is not enrolled" });
+        return;
+      }
+      for (const [name, value] of Object.entries(headers)) response.setHeader(name, value);
+      response.writeHead(204);
+      response.end();
+      return;
     }
 
     // The pairing exchange is how a browser obtains a token, so it cannot itself

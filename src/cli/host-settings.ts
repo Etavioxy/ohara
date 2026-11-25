@@ -139,3 +139,27 @@ export function configuredDiagnosticRetention(dataRoot: string): number | undefi
   const entries = (diagnostics as Record<string, unknown>)["max_entries"];
   return typeof entries === "number" && Number.isSafeInteger(entries) && entries > 0 ? entries : undefined;
 }
+
+/**
+ * The client origins the document enrols, or none.
+ *
+ * `docs/views/app-configuration.md` §Sections puts "trusted origins" in the Connection section:
+ * `server.trustedClientOrigins` in the payload, `[connection] trusted_client_origins` in the
+ * file. A value that is not an array of strings is refused rather than skipped — an enrolment
+ * that silently did nothing would leave a client refused with no way to see why.
+ *
+ * Each entry is used as written and matched exactly: `docs/host-connection-protocol.md`
+ * §Discovery and trust has an enrolment be "a whole origin, scheme and port included, and the
+ * comparison does no prefix matching". Normalizing here — lower-casing, dropping a trailing
+ * slash — would make a value match something the user did not write.
+ */
+export function configuredTrustedClientOrigins(dataRoot: string): string[] {
+  const connection = new ConfigurationFileService(dataRoot).read().value["connection"];
+  if (typeof connection !== "object" || connection === null) return [];
+  const origins = (connection as Record<string, unknown>)["trusted_client_origins"];
+  if (origins === undefined) return [];
+  if (!Array.isArray(origins) || origins.some((origin) => typeof origin !== "string")) {
+    throw new Error(`[connection] trusted_client_origins must be a list of origins, not ${JSON.stringify(origins)}`);
+  }
+  return origins as string[];
+}
