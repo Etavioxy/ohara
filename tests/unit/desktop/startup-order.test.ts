@@ -26,9 +26,10 @@ describe("startup order", () => {
     expect(events).toEqual(["scheme", "ready", "start"]);
   });
 
-  it("does not start when readiness never arrives", async () => {
-    // A window created in a process whose scheme was not registered is the failure the order exists to prevent,
-    // so a rejected readiness has to end startup rather than fall through to it.
+  it("does not start when readiness rejects", async () => {
+    // The failure branch of the same order: readiness that never completes is a process that cannot start at
+    // all, so the check here is the one that is observable — a rejected readiness ends startup and the final
+    // step never runs. A window created in a process whose scheme was not registered is what that prevents.
     const events: string[] = [];
 
     await expect(
