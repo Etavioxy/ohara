@@ -17,11 +17,67 @@
  * state what Pi's catalog carries without standing up a runtime.
  */
 
-import { getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
+import { builtinProviders, getBuiltinModels, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
 
 /** The provider ids Pi's catalog serves. */
 export function cataloguedProviders(): string[] {
   return getBuiltinProviders();
+}
+
+/**
+ * One provider as the catalog declares it: its name, its endpoint and which auth methods it has.
+ *
+ * `docs/onboarding.md` §Credential: the choices come "from the provider's own `auth` declaration in the
+ * catalog, not from a table this command keeps". Reading them here is what makes that possible: the
+ * declaration says whether browser sign-in exists for this provider, and the display name and label are
+ * the catalog's own words rather than a second name invented by the command.
+ */
+export interface CataloguedProvider {
+  readonly id: string;
+  /** The catalog's display name, e.g. `Anthropic`. */
+  readonly name: string;
+  /** Whether the provider declares a key it can be given. */
+  readonly acceptsApiKey: boolean;
+  /** Whether the provider declares an OAuth flow, and the words its choice carries. */
+  readonly oauth?: { readonly label: string; readonly isSubscription: boolean };
+  /**
+   * Whether the provider carries its own endpoint.
+   *
+   * A provider without one reaches an account or a deployment the person has to have made already —
+   * `amazon-bedrock`, `azure`, `google-vertex` and the gateways. The order the list is presented in
+   * puts these last, so the common case is a row rather than a search result.
+   */
+  readonly carriesEndpoint: boolean;
+  /** How many chat models the catalog lists for it. */
+  readonly modelCount: number;
+}
+
+export function cataloguedProviderEntries(): CataloguedProvider[] {
+  return builtinProviders().map((provider) => {
+    const oauth = provider.auth?.oauth;
+    return {
+      id: provider.id,
+      name: provider.name,
+      acceptsApiKey: provider.auth?.apiKey !== undefined,
+      ...(oauth === undefined
+        ? {}
+        : {
+            oauth: {
+              // The selector label where the provider sets one, and its display name where it does not:
+              // Anthropic sets no `loginLabel`, so its choice reads `Anthropic (Claude Pro/Max)`.
+              label: oauth.loginLabel ?? oauth.name,
+              isSubscription: oauth.isSubscription === true,
+            },
+          }),
+      carriesEndpoint: provider.baseUrl !== undefined,
+      modelCount: provider.getModels().length,
+    };
+  });
+}
+
+/** The catalog entry for one provider id, or `undefined` when the catalog does not carry it. */
+export function cataloguedProvider(providerId: string): CataloguedProvider | undefined {
+  return cataloguedProviderEntries().find((entry) => entry.id === providerId);
 }
 
 /**
@@ -37,7 +93,6 @@ export function cataloguedModels(provider: string): string[] {
   const served = getBuiltinModels(provider as Parameters<typeof getBuiltinModels>[0]);
   return served.map((entry) => entry.id);
 }
-
 /**
  * How far two names are apart, edit by edit.
  *
