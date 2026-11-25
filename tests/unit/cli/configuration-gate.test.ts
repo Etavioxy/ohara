@@ -139,6 +139,9 @@ describe("the startup configuration gate", () => {
       "house-1",
     )).resolves.toBe("unusable-declaration");
 
+    // "Left to the launch" is only worth asserting beside the launch itself: this checks the gate's
+    // silence, and `tests/integration/pi/session-construction.test.ts` checks the port does refuse it —
+    // two observations, because an implementation that never refuses would satisfy either alone.
     expect(await gate(dataRoot, { OHARA_PROVIDER_IN_HOUSE: JSON.stringify(declared) })).toBeUndefined();
   });
 

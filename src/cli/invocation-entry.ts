@@ -42,11 +42,11 @@ if (path === undefined) {
         ?? join(resolveDataRoot(process.env, homedir(), process.env["OHARA_DATA_ROOT"]), "toolset"),
     );
     const entry = new InvocationEntry(view);
-    // The catalog's own declaration is what this entry point has: no execution is named, so no
-    // execution scope can be. `docs/tool-execution.md` §Invocation entry has `_` check the path against
-    // the execution's `commandPaths`, which stays unimplemented here rather than being faked by a scope
-    // derived from the same catalog that would admit everything.
-    const result = await entry.run(path, argv, view.declaredScope);
+    // No execution is named, so there is no execution scope to pass, and passing one derived from this
+    // catalog would admit by construction everything it lists. `docs/tool-execution.md` §Invocation entry
+    // has `_` check the path against the execution's `commandPaths`; that is unimplemented here, which is
+    // the phase's open gap rather than a check faked with a permissive scope.
+    const result = await entry.run(path, argv);
     if (result.kind === "category") {
       process.stdout.write(`${(result.children ?? []).join("\n")}\n`);
     } else {

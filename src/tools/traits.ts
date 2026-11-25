@@ -65,14 +65,21 @@ export function isDeclaredReadOnly(traits: CommandTraits): boolean {
 /**
  * Rejects a node the scope does not admit, before invocation.
  *
- * A node whose traits cannot be resolved is unavailable rather than defaulted
- * to read-only.
+ * A node whose traits cannot be resolved is unavailable rather than defaulted to read-only, and that
+ * check runs whether or not a scope is supplied: it is a fact about the command, not about the caller.
+ *
+ * No scope means the caller has no execution to answer for. The two comparisons below are then skipped
+ * rather than run against a scope invented from the very traits they would check — a scope that admits
+ * everything its entries declare is not a grant, and presenting one as the caller's authority would be
+ * the blanket permission `docs/tool-execution.md` §Capability enforcement exists to prevent. A caller in
+ * that position admits every registered path, and says so.
  */
-export function checkTraits(input: { traits: CommandTraits; scope: TraitScope }): void {
+export function checkTraits(input: { traits: CommandTraits; scope?: TraitScope }): void {
   const { traits, scope } = input;
   if (traits.effects.length === 0) {
     throw new TraitError("unresolved_traits", "the command's traits cannot be resolved; it is unavailable rather than read-only");
   }
+  if (scope === undefined) return;
 
   // `docs/tool-execution.md` §Command Traits keeps these two apart: an effect set that changes state is
   // outside what a read-only scope admits, and a resource class the scope does not grant is outside what

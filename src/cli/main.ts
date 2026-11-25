@@ -2693,14 +2693,15 @@ const dependencies: CliDependencies = {
     const { InvocationEntry } = await import("../tools/invocation-entry-runner.js");
     const { loadCatalogView } = await import("../tools/catalog-view.js");
     // The catalog comes from the toolset root, the same root `_` reads, so the two entry points cannot
-    // disagree about what is registered. The scope does not: `docs/tool-execution.md` §Capability enforcement makes it the execution's grant, and a scope the catalog derived from the traits it checks
-    // admits everything they declare. Until the subcommand names the execution whose scope applies, what
-    // this host can say is the catalog's own declaration — which is not authority to run anything the
-    // catalog merely lists, and the docs' "checks the resolved path against the execution's
-    // `commandPaths`" stays unimplemented for this entry point rather than silently tautological.
+    // disagree about what is registered. The scope does not: `docs/tool-execution.md` §Capability
+    // enforcement makes it the execution's grant, and a scope the catalog derived from the traits it
+    // checks admits everything they declare. The subcommand names no execution, so there is no scope to
+    // pass, and this entry point runs what the catalog registers without claiming a grant for it. The
+    // docs' "checks the resolved path against the execution's `commandPaths`" is therefore unimplemented
+    // here, and is recorded as this phase's open gap rather than faked by a permissive scope.
     const view = loadCatalogView(process.env["OHARA_TOOLSET_ROOT"] ?? join(dataRoot(), "toolset"));
     const entry = new InvocationEntry(view);
-    const result = await entry.run(path, argv, view.declaredScope);
+    const result = await entry.run(path, argv);
     // A child killed by a signal has no exit code. The CLI contract reports one
     // number, so a terminated child is reported as a rejected action rather than
     // as an arbitrary code that would look like the child's own.

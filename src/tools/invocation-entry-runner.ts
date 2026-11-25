@@ -9,9 +9,9 @@
  *
  * The check is registration, not authorization. `docs/tool-execution.md`
  * §Invocation entry says the path is checked "against the execution's
- * `commandPaths`", and no entry point is told which execution it serves: the
- * scope a caller passes covers the traits check, and the grant itself can only
- * be enforced once something names the execution.
+ * `commandPaths`"; nobody is told which execution an entry point serves, so no
+ * scope is passed and the grant is not enforced here. What is checked is that the
+ * path is registered and that the command's traits resolve.
  *
  * A terminated child is reported as terminated, not as an exit code: a signal
  * and a command that exits non-zero are different outcomes, and collapsing them
@@ -124,7 +124,7 @@ export class InvocationEntry {
    * caller's authority, and a scope the catalog derived from the same traits is admitted by
    * construction. A discovery request executes nothing and needs none.
    */
-  async run(path: string, argv: readonly string[], scope: TraitScope): Promise<InvocationResult> {
+  async run(path: string, argv: readonly string[], scope?: TraitScope): Promise<InvocationResult> {
     const resolved = this.resolve(path, argv);
     if (resolved.kind === "category") {
       return { kind: "category", exitCode: 0, stdout: "", stderr: "", children: resolved.children };
@@ -134,9 +134,10 @@ export class InvocationEntry {
     if (traits === undefined) {
       throw new TraitError("unresolved_traits", `the command's traits cannot be resolved; it is unavailable: ${resolved.path}`);
     }
-    // The scope the caller passed, not one derived from this trait: a check against the catalog's own
-    // declaration admits by construction, which is the tautology this seam used to be.
-    checkTraits({ traits, scope });
+    // The scope the caller passed, never one derived from this trait: a check against the catalog's own
+    // declaration admits by construction, which is the tautology this seam used to be. An entry point with
+    // no execution to answer for passes none, and `checkTraits` then runs only the checks that can fail.
+    checkTraits({ traits, ...(scope === undefined ? {} : { scope }) });
 
     const executable = executedPathOf(this.#options.root, resolved.path);
 

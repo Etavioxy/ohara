@@ -5,8 +5,9 @@
  * directory under the root is a category, an executable file is an executable.
  * What the catalog's own entries declare about their effects and resource classes
  * is read from the same root, so a listing and an invocation cannot disagree about
- * what a command says of itself. It is not an authorization: an execution's scope
- * comes from the scope record, which is a different source on purpose.
+ * what a command says of itself. It is not an authorization, and no scope is derived
+ * from it: an execution's scope comes from the scope record, a different source on
+ * purpose, and an entry point that has none passes none.
  *
  * A missing root and an empty one both read as no registered entries, because
  * `docs/tool-execution.md` §Existing tools and CLI discovery makes that a normal
@@ -20,18 +21,17 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { CatalogView } from "./invocation-entry.js";
-import type { CommandTraits, TraitScope } from "./traits.js";
+import type { CommandTraits } from "./traits.js";
 
 export interface LoadedCatalogView extends CatalogView {
-  traits: ReadonlyMap<string, CommandTraits>;
   /**
-   * What the catalog's own entries declare.
+   * Declared traits per classification path; a path without traits is unavailable.
    *
-   * Not an authorization: `docs/tool-execution.md` §Capability enforcement makes a scope the execution's, and
-   * a scope derived from the traits it will check admits everything those traits declare. An invocation
-   * passes the execution's scope; this is what a caller with no execution — a discovery listing — has.
+   * No scope is reported beside them. `docs/tool-execution.md` §Capability enforcement makes a scope the
+   * execution's grant, and one derived from the traits a check then reads admits everything those traits
+   * declare — not a grant but a restatement of the data being checked.
    */
-  declaredScope: TraitScope;
+  traits: ReadonlyMap<string, CommandTraits>;
 }
 
 export class CatalogViewError extends Error {
@@ -71,11 +71,10 @@ function traitsOf(root: string, path: string): CommandTraits | undefined {
 }
 
 /**
- * Walks the toolset root and returns the catalog, the traits and what they declare.
+ * Walks the toolset root and returns the catalog and its traits.
  *
- * `declaredScope` is the union of what the entries declare, and it is not what an invocation is
- * authorized by: a scope derived from the traits it will check admits everything those traits declare,
- * so a caller with an execution passes the execution's scope to the entry point instead.
+ * Nothing here decides what a caller may run: a scope derived from the traits a check then reads admits
+ * everything those traits declare, so an invocation is given the execution's scope by its caller instead.
  */
 export function loadCatalogView(root: string): LoadedCatalogView {
   const categories = new Set<string>();
@@ -132,15 +131,6 @@ export function loadCatalogView(root: string): LoadedCatalogView {
     categories,
     executables,
     traits,
-    // What the catalog's own entries declare, for callers that have no execution scope to
-    // narrow it with — a discovery listing, or a check of the catalog alone. It is not an
-    // authorization: `docs/tool-execution.md` §Capability enforcement makes a scope the execution's,
-    // and a scope derived from the very traits it will check admits everything those traits
-    // declare, which is why an invocation passes the execution's scope instead.
-    declaredScope: {
-      admitsStateChanging: true,
-      resourceClasses: [...new Set([...traits.values()].flatMap((entry) => entry.resourceClasses))],
-    },
   };
 }
 

@@ -191,6 +191,33 @@ describe("PiSessionPort construction", () => {
     await expect(port.open(launch)).rejects.toThrow(/credential/);
   }, 30_000);
 
+  it("refuses a declaration the runtime will not compose, where the gate left it", async () => {
+    // The gate declines to fail startup on a declaration that reads but does not compose, because nothing
+    // about the catalog is in question and the launch is what can name the environment variable. That
+    // deferral is only sound if the launch does refuse it, which is what this observes: a host whose gate
+    // stays quiet and whose port opens anyway would send a completion from a provider it could not build.
+    const root = await temporaryRoot();
+    const port = portFor(root, {
+      providers: {
+        read: (providerId) => ({
+          ok: true as const,
+          provider: providerId,
+          source: "declared" as const,
+          // A `models` entry with no `api` is what Pi refuses to compose. Measured against Pi's own
+          // runtime in `tests/unit/pi/provider-registration.test.ts`.
+          config: {
+            // A `models` entry with no `api`: the reader accepts it, and Pi refuses to build a provider
+            // from it. Cast through the config type because the missing field is exactly what the runtime
+            // rejects — writing it would make the declaration valid and the check vacuous.
+            models: [{ id: "stub-model", name: "Stub Model" }],
+          } as never,
+        }),
+      },
+    });
+
+    await expect(port.open(launch)).rejects.toThrow(/provider_declaration_unusable/);
+  }, 30_000);
+
   it("resolves the profile onboarding writes through the host's own default reference", async () => {
     // `docs/onboarding.md` §Observable checks: "A completed onboarding leaves one profile written." The
     // writer decides which section that is, so the check runs the writer over a seeded document rather
