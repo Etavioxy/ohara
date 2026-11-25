@@ -47,6 +47,17 @@ describe("input editing", () => {
     expect((await editing.open("editor-about-me-split")).text).toBe("typed in the left column");
   });
 
+  it("is the same draft for the third split of one target", async () => {
+    // The shell keeps splitting: `editor-about-me-split-2` is a real view id, and an exact-match table both missed
+    // it and threw, which took the whole workspace restore with it.
+    const factory = new IDBFactory();
+    const editing = await openInputEditing({ ...(await options(factory, scriptedHost({ revision: "1", text: "published" }))) });
+    await editing.open("editor-about-me");
+    await editing.edit("editor-about-me", "typed once");
+
+    expect((await editing.open("editor-about-me-split-2")).text).toBe("typed once");
+  });
+
   it("publishes the draft and leaves nothing behind", async () => {
     const factory = new IDBFactory();
     const host = scriptedHost({ revision: "1", text: "published" });

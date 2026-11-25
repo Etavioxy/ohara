@@ -43,11 +43,18 @@ export interface InputEditingState {
   published: { revision: string; text: string };
 }
 
-const RECORD_REFS: Readonly<Record<string, string>> = {
-  "editor-about-me": "ohara://input/about-me",
-  "editor-about-me-split": "ohara://input/about-me",
-  "editor-whither": "ohara://input/whither",
-};
+/**
+ * The target a view id edits.
+ *
+ * By prefix, not by exact id: the shell names the second region's tab `editor-about-me-split` and can keep
+ * splitting, so an exact-match table both missed the third view and, when it threw, took the whole workspace
+ * restore with it. The input is the leading part of the id; what follows is the placement.
+ */
+function recordRefOf(viewId: string): string {
+  if (viewId.startsWith("editor-about-me")) return "ohara://input/about-me";
+  if (viewId.startsWith("editor-whither")) return "ohara://input/whither";
+  throw new Error(`no input target for ${viewId}`);
+}
 
 /**
  * Opens the editor sessions one window needs.
@@ -66,8 +73,7 @@ export async function openInputEditing(options: InputEditingOptions): Promise<{
   const sessions = new Map<string, Awaited<ReturnType<typeof openEditorSession>>>();
 
   async function sessionOf(viewId: string) {
-    const recordRef = RECORD_REFS[viewId];
-    if (recordRef === undefined) throw new Error(`no input target for ${viewId}`);
+    const recordRef = recordRefOf(viewId);
 
     // Keyed by target, not by view: §Drafts keys a draft by target identity, so a split that shows the same
     // editor shows the same draft. Keying by view gave each one its own session over one stored draft, and the

@@ -837,8 +837,10 @@ async function startRun(): Promise<void> {
 
 /** The input one editor view edits, read from the view id the shell opens it under. */
 function inputKindOfView(viewId: string): EditableInputKind | undefined {
-  if (viewId === "editor-about-me" || viewId === "editor-about-me-split") return "about-me";
-  if (viewId === "editor-whither" || viewId === "editor-whither-split") return "whither";
+  // By prefix: the shell keeps splitting a region, so the second and third view of one target are
+  // `editor-about-me-split`, `editor-about-me-split-2`, and an exact table would miss the third.
+  if (viewId.startsWith("editor-about-me")) return "about-me";
+  if (viewId.startsWith("editor-whither")) return "whither";
   return undefined;
 }
 
@@ -893,6 +895,13 @@ function inputKindOf(recordRef: string): EditableInputKind {
 }
 
 async function loadInput(viewId: string, kind: EditableInputKind): Promise<void> {
+  // One read, through the session: it asks the host for the published revision and reads whatever draft the store
+  // holds for the same target. Reading separately here would ask twice and could show one revision above another.
+  if (inputEditing !== undefined) {
+    await refreshEditors(viewId);
+    return;
+  }
+  // A window whose store failed still shows the document; it just cannot keep a draft.
   try {
     const response = await hostRequest(pageAddress(), inputRouteOf(kind), {
       headers: sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` },
@@ -2037,6 +2046,27 @@ async function restoreWorkspace(): Promise<void> {
    */
   syncPresentationReads([]);
   syncMemoryComparisons([]);
+  await syncInputReads([]);
+}
+
+/**
+ * Reads the input every restored editor tab edits.
+ *
+ * A restored editor tab names a target and no text: the text is the host's, and a tab that never asks for
+ * it draws as loading forever. The presentation and memory syncs exist for the same reason — a restored view
+ * that says it is showing something has to be given it — and this is the third of them.
+ */
+async function syncInputReads(previousViews: readonly ViewDescriptor[]): Promise<void> {
+  const before = new Set(previousViews.filter((view) => view.kind === "editor").map((view) => view.viewId));
+  for (const view of workspace.views) {
+    if (view.kind !== "editor") continue;
+    if (before.has(view.viewId) && editorStates.has(view.viewId)) continue;
+    const kind = inputKindOfView(view.viewId);
+    // A view that names no input is not a reason to abandon the restore: the layout, the appearance and every
+    // other tab have already been read, and throwing here left the window empty.
+    if (kind === undefined) continue;
+    await loadInput(view.viewId, kind);
+  }
 }
 
 const app = restoreWorkspace().then(() => mount(App, {
