@@ -7,73 +7,83 @@ import { afterEach, describe, expect, it } from "vitest";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 const configPath = join(repoRoot, "app", "tsconfig.json");
+const seamPath = join(repoRoot, "app", "link", "host-address.ts");
 
 /**
- * No renderer request is addressed by a path on the document's own origin.
+ * No renderer request is addressed to the origin that serves the document.
  *
  * `docs/desktop-app.md` §Workspace origin: the shell serves the document from `app://ohara` and the data from the
- * host origin, so a request whose address is only a path resolves against a scheme that serves documents and
- * answers no API. §Credentials on ordinary requests makes it worse than a 404 — the shell attaches the bearer only
- * to requests bound for the host, so such a request is one it cannot authenticate either.
+ * host origin, so a request whose address is a path resolves against a scheme that serves documents and answers no
+ * API. §Credentials on ordinary requests makes it worse than a 404 — the shell attaches the bearer only to requests
+ * bound for the host, so such a request is one it cannot authenticate either.
  *
- * Six calls in `app/main.ts` were written that way beside a correct `requestUrlOf`, and nothing objected. This
- * asserts the property they violated: an address is absolute, or it is a defect.
+ * Six calls in `app/main.ts` were written that way beside a correct address helper, and nothing objected. This is
+ * the check that would have. It asks two questions about each request it finds, and it answers them by resolution
+ * rather than by matching text — text and syntax were each tried and each was defeated by a spelling nobody had
+ * thought of (`globalThis.fetch`, `window.fetch`, a destructured alias).
  *
- * What it does not assert is *which function produced* the address. `fetch(hostUrlOf(path, pageAddress()))` and a
- * correctly built absolute URL by any other route are both fine, and a check that required the first would be
- * asserting an implementation detail rather than the address. That the renderer in fact obtains its addresses from
- * `app/link/host-address.ts` is established by that module's own test and by the launch scenario; what is left for
- * this file is the shape that was wrong six times, and that shape is visible in the argument.
+ * **Which requests.** A call whose callee resolves to the `fetch` `lib.dom.d.ts` declares, however it is written and
+ * however the binding was reached.
  *
- * Requests are found by symbol, not by spelling. Spelling lost three times: an `await fetch` scan missed a floating
- * promise, `fetch(...)` missed `globalThis.fetch(...)`, and an AST walk missed `window.fetch(...)`. Which binding a
- * call resolves to does not have spellings.
+ * **Whether the address stays off the workspace scheme.** The address is classified by what the source says about
+ * it. A literal is read and checked. A call to `hostUrlOf` is accepted because that function's own test establishes
+ * its contract — it returns an absolute URL or throws — so a call to it cannot produce the defect this is about.
+ * Anything else is rejected: not because it is not that function, but because source cannot tell what it produces,
+ * and an address whose target nobody can state is the situation this check exists to prevent.
  *
- * Two limits, named because the check would otherwise claim more than it does. An address assembled into a variable
- * first — `const url = …; fetch(url)` — is not readable here, so only literal addresses are compared. And an
- * absolute address naming a *different* host passes: which origin is the right one is a fact about the running
- * shell, `docs/desktop-app.md` §Host discovery and ownership makes the published origin the authority, and the
- * launch scenario is the lane that can hold it. What is asserted here is the one shape that was wrong six times —
- * an address that stays on the workspace scheme.
+ * Two things this does *not* establish, said here because an earlier version was vacuous for two rounds without
+ * saying so. An absolute address naming the *wrong* host passes: which origin is the right one is a fact about the
+ * running shell, and `docs/desktop-app.md` §Host discovery and ownership makes the published origin the authority,
+ * so the launch scenario is the lane that can hold it. And a route is never checked — `hostUrlOf("/wrong")` passes,
+ * because a route is the server's contract, not this one's.
  */
 describe("renderer request addresses", () => {
-  it("is not addressed to the document's own origin", async () => {
-    // The defect with its true name: a path — with or without a leading scheme-less form — that resolves against
-    // `app://ohara`. Rejecting only what `new URL` refuses would be the mirror of an earlier mistake, asserting
-    // parseability instead of addressing.
+  it("never hands fetch an address whose target the source cannot state", async () => {
     const requests = requestsIn(await rendererProgram());
-    const misdirected = requests.filter((request) => request.address !== undefined && !targetsHost(request.address));
 
-    // The resolver has to be finding the renderer's requests at all, or this passes by seeing nothing.
+    // If this drops to zero the check has stopped meaning anything: the renderer does make requests, and a program
+    // that resolved none would mean the symbol lookup never worked. The spelling case below guards that separately.
     expect(requests.length).toBeGreaterThan(0);
 
+    const unexplained = requests.filter((request) => request.address.kind === "unstated");
     expect(
-      misdirected,
-      `addressed away from the host: ${misdirected.map((request) => `${request.site} ${request.address}`).join(", ")}`,
+      unexplained.map((request) => `${request.site} ${request.address.text}`),
+      "an address the source cannot evaluate: use the address seam, or a literal that is absolute",
+    ).toEqual([]);
+
+    const onWorkspaceOrigin = requests.filter(
+      (request) => request.address.kind === "literal" && !targetsHost(request.address.text),
+    );
+    expect(
+      onWorkspaceOrigin.map((request) => `${request.site} ${request.address.text}`),
+      "addressed to the origin that serves the document",
     ).toEqual([]);
   });
 
   it("finds every request whatever the call is written as", async () => {
     // The guard on the guard: if the resolver stopped following an alias or a global spelling, the case above would
-    // simply not see the aliased call and pass. These are the three spellings earlier versions of this check missed.
+    // simply not see the aliased call and pass. These are the spellings earlier versions of this check missed.
     expect((await requestCalleesInSpellingProbe()).sort()).toEqual([
       "fetch",
       "globalThis.fetch",
       "send",
       "window.fetch",
     ]);
-
-    // And the resolver has to be finding the real ones, not only the fixture's.
-    expect((await requestCalleesInRenderer()).length).toBeGreaterThan(0);
   });
+
 });
+
+/** What the source says about a request's first argument. */
+type Address =
+  | { kind: "literal"; text: string }
+  | { kind: "seam"; text: string }
+  | { kind: "unstated"; text: string };
 
 /** A call the type checker resolved to the DOM's `fetch`. */
 interface Request {
   site: string;
   callee: string;
-  /** The address as written, when it is one literal; `undefined` when it is computed. */
-  address?: string;
+  address: Address;
 }
 
 const probeDirectories: string[] = [];
@@ -91,11 +101,6 @@ async function rendererProgram(): Promise<ts.Program> {
   if (config === undefined) throw new Error(`no configuration at ${configPath}`);
 
   return ts.createProgram(config.fileNames, config.options);
-}
-
-/** The callee of every request the resolver finds in the renderer. */
-async function requestCalleesInRenderer(): Promise<string[]> {
-  return requestsIn(await rendererProgram()).map((request) => request.callee);
 }
 
 /**
@@ -130,7 +135,7 @@ async function requestCalleesInSpellingProbe(): Promise<string[]> {
 }
 
 /**
- * Every call in `program` whose callee resolves to the `fetch` declared by `lib.dom.d.ts`.
+ * Every call in `program` whose callee resolves to the `fetch` declared by `lib.dom.d.ts`, with its address read.
  *
  * Every non-declaration file is visited, not only those under `app/`: the program contains the modules the renderer
  * imports, and a request delegated into one of them is still the renderer's request.
@@ -142,16 +147,11 @@ function requestsIn(program: ts.Program): Request[] {
   for (const file of program.getSourceFiles()) {
     if (file.isDeclarationFile) continue;
     const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node) && resolvesToFetch(checker, node.expression)) {
-        const argument = node.arguments[0];
-        const literal = argument !== undefined
-          && (ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument))
-          ? argument.text
-          : undefined;
+      if (ts.isCallExpression(node) && resolvesTo(checker, node.expression, isDomFetch)) {
         requests.push({
           site: `${relative(repoRoot, file.fileName)}:${lineOf(file, node)}`,
           callee: node.expression.getText(file),
-          ...(literal === undefined ? {} : { address: literal }),
+          address: addressOf(checker, node.arguments[0], file),
         });
       }
       ts.forEachChild(node, visit);
@@ -163,16 +163,47 @@ function requestsIn(program: ts.Program): Request[] {
 }
 
 /**
- * Whether `expression` resolves to the `fetch` that `lib.dom.d.ts` declares, following local bindings.
+ * What the source says about a request's address.
  *
- * Identified by its declaration's file: the DOM library is the one place a `fetch` symbol comes from without this
- * repository declaring it, so a project-local function of the same name is not mistaken for the global. No depth
- * limit — the symbol graph bounds the recursion, and a cap would be a hole with a number on it. `seen` only stops a
- * self-referential binding from looping.
+ * A literal is its own text. A call to the seam is *stated* — `hostUrlOf` returns an absolute URL or throws, and
+ * `tests/unit/web/host-address.test.ts` establishes that — so nothing about it is left to guess. Everything else is
+ * `unstated`, which is the finding: the caller can see the request, but not where it goes.
  */
-function resolvesToFetch(checker: ts.TypeChecker, expression: ts.Expression, seen: Set<ts.Symbol> = new Set()): boolean {
+function addressOf(checker: ts.TypeChecker, argument: ts.Expression | undefined, file: ts.SourceFile): Address {
+  if (argument === undefined) return { kind: "unstated", text: "" };
+
+  if (ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument)) {
+    return { kind: "literal", text: argument.text };
+  }
+  // A template that starts with a `/` is a path with substitutions in it, whatever follows.
+  if (ts.isTemplateExpression(argument)) {
+    const head = argument.head.text;
+    return { kind: "literal", text: head.startsWith("/") ? head : `${head}…` };
+  }
+  if (ts.isCallExpression(argument) && resolvesTo(checker, argument.expression, isSeamExport)) {
+    return { kind: "seam", text: argument.getText(file) };
+  }
+
+  return { kind: "unstated", text: argument.getText(file) };
+}
+
+/**
+ * Whether `expression` resolves to a symbol `matches`, following local bindings and import aliases.
+ *
+ * Identified by declaration rather than by name: `lib.dom.d.ts` is the one place a `fetch` symbol comes from without
+ * this repository declaring it, and `hostUrlOf`'s declaration is in the seam's own file, so neither a project-local
+ * function of the same name nor an import renamed on the way in defeats the answer. No depth limit — the symbol
+ * graph bounds the recursion, and a cap would be a hole with a number on it. `seen` only stops a self-referential
+ * binding from looping.
+ */
+function resolvesTo(
+  checker: ts.TypeChecker,
+  expression: ts.Expression,
+  matches: (symbol: ts.Symbol) => boolean,
+  seen: Set<ts.Symbol> = new Set(),
+): boolean {
   if (ts.isParenthesizedExpression(expression) || ts.isAwaitExpression(expression)) {
-    return resolvesToFetch(checker, expression.expression, seen);
+    return resolvesTo(checker, expression.expression, matches, seen);
   }
 
   let symbol = checker.getSymbolAtLocation(expression);
@@ -180,16 +211,16 @@ function resolvesToFetch(checker: ts.TypeChecker, expression: ts.Expression, see
   // An imported or re-exported name is an alias of the symbol its module declares.
   if ((symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
 
-  if (isDomFetch(symbol)) return true;
+  if (matches(symbol)) return true;
   if (seen.has(symbol)) return false;
   seen.add(symbol);
 
   for (const declaration of symbol.getDeclarations() ?? []) {
     // `const send = fetch`, `const send = window.fetch`, and their chains.
     const initializer = ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
-    if (initializer !== undefined && resolvesToFetch(checker, initializer, seen)) return true;
+    if (initializer !== undefined && resolvesTo(checker, initializer, matches, seen)) return true;
     // `const { fetch: send } = globalThis` — the property the binding takes, resolved on the initializer's type.
-    if (ts.isBindingElement(declaration) && destructuresFetch(declaration, checker)) return true;
+    if (ts.isBindingElement(declaration) && destructuresProperty(declaration, checker, matches)) return true;
   }
 
   return false;
@@ -201,8 +232,18 @@ function isDomFetch(symbol: ts.Symbol): boolean {
   return (symbol.getDeclarations() ?? []).some((declaration) => isDomLibrary(declaration.getSourceFile()));
 }
 
-/** Whether a destructured binding takes the DOM's `fetch`, as `{ fetch: send }` does. */
-function destructuresFetch(element: ts.BindingElement, checker: ts.TypeChecker): boolean {
+/** Whether `symbol` is `hostUrlOf`, declared in the module that owns the address rule. */
+function isSeamExport(symbol: ts.Symbol): boolean {
+  if (symbol.getName() !== "hostUrlOf") return false;
+  return (symbol.getDeclarations() ?? []).some((declaration) => declaration.getSourceFile().fileName === seamPath);
+}
+
+/** Whether a destructured binding takes a property the predicate accepts, as `{ fetch: send }` does. */
+function destructuresProperty(
+  element: ts.BindingElement,
+  checker: ts.TypeChecker,
+  matches: (symbol: ts.Symbol) => boolean,
+): boolean {
   const name = element.propertyName ?? element.name;
   if (!ts.isIdentifier(name)) return false;
   const declaration = element.parent.parent;
@@ -210,22 +251,20 @@ function destructuresFetch(element: ts.BindingElement, checker: ts.TypeChecker):
   if (initializer === undefined) return false;
 
   const property = checker.getPropertyOfType(checker.getTypeAtLocation(initializer), name.text);
-  return property !== undefined && isDomFetch(property);
+  return property !== undefined && matches(property);
 }
 
 /**
  * Whether `address` names something other than the workspace scheme.
  *
- * The contract is not "the URL parses". It is that a request does not go to the origin the document was served from
- * — `app://ohara`, which serves documents and answers no API. An absolute address for the wrong host is a different
- * question and belongs to the scenario; an address with no scheme at all resolves against the document's origin,
- * which is this one exactly.
+ * A scheme is what decides this, and the URL parser decides it rather than this file: `new URL("app://ohara/x")` is
+ * the document's own origin, while one that throws has no scheme at all and is resolved by the browser against that
+ * same origin.
  */
 function targetsHost(address: string): boolean {
   try {
     return new URL(address).protocol !== "app:";
   } catch {
-    // No scheme: a path, resolved by the browser against `app://ohara`.
     return false;
   }
 }
