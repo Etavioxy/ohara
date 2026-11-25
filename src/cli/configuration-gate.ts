@@ -14,6 +14,7 @@
 
 import { ConfigurationFileService } from "../host/configuration-service.js";
 import { profileRefusalOf } from "./configured-profile.js";
+import { configuredTrustedClientOriginsOf } from "./host-settings.js";
 
 export interface ConfigurationFailure {
   code: "configuration_invalid";
@@ -53,6 +54,14 @@ export async function startupConfigurationFailure(
       code: "configuration_invalid",
       message: `${document.path}:${firstParseError.line}:${firstParseError.column}: ${firstParseError.message}`,
     };
+  }
+  // A document-level value outside its declared range is a startup failure of the same kind as a parse
+  // error: `docs/views/app-configuration.md` §Configuration file — "A value outside its declared range
+  // is rejected rather than clamped." An enrolment that is not an origin enrols nothing, so a host that
+  // started on it would refuse every client and never say why.
+  const enrolment = configuredTrustedClientOriginsOf(document.value);
+  if (enrolment !== undefined) {
+    return { code: "configuration_invalid", message: `${document.path}: ${enrolment}` };
   }
   // The second startup failure, and only that one. Every other profile fault belongs to the launch
   // lane, where the contract puts it and where the sentence can name what actually failed: a section

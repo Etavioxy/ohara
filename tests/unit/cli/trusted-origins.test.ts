@@ -50,16 +50,49 @@ describe("the enrolled client origins", () => {
     expect(configuredTrustedClientOrigins(dataRoot)).toEqual([]);
   });
 
-  it("keeps each entry exactly as written", async () => {
-    // "the comparison does no prefix matching" applies to what is compared, so normalizing here
-    // would change which origins the user enrolled — a trailing slash the client sends would be
-    // the difference between admitted and refused, and the document is where that choice is made.
+  it("keeps an enrolled origin exactly as written", async () => {
+    // The comparison is exact, so nothing is normalized on the way in: what the reader wrote is what is
+    // compared. `https://reader.example` and `https://reader.example:443` are different strings and both
+    // are kept as such, which is the trade a reader makes by writing one.
     const dataRoot = await document([
       "[connection]",
-      'trusted_client_origins = ["app://ohara/", "https://Reader.Example"]',
+      'trusted_client_origins = ["app://ohara", "https://reader.example:8443"]',
     ]);
 
-    expect(configuredTrustedClientOrigins(dataRoot)).toEqual(["app://ohara/", "https://Reader.Example"]);
+    expect(configuredTrustedClientOrigins(dataRoot)).toEqual(["app://ohara", "https://reader.example:8443"]);
+  });
+
+  it("refuses a value that cannot be an origin at all", async () => {
+    // `docs/views/app-configuration.md` §Configuration file: "A value outside its declared range is
+    // rejected rather than clamped." An enrolment is "a whole origin, scheme and port included", so a
+    // string that is not one enrols nothing — and silently enrolling nothing is exactly the failure the
+    // reader refuses a scalar for: the client is refused with no way to see why.
+    //
+    // `docs/host-connection-protocol.md` §Discovery and trust names one of them directly: "`Origin:
+    // null` is not a trusted desktop identity", so a document that lists it asked for something the host
+    // will never do.
+    for (const value of ["not-an-origin", "https://reader.example/path", "null", "app://ohara/"]) {
+      const dataRoot = await document(["[connection]", `trusted_client_origins = [${JSON.stringify(value)}]`]);
+      expect(() => configuredTrustedClientOrigins(dataRoot), `${value} was accepted as an enrolment`).toThrow(
+        /trusted_client_origins/,
+      );
+    }
+  });
+
+  it("accepts an origin without a port and one with it, both as written", async () => {
+    // A default port is not something to add: `https://reader.example` and `https://reader.example:443`
+    // are different strings, and the comparison is exact, so a reader who wrote the first has enrolled
+    // the first.
+    const dataRoot = await document([
+      "[connection]",
+      'trusted_client_origins = ["https://reader.example", "https://reader.example:443", "app://ohara"]',
+    ]);
+
+    expect(configuredTrustedClientOrigins(dataRoot)).toEqual([
+      "https://reader.example",
+      "https://reader.example:443",
+      "app://ohara",
+    ]);
   });
 
   it("refuses a value that is not a list of origins", async () => {

@@ -9,8 +9,10 @@
  * it.
  *
  * Enrolment is configuration, not a flag: `docs/views/app-configuration.md` §Host payload
- * carries `trustedClientOrigins` beside the port, and `[connection]` is where a user writes
- * it. What a value that cannot be an origin means is decided at startup, not here.
+ * carries `trustedClientOrigins` beside the port, and `[connection]` is where a user writes it.
+ * A value that cannot be an origin is refused when the document is read — `enrolmentRefusalOf` in
+ * `src/cli/host-settings.ts` — so what arrives here is a set of origins, and this decides
+ * membership rather than shape.
  */
 
 export interface OriginTrustOptions {

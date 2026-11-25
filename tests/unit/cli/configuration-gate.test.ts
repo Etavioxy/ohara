@@ -158,6 +158,28 @@ describe("the startup configuration gate", () => {
     expect(failure?.message).toContain("config.toml");
   });
 
+  it("refuses an enrolment that cannot be an origin, naming the entry", async () => {
+    // `docs/views/app-configuration.md` §Configuration file: "A value outside its declared range is
+    // rejected rather than clamped." An enrolment that is not an origin enrols nothing, so a host that
+    // started on it would refuse every client and say nothing about why — the startup lane is where a
+    // document-level fault is reported.
+    const dataRoot = await root();
+    await document(dataRoot, [
+      "[profiles.default]",
+      'provider = "anthropic"',
+      'model = "claude-sonnet-4-5"',
+      'credential_ref = "ohara://credential/anthropic"',
+      "",
+      "[connection]",
+      'trusted_client_origins = ["not-an-origin"]',
+    ]);
+
+    const failure = await gate(dataRoot);
+    expect(failure?.code).toBe("configuration_invalid");
+    expect(failure?.message).toContain("not-an-origin");
+    expect(failure?.message).toContain("config.toml");
+  });
+
   it("reports the parse error rather than the profile it could not read", async () => {
     // One document, one judgement: the gate reports the first thing wrong with it and says where, and it
     // does not go on to judge a profile in a document it could not parse. The document below both fails

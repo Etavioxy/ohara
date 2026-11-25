@@ -144,22 +144,80 @@ export function configuredDiagnosticRetention(dataRoot: string): number | undefi
  * The client origins the document enrols, or none.
  *
  * `docs/views/app-configuration.md` §Sections puts "trusted origins" in the Connection section:
- * `server.trustedClientOrigins` in the payload, `[connection] trusted_client_origins` in the
- * file. A value that is not an array of strings is refused rather than skipped — an enrolment
- * that silently did nothing would leave a client refused with no way to see why.
+ * `server.trustedClientOrigins` in the payload, `[connection] trusted_client_origins` in the file.
  *
  * Each entry is used as written and matched exactly: `docs/host-connection-protocol.md`
  * §Discovery and trust has an enrolment be "a whole origin, scheme and port included, and the
- * comparison does no prefix matching". Normalizing here — lower-casing, dropping a trailing
- * slash — would make a value match something the user did not write.
+ * comparison does no prefix matching". Normalizing here — lower-casing, dropping a trailing slash —
+ * would make a value match something the user did not write.
+ *
+ * A list this host cannot use throws rather than returning an empty one: an enrolment that silently
+ * did nothing would leave a client refused with no way to see why.
  */
 export function configuredTrustedClientOrigins(dataRoot: string): string[] {
-  const connection = new ConfigurationFileService(dataRoot).read().value["connection"];
-  if (typeof connection !== "object" || connection === null) return [];
+  const value = new ConfigurationFileService(dataRoot).read().value;
+  const refusal = configuredTrustedClientOriginsOf(value);
+  if (refusal !== undefined) throw new Error(refusal);
+  const connection = value["connection"];
   const origins = (connection as Record<string, unknown>)["trusted_client_origins"];
-  if (origins === undefined) return [];
+  return Array.isArray(origins) ? (origins as string[]) : [];
+}
+
+/**
+ * Why the document's `[connection] trusted_client_origins` cannot be used, or `undefined` if it can.
+ *
+ * Takes the parsed document rather than a data root so the startup gate can ask the same question of the
+ * document it already read: `docs/views/app-configuration.md` §Configuration file — "A value outside its
+ * declared range is rejected rather than clamped" — makes this a startup failure, not a surprise at the
+ * first request. One validator, two callers.
+ */
+export function configuredTrustedClientOriginsOf(value: { [key: string]: unknown }): string | undefined {
+  const connection = value["connection"];
+  if (typeof connection !== "object" || connection === null) return undefined;
+  const origins = (connection as Record<string, unknown>)["trusted_client_origins"];
+  if (origins === undefined) return undefined;
   if (!Array.isArray(origins) || origins.some((origin) => typeof origin !== "string")) {
-    throw new Error(`[connection] trusted_client_origins must be a list of origins, not ${JSON.stringify(origins)}`);
+    return `[connection] trusted_client_origins must be a list of origins, not ${JSON.stringify(origins)}`;
   }
-  return origins as string[];
+  for (const origin of origins as string[]) {
+    const reason = enrolmentRefusalOf(origin);
+    if (reason !== undefined) {
+      return `[connection] trusted_client_origins entry ${JSON.stringify(origin)} ${reason}`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Why `value` cannot be an enrolled origin, or `undefined` if it can.
+ *
+ * What is checked is that the string *is* an `Origin` header's own value, not that it would match a
+ * normalized form of one: the comparison downstream is exact and the value is used as written, so a value
+ * a browser would never send can never match, and accepting it means the client is refused with nothing
+ * to see. An `Origin` is a scheme and an authority and nothing else — no path, query, fragment,
+ * credentials or trailing separator — and its host is serialized lower-case, which is why an upper-case
+ * host is refused rather than lower-cased.
+ *
+ * `null` is refused by name: `docs/host-connection-protocol.md` §Discovery and trust says "`Origin: null`
+ * is not a trusted desktop identity", so a document that lists it asked for something the host will never
+ * do.
+ */
+function enrolmentRefusalOf(value: string): string | undefined {
+  if (value === "null") return "is the null origin, which is not a trusted identity";
+  const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/([^/?#]+)$/.exec(value);
+  if (match === null) return "is not an origin";
+  const scheme = match[1] ?? "";
+  const authority = match[2] ?? "";
+  if (authority === "" || authority.includes("@")) return "carries credentials";
+  const host = authority.replace(/:\d+$/, "");
+  if (host === "") return "names no host";
+  if (host !== host.toLowerCase()) {
+    // A browser serializes the host it sends in an Origin header, so an enrolment differing in case can
+    // never be matched; lower-casing it here would enroll a value the reader did not write.
+    return "names a host in mixed case, which an Origin header never carries";
+  }
+  const port = authority.slice(host.length);
+  if (port !== "" && !/^:\d+$/.test(port)) return "names something after the host that is not a port";
+  if (scheme !== scheme.toLowerCase()) return "names a scheme in mixed case";
+  return undefined;
 }
