@@ -281,24 +281,31 @@ export class HostServer {
     // authenticates with the host-only credential — so it is admitted to the same
     // authentication the rest of the surface applies, not treated as a trusted origin.
     const requestOrigin = request.headers.origin;
-    if (requestOrigin !== undefined && requestOrigin !== "null" && !this.originTrust.admits(requestOrigin)) {
-      this.#json(response, 403, { code: "forbidden_origin", message: "the request origin is not enrolled" });
+    // `docs/host-connection-protocol.md` §Discovery and trust: the host's own origin is always allowed,
+    // an enrolled client origin is matched exactly, anything else is refused. Two cases are not
+    // origins, and the document names both.
+    //
+    // `Origin: null` is what a sandboxed frame and a `file://` page send, and it "is not a trusted
+    // desktop identity" — refused for every method, not only for mutations. Admitting it for reads
+    // would make every sandboxed document the desktop for every read the bearer token reaches.
+    //
+    // No Origin at all is a native client: "Native CLI requests without Origin use the host-only local
+    // credential, not browser-session privileges." The credential admits it, and that includes a
+    // mutation — otherwise the lane the document describes is one the host refuses.
+    if (requestOrigin !== undefined && !this.originTrust.admits(requestOrigin)) {
+      this.#json(response, 403, {
+        code: "forbidden_origin",
+        message: requestOrigin === "null"
+          ? "the null origin is not a trusted identity"
+          : "the request origin is not enrolled",
+      });
       return;
-    }
-    // A mutation must come from an origin this host trusts. `null` is not one: a sandboxed
-    // frame and a `file://` page both send it, and the document says it is not a desktop
-    // identity.
-    if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS") {
-      if (requestOrigin === undefined || requestOrigin === "null") {
-        this.#json(response, 403, { code: "forbidden_origin", message: "a mutation requires a trusted origin" });
-        return;
-      }
     }
     // The reply an enrolled origin receives names it, because a browser will not hand the body
     // back without this header. Set before any route so every answer carries it, including the
     // refusals — a 403 with no header is what a browser reports as a network failure rather than
     // as the refusal the host meant.
-    if (requestOrigin !== undefined && requestOrigin !== "null") {
+    if (requestOrigin !== undefined) {
       for (const [name, value] of Object.entries(this.originTrust.responseHeadersFor(requestOrigin))) {
         response.setHeader(name, value);
       }
@@ -306,15 +313,18 @@ export class HostServer {
     if (request.method === "OPTIONS") {
       // A preflight is answered for an enrolled origin and is not a request of its own: it
       // carries no bearer token, has no effect, and is answered before any routing.
+      //
+      // An unenrolled origin never reaches this branch — the gate above refused it, which is also what
+      // a host with no CORS support would answer, since the origin policy is not the CORS layer. What
+      // falls through here is a request with no Origin: a native client asking the question browsers
+      // ask. There is no origin to allow, so the router's own answer stands.
       const headers = this.originTrust.preflightHeadersFor(requestOrigin);
-      if (Object.keys(headers).length === 0) {
-        this.#json(response, 403, { code: "forbidden_origin", message: "the request origin is not enrolled" });
+      if (Object.keys(headers).length > 0) {
+        for (const [name, value] of Object.entries(headers)) response.setHeader(name, value);
+        response.writeHead(204);
+        response.end();
         return;
       }
-      for (const [name, value] of Object.entries(headers)) response.setHeader(name, value);
-      response.writeHead(204);
-      response.end();
-      return;
     }
 
     // The pairing exchange is how a browser obtains a token, so it cannot itself

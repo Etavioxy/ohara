@@ -124,6 +124,68 @@ describe("an enrolled client origin", () => {
     }
   });
 
+  it("refuses a request that claims the literal null origin, even for a read", async () => {
+    // `docs/host-connection-protocol.md` §Discovery and trust: "`Origin: null` is not a trusted
+    // desktop identity." A sandboxed frame and a `file://` page both send it, so admitting a read
+    // would make every sandboxed document the desktop for every read the credential can reach.
+    const { server, origin, credential } = await startServer({ trustedClientOrigins: ["null"] });
+    try {
+      const response = await fetch(`${origin}/api/host`, {
+        headers: { origin: "null", authorization: `Bearer ${credential}` },
+      });
+
+      expect(response.status).toBe(403);
+      const body = (await response.json()) as { code: string };
+      expect(body.code).toBe("forbidden_origin");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("admits a native request with no Origin, authenticated by the host-only credential", async () => {
+    // "Native CLI requests without Origin use the host-only local credential published per storage
+    // §Runtime directory, not browser-session privileges." The credential is what authenticates
+    // them, so an absent Origin is not a refusal — and a mutation is admitted the same way, because
+    // otherwise the documented lane cannot submit anything.
+    const { server, origin, credential } = await startServer();
+    try {
+      const response = await fetch(`${origin}/api/requests`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${credential}` },
+        body: JSON.stringify({ requestId: "native", action: { kind: "start", aboutMeRef: "a", whitherRef: "w" } }),
+      });
+
+      expect(response.status).toBe(202);
+    } finally {
+      await server.close();
+    }
+  });
+
+  it("gives an unenrolled preflight the answer it would get without CORS support", async () => {
+    // "A preflight is answered only for these origins, and an unenrolled origin gets the result it
+    // would get without CORS support." A host with no CORS support routes the OPTIONS request like
+    // any other, so the answer is the route's own — not a CORS refusal invented for the occasion,
+    // and with no CORS headers either way.
+    const { server, origin } = await startServer({ trustedClientOrigins: ["app://ohara"] });
+    try {
+      const response = await fetch(`${origin}/api/requests`, {
+        method: "OPTIONS",
+        headers: { origin: "http://evil.example", "access-control-request-method": "POST" },
+      });
+
+      expect(response.headers.get("access-control-allow-origin")).toBeNull();
+      expect(response.headers.get("access-control-allow-methods")).toBeNull();
+      // A host with no CORS support at all would still refuse this origin, because the origin policy
+      // is not the CORS layer: the refusal is the same `403 forbidden_origin` the plain request got
+      // above. What CORS contributes is the headers, and their absence is the whole difference.
+      expect(response.status).toBe(403);
+      const body = (await response.json()) as { code: string };
+      expect(body.code).toBe("forbidden_origin");
+    } finally {
+      await server.close();
+    }
+  });
+
   it("still admits the host's own origin with nothing enrolled", async () => {
     const { server, origin, credential } = await startServer();
     try {
