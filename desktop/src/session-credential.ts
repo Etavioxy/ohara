@@ -128,6 +128,11 @@ export function brokerOfPublishedHost(input: {
       if (after === undefined || after.instanceId !== before.instanceId || after.origin !== before.origin) {
         return undefined;
       }
+      // And the record being unchanged is not the process still being there: a host that exited during the
+      // credential read left the same record behind. The check is repeated rather than trusted, because
+      // `docs/desktop-app.md` §Credentials on ordinary requests binds the answer to a running process, and the
+      // window between the two reads is exactly when a dying host writes nothing.
+      if (!isLive(after.pid)) return undefined;
       return session;
     },
   };

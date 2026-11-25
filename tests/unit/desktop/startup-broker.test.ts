@@ -158,21 +158,38 @@ describe("the broker during startup", () => {
     expect(credentialReads).toBe(0);
   });
 
-  it("presents nothing when the process dies between the two record reads", async () => {
-    // Liveness is checked once, at the record that will be used. A host that exits while the credential is
-    // being read leaves a record whose process is gone, so the second read's liveness decides the same way.
+  it("presents nothing when the process dies while the credential is read", async () => {
+    // An unchanged record is not a live process. A host that exited during the credential read wrote nothing —
+    // the record it left is byte-for-byte the one read before it — so a broker that only compared the two
+    // records would answer for a host that is gone, which is the case `docs/desktop-app.md` §Credentials on
+    // ordinary requests rules out by binding the answer to a running process.
     let alive = true;
     const broker = brokerOfPublishedHost({
       readPublished: async () => ({ origin: "http://127.0.0.1:4520", instanceId: "instance-1", pid: 4242 }),
       readCredential: async () => {
         alive = false;
-        return "credential";
+        return "credential-of-a-host-that-just-died";
       },
       isLive: () => alive,
     });
 
-    // The first check passes, so this read is answered; the next one is not,
-    await expect(broker.read()).resolves.toEqual({ token: "credential", origin: "http://127.0.0.1:4520" });
     await expect(broker.read()).resolves.toBeUndefined();
+  });
+
+  it("checks liveness on both sides of the credential read", async () => {
+    // The count is the assertion: one check before the read gates it, and one after decides whether the record
+    // is still a host. A single check would leave the read itself as an unchecked window.
+    let checks = 0;
+    const broker = brokerOfPublishedHost({
+      readPublished: async () => ({ origin: "http://127.0.0.1:4520", instanceId: "instance-1", pid: 4242 }),
+      readCredential: async () => "credential",
+      isLive: () => {
+        checks += 1;
+        return true;
+      },
+    });
+
+    await expect(broker.read()).resolves.toEqual({ token: "credential", origin: "http://127.0.0.1:4520" });
+    expect(checks).toBe(2);
   });
 });

@@ -48,7 +48,13 @@ export async function readPublishedFrom(directory: string): Promise<PublishedEnd
     // The document's record has all four fields, and `pid` is the one a reader must check. A record missing it
     // cannot be checked, so it is not a publication: reading it as one is the leftover-treated-as-live mistake
     // §Runtime directory names.
-    if (typeof origin !== "string" || typeof instanceId !== "string" || typeof pid !== "number") return undefined;
+    //
+    // A pid is a positive integer, and the host writes `process.pid`, so anything else is a record no host
+    // wrote. Accepting it is not idle slack: `kill(0, 0)` addresses the caller's own process group and
+    // `kill(-1, 0)` every process the caller may signal, so a malformed record naming one would pass a
+    // liveness check and authorize a bearer for an origin no host published.
+    if (typeof origin !== "string" || typeof instanceId !== "string") return undefined;
+    if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) return undefined;
     // The stable `hostId` is not in the publication; the hello carries it.
     return { origin, instanceId, pid };
   } catch {
@@ -58,6 +64,9 @@ export async function readPublishedFrom(directory: string): Promise<PublishedEnd
 
 /** Whether a process with this pid exists. `EPERM` means it exists and belongs to someone else. */
 export function processIsAlive(pid: number): boolean {
+  // A non-positive pid is not a process. `kill` would read it as a group or as "every process", so it is
+  // refused before the call rather than trusted to fail.
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
