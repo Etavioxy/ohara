@@ -29,6 +29,16 @@ export interface InputEditingOptions {
   persistence: WorkspacePersistence;
   /** The host the targets are published by. */
   host: InputOwner;
+  /**
+   * Which host those targets belong to, as a draft key names it.
+   *
+   * `app/spec.md` §Data link: "Key record reads by host, reference, revision and authorization revision, so equal
+   * references on different hosts or under revoked authority cannot collide." A draft is addressed by the same
+   * reference and has to carry the same distinction: `ohara://input/about-me` names a different document on every
+   * host that serves one, so a key built from the reference alone shows one host's typing in another host's editor.
+   * This module used to state a fixed origin here, which meant every draft was attributed to it.
+   */
+  hostId: string;
   /** A timestamp source, so a stored draft is reproducible. */
   now(): string;
 }
@@ -99,7 +109,7 @@ export async function openInputEditing(options: InputEditingOptions): Promise<{
       },
     };
     const session = await openEditorSession({
-      document: { hostId: "http://127.0.0.1:4511", recordRef },
+      document: { hostId: options.hostId, recordRef },
       profileId: options.profileId,
       owner: {
         read: owner.read,

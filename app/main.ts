@@ -2032,6 +2032,11 @@ async function restoreWorkspace(): Promise<void> {
       profileId: workspace.profileId,
       persistence,
       host: inputOwner(),
+      // The host a draft belongs to, and the same value the editor's `ViewDescriptor` carries: this build has no
+      // enrollment record, so the serving origin is the identity it can state (`docs/app-workspace.md` §View
+      // identity and navigation). Two hosts serving `ohara://input/about-me` are two documents, and a draft keyed
+      // without the host would be restored above the wrong one.
+      hostId: servingHost(),
       now: () => new Date().toISOString(),
     });
   } catch {

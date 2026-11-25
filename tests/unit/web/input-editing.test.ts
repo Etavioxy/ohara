@@ -68,23 +68,50 @@ describe("input editing", () => {
     expect(await editing.publish("editor-about-me")).toBe(true);
 
     const persistence = await openWorkspacePersistence(factory);
-    expect(await persistence.readDraft("profile", draftRefOf("ohara://input/about-me"))).toBeUndefined();
+    expect(await persistence.readDraft("profile", draftRefOf(HOST, "ohara://input/about-me"))).toBeUndefined();
+  });
+
+  it("keeps one host's draft out of another host's editor", async () => {
+    // `app/spec.md` §Data link: "Key record reads by host, reference, revision and authorization revision, so
+    // equal references on different hosts cannot collide." A draft is addressed by the same reference, and
+    // About Me on two hosts is two different documents: a key that names one fixed origin shows the first
+    // host's typing in the second host's editor, and the save that follows publishes it there.
+    const factory = new IDBFactory();
+    const first = await openInputEditing({ ...(await options(factory, scriptedHost({ revision: "1", text: "published" }))) });
+    await first.open("editor-about-me");
+    await first.edit("editor-about-me", "typed against the first host");
+
+    // A different host, addressed by its own origin: the same reference is a different document there, so the
+    // first host's typing must not appear above it.
+    const elsewhere = "http://127.0.0.1:4599";
+    const second = await openInputEditing({
+      ...(await options(factory, scriptedHost({ revision: "1", text: "published" }), elsewhere)),
+    });
+
+    expect((await second.open("editor-about-me")).text).toBe("published");
   });
 });
 
 /** The inputs the module takes besides the shell's own wiring. */
-async function options(factory: IDBFactory, host: ScriptedHost) {
+async function options(factory: IDBFactory, host: ScriptedHost, hostId = HOST) {
   return {
     profileId: "profile",
     persistence: await openWorkspacePersistence(factory),
     host,
+    hostId,
     now: () => "2026-01-02T09:00:00Z",
   };
 }
 
-/** The key a draft is stored under: target identity, as `workspace-editor` §Drafts requires. */
-function draftRefOf(recordRef: string): string {
-  return JSON.stringify(["http://127.0.0.1:4511", recordRef]);
+/** The host these checks edit against. */
+const HOST = "http://127.0.0.1:4511";
+
+/**
+ * The key a draft is stored under: target identity, as `workspace-editor` §Drafts requires — the target on the host
+ * that publishes it, so the same reference on two hosts is two drafts.
+ */
+function draftRefOf(hostId: string, recordRef: string): string {
+  return JSON.stringify([hostId, recordRef]);
 }
 
 interface ScriptedHost {
