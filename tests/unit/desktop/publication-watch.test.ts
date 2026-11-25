@@ -1,13 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { waitForPublicationOf } from "../../../desktop/src/publication-watch.js";
 
 /**
  * Waiting for a host's own publication.
  *
  * `docs/storage.md` §Runtime directory makes `endpoint.json` the host's announcement; a shell that launched
- * one has to learn when it appears. Waiting on a directory change rather than on a duration is the rule from
- * `docs/testing/AGENTS.md` §No sleeps, no polling, and it is a production rule too: a poll interval is a
- * guess about how long a bind takes.
+ * one has to learn when it appears. Waiting on a directory change rather than on a duration is
+ * `docs/testing/AGENTS.md` §No sleeps, no polling's rule, and it is a production rule too: a poll interval is
+ * a guess about how long a bind takes.
+ *
+ * The deadline is the one place time is consulted, so it is driven by a logical clock here — a check that
+ * waited 150 milliseconds would fail on a slow machine and pass on a fast one for the wrong reason.
  *
  * The identity is the whole point of the wait. A record for a different pid is another client's host, which
  * discovery had already refused; settling on it would report `owned` for a host this application did not
@@ -24,10 +27,18 @@ function watcher() {
     change(): void {
       change?.();
     },
+    /** Whether a watch is still registered, so a settled wait is shown to have released it. */
+    get watching(): boolean {
+      return change !== undefined;
+    },
   };
 }
 
 const child = { origin: "http://127.0.0.1:4520", instanceId: "i-child", pid: 77 };
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("the publication a start waits for", () => {
   it("answers a record that is already there, without waiting for a change", async () => {
@@ -40,6 +51,8 @@ describe("the publication a start waits for", () => {
     );
 
     expect(published).toEqual(child);
+    // Nothing was watched, because nothing needed waiting for.
+    expect(watched.watching).toBe(false);
   });
 
   it("answers the record when it appears", async () => {
@@ -62,11 +75,14 @@ describe("the publication a start waits for", () => {
     watched.change();
 
     await expect(published).resolves.toEqual(child);
+    // The watch is released once the wait settles, or the directory stays open for the process's lifetime.
+    expect(watched.watching).toBe(false);
   });
 
   it("never settles on another process's record", async () => {
     // Another client's host on the same data root. Its publication is not this child's answer: settling on it
     // would be the `owned` claim the start path exists to avoid making.
+    vi.useFakeTimers();
     const watched = watcher();
     let reads = 0;
     const published = waitForPublicationOf(
@@ -77,15 +93,16 @@ describe("the publication a start waits for", () => {
           return reads === 1 ? undefined : { ...child, pid: 9999 };
         },
         watchDirectory: watched.watchDirectory,
-        timeoutMs: 400,
+        timeoutMs: 30_000,
       },
       77,
     );
 
     await Promise.resolve();
     watched.change();
+    // A change that reports another process's record leaves the wait running; the deadline is what ends it.
+    await vi.advanceTimersByTimeAsync(30_000);
 
-    // The wait keeps going until its deadline, then reports that nothing arrived.
     await expect(published).resolves.toBeUndefined();
   });
 
@@ -109,16 +126,38 @@ describe("the publication a start waits for", () => {
     expect(published).toBeUndefined();
     // One read to see whether anything is there, and nothing further.
     expect(reads).toBe(1);
+    expect(watched.watching).toBe(false);
   });
 
-  it("answers the deadline rather than a duration-shaped guess", async () => {
+  it("answers undefined at the deadline, on a clock the check advances", async () => {
     // The deadline exists because a binary that never binds must not leave the window waiting forever. It is
-    // a bound on the wait, not the mechanism of it: nothing here advances on time when a change arrives.
-    const published = await waitForPublicationOf(
-      { directory: "/runtime", readPublished: async () => undefined, watchDirectory: watcher().watchDirectory, timeoutMs: 150 },
+    // a bound on the wait, not the mechanism of it: a change still ends the wait immediately, and this case
+    // reaches only the bound.
+    vi.useFakeTimers();
+    const watched = watcher();
+    const published = waitForPublicationOf(
+      { directory: "/runtime", readPublished: async () => undefined, watchDirectory: watched.watchDirectory, timeoutMs: 20_000 },
       77,
     );
 
-    expect(published).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    await expect(published).resolves.toBeUndefined();
+    expect(watched.watching).toBe(false);
+  });
+
+  it("ends the wait at the deadline even when the directory reports no change", async () => {
+    // The bound has to hold against a stuck directory too: a watch that never fires is not a reason to keep a
+    // start pending forever.
+    vi.useFakeTimers();
+    const watched = watcher();
+    const published = waitForPublicationOf(
+      { directory: "/runtime", readPublished: async () => undefined, watchDirectory: watched.watchDirectory, timeoutMs: 5_000 },
+      77,
+    );
+
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    await expect(published).resolves.toBeUndefined();
   });
 });

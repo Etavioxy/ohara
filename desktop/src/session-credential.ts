@@ -78,3 +78,29 @@ export function brokerFor(input: {
     },
   };
 }
+
+/**
+ * The broker for the host the runtime directory names, whichever host that turns out to be.
+ *
+ * `docs/desktop-app.md` §Credentials on ordinary requests binds the credential to the origin that published
+ * it, and `docs/storage.md` §Runtime directory has the record and the credential written side by side. So the
+ * origin to bind to is the publication's, and not a value this process decided earlier: the shell asks the
+ * host it found or started for its identity *before* that decision exists, and a broker keyed on the decision
+ * would answer nothing to exactly those handshakes.
+ *
+ * Reading the record here is not a second discovery: it answers which origin the credential beside it belongs
+ * to, and a session for any other origin is refused by `sessionTokenFrom` as before.
+ */
+export function brokerOfPublishedHost(input: {
+  readPublished(): Promise<{ origin: string } | undefined>;
+  readCredential(): Promise<string | undefined>;
+}): SessionBroker {
+  return {
+    async read() {
+      const published = await input.readPublished();
+      // No record is no host: there is nothing this credential could be bound to.
+      if (published === undefined) return undefined;
+      return brokerFor({ origin: published.origin, readCredential: input.readCredential }).read();
+    },
+  };
+}
