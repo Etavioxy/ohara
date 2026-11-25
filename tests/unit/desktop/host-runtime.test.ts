@@ -180,7 +180,7 @@ describe("createHostRuntime", () => {
         );
         return { pid: process.pid, on: () => undefined, kill: () => undefined };
       },
-      startHostWaitMs: 500,
+      startHostTimeoutMs: 500,
     });
 
     await expect(runtime.startHost()).resolves.toEqual({
@@ -203,7 +203,7 @@ describe("createHostRuntime", () => {
       dataRoot: "/data/ohara",
       hostBinaryPath: "/bundle/ohara",
       spawnHost: () => ({ pid: process.pid, on: () => undefined, kill: () => undefined }),
-      startHostWaitMs: 60,
+      startHostTimeoutMs: 60,
     });
 
     await expect(runtime.startHost()).rejects.toThrow(/did not publish/);

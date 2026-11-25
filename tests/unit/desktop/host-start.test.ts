@@ -1,129 +1,121 @@
-import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { startHost } from "../../../desktop/src/host-start.js";
+import { describe, expect, it } from "vitest";
+import { hostLaunchOf, startHost, type HostChild, type HostProcess } from "../../../desktop/src/host-start.js";
 
 /**
- * Starting the host when there is none.
+ * Starting the host the shell owns.
  *
- * `docs/desktop-app.md` §Host discovery and ownership: "A host started by this application is `owned`".
- * `docs/build-and-distribution.md` §Desktop bundle puts that host at `Resources/ohara/ohara`, a
- * Bun-compiled binary beside the workspace it serves. So starting one is launching that file, and the
- * facts to get right are: which data root it runs against, that it is not started beside a live one, and
- * that a start which fails reports nothing rather than an origin nothing listens on.
+ * `docs/desktop-app.md` §Host discovery and ownership: "A host started by this application is `owned`; a
+ * host discovered already running is `attached`." The word is a claim about *this* call, and the only
+ * evidence that establishes it is the publication of the process this call launched. A record that was
+ * already there belongs to another client's host, and adopting it would report it as owned — the one answer
+ * that turns on the stop action — while skipping the hello, identity and protocol checks that attaching
+ * requires.
+ *
+ * Two things are checked separately. What a launch means is a value (`hostLaunchOf`), so the command, its
+ * arguments and the environment are asserted with no substitute at all. What startHost decides with a
+ * process is then checked through one substitute — a scripted host process — whose two operations are
+ * `launch` and `awaitPublication`.
  */
-const roots: string[] = [];
-
-async function root(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "ohara-start-"));
-  roots.push(dir);
-  return dir;
+function processFor(pid: number | undefined, published: { origin: string; instanceId: string; pid?: number } | undefined) {
+  const launched: { command: string; args: readonly string[]; environment: Record<string, string | undefined> }[] = [];
+  const child: HostChild & { killed: boolean } = {
+    ...(pid === undefined ? {} : { pid }),
+    killed: false,
+    on: () => undefined,
+    kill() {
+      child.killed = true;
+    },
+  };
+  const host: HostProcess & { launched: typeof launched; child: typeof child } = {
+    launched,
+    child,
+    launch(launch) {
+      launched.push(launch);
+      return child;
+    },
+    awaitPublication: async () => published,
+  };
+  return host;
 }
 
-afterEach(async () => {
-  await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+describe("what launching a host means", () => {
+  it("is the bundled binary, the serve subcommand, and the shell's data root", () => {
+    // No process: the launch is a value, so the three facts that make it the right host are asserted directly.
+    const launch = hostLaunchOf({ binaryPath: "/bundle/Resources/ohara/ohara", dataRoot: "/data/ohara" });
+
+    expect(launch.command).toBe("/bundle/Resources/ohara/ohara");
+    expect(launch.args).toEqual(["serve"]);
+    // The environment, not a flag: `OHARA_DATA_ROOT` is the executable's own configuration input, so the host
+    // this shell starts publishes into the runtime directory the shell's discovery reads.
+    expect(launch.environment["OHARA_DATA_ROOT"]).toBe("/data/ohara");
+  });
 });
 
 describe("starting a host", () => {
-  it("runs the bundled binary against the data root the shell reads", async () => {
-    // One data root, or the shell reads a directory the host it started never writes: discovery would
-    // report no host on a machine where it is running.
-    const dataRoot = await root();
-    const spawns: { command: string; args: string[]; environment: Record<string, string | undefined> }[] = [];
+  it("answers the publication of the process it started", async () => {
+    const host = processFor(4242, { origin: "http://127.0.0.1:4520", instanceId: "i-1", pid: 4242 });
 
-    const started = startHost({
-      binaryPath: "/bundle/Resources/ohara/ohara",
-      dataRoot,
-      spawn: (command, args, options) => {
-        spawns.push({ command, args, environment: options.env });
-        return { pid: 1234, on: () => undefined, kill: () => undefined };
-      },
-      readPublished: async () => ({ origin: "http://127.0.0.1:4520", instanceId: "i-1", pid: 4321 }),
-    });
+    const started = await startHost({ binaryPath: "/bundle/ohara", dataRoot: "/data/ohara", process: host });
 
-    await expect(started).resolves.toEqual({ origin: "http://127.0.0.1:4520", instanceId: "i-1" });
-    expect(spawns).toHaveLength(1);
-    expect(spawns[0]!.command).toBe("/bundle/Resources/ohara/ohara");
-    expect(spawns[0]!.args).toEqual(["serve"]);
-    // The environment, not the flag: `OHARA_DATA_ROOT` is the executable's own configuration input, so
-    // passing it here is the same resolution the CLI performs.
-    expect(spawns[0]!.environment["OHARA_DATA_ROOT"]).toBe(dataRoot);
+    expect(started).toEqual({ origin: "http://127.0.0.1:4520", instanceId: "i-1" });
+    expect(host.launched).toHaveLength(1);
+    expect(host.child.killed).toBe(false);
   });
 
-  it("waits for the endpoint rather than inventing one", async () => {
-    // The host picks its port from the document and advances on `EADDRINUSE`, so the origin is the host's
-    // answer and not the shell's guess. A start that returned a configured port would present an address
-    // the host may not have bound.
-    const dataRoot = await root();
-    const answers = [undefined, undefined, { origin: "http://127.0.0.1:4531", instanceId: "i-2", pid: 99 }];
+  it("refuses a publication that belongs to another host", async () => {
+    // Another client's host holds this data root's lease. Discovery refused it a moment earlier for a reason;
+    // adopting it here would call it owned and skip those checks.
+    const host = processFor(77, { origin: "http://127.0.0.1:4540", instanceId: "i-other", pid: 9999 });
 
-    const started = await startHost({
-      binaryPath: "/bundle/ohara",
-      dataRoot,
-      spawn: () => ({ pid: 1, on: () => undefined, kill: () => undefined }),
-      readPublished: async () => answers.shift(),
-      waitMs: 500,
-      pollMs: 5,
-    });
+    const started = await startHost({ binaryPath: "/bundle/ohara", dataRoot: "/data/ohara", process: host });
 
-    expect(started).toEqual({ origin: "http://127.0.0.1:4531", instanceId: "i-2" });
+    expect(started).toBeUndefined();
+    // The process it did launch is this application's, so a start it cannot use is stopped rather than left.
+    expect(host.child.killed).toBe(true);
   });
 
-  it("reports nothing when the endpoint never appears", async () => {
-    // A binary that failed to start, a data root the process cannot write, a lease another host holds:
-    // all of them are "no host", and the next step is the same for each. Returning the intended origin
-    // would send every request to a port nothing listens on, which reads as a broken host.
-    const dataRoot = await root();
+  it("refuses a publication that names no process", async () => {
+    // A record a host writes always carries its pid. One without it is unattributed, and an unattributed
+    // record cannot establish `owned`.
+    const host = processFor(77, { origin: "http://127.0.0.1:4541", instanceId: "i-unknown" });
 
-    await expect(startHost({
-      binaryPath: "/bundle/ohara",
-      dataRoot,
-      spawn: () => ({ pid: 1, on: () => undefined, kill: () => undefined }),
-      readPublished: async () => undefined,
-      waitMs: 60,
-      pollMs: 5,
-    })).resolves.toBeUndefined();
+    const started = await startHost({ binaryPath: "/bundle/ohara", dataRoot: "/data/ohara", process: host });
+
+    expect(started).toBeUndefined();
+  });
+
+  it("refuses when the launched process has no pid to attribute a publication to", async () => {
+    // A pid is the only thing that ties a record to a process. Without it the start cannot answer `owned`
+    // even if a record appears, and the child is stopped because nothing can reach it.
+    const host = processFor(undefined, { origin: "http://127.0.0.1:4542", instanceId: "i-blind", pid: 1234 });
+
+    const started = await startHost({ binaryPath: "/bundle/ohara", dataRoot: "/data/ohara", process: host });
+
+    expect(started).toBeUndefined();
+    expect(host.child.killed).toBe(true);
+  });
+
+  it("reports nothing when the publication never appears, and stops the child", async () => {
+    const host = processFor(77, undefined);
+
+    const started = await startHost({ binaryPath: "/bundle/ohara", dataRoot: "/data/ohara", process: host });
+
+    expect(started).toBeUndefined();
+    expect(host.child.killed).toBe(true);
   });
 
   it("reports nothing when the binary is missing", async () => {
-    // The failure Electron actually has: a bundle built without the host binary. It is a failed start, not
-    // an exception that takes the window down with it.
-    const dataRoot = await root();
-
-    await expect(startHost({
-      binaryPath: "/bundle/ohara",
-      dataRoot,
-      spawn: () => {
+    // The failure Electron actually has: a bundle built without the host binary. It is a failed start, not an
+    // exception that takes the window down with it.
+    const host: HostProcess = {
+      launch() {
         throw Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
       },
-      readPublished: async () => undefined,
-      waitMs: 60,
-      pollMs: 5,
-    })).resolves.toBeUndefined();
-  });
+      awaitPublication: async () => undefined,
+    };
 
-  it("does not start a second host while one is published and alive", async () => {
-    // §Host discovery and ownership: discovery "never starts a second host while a live lease exists", and
-    // this is the other half of that sentence — the start path checks too, because the two can run in
-    // either order and a shell that only checked once would start beside a host that appeared in between.
-    const dataRoot = await root();
-    const spawns: string[] = [];
+    const started = await startHost({ binaryPath: "/bundle/ohara", dataRoot: "/data/ohara", process: host });
 
-    const started = await startHost({
-      binaryPath: "/bundle/ohara",
-      dataRoot,
-      spawn: () => {
-        spawns.push("spawned");
-        return { pid: 1, on: () => undefined, kill: () => undefined };
-      },
-      readPublished: async () => ({ origin: "http://127.0.0.1:4540", instanceId: "i-3", pid: process.pid }),
-      waitMs: 200,
-      pollMs: 5,
-    });
-
-    // The published host is answered as the host, and nothing was launched beside it.
-    expect(started).toEqual({ origin: "http://127.0.0.1:4540", instanceId: "i-3" });
-    expect(spawns).toEqual([]);
+    expect(started).toBeUndefined();
   });
 });

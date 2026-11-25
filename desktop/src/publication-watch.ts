@@ -1,0 +1,81 @@
+/**
+ * Waiting for a host to publish, by watching the directory rather than by polling it.
+ *
+ * `docs/storage.md` §Runtime directory makes `endpoint.json` the host's announcement; a shell that has just
+ * launched one has to learn when it appears. Polling is the obvious way and the wrong one — it is a duration
+ * dressed as a condition, and `docs/testing/AGENTS.md` §No sleeps, no polling says the same for checks
+ * because it is the same defect: a wait whose length is a guess.
+ *
+ * `fs.watch` on the runtime directory is the seam. The host rewrites the record on every start, so any
+ * change to the directory is a reason to look; a watch that reports a change for an unrelated file costs one
+ * extra read and nothing else.
+ */
+
+import { watch } from "node:fs";
+import type { PublishedEndpoint } from "./host-start.js";
+
+export interface PublicationWatchInput {
+  /** The runtime directory the host publishes into. */
+  directory: string;
+  readPublished(): Promise<PublishedEndpoint | undefined>;
+  /** How long the child may take to bind before the start counts as failed. */
+  timeoutMs?: number;
+  /** Overrides `fs.watch`, so a check drives the seam rather than a real directory. */
+  watchDirectory?(directory: string, onChange: () => void, onError: () => void): { close(): void };
+}
+
+/**
+ * Resolves with the first publication naming `pid`, or `undefined`.
+ *
+ * The pid is the identity: a record for another process is another client's host, which discovery has
+ * already refused to attach to. It is not this child's answer, so the wait continues rather than settling on
+ * it — and it reports `undefined` at the deadline, which the caller turns into a failed start.
+ */
+export async function waitForPublicationOf(
+  input: PublicationWatchInput,
+  pid: number | undefined,
+): Promise<PublishedEndpoint | undefined> {
+  const matches = (published: PublishedEndpoint | undefined): boolean =>
+    published !== undefined && pid !== undefined && published.pid === pid;
+
+  // Read once before watching: a host that bound before this was called has already written the record, and
+  // a watch registered first would wait for a change that already happened.
+  const immediate = await input.readPublished();
+  if (matches(immediate)) return immediate;
+  if (pid === undefined) return undefined;
+
+  return await new Promise<PublishedEndpoint | undefined>((resolve) => {
+    let settled = false;
+    const finish = (value: PublishedEndpoint | undefined): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      watcher?.close();
+      resolve(value);
+    };
+
+    const look = (): void => {
+      // A read that fails is not an answer: the record may be mid-write, and the next change reports again.
+      void input.readPublished().then(
+        (published) => {
+          if (matches(published)) finish(published);
+        },
+        () => undefined,
+      );
+    };
+
+    const timer = setTimeout(() => finish(undefined), input.timeoutMs ?? 20_000);
+    timer.unref?.();
+
+    const open = input.watchDirectory ?? defaultWatch;
+    const watcher = open(input.directory, look, () => finish(undefined));
+  });
+}
+
+/** `fs.watch` on the runtime directory, narrowed to the one event this needs. */
+function defaultWatch(directory: string, onChange: () => void, onError: () => void): { close(): void } {
+  const watcher = watch(directory, { persistent: false }, onChange);
+  // A directory that disappears under the watch is a data root removed, not a host that will publish.
+  watcher.on("error", onError);
+  return watcher;
+}

@@ -12,11 +12,12 @@
  * that take their inputs as arguments.
  */
 
-import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-import { discoverHost as discover, type HostHello, type PublishedEndpoint } from "./host-discovery.js";
+import { discoverHost as discover, type HostHello } from "./host-discovery.js";
+import { processIsAlive, readPublishedFrom } from "./endpoint-file.js";
 import { startHost, type HostChild } from "./host-start.js";
+import { waitForPublicationOf } from "./publication-watch.js";
 import type { ShellRuntime } from "./shell.js";
 import type { Display, Rectangle } from "./window-bounds.js";
 
@@ -50,51 +51,12 @@ export interface HostRuntimeInput {
   dataRoot: string;
   /** Starts a process; injected so a test does not launch a host. */
   spawnHost(command: string, args: string[], options: { env: Record<string, string | undefined> }): HostChild;
-  /** How long a start may take to publish, for a test that cannot wait for a real one. */
-  startHostWaitMs?: number;
+  /** How long a start may take to publish before it counts as failed. */
+  startHostTimeoutMs?: number;
   /** The layout store behind `viewState.read` and `viewState.write`. */
   viewStateStore?: { read(scope: string): Promise<unknown>; write(scope: string, value: unknown): Promise<void> };
   /** Brings a window forward, for a notification activation. */
   focusWindow?(windowId: string): Promise<void>;
-}
-
-/**
- * Reads and validates a published endpoint.
- *
- * A malformed file is treated as nothing published rather than as an error: the host rewrites it
- * on every start, so a truncated file is a host that was interrupted, and failing startup over it
- * would leave the user unable to open the application.
- */
-async function readPublishedFrom(directory: string): Promise<PublishedEndpoint | undefined> {
-  let text: string;
-  try {
-    // `src/host/endpoint.ts` writes `endpoint.json`. Reading `host.json` — a name this module
-    // invented — meant discovery found nothing on any real host while every stub agreed.
-    text = await readFile(join(directory, "endpoint.json"), "utf8");
-  } catch {
-    return undefined;
-  }
-  try {
-    const parsed = JSON.parse(text) as Record<string, unknown>;
-    const origin = parsed["origin"];
-    const instanceId = parsed["instanceId"];
-    const pid = parsed["pid"];
-    if (typeof origin !== "string" || typeof instanceId !== "string") return undefined;
-    // The stable `hostId` is not in the publication; the hello carries it.
-    return { origin, instanceId, ...(typeof pid === "number" ? { pid } : {}) };
-  } catch {
-    return undefined;
-  }
-}
-
-/** Whether a process with this pid exists. `EPERM` means it exists and belongs to someone else. */
-function processIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
 }
 
 /** Asks a live host who it is, with a bounded wait so a hung port cannot block startup. */
@@ -166,15 +128,23 @@ export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellR
     hello: async (origin) => helloAt(origin, await sessionToken?.(origin)),
     startHost: async () => {
       // `docs/desktop-app.md` §Host discovery and ownership's `owned` path: launch the bundled binary and
-      // wait for what it publishes. `desktop/src/host-start.ts` owns it, because the facts to get right
-      // (which data root, the liveness check before starting, a bounded wait, a failed start answering
-      // nothing) are more than this assembly should be re-deriving.
+      // wait for **that process's** publication. `desktop/src/host-start.ts` owns the decision; this supplies
+      // the process boundary — a real child, and a watch on the runtime directory.
       const started = await startHost({
         binaryPath: input.hostBinaryPath,
         dataRoot: input.dataRoot,
-        spawn: input.spawnHost,
-        readPublished: () => readPublishedFrom(directory),
-        ...(input.startHostWaitMs === undefined ? {} : { waitMs: input.startHostWaitMs }),
+        process: {
+          launch: (launch) => input.spawnHost(launch.command, [...launch.args], { env: launch.environment }),
+          awaitPublication: (pid) =>
+            waitForPublicationOf(
+              {
+                directory,
+                readPublished: () => readPublishedFrom(directory),
+                ...(input.startHostTimeoutMs === undefined ? {} : { timeoutMs: input.startHostTimeoutMs }),
+              },
+              pid,
+            ),
+        },
       });
       // A start that failed is a workspace with no data. Throwing here is what `attachPlanOf` reads as
       // `none`; an origin nothing listens on would read as a broken host instead.
