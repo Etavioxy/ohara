@@ -9,7 +9,8 @@ import {
   WORKSPACE_SCHEME,
   contentTypeOf,
   readWithin,
-  registerWorkspaceProtocol,
+  declareWorkspaceScheme,
+  serveWorkspaceAssets,
   assetPathOf,
 } from "../../../desktop/src/protocol.js";
 
@@ -26,21 +27,21 @@ import {
  * `docs/build-and-distribution.md` §Desktop bundle fixes: `Resources/ohara/app/dist/`.
  */
 describe("the workspace scheme", () => {
-  it("registers the scheme synchronously, as the only form the rule allows", () => {
-    // What this checks is that the registration is a call, not a promise: `registerWorkspaceProtocol` returns
-    // nothing, so no caller can `await` it after creating a window. The ordering itself — registration before
-    // any window — is a fact about `desktop/src/main.ts`, which that entry point's own check reads; asserting
-    // it here would need a window this module never creates.
-    const registered: string[] = [];
+  it("declares the scheme synchronously, as the only form the timing allows", () => {
+    // `protocol.registerSchemesAsPrivileged` "can only be used before the `ready` event ... and can be called only
+    // once", while `protocol.handle` can only be used after it. A declaration that returned a promise would let a
+    // caller `await` it into the wrong side of readiness; the module provides it as two synchronous functions, and
+    // `desktop/src/startup-order.ts` is what puts them on the right side.
+    const declared: string[] = [];
     const protocol = {
       registerSchemesAsPrivileged(schemes: { scheme: string }[]) {
-        for (const entry of schemes) registered.push(entry.scheme);
+        for (const entry of schemes) declared.push(entry.scheme);
       },
       handle: () => undefined,
     };
 
-    expect(registerWorkspaceProtocol({ protocol, assetsDirectory: "/bundle/app/dist" })).toBeUndefined();
-    expect(registered).toEqual([WORKSPACE_SCHEME]);
+    expect(declareWorkspaceScheme(protocol)).toBeUndefined();
+    expect(declared).toEqual([WORKSPACE_SCHEME]);
   });
 
   it("declares the privileges web storage needs", () => {
@@ -49,14 +50,11 @@ describe("the workspace scheme", () => {
     // trustworthy. `supportFetchAPI` is what lets the page `fetch` the host origin, which is a
     // cross-origin request the workspace makes on every call.
     let declared: Record<string, unknown>[] = [];
-    registerWorkspaceProtocol({
-      protocol: {
-        registerSchemesAsPrivileged(schemes: Record<string, unknown>[]) {
-          declared = schemes;
-        },
-        handle: () => undefined,
+    declareWorkspaceScheme({
+      registerSchemesAsPrivileged(schemes: Record<string, unknown>[]) {
+        declared = schemes;
       },
-      assetsDirectory: "/bundle/app/dist",
+      handle: () => undefined,
     });
 
     expect(declared).toHaveLength(1);
@@ -68,7 +66,7 @@ describe("the workspace scheme", () => {
 
   it("registers the handler on the scheme itself", () => {
     let handled: string | undefined;
-    registerWorkspaceProtocol({
+    serveWorkspaceAssets({
       protocol: {
         registerSchemesAsPrivileged: () => undefined,
         handle(scheme: string) {
@@ -158,7 +156,7 @@ describe("the host origin the page is told", () => {
 
   function handlerFor(hostOrigin: string | undefined) {
     let handler: ((request: { url: string }) => Promise<Response>) | undefined;
-    registerWorkspaceProtocol({
+    serveWorkspaceAssets({
       protocol: {
         registerSchemesAsPrivileged: () => undefined,
         handle(_scheme: string, given: (request: { url: string }) => Promise<Response>) {

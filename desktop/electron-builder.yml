@@ -1,0 +1,40 @@
+appId: com.ohara.desktop
+productName: O'Hara
+directories:
+  output: release
+  buildResources: build
+# The two things this application adds to a stock Electron bundle, both under one resource directory:
+# `docs/build-and-distribution.md` §Desktop bundle fixes that level because the host resolves `app/dist` beside
+# its own executable while the shell's scheme handler serves the same directory. Flattening it breaks both
+# readers at once, and the failure presents as a blank window rather than as a startup error.
+extraResources:
+  - from: ../dist/ohara
+    to: ohara/ohara
+  - from: ../app/dist
+    to: ohara/app/dist
+files:
+  - dist/**
+  - package.json
+  - '!src'
+  - '!tests'
+  - '!docs'
+  # The shell imports `electron` and Node built-ins and nothing else, so there is nothing to collect. electron-
+  # builder otherwise walks up to the workspace root and packs the *root* package's dependencies — 22k files of
+  # Pi, SQLite and markdown libraries that this process never loads, all of them already inside the host binary
+  # beside them.
+  - '!node_modules'
+# The two artifacts are copied as resources rather than required, so no native module is rebuilt here: the host
+# binary carries its own.
+npmRebuild: false
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - target: dir
+      arch:
+        - arm64
+  # `docs/build-and-distribution.md` §Desktop bundle: this build takes the unsigned path deliberately. A bundle
+  # without Developer ID signing and notarization opens only after the user allows it in system settings, which
+  # is stated there as the cost rather than hidden.
+  identity: null
+  notarize: false
+  hardenedRuntime: false

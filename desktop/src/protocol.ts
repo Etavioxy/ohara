@@ -188,14 +188,18 @@ export interface WorkspaceProtocolInput {
 }
 
 /**
- * Registers the scheme and its handler.
+ * Declares the scheme, with the privileges web storage needs.
  *
- * Called before any window exists, and synchronous for that reason: a function that returned a
- * promise would let a caller `await` it after creating the window, which satisfies "it is registered"
- * and not "before any window exists".
+ * `docs/desktop-app.md` §Workspace origin: the scheme is registered "before any window is created", and Electron
+ * is stricter than that — `registerSchemesAsPrivileged` "can only be used before the `ready` event ... and can be
+ * called only once". So this half runs before readiness and the handler below runs after it; one function cannot
+ * do both, which is what `desktop/src/startup-order.ts` exists to hold.
+ *
+ * Synchronous on purpose: a promise would let a caller `await` the declaration after creating the window, which
+ * satisfies "it is registered" and not "before any window exists".
  */
-export function registerWorkspaceProtocol(input: WorkspaceProtocolInput): void {
-  input.protocol.registerSchemesAsPrivileged([
+export function declareWorkspaceScheme(protocol: ProtocolSurface): void {
+  protocol.registerSchemesAsPrivileged([
     {
       scheme: WORKSPACE_SCHEME,
       privileges: {
@@ -212,7 +216,16 @@ export function registerWorkspaceProtocol(input: WorkspaceProtocolInput): void {
       },
     },
   ]);
+}
 
+/**
+ * Attaches the handler that serves the workspace from the bundle.
+ *
+ * After readiness, unlike the declaration: every method of Electron's `protocol` module other than
+ * `registerSchemesAsPrivileged` "can only be used after the `ready` event", and calling this one earlier throws
+ * `Session can only be received when app is ready` — which is how a packaged build found out.
+ */
+export function serveWorkspaceAssets(input: WorkspaceProtocolInput): void {
   const read = input.readFile ?? ((path: string) => readFile(path));
   input.protocol.handle(WORKSPACE_SCHEME, async (request) => {
     let target: string;

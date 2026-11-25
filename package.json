@@ -13,9 +13,10 @@
     "test:unit": "vitest run tests/unit",
     "test:integration": "vitest run tests/integration",
     "test:e2e": "vitest run tests/e2e",
-    "build:desktop": "tsc -p desktop/tsconfig.build.json",
+    "build:desktop": "pnpm --dir desktop run build",
     "build:app": "pnpm --filter @ohara/app build",
     "build:binary": "pnpm run build && pnpm run build:app && bun build --compile ./dist/cli/main.js --outfile dist/ohara",
+    "build:app-bundle": "pnpm run build:binary && pnpm --dir desktop run package",
     "prepack": "pnpm run build && pnpm run build:app",
     "pretest:e2e": "pnpm run build:app"
   },

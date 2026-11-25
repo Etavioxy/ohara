@@ -1,36 +1,40 @@
 /**
  * The order the application starts in.
  *
- * `docs/desktop-app.md` §Workspace origin makes the order a rule, not a preference: the workspace scheme
- * "is registered as `standard` and `secure` before any window is created", and registering after a window
- * exists is "equally ineffective" because web storage is unavailable to the render layer under a non-standard
- * scheme. Electron adds the second half — a privileged scheme has to be declared before the application is
- * ready, so the registration cannot wait for `whenReady()` to resolve.
+ * `docs/desktop-app.md` §Workspace origin makes the order a rule, not a preference: the workspace scheme is
+ * registered as `standard` and `secure` before any window is created, and registering after a window exists is
+ * "equally ineffective" because web storage is unavailable to the render layer under a non-standard scheme.
  *
- * Two calls in a row would express that, and nothing would hold it: a later edit that moved the registration
- * after the `await` looks harmless and silently costs the workspace its storage. So the order is a function
- * whose steps are arguments, which makes "before any window" something a check can exercise rather than
- * something a reader has to notice.
+ * Electron splits that into two steps on opposite sides of readiness, and this module exists because the split is
+ * easy to get wrong in a way nothing complains about: `protocol.registerSchemesAsPrivileged` "can only be used
+ * before the `ready` event ... and can be called only once", while `protocol.handle` — like the module's other
+ * methods — "can only be used after" it. Calling both from one "register the scheme" step therefore cannot work:
+ * the declaration is fine and the handler throws, which presents as an application that starts and then rejects a
+ * promise before any window appears.
  */
 
 export interface StartupSteps<T> {
-  /** Declares the privileged scheme. Called before anything is awaited. */
-  registerScheme(): void;
-  /** Resolves once Electron is ready; the window cannot exist before this. */
+  /** Declares the privileged scheme. Must run before anything is awaited; Electron refuses it after `ready`. */
+  declareScheme(): void;
+  /** Resolves once Electron is ready. Nothing may be served before this. */
   whenReady(): Promise<void>;
-  /** Everything that follows readiness, including creating the first window. */
+  /** Attaches the scheme's handler. Must run after readiness, for the same reason the declaration must precede it. */
+  serveWorkspace(): void;
+  /** Everything that follows, including creating the first window. */
   start(): Promise<T>;
 }
 
 /**
- * Registers the scheme, waits for readiness, then starts.
+ * Declares the scheme, waits for readiness, serves the workspace, then starts.
  *
- * The registration is deliberately not awaited — it returns nothing, so no caller can move it behind the
- * readiness it must precede. A failure to become ready propagates and `start` is never reached, because a
- * window must not be created in a process whose scheme was not registered.
+ * None of the three first steps is awaited, and that is the point: each is a positional requirement on the same
+ * resource, so a promise in any of those places would let a caller defer it past the step whose position it has
+ * to hold. A failure to become ready propagates, and neither serving nor starting runs — an application whose
+ * scheme was declared but never served opens on a blank window, which is the failure the order exists to prevent.
  */
 export async function startupInOrder<T>(steps: StartupSteps<T>): Promise<T> {
-  steps.registerScheme();
+  steps.declareScheme();
   await steps.whenReady();
+  steps.serveWorkspace();
   return await steps.start();
 }

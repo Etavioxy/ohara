@@ -4,71 +4,76 @@ import { startupInOrder } from "../../../desktop/src/startup-order.js";
 /**
  * The order the application starts in.
  *
- * `docs/desktop-app.md` §Workspace origin: the scheme "is registered as `standard` and `secure` before any
- * window is created", and registering after a window exists is "equally ineffective". Electron adds that the
- * declaration must precede readiness. Both halves are about the sequence, so the sequence is what is checked:
- * the steps are arguments, and a check can make each one prove it ran at the point the rule requires.
+ * `docs/desktop-app.md` §Workspace origin: the scheme "is registered as `standard` and `secure` before any window
+ * is created", and registering after a window exists is "equally ineffective".
+ *
+ * Electron puts the two halves of that on opposite sides of `ready`, which is why there are four steps rather
+ * than two: `registerSchemesAsPrivileged` "can only be used before the `ready` event ... and can be called only
+ * once", while `protocol.handle` — like every other method of that module — "can only be used after". A single
+ * "register the scheme" step cannot satisfy both, and the version of this module that had one crashed on launch
+ * with `Session can only be received when app is ready`.
  */
 describe("startup order", () => {
-  it("registers the scheme before waiting for readiness", async () => {
+  it("declares the scheme before readiness and serves it after", async () => {
     const events: string[] = [];
 
     await startupInOrder({
-      registerScheme: () => void events.push("scheme"),
+      declareScheme: () => void events.push("declare"),
       whenReady: async () => {
         events.push("ready");
       },
+      serveWorkspace: () => void events.push("serve"),
       start: async () => void events.push("start"),
     });
 
-    // The registration must not be behind the await: Electron ignores a declaration that arrives after the
-    // application is ready, and the workspace then has no storage at all.
-    expect(events).toEqual(["scheme", "ready", "start"]);
+    // Both halves are position-relative: a declaration behind the await is ignored, and a handler in front of
+    // it throws.
+    expect(events).toEqual(["declare", "ready", "serve", "start"]);
   });
 
-  it("does not start when readiness rejects", async () => {
-    // The failure branch of the same order: readiness that never completes is a process that cannot start at
-    // all, so the check here is the one that is observable — a rejected readiness ends startup and the final
-    // step never runs. A window created in a process whose scheme was not registered is what that prevents.
+  it("does not serve or start when readiness rejects", async () => {
+    // A window created in a process whose scheme was never served is an application that opens on nothing, so a
+    // rejected readiness has to end startup rather than fall through to it.
     const events: string[] = [];
 
     await expect(
       startupInOrder({
-        registerScheme: () => void events.push("scheme"),
+        declareScheme: () => void events.push("declare"),
         whenReady: async () => {
           events.push("ready");
           throw new Error("readiness failed");
         },
+        serveWorkspace: () => void events.push("serve"),
         start: async () => void events.push("start"),
       }),
     ).rejects.toThrow(/readiness failed/);
 
-    expect(events).toEqual(["scheme", "ready"]);
+    expect(events).toEqual(["declare", "ready"]);
   });
 
   it("answers what the final step answered", async () => {
-    // The entry point's result is whatever the window-filling step produced; the order is not allowed to change
-    // the answer on its way out.
     await expect(
       startupInOrder({
-        registerScheme: () => undefined,
+        declareScheme: () => undefined,
         whenReady: async () => undefined,
+        serveWorkspace: () => undefined,
         start: async () => "assembled",
       }),
     ).resolves.toBe("assembled");
   });
 
-  it("registers the scheme only once", async () => {
-    // Registering twice is not a harmless repeat: Electron's declaration is per application, and a second call
-    // would read as an attempt to change it later.
-    let registrations = 0;
+  it("declares the scheme only once", async () => {
+    // Electron refuses a second declaration outright, so a caller that reached this twice would fail at launch
+    // with an error about the scheme rather than about the step that repeated it.
+    let declarations = 0;
 
     await startupInOrder({
-      registerScheme: () => void (registrations += 1),
+      declareScheme: () => void (declarations += 1),
       whenReady: async () => undefined,
+      serveWorkspace: () => undefined,
       start: async () => undefined,
     });
 
-    expect(registrations).toBe(1);
+    expect(declarations).toBe(1);
   });
 });

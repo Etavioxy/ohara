@@ -11,7 +11,7 @@
  * extra read and nothing else.
  */
 
-import { watch } from "node:fs";
+import { mkdirSync, watch } from "node:fs";
 import type { PublishedEndpoint } from "./endpoint-file.js";
 
 export interface PublicationWatchInput {
@@ -67,8 +67,16 @@ export async function waitForPublicationOf(
     const timer = setTimeout(() => finish(undefined), input.timeoutMs ?? 20_000);
     timer.unref?.();
 
+    // A watch that cannot be opened is not an answer either. The wait continues with the read taken below and the
+    // deadline, so a directory this process cannot watch degrades to "no change is reported" rather than to a
+    // rejected start — the host may still have published by the time the deadline runs out.
     const open = input.watchDirectory ?? defaultWatch;
-    const watcher = open(input.directory, look, () => finish(undefined));
+    let watcher: { close(): void } | undefined;
+    try {
+      watcher = open(input.directory, look, () => finish(undefined));
+    } catch {
+      watcher = undefined;
+    }
     // Read once more, after the watch exists. The read above the promise and this one are not the same read:
     // a record written between them would be in neither — the first read missed it and the change it caused
     // happened before there was a watch to report it. With the watch in place, a later write is an event and an
@@ -77,8 +85,16 @@ export async function waitForPublicationOf(
   });
 }
 
-/** `fs.watch` on the runtime directory, narrowed to the one event this needs. */
+/**
+ * `fs.watch` on the runtime directory, narrowed to the one event this needs.
+ *
+ * The directory is created first. `fs.watch` throws `ENOENT` on a path that does not exist, and a fresh data root
+ * has no `runtime/` until a host binds into it — so the ordinary first launch would otherwise fail to watch the
+ * one directory whose changes it is waiting for, and wait out the whole deadline. Creating it is what the host
+ * does with the same mode (`src/host/endpoint.ts`), so either side may get there first.
+ */
 function defaultWatch(directory: string, onChange: () => void, onError: () => void): { close(): void } {
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
   const watcher = watch(directory, { persistent: false }, onChange);
   // A directory that disappears under the watch is a data root removed, not a host that will publish.
   watcher.on("error", onError);

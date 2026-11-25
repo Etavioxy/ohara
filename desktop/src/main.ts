@@ -34,7 +34,7 @@ import { brokerOfPublishedHost, sessionTokenFrom } from "./session-credential.js
 import { readPublishedFrom } from "./endpoint-file.js";
 import { attachPlanOf } from "./host-runtime.js";
 import { attachAuthorization } from "./header-injection.js";
-import { registerWorkspaceProtocol, WORKSPACE_ORIGIN } from "./protocol.js";
+import { WORKSPACE_ORIGIN, declareWorkspaceScheme, serveWorkspaceAssets } from "./protocol.js";
 import { startupInOrder } from "./startup-order.js";
 import { dataRootOf, runtimeDirectoryOf } from "./data-root.js";
 import { homedir } from "node:os";
@@ -74,10 +74,11 @@ function homeDataRoot(): string {
   return dataRootOf(process.env, homedir());
 }
 
-// The name the build actually emits. It was `preload.cjs` while the build wrote `preload.js`, so
-// the window pointed at a file that never existed and the renderer got no bridge at all — the one
-// failure a unit test of the bridge object cannot see.
-const preloadPath = join(import.meta.dirname, "preload.js");
+// The name the build actually emits, and its format. The preload is bundled into one CommonJS file: a sandboxed
+// preload must be a single file, and it runs before the renderer's module loader exists, so the ESM the main
+// process emits fails there with `Cannot use import statement outside a module` — which is how a packaged build
+// found out, after every unit test of the bridge object passed.
+const preloadPath = join(import.meta.dirname, "preload.cjs");
 
 /**
  * The view-state scope the shell writes surfaces into, for the renderer to read.
@@ -203,16 +204,18 @@ async function start(): Promise<void> {
 
   // `docs/desktop-app.md` §Workspace origin: the scheme is registered "before any window is created", and
   // registering after a window exists is equally ineffective — web storage is unavailable to the render layer
-  // under a non-standard scheme, so the failure is a workspace with nowhere to keep a draft.
-  // `startupInOrder` owns that sequence, so it is not a rule this function has to remember.
+  // under a non-standard scheme, so the failure is a workspace with nowhere to keep a draft. Electron splits it
+  // further: the declaration has to precede `ready` and the handler has to follow it, which is why these are two
+  // steps and `startupInOrder` is what keeps them apart.
   await startupInOrder({
-    registerScheme: () =>
-      registerWorkspaceProtocol({
+    declareScheme: () => declareWorkspaceScheme(protocol),
+    whenReady: () => app.whenReady(),
+    serveWorkspace: () =>
+      serveWorkspaceAssets({
         protocol,
         assetsDirectory: workspaceAssetsDirectory(),
         hostOriginOf: () => hostOrigin,
       }),
-    whenReady: () => app.whenReady(),
     start: startAfterReady,
   });
 

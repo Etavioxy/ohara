@@ -6,10 +6,12 @@
   "type": "module",
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "start": "electron dist/main.js"
+    "build": "tsc -p tsconfig.build.json && bun build src/preload.ts --outfile dist/preload.cjs --format cjs --target node --external electron",
+    "start": "electron dist/main.js",
+    "package": "electron-builder --config electron-builder.yml"
   },
   "devDependencies": {
-    "electron": "^45.4.1"
+    "electron": "^45.4.1",
+    "electron-builder": "^26.18.0"
   }
 }
