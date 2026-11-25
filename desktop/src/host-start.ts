@@ -18,12 +18,7 @@
  * and the environment — is a pure value in `hostLaunchOf`, so it is checked without any substitute at all.
  */
 
-/** A published endpoint, as the runtime module reads one. */
-export interface PublishedEndpoint {
-  origin: string;
-  instanceId: string;
-  pid?: number;
-}
+import type { PublishedEndpoint } from "./endpoint-file.js";
 
 /** The part of a spawned child this module uses. */
 export interface HostChild {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { hostLaunchOf, startHost, type HostChild, type HostProcess } from "../../../desktop/src/host-start.js";
+import type { PublishedEndpoint } from "../../../desktop/src/endpoint-file.js";
 
 /**
  * Starting the host the shell owns.
@@ -23,7 +24,7 @@ import { hostLaunchOf, startHost, type HostChild, type HostProcess } from "../..
  */
 function processFor(
   pid: number | undefined,
-  published: { origin: string; instanceId: string; pid?: number } | undefined,
+  published: PublishedEndpoint | undefined,
   // `null` is "the origin answers nothing", which is not the same as leaving the argument out: a default
   // parameter would swallow an explicit `undefined` and answer with the record's own instance.
   answering: string | null = published?.instanceId ?? null,
@@ -94,16 +95,6 @@ describe("starting a host", () => {
     expect(host.child.killed).toBe(true);
     // A record for someone else's host is not even asked who it is.
     expect(identified).toEqual([]);
-  });
-
-  it("refuses a publication that names no process", async () => {
-    // A record a host writes always carries its pid. One without it is unattributed, and an unattributed
-    // record cannot establish `owned`.
-    const { host, identify, identified } = processFor(77, { origin: "http://127.0.0.1:4541", instanceId: "i-unknown" });
-
-    const started = await startHost({ binaryPath: "/bundle/ohara", dataRoot: "/data/ohara", process: host, identify });
-
-    expect(started).toBeUndefined();
   });
 
   it("refuses a record whose origin answers nothing", async () => {

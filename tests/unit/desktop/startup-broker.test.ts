@@ -19,8 +19,11 @@ describe("the broker during startup", () => {
     // Without this the first handshake has no bearer, so neither a found host nor a started one is ever
     // confirmed.
     const broker = brokerOfPublishedHost({
-      readPublished: async () => ({ origin: "http://127.0.0.1:4520", instanceId: "instance-1" }),
+      readPublished: async () => ({ origin: "http://127.0.0.1:4520", instanceId: "instance-1", pid: 4242 }),
       readCredential: async () => "local-credential",
+      // Liveness is a seam of its own: `process.kill` on an arbitrary pid is a fact about this machine, not
+      // about the rule under test.
+      isLive: () => true,
     });
 
     await expect(broker.read()).resolves.toEqual({ token: "local-credential", origin: "http://127.0.0.1:4520" });
@@ -31,8 +34,9 @@ describe("the broker during startup", () => {
     // and a captured origin would present the new credential to the old one — which is another host's.
     let origin = "http://127.0.0.1:4520";
     const broker = brokerOfPublishedHost({
-      readPublished: async () => ({ origin, instanceId: "instance-1" }),
+      readPublished: async () => ({ origin, instanceId: "instance-1", pid: 4242 }),
       readCredential: async () => `credential-for-${origin}`,
+      isLive: () => true,
     });
 
     await expect(broker.read()).resolves.toEqual({
@@ -53,6 +57,7 @@ describe("the broker during startup", () => {
     const broker = brokerOfPublishedHost({
       readPublished: async () => undefined,
       readCredential: async () => "orphaned-credential",
+      isLive: () => true,
     });
 
     await expect(broker.read()).resolves.toBeUndefined();
@@ -62,8 +67,9 @@ describe("the broker during startup", () => {
     // A record appears before the credential does. That is a host still starting rather than a host without
     // authentication, and the caller's next step is the same as no session.
     const broker = brokerOfPublishedHost({
-      readPublished: async () => ({ origin: "http://127.0.0.1:4520", instanceId: "instance-1" }),
+      readPublished: async () => ({ origin: "http://127.0.0.1:4520", instanceId: "instance-1", pid: 4242 }),
       readCredential: async () => undefined,
+      isLive: () => true,
     });
 
     await expect(broker.read()).resolves.toBeUndefined();
@@ -74,14 +80,15 @@ describe("the broker during startup", () => {
     // Reading the old record and the new credential would bind the new bearer to the old origin, and whatever
     // listens there next would be handed a credential published for a different host. The record is therefore
     // read on both sides of the credential, and a change between them is not a session at all.
-    let record = { origin: "http://127.0.0.1:4520", instanceId: "instance-before" };
+    let record = { origin: "http://127.0.0.1:4520", instanceId: "instance-before", pid: 4242 };
     const broker = brokerOfPublishedHost({
       readPublished: async () => record,
       readCredential: async () => {
         // The restart lands between the two reads.
-        record = { origin: "http://127.0.0.1:4521", instanceId: "instance-after" };
+        record = { origin: "http://127.0.0.1:4521", instanceId: "instance-after", pid: 4242 };
         return "credential-of-the-new-host";
       },
+      isLive: () => true,
     });
 
     await expect(broker.read()).resolves.toBeUndefined();
@@ -89,8 +96,8 @@ describe("the broker during startup", () => {
 
   it("answers nothing when the publication disappears while the credential is read", async () => {
     // A host that exited has removed its record; the credential beside it is no longer attributable.
-    let present = { origin: "http://127.0.0.1:4520", instanceId: "instance-1" } as
-      | { origin: string; instanceId: string }
+    let present = { origin: "http://127.0.0.1:4520", instanceId: "instance-1", pid: 4242 } as
+      | { origin: string; instanceId: string; pid: number }
       | undefined;
     const broker = brokerOfPublishedHost({
       readPublished: async () => present,
@@ -98,6 +105,7 @@ describe("the broker during startup", () => {
         present = undefined;
         return "orphaned-credential";
       },
+      isLive: () => true,
     });
 
     await expect(broker.read()).resolves.toBeUndefined();
@@ -109,12 +117,62 @@ describe("the broker during startup", () => {
     const broker = brokerOfPublishedHost({
       readPublished: async () => {
         reads += 1;
-        return { origin: "http://127.0.0.1:4520", instanceId: "instance-1" };
+        return { origin: "http://127.0.0.1:4520", instanceId: "instance-1", pid: 4242 };
       },
       readCredential: async () => "credential",
+      isLive: () => true,
     });
 
     await expect(broker.read()).resolves.toEqual({ token: "credential", origin: "http://127.0.0.1:4520" });
     expect(reads).toBe(2);
+  });
+
+  it("presents nothing when the process that wrote the record is gone", async () => {
+    // `docs/storage.md` §Runtime directory: "a killed host leaves it behind … a reader must therefore check
+    // that the recorded `pid` is still running". A record whose process is gone is not a publication, and the
+    // bearer beside it would otherwise go to whatever listens at that port now — for this shell, a credential
+    // published for a host that no longer exists.
+    const broker = brokerOfPublishedHost({
+      readPublished: async () => ({ origin: "http://127.0.0.1:4520", instanceId: "instance-1", pid: 4242 }),
+      readCredential: async () => "credential-of-a-dead-host",
+      isLive: () => false,
+    });
+
+    await expect(broker.read()).resolves.toBeUndefined();
+  });
+
+  it("does not even read the credential for a dead host", async () => {
+    // The order matters: the liveness check gates the read, so a record that is known stale is not used to
+    // attribute a file at all.
+    let credentialReads = 0;
+    const broker = brokerOfPublishedHost({
+      readPublished: async () => ({ origin: "http://127.0.0.1:4520", instanceId: "instance-1", pid: 4242 }),
+      readCredential: async () => {
+        credentialReads += 1;
+        return "credential";
+      },
+      isLive: () => false,
+    });
+
+    await broker.read();
+    expect(credentialReads).toBe(0);
+  });
+
+  it("presents nothing when the process dies between the two record reads", async () => {
+    // Liveness is checked once, at the record that will be used. A host that exits while the credential is
+    // being read leaves a record whose process is gone, so the second read's liveness decides the same way.
+    let alive = true;
+    const broker = brokerOfPublishedHost({
+      readPublished: async () => ({ origin: "http://127.0.0.1:4520", instanceId: "instance-1", pid: 4242 }),
+      readCredential: async () => {
+        alive = false;
+        return "credential";
+      },
+      isLive: () => alive,
+    });
+
+    // The first check passes, so this read is answered; the next one is not,
+    await expect(broker.read()).resolves.toEqual({ token: "credential", origin: "http://127.0.0.1:4520" });
+    await expect(broker.read()).resolves.toBeUndefined();
   });
 });

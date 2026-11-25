@@ -12,7 +12,7 @@
  */
 
 import { watch } from "node:fs";
-import type { PublishedEndpoint } from "./host-start.js";
+import type { PublishedEndpoint } from "./endpoint-file.js";
 
 export interface PublicationWatchInput {
   /** The runtime directory the host publishes into. */

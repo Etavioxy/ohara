@@ -16,6 +16,8 @@
  * until this seam existed.
  */
 
+import { processIsAlive } from "./endpoint-file.js";
+
 /** A credential as the broker returns it. */
 export interface BrokeredSession {
   token: string;
@@ -104,14 +106,20 @@ export function brokerFor(input: {
  * direction is the leak, and the second read is what closes it.
  */
 export function brokerOfPublishedHost(input: {
-  readPublished(): Promise<{ origin: string; instanceId: string } | undefined>;
+  readPublished(): Promise<{ origin: string; instanceId: string; pid: number } | undefined>;
   readCredential(): Promise<string | undefined>;
+  /** Whether the record's process is still running; `endpoint-file.ts` is the real one. */
+  isLive?(pid: number): boolean;
 }): SessionBroker {
+  const isLive = input.isLive ?? processIsAlive;
   return {
     async read() {
       const before = await input.readPublished();
       // No record is no host: there is nothing this credential could be bound to.
       if (before === undefined) return undefined;
+      // §Runtime directory: the record outlives a killed host, and only its `pid` says whether it still holds.
+      // A bearer handed out on behalf of a process that is gone goes to whatever is listening at that port now.
+      if (!isLive(before.pid)) return undefined;
       const session = await brokerFor({ origin: before.origin, readCredential: input.readCredential }).read();
       if (session === undefined) return undefined;
       const after = await input.readPublished();

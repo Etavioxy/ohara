@@ -20,20 +20,14 @@
  * rule being visible anywhere.
  */
 
+import type { PublishedEndpoint } from "./endpoint-file.js";
+
 /**
- * What a host published into the runtime directory.
- *
- * `src/host/endpoint.ts` writes `endpoint.json` with `{ pid, instanceId, origin, port }` — the
- * stable `hostId` is *not* in it; that comes from the hello. A reader that expected `hostId` here
- * would reject every real host while its stubs agreed with it.
+ * `src/host/endpoint.ts` writes `endpoint.json` with `{ pid, instanceId, origin, port }` — the stable
+ * `hostId` is *not* in it; that comes from the hello. A reader that expected `hostId` here would reject
+ * every real host while its stubs agreed with it.
  */
-export interface PublishedEndpoint {
-  origin: string;
-  /** Restart-specific: a new process reuses the directory and writes a new one. */
-  instanceId: string;
-  /** The process that published it, for a liveness check. */
-  pid?: number;
-}
+export type { PublishedEndpoint };
 
 /** What a live host answers when asked who it is. */
 export interface HostHello {

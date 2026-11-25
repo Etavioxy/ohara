@@ -15,7 +15,7 @@
 import { join } from "node:path";
 
 import { discoverHost as discover, type HostHello } from "./host-discovery.js";
-import { processIsAlive, readPublishedFrom } from "./endpoint-file.js";
+import { publicationIsLive, readPublishedFrom } from "./endpoint-file.js";
 import { startHost, type HostChild } from "./host-start.js";
 import { waitForPublicationOf } from "./publication-watch.js";
 import type { ShellRuntime } from "./shell.js";
@@ -139,10 +139,9 @@ export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellR
       // A publication outlives the process that wrote it, so "the file parses" is not liveness —
       // `docs/desktop-app.md` says discovery "never starts a second host while a live lease
       // exists", and a stale file would have made that sentence mean "never start one at all".
-      // The record carries the pid, so the check is whether that process is still there.
+      // One predicate answers it, so this and the broker cannot disagree about a record being live.
       const published = await readPublishedFrom(directory);
-      if (published?.pid === undefined) return published !== undefined;
-      return processIsAlive(published.pid);
+      return published !== undefined && publicationIsLive(published);
     },
     hello: (origin) => askHello(origin),
     startHost: async () => {

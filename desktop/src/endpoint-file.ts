@@ -14,7 +14,14 @@ import { join } from "node:path";
 export interface PublishedEndpoint {
   origin: string;
   instanceId: string;
-  pid?: number;
+  /**
+   * The process that wrote the record, and the only thing in the file that says whether it still holds.
+   *
+   * Required rather than optional because the document's `PublishedEndpoint` makes it required: a record
+   * without one says nothing about a live host, and reading it as a publication would be the "leftover record
+   * treated as a reusable host" the same section rules out.
+   */
+  pid: number;
 }
 
 /**
@@ -38,9 +45,12 @@ export async function readPublishedFrom(directory: string): Promise<PublishedEnd
     const origin = parsed["origin"];
     const instanceId = parsed["instanceId"];
     const pid = parsed["pid"];
-    if (typeof origin !== "string" || typeof instanceId !== "string") return undefined;
+    // The document's record has all four fields, and `pid` is the one a reader must check. A record missing it
+    // cannot be checked, so it is not a publication: reading it as one is the leftover-treated-as-live mistake
+    // §Runtime directory names.
+    if (typeof origin !== "string" || typeof instanceId !== "string" || typeof pid !== "number") return undefined;
     // The stable `hostId` is not in the publication; the hello carries it.
-    return { origin, instanceId, ...(typeof pid === "number" ? { pid } : {}) };
+    return { origin, instanceId, pid };
   } catch {
     return undefined;
   }
@@ -54,4 +64,16 @@ export function processIsAlive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+}
+
+/**
+ * Whether the process that wrote this record still holds the data root.
+ *
+ * `docs/storage.md` §Runtime directory: "A reader must therefore check that the recorded `pid` is still
+ * running." Three readers need that answer — discovery's lease check, the start path's watch, and the broker
+ * that is about to hand out a credential — and a second copy beside each would be three answers to one
+ * question. A record whose process is gone counts as absent; it is not a host that can be handed a bearer.
+ */
+export function publicationIsLive(published: PublishedEndpoint): boolean {
+  return processIsAlive(published.pid);
 }

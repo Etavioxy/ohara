@@ -17,6 +17,7 @@
 import { buildBridge } from "./bridge.js";
 import { discoverHost, type DiscoveryDependencies, type HostHello } from "./host-discovery.js";
 import { registerBridgeChannels } from "./ipc-main.js";
+import type { PublishedEndpoint } from "./endpoint-file.js";
 import { windowOptionsFor, type MainWindowOptions, type WindowBounds } from "./main-window.js";
 import type { NotificationRequest } from "./notifications.js";
 import { capabilitiesFor, trustedOriginFor } from "./remote-isolation.js";
@@ -38,7 +39,7 @@ export interface ElectronShell {
 
 /** What the shell can read and do outside Electron. */
 export interface ShellRuntime {
-  readPublished(): Promise<{ origin: string; instanceId: string; pid?: number } | undefined>;
+  readPublished(): Promise<PublishedEndpoint | undefined>;
   leaseIsLive(): Promise<boolean>;
   hello(origin: string): Promise<HostHello | undefined>;
 
