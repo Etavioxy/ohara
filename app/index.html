@@ -4,6 +4,13 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>O'Hara</title>
+    <!--
+      The host origin the desktop shell supplies, replaced when the shell serves this document from
+      `app://ohara`. `docs/desktop-app.md` §Workspace origin: the page is served from a fixed
+      application origin, so its own origin is never the host's — the host address has to arrive with
+      the document. A host-served build leaves the comment in place, which reads as no host supplied.
+    -->
+    <meta name="ohara-host-origin" content="<!--ohara-host-origin-->" />
   </head>
   <body>
     <div id="app"></div>

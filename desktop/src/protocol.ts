@@ -1,0 +1,188 @@
+/**
+ * The workspace's own origin, and the handler that serves it.
+ *
+ * `docs/desktop-app.md` §Workspace origin: the shell loads the workspace from a fixed application
+ * origin rather than from the host origin, because `localStorage` and IndexedDB are scoped to the
+ * origin and a host port that advances would silently move every draft with it. The scheme is
+ * registered `standard` and `secure` before any window exists — web storage is unavailable to the
+ * render layer under a non-standard scheme in Electron, and registering after a window exists is
+ * equally ineffective.
+ *
+ * `docs/build-and-distribution.md` §Desktop bundle fixes where the assets are:
+ * `Resources/ohara/app/dist/`, the same directory the host serves from. The failure that level
+ * prevents is silent: a flattened layout starts the host normally, and the window opens on a handler
+ * that resolves no document.
+ */
+
+import { readFile } from "node:fs/promises";
+import { extname, resolve, sep } from "node:path";
+
+/**
+ * The marker in the shell's HTML that the host origin replaces.
+ *
+ * A meta tag rather than a script: the value is read from the DOM by the page, so serving it needs no
+ * inline script and no CSP exemption — the one thing a document server for a sandboxed renderer should
+ * not add.
+ */
+export const HOST_ORIGIN_PLACEHOLDER = "<!--ohara-host-origin-->";
+
+/** The value as an HTML attribute, so a quote in it cannot end the tag early. */
+function escapeAttribute(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** The scheme. One word, because the origin is what a document is scoped to. */
+export const WORKSPACE_SCHEME = "app";
+
+/** The host inside the scheme. Fixed, so the origin never moves. */
+export const WORKSPACE_HOST = "ohara";
+
+/** The origin the workspace documents are scoped to. */
+export const WORKSPACE_ORIGIN = `${WORKSPACE_SCHEME}://${WORKSPACE_HOST}`;
+
+/**
+ * The content types the workspace is built from.
+ *
+ * A table rather than an extension guess: a `text/plain` module script is refused by the browser, and
+ * the failure presents as a broken build rather than as a missing entry here. `text/javascript` is
+ * the type the HTML standard specifies for a module; `application/javascript` is the legacy spelling
+ * some servers still send and browsers still accept, but a new server has no reason to choose it.
+ */
+export const MIME_TYPES: Readonly<Record<string, string>> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".woff2": "font/woff2",
+  ".ico": "image/x-icon",
+};
+
+/** The content type for a served path, or bytes when the table does not name the extension. */
+export function contentTypeOf(path: string): string {
+  return MIME_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
+}
+
+/**
+ * The absolute file a request names, under `assetsDirectory`.
+ *
+ * The URL parser resolves a literal `..` before this sees it, so the escape that matters is the
+ * percent-encoded one: `assets%2f..%2f..%2fsecret` keeps its separators encoded through the parser and
+ * decodes into a traversing path here. Resolving against the directory and requiring the result to stay
+ * inside it is the check — a prefix test on the decoded string would pass `..` sequences that normalize
+ * away and refuse ones that do not.
+ *
+ * The bare origin and a trailing separator are the index: a navigation names a document, not a
+ * directory listing.
+ */
+export function assetPathOf(assetsDirectory: string, url: string): string {
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(new URL(url).pathname);
+  } catch {
+    // A malformed escape is a request for nothing, and decoding it as-is could produce a separator the
+    // caller never sent.
+    throw new Error(`${url} is not a path this origin serves: its encoding is not valid`);
+  }
+  const relative = pathname.replace(/^\/+/, "");
+  const target = resolve(assetsDirectory, relative === "" ? "index.html" : relative);
+  if (target !== assetsDirectory && !target.startsWith(`${assetsDirectory}${sep}`)) {
+    throw new Error(`${url} escapes the workspace asset directory`);
+  }
+  return target;
+}
+
+/** The part of Electron's `protocol` this module uses. */
+export interface ProtocolSurface {
+  registerSchemesAsPrivileged(schemes: {
+    scheme: string;
+    privileges?: { standard?: boolean; secure?: boolean; supportFetchAPI?: boolean; stream?: boolean };
+  }[]): void;
+  handle(scheme: string, handler: (request: { url: string }) => Promise<Response> | Response): void;
+}
+
+export interface WorkspaceProtocolInput {
+  protocol: ProtocolSurface;
+  /** The packaged directory the bundle carries the workspace in. */
+  assetsDirectory: string;
+  /** Reads a file, so a test can answer without a bundle on disk. */
+  readFile?(path: string): Promise<Uint8Array>;
+  /**
+   * The host this window should address, read when a document is served.
+   *
+   * A function rather than a value: the scheme is registered before any window exists, and discovery
+   * cannot run before `whenReady`, so the host is not known at registration time. Serving reads it.
+   *
+   * `docs/desktop-app.md` §Workspace origin and §Credentials on ordinary requests put the host origin
+   * outside the page: the document is served by this scheme, so its own origin is never the host's. The
+   * page has to be told, and it is told once, with the document — a bridge call would be asynchronous
+   * and would not have answered before the first render, which is when the first request goes out.
+   */
+  hostOriginOf?(): string | undefined;
+}
+
+/**
+ * Registers the scheme and its handler.
+ *
+ * Called before any window exists, and synchronous for that reason: a function that returned a
+ * promise would let a caller `await` it after creating the window, which satisfies "it is registered"
+ * and not "before any window exists".
+ */
+export function registerWorkspaceProtocol(input: WorkspaceProtocolInput): void {
+  input.protocol.registerSchemesAsPrivileged([
+    {
+      scheme: WORKSPACE_SCHEME,
+      privileges: {
+        // `standard`: without it the render layer gets no web storage at all, and the workspace's
+        // drafts, appearance and layout would have nowhere to go.
+        standard: true,
+        // `secure`: the origin has to be trustworthy for storage and for a cross-origin `fetch` to the
+        // host, which every call is.
+        secure: true,
+        // `supportFetchAPI`: the page fetches the host origin rather than loading documents from it.
+        supportFetchAPI: true,
+        // `stream`: a response body that is not buffered first, so a large asset is not read twice.
+        stream: true,
+      },
+    },
+  ]);
+
+  const read = input.readFile ?? ((path: string) => readFile(path));
+  input.protocol.handle(WORKSPACE_SCHEME, async (request) => {
+    let target: string;
+    try {
+      target = assetPathOf(input.assetsDirectory, request.url);
+    } catch (error) {
+      // A refusal is a 400 rather than a 404: the request named something this origin will not serve,
+      // and answering "not found" would say the file might exist under a path that does.
+      return new Response((error as Error).message, { status: 400, headers: { "content-type": "text/plain; charset=utf-8" } });
+    }
+    try {
+      const body = await read(target);
+      const headers: Record<string, string> = { "content-type": contentTypeOf(target) };
+      // The host origin reaches the page before its first script, because the page cannot ask for it:
+      // `window.location.origin` is this scheme, and a bridge call would answer after the request it
+      // was needed for. It is injected into the shell's HTML and nowhere else — an `app://` document is
+      // the only one that reads it.
+      const hostOrigin = input.hostOriginOf?.();
+      if (hostOrigin !== undefined && hostOrigin !== "" && target.endsWith(".html")) {
+        const text = Buffer.from(body).toString("utf8").replaceAll(
+          HOST_ORIGIN_PLACEHOLDER,
+          escapeAttribute(hostOrigin),
+        );
+        return new Response(text, { headers });
+      }
+      // `Buffer` rather than the bare bytes: `Response` accepts a `BodyInit`, and a `Uint8Array` is
+      // only one of those on a newer lib. The file is already in memory, so nothing is copied twice.
+      return new Response(Buffer.from(body), { headers });
+    } catch {
+      // A document server has nothing to say about a missing asset beyond that it is missing. The
+      // window shows a blank page, which is the failure the bundle layout is supposed to prevent —
+      // and `check-coverage` is where that layout is asserted rather than discovered here.
+      return new Response(`no asset at ${target}`, { status: 404, headers: { "content-type": "text/plain; charset=utf-8" } });
+    }
+  });
+}

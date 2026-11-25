@@ -64,6 +64,7 @@ import type { MemoryComparisonViewModel } from "./link/view-model.ts";
 import { editorPanelStateOf, type InputAnswer } from "./link/input-editor.ts";
 import { inputRouteOf, readInputAnswer, type EditableInputKind } from "./link/input-transport.ts";
 import type { TagSelection } from "./link/tag-selection.ts";
+import { hostTargetOf, requestUrlOf } from "../desktop/src/host-target.ts";
 import "./render/app.css";
 
 const store = new InMemoryProjectionStore();
@@ -93,8 +94,34 @@ const inputDrafts = new Map<string, { text: string; publishedText: string; revis
  * closed. It is named once here rather than repeated, so the day an enrollment
  * identity arrives there is one place to change.
  */
+/**
+ * The host this workspace sends its requests to.
+ *
+ * `docs/desktop-app.md` §Workspace origin: the desktop loads the workspace from a fixed application
+ * origin, so the page's own origin is the document's and never the host's. The shell supplies the host
+ * address; on the web build there is none to supply and the host is what served the page.
+ */
 function servingHost(): string {
-  return window.location.origin;
+  return hostTargetOf({
+    hostOrigin: suppliedHostOrigin(),
+    pageOrigin: window.location.origin,
+  }) ?? "null";
+}
+
+/**
+ * The host origin the shell supplied, when this build has a shell.
+ *
+ * Read from the preload's own object at call time rather than captured at load: the preload runs before
+ * the document's scripts, but a build without it must still answer, and `undefined` is that answer.
+ */
+function suppliedHostOrigin(): string | undefined {
+  // The document the shell served carries the host origin in a meta tag; a host-served build leaves
+  // the placeholder, which is not an origin and reads as none. Not a bridge call: that is asynchronous,
+  // and the first request goes out before a promise could settle.
+  const meta = document.querySelector('meta[name="ohara-host-origin"]');
+  const content = meta?.getAttribute("content")?.trim();
+  if (content === undefined || content === "" || content.includes("ohara-host-origin")) return undefined;
+  return content;
 }
 
 let workspace: WorkspaceSnapshot = emptyWorkspace("local-profile");
@@ -1221,7 +1248,12 @@ void (async () => {
  */
 const http: { request(path: string, init: { method: string; body?: string }): Promise<{ status: number; body: unknown }> } = {
   async request(path, init) {
-    const response = await fetch(path, {
+    // Absolute against the host, not relative: a relative request resolves against the document's
+    // origin, which under the desktop is the workspace scheme — a scheme that serves documents and
+    // answers no API. `requestUrlOf` is where that is decided, and it throws rather than falling back.
+    const host = servingHost();
+    const url = requestUrlOf(path, host === "null" ? undefined : host);
+    const response = await fetch(url, {
       method: init.method,
       headers: {
         ...(sessionToken === undefined ? {} : { authorization: `Bearer ${sessionToken}` }),

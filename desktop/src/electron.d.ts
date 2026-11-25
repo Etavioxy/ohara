@@ -89,6 +89,20 @@ declare module "electron" {
 
   export const screen: Screen;
   export const app: { whenReady(): Promise<void>; getPath(name: "userData" | "temp" | "home"): string };
+
+  /**
+   * The fixed-origin scheme, and the privileges that make it usable as an application origin.
+   *
+   * `registerSchemesAsPrivileged` has to run before `whenReady` resolves into anything that creates a
+   * window; `handle` registers the responder for the scheme's requests.
+   */
+  export const protocol: {
+    registerSchemesAsPrivileged(schemes: {
+      scheme: string;
+      privileges?: { standard?: boolean; secure?: boolean; supportFetchAPI?: boolean; stream?: boolean };
+    }[]): void;
+    handle(scheme: string, handler: (request: { url: string }) => Promise<Response> | Response): void;
+  };
   export const ipcMain: IpcMain;
   export const shell: { openExternal(url: string): Promise<void> };
   export const dialog: { showOpenDialog(options: OpenDialogOptions): Promise<OpenDialogResult> };

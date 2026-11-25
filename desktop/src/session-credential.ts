@@ -50,3 +50,31 @@ export async function sessionTokenFrom(input: SessionTokenInput): Promise<string
   if (session.origin.toLowerCase() !== input.origin.toLowerCase()) return undefined;
   return session.token;
 }
+
+/**
+ * A broker filled from the credential a host publishes in its runtime directory.
+ *
+ * `docs/desktop-app.md` §Credentials on ordinary requests: the shell "reads that file when it attaches
+ * to a host, because a native local client authenticates with it directly rather than exchanging a
+ * pairing token; a pairing token belongs to the browser path." `docs/storage.md` §Runtime directory
+ * has the host write it as `runtime/credential`, mode `0600`, beside the endpoint record.
+ *
+ * Bound to the origin the credential was published for, so a host that advanced to another port — or a
+ * page that names one — is never presented with it. Bound by reading, not by caching: the value is
+ * regenerated per process and the directory is reused across restarts, so a cached credential would be
+ * one the new host never issued.
+ */
+export function brokerFor(input: {
+  origin: string;
+  readCredential(): Promise<string | undefined>;
+}): SessionBroker {
+  return {
+    async read() {
+      const token = (await input.readCredential())?.trim();
+      // An empty or whitespace-only file is a write that has not finished, not an empty bearer:
+      // presenting `Bearer ` would read as a rejected token instead of as a host still starting.
+      if (token === undefined || token === "") return undefined;
+      return { token, origin: input.origin };
+    },
+  };
+}

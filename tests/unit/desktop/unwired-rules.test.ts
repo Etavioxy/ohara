@@ -89,13 +89,29 @@ async function allModules(): Promise<string[]> {
     .map((entry) => entry.replace(/\.ts$/, ""));
 }
 
-/** Every module under `desktop/src` that imports `module`. */async function importersOf(module: string): Promise<string[]> {
+/**
+ * Every file that imports `module`, across the shell and the renderer.
+ *
+ * The renderer counts: `app/main.ts` is the other half of the desktop wiring — it addresses the host
+ * the shell names — so a module only it imports has a running caller and is not an orphan. Scanning
+ * `desktop/src` alone reported `host-target` as unused while the renderer asked it where to send every
+ * request.
+ */
+async function importersOf(module: string): Promise<string[]> {
   const { readdir } = await import("node:fs/promises");
   const importers: string[] = [];
   for (const entry of await readdir(root)) {
     if (!entry.endsWith(".ts") || entry === `${module}.ts`) continue;
     const text = await readFile(join(root, entry), "utf8");
     if (text.includes(`from "./${module}.js"`)) importers.push(entry);
+  }
+  // The renderer reaches the shell's modules by path, so the specifier is `../desktop/src/<module>.ts`.
+  const renderer = join(root, "..", "..", "app");
+  const appImports = `desktop/src/${module}.ts`;
+  for (const entry of await readdir(renderer)) {
+    if (!entry.endsWith(".ts")) continue;
+    const text = await readFile(join(renderer, entry), "utf8");
+    if (text.includes(appImports)) importers.push(`app/${entry}`);
   }
   return importers;
 }
