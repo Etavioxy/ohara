@@ -82,14 +82,26 @@ export interface HostProcess {
 
 export interface StartHostInput extends HostLaunchInput {
   process: HostProcess;
+  /**
+   * The authenticated handshake at an origin, answering the host's `instanceId`.
+   *
+   * `docs/storage.md` §Runtime directory: the publication "answers only whether a host exists on this
+   * machine and where it is, not which host it is; identity comes from an authenticated handshake". So the
+   * record cannot establish `owned` on its own — its `pid` can belong to a killed host whose number a new
+   * child inherited, which is why the answer is confirmed against the host that is actually listening.
+   */
+  identify(origin: string): Promise<string | undefined>;
 }
 
 /**
  * Starts a host, or answers `undefined`.
  *
- * The child's own publication is the only record accepted, and it has to name the child's pid: without that
- * the shell cannot tell this host from one another client started on the same data root, and `owned` is the
- * answer that entitles this application to stop it.
+ * Two facts establish that this host is the child's, and both are needed. The record has to name the child's
+ * pid, or the shell cannot tell this host from one another client started on the same data root. And the host
+ * answering at that origin has to report the `instanceId` the record names: a killed host leaves its record
+ * behind, and a new child can inherit its pid, so pid equality alone would adopt a record that points at
+ * nothing or at a different instance. `owned` is the answer that entitles this application to stop a host,
+ * so it is not established by a file.
  *
  * A start that fails is `undefined`, not an exception and not an intended origin. The binary may be absent
  * from the bundle, the data root may be unwritable, the lease may be another host's, and the caller's next
@@ -115,9 +127,23 @@ export async function startHost(input: StartHostInput): Promise<{ origin: string
     published = undefined;
   }
 
-  // The pid is the attribution. A child without one has no record that could be its own, so the start has
-  // failed even if something published a moment later.
+  // A child without a pid has no record that could be its own, so the start has failed even if something
+  // published a moment later.
   if (published === undefined || child.pid === undefined || published.pid !== child.pid) {
+    child.kill();
+    return undefined;
+  }
+
+  // The record says where a host is, not which one it is. Confirming the identity is what rules out a stale
+  // record whose pid a new process inherited — and an origin that answers nothing is a record pointing at a
+  // host that is gone.
+  let answering: string | undefined;
+  try {
+    answering = await input.identify(published.origin);
+  } catch {
+    answering = undefined;
+  }
+  if (answering !== published.instanceId) {
     child.kill();
     return undefined;
   }

@@ -162,11 +162,18 @@ describe("createHostRuntime", () => {
     // has and the launcher needs, and a runtime that answered `startHost` itself would be a second set of
     // rules for starting a host.
     const directory = await root();
+    const answeredFrom: string[] = [];
     const spawned: { command: string; args: string[]; environment: Record<string, string | undefined> }[] = [];
     const runtime = await createHostRuntime({
       clampBounds: clamp,
       displays: () => [],
       discoverHost: async () => undefined,
+      // The handshake is a boundary of its own: the record says where a host is, and this is the only thing
+      // that says which host it is (`docs/storage.md` §Runtime directory).
+      hello: async (origin) => {
+        answeredFrom.push(origin);
+        return { instanceId: "instance-started", hostId: "host-1", protocol: { major: 1, minor: 0 } };
+      },
       runtimeDirectory: directory,
       dataRoot: "/data/ohara",
       hostBinaryPath: "/bundle/ohara",
@@ -190,11 +197,18 @@ describe("createHostRuntime", () => {
     expect(spawned).toHaveLength(1);
     expect(spawned[0]!.command).toBe("/bundle/ohara");
     expect(spawned[0]!.environment["OHARA_DATA_ROOT"]).toBe("/data/ohara");
+    // The identity is confirmed at the origin the record names, not at a configured port.
+    expect(answeredFrom).toEqual(["http://127.0.0.1:4600"]);
   });
 
-  it("reports nothing when the started host never publishes, rather than an address nothing listens on", async () => {
-    // The binary may exit at once — a missing data root, a lease another host holds. A start that answered
-    // an origin anyway would present a broken host instead of no host.
+  it("reports no host when the bundled binary cannot be launched", async () => {
+    // The failure this has to survive: a bundle built without `Resources/ohara/ohara`, or a data root the
+    // process cannot use. `docs/desktop-app.md` §Host discovery and ownership's third case is a launch that
+    // started nothing, and an origin nothing listens on would read as a broken host instead of no host.
+    //
+    // The other way a start produces nothing — a child that runs but never publishes — is bounded by
+    // `publication-watch.ts`'s deadline, and that bound is checked there against a logical clock. Reaching it
+    // here would mean waiting out real time to re-assert the same rule.
     const runtime = await createHostRuntime({
       clampBounds: clamp,
       displays: () => [],
@@ -202,8 +216,9 @@ describe("createHostRuntime", () => {
       runtimeDirectory: await root(),
       dataRoot: "/data/ohara",
       hostBinaryPath: "/bundle/ohara",
-      spawnHost: () => ({ pid: process.pid, on: () => undefined, kill: () => undefined }),
-      startHostTimeoutMs: 60,
+      spawnHost: () => {
+        throw Object.assign(new Error("spawn /bundle/ohara ENOENT"), { code: "ENOENT" });
+      },
     });
 
     await expect(runtime.startHost()).rejects.toThrow(/did not publish/);

@@ -36,6 +36,13 @@ export interface HostRuntimeInput {
   /** The identity-checked discovery, passed in so this module does not re-implement it. */
   discoverHost: typeof discover;
   /**
+   * The authenticated handshake at an origin.
+   *
+   * Injected for the same reason as `discoverHost`: the shell asks the same question of a host it started and
+   * of one it found, and a check has to be able to answer it without a port.
+   */
+  hello?(origin: string): Promise<HostHello | undefined>;
+  /**
    * Where the host publishes its endpoint and credential.
    *
    * Required, and passed in by the caller that knows the data root: this module used to derive its own
@@ -107,6 +114,18 @@ async function helloAt(origin: string, token: string | undefined): Promise<HostH
 export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellRuntime> {
   const directory = input.runtimeDirectory;
   const sessionToken = input.sessionToken;
+  /**
+   * One handshake, used by discovery and by the start path.
+   *
+   * `docs/desktop-app.md` §Credentials on ordinary requests has the shell obtain "the authenticated identity"
+   * on the handshake; §Host discovery and ownership then relies on that identity to tell a found host from a
+   * started one. Two copies of the call would be two ways to be authenticated, and the second would be
+   * whichever one forgot the bearer.
+   */
+  const askHello = async (origin: string): Promise<HostHello | undefined> => {
+    if (input.hello !== undefined) return await input.hello(origin);
+    return await helloAt(origin, await sessionToken?.(origin));
+  };
 
   const restored = input.restoredBounds;
   const clamped =
@@ -125,7 +144,7 @@ export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellR
       if (published?.pid === undefined) return published !== undefined;
       return processIsAlive(published.pid);
     },
-    hello: async (origin) => helloAt(origin, await sessionToken?.(origin)),
+    hello: (origin) => askHello(origin),
     startHost: async () => {
       // `docs/desktop-app.md` §Host discovery and ownership's `owned` path: launch the bundled binary and
       // wait for **that process's** publication. `desktop/src/host-start.ts` owns the decision; this supplies
@@ -145,6 +164,9 @@ export async function createHostRuntime(input: HostRuntimeInput): Promise<ShellR
               pid,
             ),
         },
+        // The same handshake discovery performs, so a stale record whose pid a new child inherited is not
+        // reported as `owned`: §Runtime directory keeps identity in the handshake, not in the publication.
+        identify: async (origin) => (await askHello(origin))?.instanceId,
       });
       // A start that failed is a workspace with no data. Throwing here is what `attachPlanOf` reads as
       // `none`; an origin nothing listens on would read as a broken host instead.
