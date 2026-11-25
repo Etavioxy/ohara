@@ -243,4 +243,36 @@ describe("HostServer authentication", () => {
     expect((await readFile(join(dir, "credential"), "utf8")).trim()).toBe(server.credential);
     await server.close();
   });
+
+  it("does not accept the credential a previous host on this data root published", async () => {
+    // `docs/storage.md` §Runtime directory: the credential "is regenerated with the host process: a value read
+    // from an older copy is no longer valid". This is what `docs/desktop-app.md` §Credentials on ordinary
+    // requests relies on to bound the interval between the broker answering and the request reaching the wire,
+    // so it is asserted where it can be observed: a bearer read from the file a stopped host left behind, sent
+    // to the host that replaced it on the same runtime directory.
+    const dir = await root();
+    const first = new HostServer({ port: 0, control: new ControlService({ readInput: () => "input" }), runtimeDirectory: dir });
+    const firstPublished = await first.listen();
+    const staleCredential = (await readFile(join(dir, "credential"), "utf8")).trim();
+    await first.close();
+
+    const second = new HostServer({ port: 0, control: new ControlService({ readInput: () => "input" }), runtimeDirectory: dir });
+    const secondPublished = await second.listen();
+    const current = (await readFile(join(dir, "credential"), "utf8")).trim();
+
+    // The file was replaced, and the new host answers only to its own value.
+    expect(current).not.toBe(staleCredential);
+    const stale = await fetch(`${secondPublished.origin}/api/host`, {
+      headers: { origin: secondPublished.origin, authorization: `Bearer ${staleCredential}` },
+    });
+    expect(stale.status).toBe(401);
+    const fresh = await fetch(`${secondPublished.origin}/api/host`, {
+      headers: { origin: secondPublished.origin, authorization: `Bearer ${current}` },
+    });
+    expect(fresh.status).toBe(200);
+    // The old origin is not serving: the record names the new one, so nothing can be addressed there by accident.
+    expect(firstPublished.origin).not.toBe(secondPublished.origin);
+
+    await second.close();
+  });
 });

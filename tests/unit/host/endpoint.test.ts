@@ -38,11 +38,10 @@ describe("HostEndpoint", () => {
     await endpoint.close();
   });
 
-  it("issues a credential per process, so a value from a previous host authenticates nothing", async () => {
-    // `docs/storage.md` §Runtime directory: the credential "is regenerated with the host process: a value read
-    // from an older copy is no longer valid". This is what bounds the interval a local client cannot close —
-    // between the broker's liveness check and the request reaching the wire, a host may exit, and a bearer
-    // attached afterwards must not authenticate anything at the origin it names.
+  it("issues a different credential per endpoint instance", async () => {
+    // `docs/storage.md` §Runtime directory: the credential "is regenerated with the host process". Rotation is
+    // what makes the value differ; that a rotated value authenticates nothing is a fact about the server, and
+    // `tests/integration/host/server.test.ts` asserts it against a host that actually replaced a stopped one.
     const first = new HostEndpoint({ port: 0 });
     await first.listen();
     const second = new HostEndpoint({ port: 0 });
