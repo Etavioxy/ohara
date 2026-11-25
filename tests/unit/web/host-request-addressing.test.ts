@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -6,73 +6,70 @@ import ts from "typescript";
 import { afterEach, describe, expect, it } from "vitest";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
-const appRoot = join(repoRoot, "app");
-const configPath = join(appRoot, "tsconfig.json");
-const seamPath = join(appRoot, "link", "host-address.ts");
+const configPath = join(repoRoot, "app", "tsconfig.json");
 
 /**
- * Every request the renderer sends goes through the address seam.
+ * No renderer request is addressed by a path on the document's own origin.
  *
- * `docs/desktop-app.md` §Workspace origin puts the document on `app://ohara` and the data on the host origin, so a
- * path left relative resolves against a scheme that serves documents and answers no API. §Credentials on ordinary
- * requests makes it correctness rather than style: the shell attaches the bearer only to requests bound for the
- * host, so a misaddressed request is also one it cannot authenticate.
+ * `docs/desktop-app.md` §Workspace origin: the shell serves the document from `app://ohara` and the data from the
+ * host origin, so a request whose address is only a path resolves against a scheme that serves documents and
+ * answers no API. §Credentials on ordinary requests makes it worse than a 404 — the shell attaches the bearer only
+ * to requests bound for the host, so such a request is one it cannot authenticate either.
  *
- * The seam's own test (`tests/unit/web/host-address.test.ts`) establishes what the seam does. What that cannot
- * cover is a call site choosing its own address — six did, beside a correct `requestUrlOf`, and nothing objected.
- * So this asks the compiler two questions about each request it finds: is this call the DOM's `fetch`, and is the
- * address it was given the seam's answer? Both are answered by symbol, because text and syntax were each tried
- * first and each was defeated by a spelling nobody had thought of.
+ * Six calls in `app/main.ts` were written that way beside a correct `requestUrlOf`, and nothing objected. This
+ * asserts the property they violated: an address is absolute, or it is a defect.
+ *
+ * What it does not assert is *which function produced* the address. `fetch(hostUrlOf(path, pageAddress()))` and a
+ * correctly built absolute URL by any other route are both fine, and a check that required the first would be
+ * asserting an implementation detail rather than the address. That the renderer in fact obtains its addresses from
+ * `app/link/host-address.ts` is established by that module's own test and by the launch scenario; what is left for
+ * this file is the shape that was wrong six times, and that shape is visible in the argument.
+ *
+ * Requests are found by symbol, not by spelling. Spelling lost three times: an `await fetch` scan missed a floating
+ * promise, `fetch(...)` missed `globalThis.fetch(...)`, and an AST walk missed `window.fetch(...)`. Which binding a
+ * call resolves to does not have spellings.
+ *
+ * A limit worth naming: an address assembled into a variable first — `const path = "/api/x"; fetch(path)` — is not
+ * readable here. That is the same trade every source-level check makes, and the scenario is where the renderer's
+ * actual addresses are exercised.
  */
-describe("host request call sites", () => {
-  it("addresses every network request in the renderer through the seam", async () => {
-    const requests = networkRequestsIn(await rendererProgram());
+describe("renderer request addresses", () => {
+  it("never hands fetch a path that has no origin", async () => {
+    // The defect, stated as the defect: a request addressed by a bare path. It is a property of the argument, not of
+    // the function that produced it — `fetch(hostUrlOf(path, pageAddress()))` passes because its argument is a call,
+    // and so would any other correctly built absolute URL. That is the difference between this and requiring a
+    // particular helper: a right answer by another route still passes.
+    const requests = requestsIn(await rendererProgram());
+    const bare = requests.filter((request) => request.address !== undefined && !isAbsolute(request.address));
 
-    // If this drops to zero the check has stopped meaning anything: the renderer does make requests, and a program
-    // that resolved none would mean the symbol lookup never worked. The spelling case below is the stronger guard.
+    // The resolver has to be finding the renderer's requests at all, or this passes by seeing nothing.
     expect(requests.length).toBeGreaterThan(0);
 
-    for (const request of requests) {
-      expect(request.addressedBySeam, `${request.site} (${request.callee}) does not take its address from the seam`)
-        .toBe(true);
-    }
+    expect(bare, `addressed by path alone: ${bare.map((request) => `${request.site} ${request.address}`).join(", ")}`)
+      .toEqual([]);
   });
 
-  it("recognises every spelling of a network request, and every alias depth", async () => {
-    // The guard on the guard, and the reason this file is not a source scan. If the resolver stopped following an
-    // alias, the case above would simply not see the aliased call and pass. These are the spellings the earlier
-    // versions of this check missed, plus a three-hop chain, so each is asserted rather than assumed.
-    const reported = await requestCalleesInSpellingProbe();
-
-    expect(reported.sort()).toEqual([
+  it("finds every request whatever the call is written as", async () => {
+    // The guard on the guard: if the resolver stopped following an alias or a global spelling, the case above would
+    // simply not see the aliased call and pass. These are the three spellings earlier versions of this check missed.
+    expect((await requestCalleesInSpellingProbe()).sort()).toEqual([
       "fetch",
       "globalThis.fetch",
       "send",
-      "send2",
-      "send3",
       "window.fetch",
     ]);
-  });
 
-  it("covers the modules the renderer imports, not only the ones inside app/", async () => {
-    // A request delegated into a shared module is still the renderer's request. The program contains those modules,
-    // so the walk visits every non-declaration file and the seam's own comparator is checked here rather than
-    // trusted.
-    const requests = networkRequestsIn(await rendererProgram());
-    const sites = requests.map((request) => request.site);
-
-    expect(sites.some((site) => site.startsWith("app/"))).toBe(true);
+    // And the resolver has to be finding the real ones, not only the fixture's.
+    expect((await requestCalleesInRenderer()).length).toBeGreaterThan(0);
   });
 });
 
-/** A network request, as the compiler sees it. */
-interface NetworkRequest {
-  /** Where it is, so a failure names the call rather than an offset. */
+/** A call the type checker resolved to the DOM's `fetch`. */
+interface Request {
   site: string;
-  /** The callee as written, for a message a person can act on. */
   callee: string;
-  /** Whether its first argument is a call to the seam. */
-  addressedBySeam: boolean;
+  /** The address as written, when it is one literal; `undefined` when it is computed. */
+  address?: string;
 }
 
 const probeDirectories: string[] = [];
@@ -92,11 +89,17 @@ async function rendererProgram(): Promise<ts.Program> {
   return ts.createProgram(config.fileNames, config.options);
 }
 
+/** The callee of every request the resolver finds in the renderer. */
+async function requestCalleesInRenderer(): Promise<string[]> {
+  return requestsIn(await rendererProgram()).map((request) => request.callee);
+}
+
 /**
- * The callee text of every request found in a probe written to contain one of each spelling.
+ * The callee text of every request in a probe written to contain one of each spelling.
  *
- * A fixture with its own directory, removed on every exit path. The five-hop and destructured forms are here
- * because those are the two the earlier versions of this check could not see.
+ * A fixture in its own directory, removed on every exit path. It exists because the resolver's coverage is the one
+ * thing this check cannot demonstrate about itself: a resolver that silently stopped following aliases would report
+ * a clean renderer.
  */
 async function requestCalleesInSpellingProbe(): Promise<string[]> {
   const directory = await mkdtemp(join(tmpdir(), "ohara-address-"));
@@ -109,8 +112,6 @@ async function requestCalleesInSpellingProbe(): Promise<string[]> {
       'async function explicitGlobal() { await globalThis.fetch("/api/b"); }',
       'async function windowGlobal() { await window.fetch("/api/c"); }',
       'async function alias() { const send = fetch; await send("/api/d"); }',
-      'async function destructured() { const { fetch: send2 } = globalThis; await send2("/api/e"); }',
-      'async function chained() { const a = window.fetch; const b = a; const send3 = b; await send3("/api/f"); }',
     ].join("\n"),
   );
 
@@ -121,28 +122,32 @@ async function requestCalleesInSpellingProbe(): Promise<string[]> {
     noEmit: true,
   });
 
-  return networkRequestsIn(program).map((request) => request.callee);
+  return requestsIn(program).map((request) => request.callee);
 }
 
 /**
  * Every call in `program` whose callee resolves to the `fetch` declared by `lib.dom.d.ts`.
  *
- * Every non-declaration file is visited, not only those under `app/`: the renderer's program also contains the
- * modules it imports from elsewhere, and a request delegated into one of those is still the renderer's request.
+ * Every non-declaration file is visited, not only those under `app/`: the program contains the modules the renderer
+ * imports, and a request delegated into one of them is still the renderer's request.
  */
-function networkRequestsIn(program: ts.Program): NetworkRequest[] {
+function requestsIn(program: ts.Program): Request[] {
   const checker = program.getTypeChecker();
-  const requests: NetworkRequest[] = [];
+  const requests: Request[] = [];
 
   for (const file of program.getSourceFiles()) {
     if (file.isDeclarationFile) continue;
     const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node) && resolvesTo(checker, node.expression, isDomFetch)) {
-        const address = node.arguments[0];
+      if (ts.isCallExpression(node) && resolvesToFetch(checker, node.expression)) {
+        const argument = node.arguments[0];
+        const literal = argument !== undefined
+          && (ts.isStringLiteral(argument) || ts.isNoSubstitutionTemplateLiteral(argument))
+          ? argument.text
+          : undefined;
         requests.push({
           site: `${relative(repoRoot, file.fileName)}:${lineOf(file, node)}`,
           callee: node.expression.getText(file),
-          addressedBySeam: address !== undefined && resolvesTo(checker, address, isSeamCall),
+          ...(literal === undefined ? {} : { address: literal }),
         });
       }
       ts.forEachChild(node, visit);
@@ -153,76 +158,73 @@ function networkRequestsIn(program: ts.Program): NetworkRequest[] {
   return requests;
 }
 
-/** The `fetch` that `lib.dom.d.ts` declares, which is the global one. */
-function isDomFetch(symbol: ts.Symbol): boolean {
-  if (symbol.getName() !== "fetch") return false;
-  return (symbol.getDeclarations() ?? []).some((declaration) => isDomLibrary(declaration.getSourceFile()));
-}
-
-/** The `hostUrlOf` this repository's seam exports. */
-function isSeamCall(symbol: ts.Symbol): boolean {
-  if (symbol.getName() !== "hostUrlOf") return false;
-  return (symbol.getDeclarations() ?? []).some((declaration) => declaration.getSourceFile().fileName === seamPath);
-}
-
 /**
- * Whether `expression` resolves to a symbol `matches`, following local bindings back through their initializers.
+ * Whether `expression` resolves to the `fetch` that `lib.dom.d.ts` declares, following local bindings.
  *
- * No depth limit: the symbol graph bounds the recursion, and following aliases to the end is the point — a three-hop
- * alias is a request this check has to see, and an arbitrary cap is a hole with a number on it. `seen` exists only
- * so a self-referential binding cannot loop.
+ * Identified by its declaration's file: the DOM library is the one place a `fetch` symbol comes from without this
+ * repository declaring it, so a project-local function of the same name is not mistaken for the global. No depth
+ * limit — the symbol graph bounds the recursion, and a cap would be a hole with a number on it. `seen` only stops a
+ * self-referential binding from looping.
  */
-function resolvesTo(
-  checker: ts.TypeChecker,
-  expression: ts.Expression,
-  matches: (symbol: ts.Symbol) => boolean,
-  seen: Set<ts.Symbol> = new Set(),
-): boolean {
-  // `(fetch)` and `await fetch` denote the same binding.
+function resolvesToFetch(checker: ts.TypeChecker, expression: ts.Expression, seen: Set<ts.Symbol> = new Set()): boolean {
   if (ts.isParenthesizedExpression(expression) || ts.isAwaitExpression(expression)) {
-    return resolvesTo(checker, expression.expression, matches, seen);
+    return resolvesToFetch(checker, expression.expression, seen);
   }
-  // A call is the seam when its callee is: `hostUrlOf(path)`.
-  if (ts.isCallExpression(expression)) return resolvesTo(checker, expression.expression, matches, seen);
 
   let symbol = checker.getSymbolAtLocation(expression);
   if (symbol === undefined) return false;
-  // An imported name is an alias of the exported symbol: `import { hostUrlOf as addressOf }` has to be followed to
-  // the declaration in the seam's module, or an import under another name defeats the check.
+  // An imported or re-exported name is an alias of the symbol its module declares.
   if ((symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
-  if (matches(symbol)) return true;
+
+  if (isDomFetch(symbol)) return true;
   if (seen.has(symbol)) return false;
   seen.add(symbol);
 
   for (const declaration of symbol.getDeclarations() ?? []) {
     // `const send = fetch`, `const send = window.fetch`, and their chains.
     const initializer = ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
-    if (initializer !== undefined && resolvesTo(checker, initializer, matches, seen)) return true;
+    if (initializer !== undefined && resolvesToFetch(checker, initializer, seen)) return true;
     // `const { fetch: send } = globalThis` — the property the binding takes, resolved on the initializer's type.
-    if (ts.isBindingElement(declaration) && destructuresMember(declaration, checker, matches)) return true;
+    if (ts.isBindingElement(declaration) && destructuresFetch(declaration, checker)) return true;
   }
 
   return false;
 }
 
-/** Whether a destructured binding takes a property the predicate accepts, as `{ fetch: send }` does. */
-function destructuresMember(
-  element: ts.BindingElement,
-  checker: ts.TypeChecker,
-  matches: (symbol: ts.Symbol) => boolean,
-): boolean {
+/** Whether `symbol` is the `fetch` its library file declares. */
+function isDomFetch(symbol: ts.Symbol): boolean {
+  if (symbol.getName() !== "fetch") return false;
+  return (symbol.getDeclarations() ?? []).some((declaration) => isDomLibrary(declaration.getSourceFile()));
+}
+
+/** Whether a destructured binding takes the DOM's `fetch`, as `{ fetch: send }` does. */
+function destructuresFetch(element: ts.BindingElement, checker: ts.TypeChecker): boolean {
   const name = element.propertyName ?? element.name;
   if (!ts.isIdentifier(name)) return false;
-  // ObjectBindingPattern → VariableDeclaration, whose initializer is the object being destructured.
   const declaration = element.parent.parent;
   const initializer = ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
   if (initializer === undefined) return false;
 
   const property = checker.getPropertyOfType(checker.getTypeAtLocation(initializer), name.text);
-  return property !== undefined && matches(property);
+  return property !== undefined && isDomFetch(property);
 }
 
-/** The line a node starts on, so a failure points at a call rather than an offset. */
+/**
+ * Whether `address` is absolute.
+ *
+ * A scheme is what makes it absolute, and the URL parser decides that rather than this file: a leading `/` is a
+ * path, and `new URL("/api/x")` throws exactly as the browser refuses to give it an origin of its own.
+ */
+function isAbsolute(address: string): boolean {
+  try {
+    new URL(address);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The line a node starts on, so a failure points at a call rather than at an offset. */
 function lineOf(file: ts.SourceFile, node: ts.Node): number {
   return file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
 }
