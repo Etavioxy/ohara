@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { OnboardingService, replaceSelection, type OnboardingAnswers } from "../../../src/cli/onboarding.js";
+import { OnboardingService, replaceConnectionBind, replaceSelection, type OnboardingAnswers } from "../../../src/cli/onboarding.js";
 import { CredentialStore } from "../../../src/storage/credentials.js";
 import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
 import { parseToml } from "../../../src/host/toml.js";
@@ -394,6 +394,28 @@ describe("writing the selection", () => {
     // be gone with no message saying so.
     expect(replaceSelection('selected_profile_note = "kept"\n\n[pi]\nsettings = { }\n', "anthropic")).toBe(
       'selected_profile_note = "kept"\n\nselected_profile = "anthropic"\n[pi]\nsettings = { }\n',
+    );
+  });
+});
+
+describe("writing the connection bind", () => {
+  it("keeps the blank line that separates the section from the one below it", () => {
+    // The blank line between two tables belongs to the document's spacing, and the bind is a key of the
+    // section above it. Appending after the blank — which is what treating the run of lines as the
+    // section's content does — leaves the new key sitting on the next table's doorstep, and the file
+    // reads as though `[appearance]` were part of `[connection]`.
+    const text = "[connection]\nport = 4511\n\n[appearance]\ntheme = \"system\"\n";
+
+    expect(replaceConnectionBind(text, "loopback")).toBe(
+      "[connection]\nport = 4511\nbind = \"loopback\"\n\n[appearance]\ntheme = \"system\"\n",
+    );
+  });
+
+  it("replaces the bind where the section already holds one", () => {
+    const text = "[connection]\nport = 4511\nbind = \"configurable\"\n\n[appearance]\n";
+
+    expect(replaceConnectionBind(text, "loopback")).toBe(
+      "[connection]\nport = 4511\nbind = \"loopback\"\n\n[appearance]\n",
     );
   });
 });

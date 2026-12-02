@@ -607,12 +607,17 @@ export function replaceConnectionBind(text: string, bind: "loopback" | "configur
   if (start === -1) return `${text.replace(/\n*$/, "\n")}\n[connection]\n${line}\n`;
   let end = start + 1;
   while (end < lines.length && !/^\s*\[/.test(lines[end]!)) end += 1;
-  const section = lines.slice(start + 1, end);
+  // The run of lines between two headers ends with the blank line that separates them, and that blank
+  // belongs to the document rather than to the section above it: appending after it puts the new key on
+  // the next table's doorstep, where the file reads as though the table were part of this section.
+  let content = end;
+  while (content > start + 1 && lines[content - 1]!.trim() === "") content -= 1;
+  const section = lines.slice(start + 1, content);
   const existing = section.findIndex((candidate) => candidate.trim().startsWith("bind"));
   const next = existing === -1
     ? [...section, line]
     : [...section.slice(0, existing), line, ...section.slice(existing + 1)];
-  return [...lines.slice(0, start + 1), ...next, ...lines.slice(end)].join("\n");
+  return [...lines.slice(0, start + 1), ...next, ...lines.slice(content)].join("\n");
 }
 
 /**
