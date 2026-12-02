@@ -39,8 +39,11 @@ interface ThemeDefinition {
 | `--color-danger` | `#a33a2c` | `#e08a7c` |
 | `--color-warning` | `#8a5a12` | `#e0b062` |
 | `--color-success` | `#2f6b4f` | `#6fbf95` |
+| `--color-mark` | `#efe3c0` | `#3a3a20` |
 
 强调色是克制的绿色，用于选中、焦点与主操作，不作为状态色。
+
+标记色是命中文本的底色，其上读 `--color-text`。它只表示这一行命中了查询，不承载其他含义，因此也不是状态色；组件自行为命中上色，与其他自定颜色一样是缺陷。
 
 ## 状态色
 

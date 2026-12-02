@@ -44,6 +44,12 @@ interface ExecutionRow {
   generation: string;
   state: ExecutionState;
   revision: number;
+  /** When the host accepted the execution; what an unnamed session is sorted and shown by. */
+  startedAt?: string;
+  /** The task the execution opened with, shown beside the start for an unnamed session. */
+  firstTaskSummary?: string;
+  /** Absent on rows recorded before Fork direction was recorded; reads as unknown. */
+  direction?: "retain_task" | "release_task";
 }
 interface CheckpointRow {
   id: string;
@@ -124,16 +130,9 @@ interface WorkspaceViewModel {
   layout: LayoutViewModel;
   commands: ShellCommand[];
   activeView?: ViewViewModel;
-  sidebar: {
-    navigation: { id: string; label: string; detail?: string; view: Omit<ViewDescriptor, "viewId"> }[];
-    sessions: { kind: "ready"; sessions: {
-        id: string; label: string; detail?: string;
-        sessionKey: { hostId: string; executionId: string }; archived: boolean;
-      }[] }
-      | { kind: "unavailable"; reason: string };
-    visible: boolean;
-  };
+  sidebar: WorkspaceSidebarProps;
   input: { available: boolean; effect: "queue" | "activate"; reason?: string };
+  newRun: NewRunReadiness;
   usage: {
     observed: Record<"inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens",
       { kind: "known"; value: number } | { kind: "unknown"; reason: string }>;
@@ -146,7 +145,8 @@ interface WorkspaceViewModel {
 interface ShellCommand {
   id: string;
   label: string;
-  shortcut: string;
+  /** The chord that runs it, when one is declared; a palette-only entry has none. */
+  shortcut?: string;
   enabled: boolean;
 }
 interface ViewInputs {
@@ -155,7 +155,10 @@ interface ViewInputs {
   selectedExecutionId: string | undefined;
   heldExecutionId: string | undefined;
   workspace: WorkspaceSnapshot | undefined;
-  executions: readonly { id: string; role: string; state: string }[] | undefined;
+  executions: readonly ListedExecution[] | undefined;
+  sessionQueries: SessionQueryStates;
+  sessionList: "default" | "archived";
+  newRun: NewRunReadiness;
   hostId: string;
   simulated: SimulatedSource | undefined;
   pending: { hostId: string; requestId: string; executionId: string; answer: string; answered: boolean }[];
@@ -166,6 +169,8 @@ function deriveViewModel(state: ProjectionState, inputs: ViewInputs): WorkspaceV
 ```
 
 Every input is required. A caller that omitted one would get a view model that silently dropped it — a body that reads as unread, a pending action that reads as finished — and nothing would report the omission; requiring the field makes the omission a compile error at the one place that derives. A field whose value may legitimately be absent is typed `| undefined` and must still be passed, so "required" is about the caller naming the input, not about the value being present. `checkpoints` carries the owning execution so resume and fork can be gated on a checkpoint belonging to the held execution rather than on any resumable one.
+
+`sidebar` and `executions` are not declared here. Both name the session list rather than anything this view derives: `sidebar` is [app-workspace §Workspace sidebar](../app-workspace.md#workspace-sidebar)'s `WorkspaceSidebarProps`, and `executions` is its `ListedExecution` list, so there is one row shape for ordering, grouping and display instead of a second, narrower one that would drop the fields those acts need.
 
 `selectedExecutionId` and `heldExecutionId` are separate because the display and a control read different things. The display shows what the reader is observing, so a reader that stops observing shows the run's default execution again; a control acts on what the connection holds, which [run-observation-attachment](../run-observation-attachment.md#interest-and-detachment) keeps across that withdrawal. Deriving `controls` from the reading selection would offer a stop for one execution and submit it against another.
 

@@ -83,8 +83,8 @@
   (list-mode current)
   (index-pages (authorized-within-configured-scope))
   (search-pages (authorized-within-configured-scope))
-  (index-expanded-groups (per-window keyed-by-source-run))
-  (filter (per-window text session-kind start-date-range))
+  (index-expanded-groups (saved local per-window keyed-by-source-run))
+  (filter (saved local per-window text session-kind start-date-range))
   (local-archive (device-state keyed-by-host-and-execution)))
 
 ; One region, three ways of reading it. A mode changes how rows are organised and where they come

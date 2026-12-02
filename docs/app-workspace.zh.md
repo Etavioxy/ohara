@@ -76,13 +76,23 @@ interface WorkspaceWindow {
   presentation: "native" | "browser";
   bounds?: { x: number; y: number; width: number; height: number };
   sidebarVisible?: boolean;
+  sidebarMode?: "index" | "session-search" | "recent";
+  sessionFilter?: WorkspaceSessionFilter;
+  expandedSessionGroups?: string[];
 }
 
 type WorkspaceShellIntent =
-  { kind: "set_sidebar_visible"; windowId: string; visible: boolean };
+  | { kind: "set_sidebar_visible"; windowId: string; visible: boolean }
+  | { kind: "set_sidebar_mode"; windowId: string;
+      mode: "index" | "session-search" | "recent" }
+  | { kind: "set_session_filter"; windowId: string; filter: WorkspaceSessionFilter }
+  | { kind: "set_session_group_expanded"; windowId: string;
+      groupId: string; expanded: boolean };
 ```
 
 `sidebarVisible` 是所属窗口的设备本地呈现状态。新窗口或缺少此字段的旧快照使用 `true`。外壳意图通过工作台状态保存明确的取值，不改变平铺树、获得焦点的标签组、激活视图或宿主附着。
+
+`sidebarMode`、`sessionFilter` 与 `expandedSessionGroups` 是同一类状态，走同一条路径：设备本地、归一个窗口所有、经工作台状态保存、随该窗口恢复。缺少它们的窗口从 `index` 开始，筛选为空，没有任何分组展开。恢复它们只是重建读者当时看到的东西：除该窗口本来显示的那一页之外不替读者请求宿主列表，也不计为打开。改变任何一项都不是导航，也不创建视图。
 
 **工作台窗口**是顶层承载面，拥有一棵平铺树。分屏节点排列区域；每个叶节点是一个标签组。组内标签页按顺序排列，非空组有一个激活的标签页。同一窗口可以同时显示多个标签组各自激活的标签页。获得焦点的组决定布局快捷键作用在哪里，不会取消其他组内可见视图的激活状态。
 
@@ -126,6 +136,8 @@ interface WorkspaceSessionKey {
 }
 interface WorkspaceSessionEntry extends WorkspaceSidebarEntry {
   sessionKey: WorkspaceSessionKey;
+  /** 本设备是否把该会话排除在默认列表之外。 */
+  archived: boolean;
 }
 type WorkspaceSessionGroup = {
   id: string;
@@ -138,7 +150,21 @@ interface WorkspaceSessionFilter {
   kind: "any" | "run" | "fork" | "chat";
   startDateRange?: { firstDay: string; lastDay: string }; // inclusive local YYYY-MM-DD
 }
-/** 一行在命中字段里的标记区间，归一化沿用聚合搜索。 */
+/** 本设备打开过的一个对象，以标识它的东西为键，而不是以某行显示为键。 */
+interface WorkspaceRecentEntry {
+  hostId: string;
+  kind: "session" | "probe" | "memory" | "report";
+  /** 逻辑授权目标：一次执行、一条 Probe 记录、一条 Memory 记录或一个报告修订。 */
+  targetId: string;
+  /** 上次显式打开时记录的打开意图，重新打开无需额外查询。 */
+  open: WorkspaceOpenIntent;
+  openedAt: string;
+}
+/**
+ * 一行在命中字段里的标记区间，归一化沿用聚合搜索。
+ * `start` 与 `end` 是 UTF-16 码元偏移，指向该字段这一行实际显示的字符串，
+ * 因此渲染层用它自己的字符串下标标记，不切字节。
+ */
 type WorkspaceMatchSpan = { field: "label" | "detail"; start: number; end: number };
 interface WorkspaceSidebarProps {
   panelId: string;
@@ -179,11 +205,17 @@ interface WorkspaceSidebarToggleProps {
 | `session-search` | 平铺，逐行标记命中 | 会话开始时间 | 筛选、归档 |
 | `recent` | 平铺，含会话与其他打开过的对象 | 本设备最近一次显式打开 | — |
 
-组合根按配置的侧栏范围提供获准分组、分页状态和打开意图。所选模式和会话筛选归各窗口所有。索引与搜会话分别保留分页，因为分页属于查询；分组展开只属于索引，另外两种模式不分组。搜索词、类型或日期变化只重查搜会话；归档模式或宿主范围变化使两个列表都失效。答复只应用于发出请求的模式及条件，不复用已替换查询的游标。渲染层发出筛选变化，组合根按配置时区把选中的一天或含首末日的日期范围解析为半开时间区间。
+组合根按配置的侧栏范围提供获准分组、分页状态和打开意图。`runs` 选择里的宿主范围取自 [宿主连接协议 §协商](host-connection-protocol.zh.md#协商) 中宿主自报的 `hostId`，而不是本构建里视图目标所用的「服务来源」`hostId`：两者是不同的值，用来源去限定会在身份持久的宿主上选不到任何一行。宿主未声明 `workspace_queries` 即表示它没有提供这个列表，侧栏据此说明，而不是报告路由的拒绝。所选模式和会话筛选归各窗口所有。索引与搜会话分别保留分页，因为分页属于查询；分组展开只属于索引，另外两种模式不分组。搜索词、类型或日期变化只重查搜会话；归档模式或宿主范围变化使两个列表都失效。答复只应用于发出请求的模式及条件，不复用已替换查询的游标。渲染层发出筛选变化，组合根按配置时区把选中的一天或含首末日的日期范围解析为半开时间区间。
+
+侧栏筛选不记为 `filter_change` 操作：那一类指视图自己的筛选，带 `viewId`，而侧栏不是视图。日志经由上面的外壳意图记录结果的 `sidebarMode`、`sessionFilter` 与 `expandedSessionGroups`，恢复时读回的也是它们。
+
+日期范围整段生效或整段不生效。已保存的筛选可能带有本构建解析不了的一天，只发出能解析的那一端，等于按读者没有确认过的日期收窄列表，而两个控件都还显示着日期；此时丢掉日期收窄，筛选的其余部分照常生效。
 
 命中以区间形式落在行上本来就显示的文本里，标记因此只是渲染动作，无法与它所属的行不一致。组合根按 [聚合搜索 §Ngram 存储](views/global-search.zh.md#ngram-存储)的方式归一化与匹配，并把每个区间扩展到原文的整字素。命中落在行上不显示的字段时，该字段作为这一行的 `detail` 连同区间一并给出，因为没有可见理由的条目说不清自己为什么在这里。
 
-最近访问归设备档案，以 `(hostId, kind, logical target)` 为键记录上次显式打开的位置，不保存记录正文或片段。展示或打开条目前按当前权限复查；撤权时清除受影响的标签和目标。恢复布局不新增最近访问条目。
+最近访问归设备档案，以 `(hostId, kind, logical target)` 为键记录上次显式打开的位置，不保存记录正文或片段。展示或打开条目前按当前权限复查；撤权时清除受影响的标签和目标。
+
+条目只由一次显式且成功的打开写入：读者点名要那个对象，且宿主或设备状态予以确认。恢复保存的窗口、后台刷新列表、应用布局变化、重新激活已打开的标签页，都不写条目。重新打开同一逻辑目标把已有条目移到最前并替换其打开意图，而不是新增一行。首页、配置与搜索不是最近访问对象，打开它们不写入任何条目。
 
 ### 窗口控件与布局组件
 
@@ -195,6 +227,20 @@ interface WorkspaceSidebarToggleProps {
 | 分屏框架 | 布局树、焦点组 | 聚焦组、拆分、调整尺寸意图 |
 
 工作台标签栏组合通用标签页基础件，以视图身份发出激活、关闭、固定和移动意图，不直接修改描述符。分屏框架在每个可见组放置激活视图的内容，不选择视图目标。组合根根据当前焦点与可用性解析命令面板发出的命令。键盘与焦点行为遵循 [app-design-system §键盘](app-design-system.zh.md#键盘)。
+
+命令面板的命令集是封闭的。除既有的布局与标签命令外，它给每个工作台目的地一条命令，另加一条开工命令：
+
+| 命令 | 启用条件 |
+| --- | --- |
+| 搜索 | 始终可用 |
+| Probe | 始终可用 |
+| Memory | 始终可用 |
+| 存储 | 始终可用 |
+| Toolset | 始终可用 |
+| 配置 | 始终可用 |
+| 新建 Run | 已配置宿主且其模型档案可解析 |
+
+目的地命令按「视图能否打开」启用，不按「宿主能否填满」启用：能力或连接缺失时由视图陈述自己的不可用理由，目的地因此不会仅因当前宿主服务较少就不可达。**新建 Run** 是例外，一个开不出 Run 的对话框无事可做；它继续列出并给出理由，且不自行更换宿主。没有标签页时**新建 Run** 仍可用。这些命令按普通的打开位置把目的地开成视图；它们不是第二套导航机制。
 
 ## 状态与有意义的操作
 
@@ -216,6 +262,7 @@ interface WorkspaceSnapshot {
   sessionArchive?: (WorkspaceSessionKey & { archived: boolean; displayName?: string })[];
   pinnedTabIds?: string[];
   navigation?: ViewNavigation[];
+  recent?: WorkspaceRecentEntry[];
   pendingRequestRefs: { hostId: string; requestId: string }[];
 }
 interface WorkspaceOperation {
@@ -237,7 +284,7 @@ interface WorkspaceOperation {
 
 每个设备档案保存快照和有序界面操作日志。导航、开关视图、放置、有意义的筛选、确认选择和草稿保存均记录；鼠标移动与逐 token 显示不独立记条目。连续滚动、缩放、调整大小与输入合并为最近可恢复状态。请求引用在提交被呈现为留存之前先被记录。该日志不是轨迹，不能用于重放外部副作用。
 
-Web 使用事务化 IndexedDB；桌面通过窄桥接提供等价的私有本地持久化。保存成功以事务提交为准，不依赖退出回调；后台／关闭事件只请求额外刷新，不是唯一保存时机。草稿正文置于由 `draftRef` 定位的私有修订存储中，共享快照和普通操作条目不包含正文。凭据与秘密字段输入不进入这些存储。存储失败时当前视图仍可用，明确显示未保存并提供安全的草稿导出。
+工作台快照与草稿保存在页面自己 origin 下的事务化 IndexedDB 里：Web 构建的页面 origin 是宿主 origin，桌面构建的是固定应用 origin。保存成功以事务提交为准，不依赖退出回调；后台／关闭事件只请求额外刷新，不是唯一保存时机。草稿正文置于由 `draftRef` 定位的私有修订存储中，共享快照和普通操作条目不包含正文。凭据与秘密字段输入不进入这些存储。存储失败时当前视图仍可用，明确显示未保存并提供安全的草稿导出。
 
 各视图按需保存查询词、对象／标签／日期筛选、排序、展开节点、语义滚动锚点、时间范围、缩放、选中事件和草稿引用；不保存 DOM、socket、函数或已缓存授权决定。工作台偏好与历史可以独立于宿主记录清除。撤销布局或导航只影响本地；反向修改远程文档或执行动作必须使用对应领域的显式操作。
 

@@ -41,8 +41,11 @@ Presets are `warm-paper` and `deep-charcoal`. Their token values are the referen
 | `--color-danger` | `#a33a2c` | `#e08a7c` |
 | `--color-warning` | `#8a5a12` | `#e0b062` |
 | `--color-success` | `#2f6b4f` | `#6fbf95` |
+| `--color-mark` | `#efe3c0` | `#3a3a20` |
 
 Accent is a restrained green used for selection, focus and primary action; it is not a status colour.
+
+Mark is the background behind a matched run of text, read with `--color-text` on top of it. It marks where a row matched a query and carries no meaning beyond that, so it is not a status colour either; a component that tints a match with its own colour is a defect like any other local colour.
 
 A user theme may override any token in the palette and may extend a preset, inheriting the tokens it does not name. It cannot introduce a token the system does not consume, because an unknown token would silently do nothing. A theme that fails the contrast requirements below is rejected with the failing pair named, not applied and then reported.
 

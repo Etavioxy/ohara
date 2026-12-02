@@ -44,6 +44,12 @@ interface ExecutionRow {
   generation: string;
   state: ExecutionState;
   revision: number;
+  /** 宿主接受该执行的时刻；未命名会话据此排序与显示。 */
+  startedAt?: string;
+  /** 该执行开始时的任务，显示在未命名会话的起始时间旁。 */
+  firstTaskSummary?: string;
+  /** 早于方向记录方式的行没有该字段，读作未知。 */
+  direction?: "retain_task" | "release_task";
 }
 interface CheckpointRow {
   id: string;
@@ -124,16 +130,9 @@ interface WorkspaceViewModel {
   layout: LayoutViewModel;
   commands: ShellCommand[];
   activeView?: ViewViewModel;
-  sidebar: {
-    navigation: { id: string; label: string; detail?: string; view: Omit<ViewDescriptor, "viewId"> }[];
-    sessions: { kind: "ready"; sessions: {
-        id: string; label: string; detail?: string;
-        sessionKey: { hostId: string; executionId: string }; archived: boolean;
-      }[] }
-      | { kind: "unavailable"; reason: string };
-    visible: boolean;
-  };
+  sidebar: WorkspaceSidebarProps;
   input: { available: boolean; effect: "queue" | "activate"; reason?: string };
+  newRun: NewRunReadiness;
   usage: {
     observed: Record<"inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheWriteTokens",
       { kind: "known"; value: number } | { kind: "unknown"; reason: string }>;
@@ -146,7 +145,8 @@ interface WorkspaceViewModel {
 interface ShellCommand {
   id: string;
   label: string;
-  shortcut: string;
+  /** The chord that runs it, when one is declared; a palette-only entry has none. */
+  shortcut?: string;
   enabled: boolean;
 }
 interface ViewInputs {
@@ -155,7 +155,10 @@ interface ViewInputs {
   selectedExecutionId: string | undefined;
   heldExecutionId: string | undefined;
   workspace: WorkspaceSnapshot | undefined;
-  executions: readonly { id: string; role: string; state: string }[] | undefined;
+  executions: readonly ListedExecution[] | undefined;
+  sessionQueries: SessionQueryStates;
+  sessionList: "default" | "archived";
+  newRun: NewRunReadiness;
   hostId: string;
   simulated: SimulatedSource | undefined;
   pending: { hostId: string; requestId: string; executionId: string; answer: string; answered: boolean }[];
@@ -166,6 +169,8 @@ function deriveViewModel(state: ProjectionState, inputs: ViewInputs): WorkspaceV
 ```
 
 每个输入都是必填。漏传一个会得到一个静默丢掉它的视图模型——正文读作未读、待定动作读作已完成——而没有任何东西报告这处遗漏；把字段设为必填，就在唯一的派生处变成编译错误。取值可以合法缺席的字段类型为 `| undefined`，但仍必须传入，所以「必填」指调用方必须点名该输入，不指取值必须存在。`checkpoints` 携带所属执行，使 resume 与 fork 能按「属于所持执行」而非「任意可续」来判定。
+
+`sidebar` 与 `executions` 不在此声明。两者都指会话列表本身，而非本视图派生的东西：`sidebar` 是 [app-workspace §工作台侧栏](../app-workspace.zh.md#工作台侧栏) 的 `WorkspaceSidebarProps`，`executions` 是它的 `ListedExecution` 列表，于是排序、分组与显示共用一种行形状，不再有第二种更窄的形状把这些动作需要的字段漏掉。
 
 `selectedExecutionId` 与 `heldExecutionId` 分开，因为显示与控制读的不是同一件事。显示呈现读者正在观察的执行，因此停止观察后重新显示该运行的默认执行；控制作用在连接所持有的选择上，而 [run-observation-attachment](../run-observation-attachment.zh.md#关注与分离) 在撤回之后仍保留它。用「正在读的选择」派生 `controls`，会出现为 A 显示可停、实际停的是 B。
 

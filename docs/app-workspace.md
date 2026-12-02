@@ -78,13 +78,23 @@ interface WorkspaceWindow {
   presentation: "native" | "browser";
   bounds?: { x: number; y: number; width: number; height: number };
   sidebarVisible?: boolean;
+  sidebarMode?: "index" | "session-search" | "recent";
+  sessionFilter?: WorkspaceSessionFilter;
+  expandedSessionGroups?: string[];
 }
 
 type WorkspaceShellIntent =
-  { kind: "set_sidebar_visible"; windowId: string; visible: boolean };
+  | { kind: "set_sidebar_visible"; windowId: string; visible: boolean }
+  | { kind: "set_sidebar_mode"; windowId: string;
+      mode: "index" | "session-search" | "recent" }
+  | { kind: "set_session_filter"; windowId: string; filter: WorkspaceSessionFilter }
+  | { kind: "set_session_group_expanded"; windowId: string;
+      groupId: string; expanded: boolean };
 ```
 
 `sidebarVisible` is device-local presentation state for the owning window. A new window or an older snapshot without this field uses `true`. The shell intent saves the explicit value through Workspace State; it does not change the tiling tree, focused group, active views, or host attachment.
+
+`sidebarMode`, `sessionFilter` and `expandedSessionGroups` are the same kind of state and travel the same way: device-local, owned by one window, saved through Workspace State, and restored with that window. A window without them starts in `index`, with an empty filter and nothing expanded. Restoring them re-establishes what the reader was looking at; it requests no host list on the reader's behalf beyond the page that window already shows, and it does not count as opening anything. Changing any of them is not a navigation and creates no view.
 
 A **Workspace Window** is the top-level surface and owns one tiling tree. Split nodes arrange regions; each leaf is a tab group. A group holds an ordered list of tabs, with one active tab when the group is nonempty. More than one group's active tab can be visible in the same window. The focused group identifies where keyboard layout commands act; it does not deactivate the visible views in other groups.
 
@@ -128,6 +138,8 @@ interface WorkspaceSessionKey {
 }
 interface WorkspaceSessionEntry extends WorkspaceSidebarEntry {
   sessionKey: WorkspaceSessionKey;
+  /** Whether this device keeps the session out of the default list. */
+  archived: boolean;
 }
 type WorkspaceSessionGroup = {
   id: string;
@@ -140,7 +152,22 @@ interface WorkspaceSessionFilter {
   kind: "any" | "run" | "fork" | "chat";
   startDateRange?: { firstDay: string; lastDay: string }; // inclusive local YYYY-MM-DD
 }
-/** A marked run of the field a row matched in, under global search's normalisation. */
+/** One object this device opened, keyed by what identifies it rather than by a display row. */
+interface WorkspaceRecentEntry {
+  hostId: string;
+  kind: "session" | "probe" | "memory" | "report";
+  /** The logical authorized target: an execution, a Probe record, a Memory record or a report revision. */
+  targetId: string;
+  /** The open intent recorded at the last explicit open, so reopening needs no extra lookup. */
+  open: WorkspaceOpenIntent;
+  openedAt: string;
+}
+/**
+ * A marked run of the field a row matched in, under global search's normalisation.
+ * `start` and `end` are offsets in UTF-16 code units into the string the row shows
+ * for that field, so a renderer marks it with the string's own indexing and never
+ * slices bytes.
+ */
 type WorkspaceMatchSpan = { field: "label" | "detail"; start: number; end: number };
 interface WorkspaceSidebarProps {
   panelId: string;
@@ -181,11 +208,17 @@ The three modes share the panel, its scroll container and the four state cases; 
 | `session-search` | flat, each row marked | session start time | filter, archive |
 | `recent` | flat, sessions and other opened objects | this device's last explicit open | — |
 
-The composition root applies the configured sidebar scope and supplies authorized groups, pagination state and open intents. Each window owns the selected mode and its session filter. Index and Find a session keep separate pagination, which is per query; group expansion belongs to Index alone, because the other two modes do not group. Changing search text, type or date restarts only Find a session; changing archive mode or host scope invalidates both lists. Apply each response only to the mode and criteria that requested it; do not reuse a cursor from a superseded query. The renderer emits filter changes; the composition root resolves the selected day or inclusive day range to a half-open interval in the configured time zone.
+The composition root applies the configured sidebar scope and supplies authorized groups, pagination state and open intents. The scope in a `runs` selection is the host's own advertised `hostId` from [host-connection-protocol §Negotiation](host-connection-protocol.md#negotiation), not the serving-origin `hostId` a view target states in this build: the two are different values, and a selection naming the origin selects nothing on a host whose identity is durable. A host that does not advertise `workspace_queries` has not offered the list, and the sidebar reports that rather than the route's refusal. Each window owns the selected mode and its session filter. Index and Find a session keep separate pagination, which is per query; group expansion belongs to Index alone, because the other two modes do not group. Changing search text, type or date restarts only Find a session; changing archive mode or host scope invalidates both lists. Apply each response only to the mode and criteria that requested it; do not reuse a cursor from a superseded query. The renderer emits filter changes; the composition root resolves the selected day or inclusive day range to a half-open interval in the configured time zone.
+
+A sidebar filter is not a `filter_change` operation: that kind names a view's own filter and carries a `viewId`, and the sidebar is not a view. The journal records the resulting `sidebarMode`, `sessionFilter` and `expandedSessionGroups` through the shell intents above, which is what a restore reads back.
+
+A day range is applied whole or not at all. A stored filter can name a day this build cannot resolve, and sending the end that did resolve would narrow the list by a date the reader never confirmed while both controls still showed one; the day narrowing is dropped and the rest of the filter still applies.
 
 A match is reported as spans into the text the row already shows, so marking stays a rendering act and cannot disagree with the row it belongs to. The composition root normalises and matches, as [global-search §Ngram storage](views/global-search.md#ngram-storage) does, and expands each span to whole original graphemes. A match in a field the row does not show is supplied as that row's `detail` with its spans, because a listed row with no visible reason says nothing about why it is there.
 
-Recent belongs to the device profile, keyed by `(hostId, kind, logical target)` with the last explicit open location; it holds no record bodies or excerpts. Revalidate entries against current access before exposing or opening them; remove affected labels and targets on revocation. Layout restoration does not create a Recent entry.
+Recent belongs to the device profile, keyed by `(hostId, kind, logical target)` with the last explicit open location; it holds no record bodies or excerpts. Revalidate entries against current access before exposing or opening them; remove affected labels and targets on revocation.
+
+An entry is written only by an explicit successful open: the reader asked for that object and the host or device state confirmed it. Restoring a saved window, refilling a list in the background, applying a layout change and reopening an already-open tab do not write one. Reopening the same logical target moves its existing entry to the top and replaces its open intent instead of adding a row. Home, Configuration and Search are not Recent objects, so opening them writes nothing.
 
 ### Window controls and layout components
 
@@ -197,6 +230,20 @@ Recent belongs to the device profile, keyed by `(hostId, kind, logical target)` 
 | Split layout | Layout tree, focused group | Group focus, split, resize intents |
 
 The tab strip composes the Tabs primitive and emits activation, close, pin and move intents by view identity without mutating descriptors. The split layout places the active view content in each visible group without choosing view targets. The composition root resolves palette commands against current focus and availability. Keyboard and focus behaviour follow [app-design-system §Keyboard](app-design-system.md#keyboard).
+
+The palette's command set is closed. Besides the layout and tab commands it already carries, it offers one command per workspace destination and one for starting work:
+
+| Command | Enabled when |
+| --- | --- |
+| Search | always |
+| Probe | always |
+| Memory | always |
+| Storage | always |
+| Toolset | always |
+| Configuration | always |
+| New Run | a host is configured and its model profile resolves |
+
+A destination command is enabled by whether its view can be opened, not by whether the host can fill it: the view states its own unavailable reason when a capability or a connection is missing, so a destination is never unreachable merely because this host serves less. `New Run` is the exception, because a dialog that cannot start a run has nothing to do; it stays listed with the reason and never switches hosts on its own. `New Run` is available with no tab open. These commands open their destination as a view through the ordinary open placement; they are not a second navigation mechanism.
 
 ## State and meaningful operations
 
@@ -218,6 +265,7 @@ interface WorkspaceSnapshot {
   sessionArchive?: (WorkspaceSessionKey & { archived: boolean; displayName?: string })[];
   pinnedTabIds?: string[];
   navigation?: ViewNavigation[];
+  recent?: WorkspaceRecentEntry[];
   pendingRequestRefs: { hostId: string; requestId: string }[];
 }
 interface WorkspaceOperation {
@@ -241,7 +289,7 @@ Closed views are retained as descriptors rather than bare identities, because an
 
 Each device profile stores snapshots and an ordered interface-operation journal. Navigation, opening/closing, placement, meaningful filters, committed selections and draft saves are recorded; pointer movement and token-by-token display are not separate journal entries. Continuous scrolling, resizing and typing coalesce into their latest recoverable view state. A request reference is recorded before its submission is presented as retained. The journal is not Trajectory and cannot replay external effects.
 
-Web persistence uses transactional IndexedDB; desktop provides equivalent private local persistence through its narrow bridge. A committed transaction, not a shutdown callback, establishes a successful save. Lifecycle background/close events request an additional flush but are not the only saving mechanism. Draft bodies live in a private revisioned draft store addressed by `draftRef`; shared snapshots and ordinary activity entries do not contain those bodies. Credentials and secret-field input are never placed in either store. Storage failure leaves the current view usable with an explicit unsaved indicator and a safe draft-export action.
+Workspace snapshots and drafts persist in transactional IndexedDB under the page's own origin, which is the host origin for the web build and the fixed application origin for the desktop build. A committed transaction, not a shutdown callback, establishes a successful save. Lifecycle background/close events request an additional flush but are not the only saving mechanism. Draft bodies live in a private revisioned draft store addressed by `draftRef`; shared snapshots and ordinary activity entries do not contain those bodies. Credentials and secret-field input are never placed in either store. Storage failure leaves the current view usable with an explicit unsaved indicator and a safe draft-export action.
 
 View modules retain, as applicable, query text, object/tag/date filters, sorting, expanded nodes, semantic scroll anchors, time range, zoom, selected event and draft reference. They do not persist DOM nodes, sockets, functions or cached authorization decisions. Workspace preferences and history can be cleared separately from host records. Undo of a layout/navigation operation is local; reversing a remote edit or execution action requires that domain's explicit operation.
 

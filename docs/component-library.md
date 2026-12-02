@@ -36,6 +36,8 @@ Primitives come from the upstream component set and are restyled through tokens,
 
 A primitive exposes the states `default`, `hover`, `active`, `focus-visible`, `selected`, `disabled` and `invalid` from that section.
 
+A mutually exclusive choice among a few options is a row of buttons carrying `aria-pressed`, not a new primitive: the pressed button is the `selected` state the section above already defines. The sidebar's mode row and the archive toggle are the same construction, so a segmented control would add a layer without adding a state.
+
 ## Composites
 
 A composite owns one interaction and no data access. It receives what it needs and emits what changed.
