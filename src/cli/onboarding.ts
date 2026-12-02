@@ -27,11 +27,57 @@ import { ConfigurationFileService } from "../host/configuration-service.js";
 import { selectedProfileOf } from "./configured-profile.js";
 import { nearestCataloguedModel, nearestCataloguedProvider } from "../pi/model-catalog.js";
 import { modelResolutionOf, providerRegistrationOf } from "../pi/provider-configuration.js";
+import {
+  declaredProfileIdsOf,
+  isProfileId,
+  profileIdFrom,
+  removeProfileIn,
+  renameProfileIn,
+  replaceConnectionBind,
+  replaceProfileSection,
+  replaceSelection,
+  selectedProfileIdIn,
+  type ProfileSection,
+} from "./configuration-text.js";
+// The document's own line edits live in one module and are re-exported here, because onboarding is the
+// surface that composes them into a flow and a caller that reaches for the writer should not have to know
+// which file it sits in. `configuration-text.ts` states why they are separate.
+export {
+  declaredProfileIdsOf,
+  isProfileId,
+  profileIdFrom,
+  removeProfileIn,
+  renameProfileIn,
+  replaceConnectionBind,
+  replaceProfileSection,
+  replaceSelection,
+  selectedProfileIdIn,
+  type ProfileSection,
+};
 
-/** The steps in the order the documented flow asks them. */
-export const ONBOARDING_STEPS = ["data-root", "provider", "credential", "model", "inputs", "verify"] as const;
+/**
+ * The steps in the order the documented flow asks them.
+ *
+ * `docs/onboarding.md` §Flow: "A run that only renames or removes a profile visits the library and its
+ * own confirmation, then reports." Those two intents are entry points into the same writing machinery
+ * rather than shorter lists, because a second list of step ids would let a resume point disagree with
+ * the flow it resumes.
+ */
+export const ONBOARDING_STEPS = ["data-root", "library", "provider", "credential", "model", "inputs", "verify"] as const;
 
 export type OnboardingStep = (typeof ONBOARDING_STEPS)[number];
+
+/**
+ * What this run does with the profiles the document declares.
+ *
+ * `docs/onboarding.md` §The library: "a document holding a profile is not a document asking to be
+ * overwritten". The intent is what the library step collects, and it decides which of the steps below
+ * this one are asked rather than which are skipped.
+ */
+export type OnboardingIntent = "add" | "change" | "rename" | "remove";
+
+/** The three fields a `change` may rewrite. The id is the fourth, and it is `rename`'s own step. */
+export type ProfileField = "provider" | "model" | "credential";
 
 /**
  * How much the run asks.
@@ -47,6 +93,19 @@ export interface OnboardingAnswers {
   provider: string;
   model: string;
   credential: string;
+  /**
+   * What this run does to the profiles the document declares.
+   *
+   * `docs/onboarding.md` §The library gives four: a run that adds walks the provider steps, one that
+   * changes rewrites a field of an existing profile, and a rename or a removal writes the section's name or
+   * its absence and reports. A caller that names none gets `add`, which is what a fresh data root comes
+   * here to do.
+   */
+  intent?: OnboardingIntent;
+  /** The profile a `change`, `rename` or `remove` applies to. */
+  targetProfileId?: string;
+  /** The id a `rename` writes in place of the target's. */
+  newProfileId?: string;
   /**
    * The section id to write, when the user named one.
    *
@@ -181,24 +240,15 @@ export class OnboardingService {
   }
 
   /**
-   * The profile the configuration already names, or `undefined` when it names none.
-   *
-   * `docs/onboarding.md` §Failure and recovery: "Existing profile | Shows the current value and asks before
-   * replacing". The session needs the current value to show it, and it asks this rather than reading the
-   * document itself: a second reader would eventually disagree with the writer about which fields make a
-   * profile, and the disagreement would land on the one question a re-running user is most afraid of.
-   */
-  /**
    * The profile the document selects, or `undefined` when it selects none.
    *
-   * `docs/onboarding.md` §Failure and recovery: "Existing profile | Shows the current value and asks before
-   * replacing". The session needs the current value to show it, and it asks this rather than reading the
-   * document itself: a second reader would eventually disagree with the writer about which fields make a
-   * profile, and the disagreement would land on the one question a re-running user is most afraid of.
+   * A re-running user needs the current value shown before being asked to replace it, and this asks the
+   * document rather than reading the file a second way: two readers would eventually disagree about which
+   * fields make a profile, and the disagreement would land on that question.
    *
-   * The selected profile rather than a reserved section: §What it writes names the section after the
-   * provider, so a rule that looked under `default` would find nothing this run wrote and report every
-   * completed onboarding as unconfigured.
+   * The selected profile rather than a reserved section: §The library names the section after the pair, so
+   * a rule that looked under `default` would find nothing this run wrote and report every completed
+   * onboarding as unconfigured.
    */
   currentProfile(): ProfileSection | undefined {
     const document = this.#configuration.read();
@@ -207,6 +257,77 @@ export class OnboardingService {
     return selection.kind === "selected"
       ? { profileId: selection.id, provider: selection.profile.provider, model: selection.profile.model, credentialRef: selection.profile.credentialRef }
       : undefined;
+  }
+
+  /**
+   * Every profile the document declares, in document order.
+   *
+   * §The library: "Step 2 lists every profile the document declares, marks the one `selected_profile`
+   * names, and says of each whether it can launch." The marker is derived here rather than passed in, so
+   * the list and the launch's own resolution read one document.
+   */
+  declaredProfiles(): ProfileSection[] {
+    const document = this.#configuration.read();
+    if (document.unreadable !== undefined) return [];
+    const profiles = document.value["profiles"];
+    if (typeof profiles !== "object" || profiles === null) return [];
+    return declaredProfileIdsOf(document.value).flatMap((id) => {
+      const section = profileOfRecord((profiles as Record<string, unknown>)[id], id);
+      return section === undefined ? [] : [section];
+    });
+  }
+
+  /**
+   * Whether a profile's model resolves through the catalog.
+   *
+   * §The library: "A profile whose model the catalog no longer serves is marked not launchable rather than
+   * called a broken document." Asked through the same resolution a launch makes, so the marker and the
+   * launch cannot disagree about whether this profile would run.
+   */
+  async launchable(profile: ProfileSection): Promise<boolean> {
+    const registration = providerRegistrationOf(profile.provider, this.#options.environment);
+    if (!registration.ok) return false;
+    return (await modelResolutionOf(registration, profile.model)) === "resolved";
+  }
+
+  /**
+   * Renames a profile, moving the selection with it when it named that id.
+   *
+   * §What it writes: "Renaming the selected profile writes the new id into `selected_profile`". Both writes
+   * are one save, so the document is never left naming a section it does not hold.
+   */
+  async renameProfile(from: string, to: string): Promise<{ ok: boolean; error?: string }> {
+    if (!isProfileId(to)) return { ok: false, error: `"${to}" is not a profile id: lowercase letters, digits and dashes, not beginning or ending with a dash.` };
+    if (to !== from && declaredProfileIdsOf(this.#configuration.read().value).includes(to)) {
+      return { ok: false, error: `${to} is already a profile id in this document.` };
+    }
+    return this.#edit((text) => renameProfileIn(text, from, to));
+  }
+
+  /**
+   * Removes a profile, clearing the selection when it named that id.
+   *
+   * §What it writes: "removing it clears `selected_profile`, because a selection naming a section that no
+   * longer exists is the contradiction app-configuration §Configuration file reserves a startup failure
+   * for." The section's credential file is left where it is: §The library says a removal deletes no run, no
+   * record, no probe and no credential file.
+   */
+  async removeProfile(profileId: string): Promise<{ ok: boolean; error?: string }> {
+    return this.#edit((text) => removeProfileIn(text, profileId));
+  }
+
+  /** Applies one text edit through the configuration service's revision-checked save. */
+  async #edit(edit: (text: string) => string): Promise<{ ok: boolean; error?: string }> {
+    const current = this.#configuration.read();
+    // A file that cannot be read is never written over: §Configuration file — "a file that fails to parse
+    // is reported rather than replaced with defaults". Editing it would be the replacement, and the user
+    // would lose the writing this command could not read.
+    if (current.unreadable !== undefined) return { ok: false, error: `The configuration document cannot be read: ${current.unreadable}` };
+    const before = current.text;
+    const after = edit(before);
+    if (after === before) return { ok: true };
+    const result = this.#configuration.save(current.revision, after);
+    return result.ok ? { ok: true } : { ok: false, error: "The configuration document could not be saved." };
   }
 
   #lastReport: OnboardingVerification | undefined;
@@ -242,7 +363,16 @@ export class OnboardingService {
     record("data-root");
     if (answers.stopAfter === "data-root") return this.#interrupted("data-root");
 
-    // 2. The provider. §Failure and recovery: a provider this host does not know is a
+    // 2. The library. §The library: the run says what it will do to the document before it asks anything
+    // about a provider. A run whose intent is a rename or a removal writes and reports from here rather
+    // than walking the provider steps, because those two intents collect no value a provider owns.
+    record("library");
+    if (answers.stopAfter === "library") return this.#interrupted("library");
+    if (answers.intent === "rename" || answers.intent === "remove") {
+      return this.#completeProfileEdit(answers);
+    }
+
+    // 3. The provider. §Failure and recovery: a provider this host does not know is a
     // failure at this step, not a profile that fails later.
     //
     // The mode decides how much is asked, and `manual` is the only one that asks for
@@ -396,6 +526,84 @@ export class OnboardingService {
       model: profile.profile.model,
       credential,
     });
+  }
+
+  /**
+   * Carries out a rename or a removal, which are the two intents that collect no provider value.
+   *
+   * §Flow: "A run that only renames or removes a profile visits the library and its own confirmation, then
+   * reports: those two intents write a section's name or its presence, and neither asks a provider
+   * question." Reporting a verification outcome here would claim a call this run never made, so the report
+   * says what was written and offers the command that starts the host.
+   */
+  async #completeProfileEdit(answers: OnboardingAnswers): Promise<OnboardingVerification> {
+    const intent = answers.intent;
+    const targetId = answers.targetProfileId ?? "";
+    if (targetId.length === 0) {
+      return this.#failed("profile_missing", `A run that ${intent === "rename" ? "renames" : "removes"} a profile has to name one.`);
+    }
+    const edit = intent === "rename"
+      ? await this.renameProfile(targetId, answers.newProfileId ?? "")
+      : await this.removeProfile(targetId);
+    if (!edit.ok) return this.#failed("configuration_invalid", edit.error ?? "The edit was refused.");
+    const current = this.currentProfile();
+    this.#lastReport = {
+      profileId: targetId,
+      model: current?.model ?? "",
+      outcome: "succeeded",
+      latencyMs: 0,
+      nextCommand: "ohara serve",
+    };
+    return this.#lastReport;
+  }
+
+  /**
+   * Verifies one named profile, whether or not the document selects it.
+   *
+   * `docs/onboarding.md` §Verification: "`--verify-only` verifies the selected profile, and `--profile <id>`
+   * names one instead. The flag exists because a failed verification leaves the profile written and
+   * unselected: the run that repairs it must therefore be able to name what it is repairing, or the repair
+   * has nothing to verify." A change makes the same need: it writes a field of a profile that is not
+   * necessarily the selected one, and the call that proves it has to reach that profile.
+   */
+  async verifyNamed(profileId: string): Promise<OnboardingVerification> {
+    const document = this.#configuration.read();
+    if (document.unreadable !== undefined) {
+      return this.#failed("configuration_invalid", `The configuration document cannot be read: ${document.unreadable}`);
+    }
+    const profile = this.declaredProfiles().find((candidate) => candidate.profileId === profileId);
+    if (profile === undefined) {
+      return this.#failed("profile_missing", `The document declares no profile named ${profileId}.`);
+    }
+    const credential = this.#credentials.resolve(profile.credentialRef, this.#options.environment);
+    if (credential === undefined) {
+      return this.#failed("credential_unavailable", "The credential for the configured profile is unavailable.");
+    }
+    return this.#verifyAndReport({ profileId, provider: profile.provider, model: profile.model, credential });
+  }
+
+  /**
+   * Rewrites one profile's values, optionally storing the credential they name.
+   *
+   * A `change` writes through this rather than through `complete`, because `complete` walks the whole flow
+   * and would re-ask the values the reader did not choose to change. The section keeps its id and its
+   * position; only the values it holds are replaced.
+   *
+   * The credential is written before the document, so a run that fails to store it leaves the reference
+   * pointing at the value it already named rather than at one nothing wrote.
+   */
+  async replaceProfileValues(profile: ProfileSection & { credential?: string }): Promise<{ ok: boolean; error?: string }> {
+    // The value is stored before the document is written, so a run that fails to store it leaves the
+    // section pointing at the reference it already held rather than at one nothing is behind.
+    if (profile.credential !== undefined && profile.credential.length > 0) {
+      await this.#credentials.write(profile.credentialRef, profile.credential);
+    }
+    return this.#edit((text) => replaceProfileSection(text, {
+      profileId: profile.profileId,
+      provider: profile.provider,
+      model: profile.model,
+      credentialRef: profile.credentialRef,
+    }));
   }
 
   async #verifyAndReport(profile: { profileId: string; provider: string; model: string; credential: string }): Promise<OnboardingVerification> {
@@ -556,110 +764,17 @@ export function redactCredential(text: string, credential: string): string {
 }
 
 /**
- * The section ids a document declares, in document order.
+ * One `[profiles.<id>]` section as a record, or `undefined` when the section is not a profile.
  *
- * The id a run derives has to avoid these: §What it writes makes the provider's id the answer only
- * "when the document has no other profile", so colliding would overwrite a section the user wrote.
+ * Requires the three values together: a section missing one is not a profile, and reading it as one
+ * would present a launch target the host refuses at the reference rather than at the row that named it.
  */
-export function declaredProfileIdsOf(value: Record<string, unknown>): string[] {
-  const profiles = value["profiles"];
-  if (typeof profiles !== "object" || profiles === null) return [];
-  return Object.keys(profiles as Record<string, unknown>);
-}
-
-/**
- * Rewrites `selected_profile` in the document, or inserts it when the document names none.
- *
- * A document-level key, so it belongs before the first table: TOML reads a bare key after a `[section]`
- * header as that section's, and `selected_profile` written there would be a value nothing reads. The
- * field goes immediately above the first header, which is where it stays readable as a statement about
- * the whole document rather than one section of it.
- */
-export function replaceSelection(text: string, profileId: string): string {
-  const line = `selected_profile = "${profileId}"`;
-  const lines = text.split("\n");
-  // The whole key, not its beginning: a prefix match rewrites `selected_profile_note` and any other
-  // key sharing the first characters, and this command would destroy a value it never wrote.
-  const key = /^(?:selected_profile)$/;
-  const existing = lines.findIndex((candidate) => {
-    const assignment = /^([A-Za-z0-9_.-]+)\s*=/.exec(candidate.trim());
-    return assignment !== null && key.test(assignment[1]!);
-  });
-  if (existing !== -1) {
-    return [...lines.slice(0, existing), line, ...lines.slice(existing + 1)].join("\n");
-  }
-  const firstHeader = lines.findIndex((candidate) => /^\s*\[/.test(candidate));
-  if (firstHeader === -1) return `${text.replace(/\n*$/, "\n")}${line}\n`;
-  return [...lines.slice(0, firstHeader), line, ...lines.slice(firstHeader)].join("\n");
-}
-
-/**
- * Records which bind the run chose, in the `[connection]` section.
- *
- * `docs/onboarding.md` §Modes makes the bind the one thing `local` adds to
- * `quickstart`, so it is the one connection value a mode decides. Everything else in
- * the section is the default the file already holds.
- */
-export function replaceConnectionBind(text: string, bind: "loopback" | "configurable"): string {
-  const line = `bind = "${bind}"`;
-  const lines = text.split("\n");
-  const start = lines.findIndex((candidate) => candidate.trim() === "[connection]");
-  if (start === -1) return `${text.replace(/\n*$/, "\n")}\n[connection]\n${line}\n`;
-  let end = start + 1;
-  while (end < lines.length && !/^\s*\[/.test(lines[end]!)) end += 1;
-  // The run of lines between two headers ends with the blank line that separates them, and that blank
-  // belongs to the document rather than to the section above it: appending after it puts the new key on
-  // the next table's doorstep, where the file reads as though the table were part of this section.
-  let content = end;
-  while (content > start + 1 && lines[content - 1]!.trim() === "") content -= 1;
-  const section = lines.slice(start + 1, content);
-  const existing = section.findIndex((candidate) => candidate.trim().startsWith("bind"));
-  const next = existing === -1
-    ? [...section, line]
-    : [...section.slice(0, existing), line, ...section.slice(existing + 1)];
-  return [...lines.slice(0, start + 1), ...next, ...lines.slice(content)].join("\n");
-}
-
-/**
- * One `[profiles.<id>]` section: the id it is filed under and the three values it holds.
- *
- * A type rather than four loose parameters because they are one thing wherever they travel: the writer
- * composes them into a section, the reader returns them, and the verifier takes the two it can use. An
- * id passed beside them in one place and bundled in another is how a writer and a reader end up
- * addressing different sections.
- */
-export interface ProfileSection {
-  profileId: string;
-  provider: string;
-  model: string;
-  credentialRef: string;
-}
-
-/**
- * Rewrites `[profiles.<id>]` in place, leaving everything else byte-for-byte.
- *
- * Written as a line edit rather than a re-serialisation because the same document
- * carries the user's comments and key order, and "the editor does not reformat the
- * file on save".
- *
- * The id is a parameter rather than a constant: §What it writes makes the section the provider's id,
- * or a name the user confirmed, so a fixed name here would write a section the reader does not select.
- */
-export function replaceProfileSection(text: string, profile: ProfileSection): string {
-  const header = `[profiles.${profile.profileId}]`;
-  const replacement = [
-    header,
-    `provider = "${profile.provider}"`,
-    `model = "${profile.model}"`,
-    `credential_ref = "${profile.credentialRef}"`,
-  ];
-  const lines = text.split("\n");
-  const start = lines.findIndex((line) => line.trim() === header);
-  if (start === -1) {
-    // No section yet: append one, with a blank line so the document stays readable.
-    return `${text.replace(/\n*$/, "\n")}\n${replacement.join("\n")}\n`;
-  }
-  let end = start + 1;
-  while (end < lines.length && !/^\s*\[/.test(lines[end]!)) end += 1;
-  return [...lines.slice(0, start), ...replacement, ...lines.slice(end)].join("\n");
+function profileOfRecord(section: unknown, profileId: string): ProfileSection | undefined {
+  if (typeof section !== "object" || section === null) return undefined;
+  const record = section as Record<string, unknown>;
+  const provider = record["provider"];
+  const model = record["model"];
+  const credentialRef = record["credential_ref"];
+  if (typeof provider !== "string" || typeof model !== "string" || typeof credentialRef !== "string") return undefined;
+  return { profileId, provider, model, credentialRef };
 }

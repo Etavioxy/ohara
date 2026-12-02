@@ -117,14 +117,15 @@ describe("the interactive session", () => {
     const fake = terminal();
 
     const run = session(dataRoot, fake);
-    // The document already selects a profile, so the run asks about replacing it before it asks
-    // anything else.
-    await fake.until("Replace it? [y/N]");
-    fake.send("y\r");
+    // §The library: the list of declared profiles comes first, and then the question about what this run
+    // does. A document that already holds a profile is not one asking to be overwritten.
+    await fake.until("What should this run do?");
+    // A bare Enter takes the first row, which is "Add a profile": a fresh run came here to write one.
+    fake.send("\r");
     await fake.until("Choose a provider:");
 
     // §Flow: "Step N of 6" is how much is left, which is what a person returning after an interruption wants.
-    expect(fake.written()).toContain("Step 2 of 6");
+    expect(fake.written()).toContain("Step 3 of 7");
     // The list offers the catalog's own display name and a fact about the entry, because an id and a blank
     // line are not enough to choose between forty-three providers.
     expect(fake.written()).toContain("Anthropic");
@@ -142,8 +143,8 @@ describe("the interactive session", () => {
     const fake = terminal();
 
     const run = session(dataRoot, fake);
-    await fake.until("Replace it? [y/N]");
-    fake.send("y\r");
+    await fake.until("What should this run do?");
+    fake.send("\r");
     await fake.until("Choose a provider:");
     for (const character of "anthropic") fake.send(character);
     await fake.until("anthropic");
@@ -152,7 +153,7 @@ describe("the interactive session", () => {
 
     // Anthropic declares both, and the sign-in comes first: "a subscription holder has no key to paste".
     const drawn = fake.written();
-    expect(drawn).toContain("Step 3 of 6");
+    expect(drawn).toContain("Step 4 of 7");
     expect(drawn).toContain("Anthropic (Claude Pro/Max)");
     expect(drawn).toContain("Paste an API key");
     // The declaration's own label, not a name invented here.
@@ -168,8 +169,8 @@ describe("the interactive session", () => {
     const fake = terminal();
 
     const run = session(dataRoot, fake);
-    await fake.until("Replace it? [y/N]");
-    fake.send("y\r");
+    await fake.until("What should this run do?");
+    fake.send("\r");
     await fake.until("Choose a provider:");
     for (const character of "amazon") fake.send(character);
     await fake.until("Amazon Bedrock");
@@ -179,7 +180,7 @@ describe("the interactive session", () => {
     // amazon-bedrock declares `apiKey` alone, so there is no choice: the step states the way and reads the key.
     // A choice with one answer reads as a decision the person has to make, and is not one.
     const drawn = fake.written();
-    expect(drawn).toContain("Step 3 of 6");
+    expect(drawn).toContain("Step 4 of 7");
     expect(drawn).toContain("Paste an API key");
     expect(drawn).not.toContain("How do you want to authenticate?");
 
@@ -187,23 +188,34 @@ describe("the interactive session", () => {
     await run.catch(() => undefined);
   });
 
-  it("refuses to replace a working configuration until told to", async () => {
+  it("lists what the document holds rather than asking to replace it", async () => {
     const dataRoot = await root();
     await configured(dataRoot);
     const fake = terminal();
 
-    // §Failure and recovery: "Existing profile | Shows the current value and asks before replacing."
+    // §The library: "a document holding a profile is not a document asking to be overwritten: a person
+    // with three providers configured opens this command to add a fourth."
     const run = session(dataRoot, fake);
-    await fake.until("Replace it? [y/N]");
+    await fake.until("What should this run do?");
 
-    expect(fake.written()).toContain("Already configured: anthropic / claude-sonnet-4-5");
-    // Enter on the default answer means no: replacing a working configuration is what a re-running user is
-    // most afraid of, so the safe answer is the one a bare Enter gives.
+    const drawn = fake.written();
+    // The row the reader decides from: the id, the pair it names, and that it is the one a launch would
+    // use. A list that showed only the values would not say which profile the selection names.
+    expect(drawn).toContain("default");
+    expect(drawn).toContain("anthropic / claude-sonnet-4-5");
+    expect(drawn).toContain("selected");
+    // The question that replaces "Replace it? [y/N]": this run says what it does to the list.
+    expect(drawn).toContain("Add a profile");
+    expect(drawn).not.toContain("Replace it?");
+
+    // Down to "Finish here", which reports what is written and writes nothing.
+    fake.send("\u001b[B");
+    fake.send("\u001b[B");
+    fake.send("\u001b[B");
+    fake.send("\u001b[B");
     fake.send("\r");
     const report = await run as { outcome: string };
-    // Kept, and no verification was attempted: the run did not send a call the configuration did not need.
-    expect(fake.written()).toContain("Kept the existing configuration");
-    expect(report.outcome).toBe("failed");
+    expect(report.outcome).toBe("succeeded");
     expect(fake.written()).toContain("ohara serve");
   });
 
@@ -221,18 +233,17 @@ describe("the interactive session", () => {
     const fake = terminal();
 
     const run = session(dataRoot, fake);
-    await fake.until("Resolve it?");
+    await fake.until("What should this run do?");
 
+    // §The library: "A profile whose model the catalog no longer serves is marked not launchable rather
+    // than called a broken document." The marker is what turns a launch that fails at startup into a row
+    // the reader can repair before they leave.
     expect(fake.written()).toContain("anthropic / claude-sonnet-4");
-    // Named the repair rather than only the fault: the model step is where a name is chosen, and it is
-    // the step `--verify-only` cannot reach.
-    expect(fake.written()).toContain("no longer serves");
-    expect(fake.written()).toContain("claude-sonnet-4-5");
+    expect(fake.written()).toContain("not launchable");
+    // The repair is offered, not taken: `Change a profile` is the row that reaches it, and a run that
+    // rewrote the model on the reader's behalf would be the overwrite the library exists to prevent.
+    expect(fake.written()).toContain("Change a profile");
 
-    // Enter takes the repair, because keeping an unlaunchable profile is not the safe answer here: the
-    // default is only "no" where the configuration actually works.
-    fake.send("\r");
-    await fake.until("Choose a provider:");
     fake.send("\u0003");
     await run.catch(() => undefined);
   });
@@ -243,8 +254,8 @@ describe("the interactive session", () => {
     const fake = terminal();
 
     const run = session(dataRoot, fake);
-    await fake.until("Replace it? [y/N]");
-    fake.send("y\r");
+    await fake.until("What should this run do?");
+    fake.send("\r");
     await fake.until("Choose a provider:");
     // Ctrl+C on the provider list.
     fake.send("\u0003");
@@ -255,12 +266,17 @@ describe("the interactive session", () => {
 
   it("prints a report rather than the object a redirected run prints", async () => {
     const dataRoot = await root();
-    // No seed: a data root with a profile already would take the replace question instead of the six steps.
+    // No seed: a data root with a profile already would put a row in the library rather than the
+    // "no profile yet" line every fresh run starts from.
     const fake = terminal();
 
     const run = session(dataRoot, fake, async () => {
       throw new Error("invalid_api_key: the provider rejected the credential");
     });
+    // An empty document reaches the provider step without a question about profiles: §The library — the
+    // list comes first so the reader sees what exists, and nothing exists yet.
+    await fake.until("What should this run do?");
+    fake.send("\r");
     await fake.until("Choose a provider:");
     for (const character of "anthropic") fake.send(character);
     await fake.until("anthropic");
@@ -305,6 +321,10 @@ describe("the paste in the session", () => {
     const fake = terminal();
 
     const run = session(dataRoot, fake);
+    // An empty document reaches the provider step without a question about profiles: §The library — "the
+    // list comes first so the reader sees what exists", and nothing exists yet.
+    await fake.until("What should this run do?");
+    fake.send("\r");
     await fake.until("Choose a provider:");
     for (const character of "anthropic") fake.send(character);
     fake.send("\r");
@@ -325,5 +345,38 @@ describe("the paste in the session", () => {
     expect(fake.written()).toContain("Credential stored");
     // And the value is where the contract puts it.
     expect(await readFile(join(dataRoot, "secrets", "anthropic.secret"), "utf8")).toBe("sk-secret-value");
+  });
+});
+
+describe("changing one field", () => {
+  it("says the field was written when the call it makes afterwards fails", async () => {
+    const dataRoot = await root();
+    await configured(dataRoot);
+    const fake = terminal();
+
+    const run = session(dataRoot, fake, async () => {
+      throw new Error("invalid_api_key: the provider rejected the credential");
+    });
+    await fake.until("What should this run do?");
+    // "Change a profile" is the second row of six when a profile exists.
+    fake.send("\u001b[B");
+    fake.send("\r");
+    await fake.until("Which profile to change?");
+    fake.send("\r");
+    await fake.until("What to change in");
+    // The model is the first row, which is the field a stale profile most often needs.
+    fake.send("\r");
+    await fake.until("Choose a model:");
+    fake.send("\r");
+
+    await run;
+    // `docs/onboarding.md` §What it writes makes the write and the verification two acts: "A change of one
+    // field rewrites that field and nothing else", and §Verification keeps the configuration on a failed
+    // call. Reporting this as "Not written" would tell the reader their change did not take.
+    expect(fake.written()).toContain("is written with the new");
+    expect(fake.written()).not.toContain("Not written");
+    // The field really is in the file, which is the fact the sentence reports.
+    const text = await readFile(join(dataRoot, "config.toml"), "utf8");
+    expect(text).toContain('model = "claude-sonnet-4-5"');
   });
 });

@@ -25,7 +25,7 @@
 
 import type { AuthEvent, AuthPrompt } from "@earendil-works/pi-ai";
 import { cataloguedModels, cataloguedProvider, cataloguedProviderEntries, nearestCataloguedModel, servesModel } from "../pi/model-catalog.js";
-import type { OnboardingService, OnboardingStep, OnboardingVerification } from "./onboarding.js";
+import { ONBOARDING_STEPS, type OnboardingService, type OnboardingStep, type OnboardingVerification, type ProfileSection } from "./onboarding.js";
 import { readHiddenLine, HiddenInputCancelled } from "./hidden-input.js";
 import { ChoiceCancelled, readChoice, type ChoiceCandidate } from "./choice.js";
 import { createStyle, type TerminalStyle } from "./terminal-style.js";
@@ -57,10 +57,19 @@ export interface OnboardingSessionOptions {
 }
 
 /** The steps in the order the flow asks them, as the position a reader needs it. */
-const TOTAL_STEPS = 6;
+const TOTAL_STEPS = ONBOARDING_STEPS.length;
+
+/**
+ * The position a step reports, counted from the flow rather than spelled at each call.
+ *
+ * A literal per site is how a flow that gained a step kept printing "Step 6 of 6" beside a seventh
+ * question, which reads as a list the reader has already finished.
+ */
+const positionOf = (step: OnboardingStep): number => ONBOARDING_STEPS.indexOf(step) + 1;
 
 const STEP_TITLES: Record<OnboardingStep, string> = {
   "data-root": "Data root",
+  library: "Profiles",
   provider: "Provider",
   credential: "Credential",
   model: "Model",
@@ -83,51 +92,46 @@ export async function runOnboardingSession(options: OnboardingSessionOptions): P
   // §Flow step 1 reports the path and confirms it. Not asked as a text field: a person who has just
   // installed O'Hara does not know where it should live, and `OHARA_DATA_ROOT` is the way to say otherwise.
   write(style.heading("O'Hara setup"));
-  write(style.step(STEP_TITLES["data-root"], 1, TOTAL_STEPS));
+  write(style.step(STEP_TITLES["data-root"], positionOf("data-root"), TOTAL_STEPS));
   write(`  ${style.muted(dataRoot)}`);
   write(`  ${style.muted("Set OHARA_DATA_ROOT to use a different directory.")}`);
 
-  const existing = existingProfileOf(options.service);
-  if (existing !== undefined) {
-    // §Failure and recovery: "Existing profile | Shows the current value and asks before replacing". A
-    // second run over a working configuration is the case a person is most afraid of.
-    //
-    // A profile whose model the catalog no longer serves is written but unlaunchable, and the two states
-    // are not the same repair. Reported as "already configured" it would end the run with `ohara serve`,
-    // which then fails at startup — the launch failure §Ones the catalog does not serve exists to prevent,
-    // arriving through the step that was supposed to catch it.
-    const served = servesModel(existing.provider, existing.model);
-    write("");
-    if (!served) {
-      const nearest = nearestCataloguedModel(existing.provider, existing.model);
-      write(style.fail(`Not launchable: ${existing.provider} / ${existing.model}`));
-      write(
-        `  ${style.muted(
-          nearest === undefined
-            ? `The catalog no longer serves this model.`
-            : `The catalog no longer serves this model; ${nearest} is the nearest one it does.`,
-        )}`,
-      );
-      // A bare Enter repairs it: the default answer is "no" only where the configuration actually works,
-      // and keeping a profile the host cannot launch is not the safe choice here.
-      const repair = await askYesNo(options.terminal, "Resolve it? [Y/n] ", true);
-      if (!repair) {
-        write(style.warn("Kept the configuration; the host will not start until the model is changed."));
-        const kept = options.service.report();
-        return { ...kept, outcome: kept.outcome === "succeeded" ? "succeeded" : "failed" };
-      }
-    } else {
-      write(style.warn(`Already configured: ${existing.provider} / ${existing.model}`));
-      const replace = await askYesNo(options.terminal, "Replace it? [y/N] ");
-      if (!replace) {
-        write(style.ok("Kept the existing configuration."));
-        write("");
-        write(style.heading("Next"));
-        write(`  ${style.accent("ohara serve")}  ${style.muted("start the host")}`);
-        const kept = options.service.report();
-        return { ...kept, outcome: kept.outcome === "succeeded" ? "succeeded" : "failed" };
-      }
+  // §The library: "a document holding a profile is not a document asking to be overwritten: a person
+  // with three providers configured opens this command to add a fourth." The list comes first so the
+  // reader sees what exists, and the choice after it says what this run does to that list.
+  write("");
+  write(style.step(STEP_TITLES.library, positionOf("library"), TOTAL_STEPS));
+  const declared = options.service.declaredProfiles();
+  const selectedId = options.service.currentProfile()?.profileId;
+  write("  Profiles in this document");
+  if (declared.length === 0) {
+    write(`  ${style.muted("No profile yet. This run writes the first one.")}`);
+  } else {
+    // Sequenced by the document, not by the selection: the order is what the file says, and a reader
+    // comparing the list against their own file should be able to do it row by row.
+    for (const profile of declared) {
+      const marks = [
+        profile.profileId === selectedId ? "selected" : undefined,
+        (await options.service.launchable(profile)) ? undefined : "not launchable",
+      ].filter((mark): mark is string => mark !== undefined);
+      const detail = `${profile.provider} / ${profile.model}${marks.length === 0 ? "" : `  (${marks.join(", ")})`}`;
+      write(`  ${profile.profileId.padEnd(20)}${style.muted(detail)}`);
     }
+  }
+
+  const intent = await askIntent(options, style, declared.length > 0);
+  if (intent === "cancel") {
+    // Cancelling leaves the document as it was, which is the whole reason this option exists beside
+    // "Finish here": a run that changed nothing should not report having done something.
+    write(`  ${style.muted("Nothing was changed.")}`);
+    return stopped(style, write, "Profiles", options.service);
+  }
+  if (intent === "finish") return printed(style, write, options.service, dataRoot);
+  if (intent === "rename" || intent === "remove") {
+    return await editProfile(options, style, write, intent, dataRoot);
+  }
+  if (intent === "change") {
+    return await changeProfile(options, style, write, dataRoot);
   }
 
   const provider = await askProvider(options, style);
@@ -143,12 +147,12 @@ export async function runOnboardingSession(options: OnboardingSessionOptions): P
   // writing, so this step records skipped". The files are seeded by the host's first run, so what is
   // offered here is their location, not a prompt for content.
   write("");
-  write(style.step(STEP_TITLES.inputs, 5, TOTAL_STEPS));
+  write(style.step(STEP_TITLES.inputs, positionOf("inputs"), TOTAL_STEPS));
   write(`  ${INPUT_FILENAMES.aboutMe}  and  ${INPUT_FILENAMES.whither}`);
   write(`  ${style.muted(`Under ${dataRoot}; editable at any time.`)}`);
 
   write("");
-  write(style.step(STEP_TITLES.verify, 6, TOTAL_STEPS));
+  write(style.step(STEP_TITLES.verify, positionOf("verify"), TOTAL_STEPS));
   write(`  ${style.muted(`Sending one real call to ${provider} / ${model}.`)}`);
 
   const report = await options.service.complete({
@@ -273,6 +277,49 @@ function printOutcome(
 }
 
 /**
+ * Prints the result of a `change` that had to verify what it wrote.
+ *
+ * Not `printOutcome`, because that printer reads a step refusal as "nothing was written" — which is what a
+ * refusal means on the add path, where the value is refused before the document is touched. A change writes
+ * first and verifies second, so a failure to find the credential leaves the field written; reporting it as
+ * "Not written" would tell the reader their change did not take, and the next run would rewrite it.
+ */
+function printChanged(
+  style: TerminalStyle,
+  write: (text: string) => void,
+  report: OnboardingVerification,
+  provider: string,
+  model: string,
+  dataRoot: string,
+  profileId: string,
+): void {
+  write("");
+  if (report.outcome === "succeeded") {
+    write(style.ok("Connected"));
+    write(`  ${style.muted(`${profileId} is written and a real call succeeded.`)}`);
+  } else {
+    write(style.fail("Not connected"));
+    // §Verification: "A failed verification does not roll back the configuration. The profile stays written
+    // and inactive." The changed field is already in the file, so the sentence names what stands rather than
+    // claiming the write did not happen.
+    write(`  ${style.muted(`${profileId} is written with the new ${provider} / ${model}, but no call has succeeded.`)}`);
+    if (report.error !== undefined) write(`  ${style.fail(report.error.message)}`);
+  }
+  write("");
+  write(style.heading("Written"));
+  write(`  ${style.muted(`${dataRoot}/config.toml`)}`);
+  write(`  ${profileId}  ${style.muted(`${provider} / ${model}`)}`);
+  if (report.outcome === "succeeded") write(`  ${style.muted(`Verified in ${report.latencyMs}ms`)}`);
+  write("");
+  write(style.heading("Next"));
+  if (report.outcome === "succeeded") {
+    write(`  ${style.accent("ohara serve")}  ${style.muted("start the host")}`);
+  } else {
+    write(`  ${style.accent(report.nextCommand ?? "ohara onboard --verify-only")}`);
+  }
+}
+
+/**
  * Prints the result of `ohara onboard --verify-only` for a reader at a terminal.
  *
  * `docs/run-lifecycle.md` §Output mode: "Which of the two each run prints is decided by where stdout
@@ -322,7 +369,7 @@ async function askProvider(
   }));
 
   write("");
-  write(style.step(STEP_TITLES.provider, 2, TOTAL_STEPS));
+  write(style.step(STEP_TITLES.provider, positionOf("provider"), TOTAL_STEPS));
   try {
     const outcome = await readChoice(options.terminal, { prompt: "  Choose a provider:", candidates });
     if (outcome.kind === "chosen") return outcome.candidate.id;
@@ -355,7 +402,7 @@ async function askCredential(
   const write = (text: string): void => { options.terminal.output.write(`${text}\n`); };
   const entry = cataloguedProvider(providerId);
   write("");
-  write(style.step(STEP_TITLES.credential, 3, TOTAL_STEPS));
+  write(style.step(STEP_TITLES.credential, positionOf("credential"), TOTAL_STEPS));
 
   const signIn = entry?.oauth;
   const takesKey = entry?.acceptsApiKey ?? true;
@@ -491,6 +538,253 @@ function readLine(input: SessionTerminal["input"], output: SessionTerminal["outp
 }
 
 /**
+ * Step 2's question: what this run does to the document.
+ *
+ * §The library names five answers. The three that edit an existing profile are offered only when one
+ * exists, and `add` is what a bare Enter takes, because a run that started on a fresh data root is a run
+ * that came here to write the first profile.
+ *
+ * `finish` and `cancel` are separate answers rather than one: finishing reports what is already written,
+ * and cancelling leaves without claiming anything happened.
+ */
+async function askIntent(
+  options: OnboardingSessionOptions,
+  style: TerminalStyle,
+  hasProfiles: boolean,
+): Promise<"add" | "change" | "rename" | "remove" | "finish" | "cancel"> {
+  const candidates: ChoiceCandidate[] = [
+    { id: "add", label: "Add a profile", detail: "write a new one, keep these" },
+    ...(hasProfiles
+      ? [
+          { id: "change", label: "Change a profile", detail: "rewrite one field of an existing profile" },
+          { id: "rename", label: "Rename a profile", detail: "change its id" },
+          { id: "remove", label: "Remove a profile", detail: "delete it, and its selection if it holds it" },
+        ]
+      : []),
+    { id: "finish", label: "Finish here", detail: "report what is already written" },
+    { id: "cancel", label: "Cancel", detail: "change nothing" },
+  ];
+  options.terminal.output.write("\n");
+  const outcome = await readChoice(options.terminal, { prompt: "  What should this run do?", candidates });
+  return outcome.kind === "chosen" ? (outcome.candidate.id as "add" | "change" | "rename" | "remove" | "finish" | "cancel") : "add";
+}
+
+/** The profile a `change`, `rename` or `remove` applies to. */
+async function askTarget(service: OnboardingService, options: OnboardingSessionOptions, prompt: string): Promise<ProfileSection | undefined> {
+  const declared = service.declaredProfiles();
+  const selectedId = service.currentProfile()?.profileId;
+  const candidates: ChoiceCandidate[] = declared.map((profile) => ({
+    id: profile.profileId,
+    label: profile.profileId,
+    detail: `${profile.provider} / ${profile.model}${profile.profileId === selectedId ? "  (selected)" : ""}`,
+  }));
+  const outcome = await readChoice(options.terminal, { prompt, candidates });
+  if (outcome.kind !== "chosen") return undefined;
+  return declared.find((profile) => profile.profileId === outcome.candidate.id);
+}
+
+/**
+ * A rename or a removal: choose the profile, confirm nothing, then write.
+ *
+ * A removal asks for confirmation because it deletes a section; a rename does not, because the id it
+ * replaces is one the reader typed a moment ago and can type again. §The library also says what a removal
+ * does *not* delete, which is the sentence a person about to delete a profile needs.
+ */
+async function editProfile(
+  options: OnboardingSessionOptions,
+  style: TerminalStyle,
+  write: (text: string) => void,
+  intent: "rename" | "remove",
+  dataRoot: string,
+): Promise<OnboardingVerification> {
+  const target = await askTarget(
+    options.service,
+    options,
+    intent === "rename" ? "  Which profile to rename?" : "  Which profile to remove?",
+  );
+  if (target === undefined) return stopped(style, write, "Profiles", options.service);
+
+  if (intent === "remove") {
+    write("");
+    write(`  Removing ${target.profileId}  ${style.muted(`${target.provider} / ${target.model}`)}`);
+    if (target.profileId === options.service.currentProfile()?.profileId) {
+      write(`  ${style.muted("This is the selected profile, so the selection is cleared in the same write.")}`);
+    }
+    write(`  ${style.muted("It deletes no run, no record, no probe and no credential file.")}`);
+    const confirmed = await askYesNo(options.terminal, "Remove it? [y/N] ");
+    if (!confirmed) {
+      write(`  ${style.muted("Nothing was changed.")}`);
+      return stopped(style, write, "Profiles", options.service);
+    }
+  }
+
+  if (intent === "rename") {
+    write("");
+    const newId = await askText(options.terminal, `  New name [${target.profileId}]: `);
+    const to = newId.trim().length === 0 ? target.profileId : newId.trim();
+    if (to === target.profileId) {
+      // Keeping the id is not a rename, and writing one would rewrite the header with the value it
+      // already holds while reporting a change.
+      write(`  ${style.muted(`Kept the name ${target.profileId}; nothing was changed.`)}`);
+      return stopped(style, write, "Profiles", options.service);
+    }
+    const report = await options.service.renameProfile(target.profileId, to);
+    if (!report.ok) {
+      write(`  ${style.fail(report.error ?? "The rename was refused.")}`);
+      return stopped(style, write, "Profiles", options.service);
+    }
+    write(`  ${style.ok(`Renamed ${target.profileId} to ${to}.`)}`);
+    return printed(style, write, options.service, dataRoot);
+  }
+
+  const report = await options.service.removeProfile(target.profileId);
+  if (!report.ok) {
+    write(`  ${style.fail(report.error ?? "The removal was refused.")}`);
+    return stopped(style, write, "Profiles", options.service);
+  }
+  write(`  ${style.ok(`Removed ${target.profileId}.`)}`);
+  return printed(style, write, options.service, dataRoot);
+}
+
+/**
+ * A `change`: pick the profile, pick the field, ask only what that field needs.
+ *
+ * §What it writes: "A change of one field rewrites that field and nothing else". The provider is the one
+ * field a change cannot ask alone — a profile is provider, model and credential reference together, so a
+ * new provider would leave a model its catalog may not serve and a reference its store may not hold — so
+ * that one field runs the three steps a launch would.
+ */
+async function changeProfile(
+  options: OnboardingSessionOptions,
+  style: TerminalStyle,
+  write: (text: string) => void,
+  dataRoot: string,
+): Promise<OnboardingVerification> {
+  const target = await askTarget(options.service, options, "  Which profile to change?");
+  if (target === undefined) return stopped(style, write, "Profiles", options.service);
+
+  const fields: ChoiceCandidate[] = [
+    { id: "model", label: "Model", detail: `now ${target.model}` },
+    { id: "provider", label: "Provider", detail: `now ${target.provider}; also re-asks model and credential` },
+    { id: "credential", label: "Credential", detail: `now ${target.credentialRef}` },
+    { id: "name", label: "Name", detail: `now ${target.profileId}` },
+  ];
+  write("");
+  const outcome = await readChoice(options.terminal, { prompt: `  What to change in ${target.profileId}?`, candidates: fields });
+  const field = outcome.kind === "chosen" ? outcome.candidate.id : "model";
+
+  if (field === "name") {
+    // The name is `rename`'s own concern, so the two answers share one path rather than each holding a
+    // copy of the id grammar and the collision check.
+    return await editProfile(options, style, write, "rename", dataRoot);
+  }
+
+  if (field === "credential") {
+    // Only this branch collects a value: §What it writes — "A change to a field other than the credential
+    // collects none, because the reference the profile keeps already names the value it would have asked
+    // for."
+    const credential = await askCredential(options, style, target.provider);
+    if (credential === undefined) return stopped(style, write, "Credential", options.service);
+    const written = await options.service.replaceProfileValues({
+      profileId: target.profileId,
+      provider: target.provider,
+      model: target.model,
+      // The reference the section already holds: the provider did not change, and a recomputed one would
+      // rewrite a key the user may have pointed elsewhere.
+      credentialRef: target.credentialRef,
+      credential: credential.kind === "signed-in" ? undefined : credential.value,
+    });
+    if (!written.ok) {
+      write(`  ${style.fail(written.error ?? "The change was refused.")}`);
+      return stopped(style, write, "Credential", options.service);
+    }
+    write(`  ${style.ok(`Updated the credential reference for ${target.profileId}.`)}`);
+    return printed(style, write, options.service, dataRoot);
+  }
+
+  if (field === "model") {
+    const model = await askModel(options, style, target.provider);
+    if (model === undefined) return stopped(style, write, "Model", options.service);
+    const written = await options.service.replaceProfileValues({ ...target, model });
+    if (!written.ok) {
+      write(`  ${style.fail(written.error ?? "The change was refused.")}`);
+      return stopped(style, write, "Model", options.service);
+    }
+    // A model change is verified, because the whole point of the step is that a written profile has not
+    // been tried: `docs/onboarding.md` — "between writing and a successful call the state reads written
+    // unverified and never ready".
+    write("");
+    write(style.step(STEP_TITLES.verify, positionOf("verify"), TOTAL_STEPS));
+    write(`  ${style.muted(`Sending one real call to ${target.provider} / ${model}.`)}`);
+    const report = await options.service.verifyNamed(target.profileId);
+    printChanged(style, write, report, target.provider, model, dataRoot, target.profileId);
+    return report;
+  }
+
+  // The provider field is the one that re-asks the other two, because a profile is the three values
+  // together: keep the folder's own sequence rather than inventing a second one for this branch.
+  const provider = await askProvider(options, style);
+  if (provider === undefined) return stopped(style, write, "Provider", options.service);
+  const credential = await askCredential(options, style, provider);
+  if (credential === undefined) return stopped(style, write, "Credential", options.service);
+  const model = await askModel(options, style, provider);
+  if (model === undefined) return stopped(style, write, "Model", options.service);
+  const written = await options.service.replaceProfileValues({
+    profileId: target.profileId,
+    provider,
+    model,
+    credentialRef: `ohara://credential/${provider}`,
+    ...(credential.kind === "signed-in" ? {} : { credential: credential.value }),
+    ...(credential.kind === "signed-in" ? { credentialAlreadyStored: true } : {}),
+  });
+  if (!written.ok) {
+    write(`  ${style.fail(written.error ?? "The change was refused.")}`);
+    return stopped(style, write, "Model", options.service);
+  }
+  write("");
+  write(style.step(STEP_TITLES.verify, positionOf("verify"), TOTAL_STEPS));
+  write(`  ${style.muted(`Sending one real call to ${provider} / ${model}.`)}`);
+  const report = await options.service.verifyNamed(target.profileId);
+  printChanged(style, write, report, provider, model, dataRoot, target.profileId);
+  return report;
+}
+
+/**
+ * What a run that changed the document and stopped reports.
+ *
+ * The rename and removal paths end here: they wrote a section's name or its presence, and there is no
+ * call to verify, so reporting a verification outcome would claim one that never happened.
+ */
+function printed(
+  style: TerminalStyle,
+  write: (text: string) => void,
+  service: OnboardingService,
+  dataRoot: string,
+): OnboardingVerification {
+  const current = service.currentProfile();
+  write("");
+  write(style.heading("Written"));
+  write(`  ${style.muted(`${dataRoot}/config.toml`)}`);
+  if (current === undefined) {
+    write(`  ${style.muted("No profile is selected, so a launch that names none has nothing to resolve.")}`);
+  } else {
+    write(`  ${current.provider} / ${current.model}  ${style.muted(`selected as ${current.profileId}`)}`);
+  }
+  write("");
+  write(style.heading("Next"));
+  write(`  ${style.accent("ohara serve")}  ${style.muted("start the host")}`);
+  // Not a verification: nothing was sent, so the report says so rather than borrowing the word a real
+  // check would use.
+  return {
+    profileId: current?.profileId ?? "",
+    model: current?.model ?? "",
+    outcome: "succeeded",
+    latencyMs: 0,
+    nextCommand: "ohara serve",
+  };
+}
+
+/**
  * Step 4: a filterable list of what this provider serves.
  *
  * `docs/onboarding.md` §Flow: "choose from what that provider serves". An exact name from the list is
@@ -506,7 +800,7 @@ async function askModel(
   const write = (text: string): void => { options.terminal.output.write(`${text}\n`); };
   const served = cataloguedModels(providerId);
   write("");
-  write(style.step(STEP_TITLES.model, 4, TOTAL_STEPS));
+  write(style.step(STEP_TITLES.model, positionOf("model"), TOTAL_STEPS));
 
   const recommended = DEFAULT_MODEL;
   const candidates: ChoiceCandidate[] = served.map((id) => ({
@@ -556,5 +850,21 @@ async function askYesNo(terminal: SessionTerminal, prompt: string, preferred = f
     return answer === "y" || answer === "yes";
   } catch {
     return preferred;
+  }
+}
+
+/**
+ * One line of typed text.
+ *
+ * Echoed, unlike a credential: a name is the reader's own word and they are about to see it written into
+ * the file. The prompt carries the current value in brackets so a bare Enter keeps it, which is the same
+ * safe answer `askYesNo` defaults to.
+ */
+async function askText(terminal: SessionTerminal, prompt: string): Promise<string> {
+  terminal.output.write(`  ${prompt}`);
+  try {
+    return await readLine(terminal.input, terminal.output);
+  } catch {
+    return "";
   }
 }

@@ -94,12 +94,12 @@ describe("onboarding", () => {
     // model choice, and that is where an interruption leaves the record.
     await first.complete({ ...answers, stopAfter: "credential" });
     const progress = first.progress();
-    expect(progress.completedStepIds).toEqual(["data-root", "provider", "credential"]);
+    expect(progress.completedStepIds).toEqual(["data-root", "library", "provider", "credential"]);
 
     const second = service(dataRoot);
     expect(second.resumeStep()).toBe("model");
     // Progress is device-local and separate from the configuration it writes.
-    expect(second.progress().completedStepIds).toEqual(["data-root", "provider", "credential"]);
+    expect(second.progress().completedStepIds).toEqual(["data-root", "library", "provider", "credential"]);
   });
 
   it("survives a restart, so an interrupted run does not ask again", async () => {
@@ -234,7 +234,7 @@ describe("resuming a real interrupted run", () => {
     // `docs/onboarding.md:141` says inputs "writes only if the user saves". Recording it
     // as completed would report a step nobody finished.
     expect(second.progress().completedStepIds).toEqual([
-      "data-root", "provider", "credential", "model",
+      "data-root", "library", "provider", "credential", "model",
     ]);
     expect(second.progress().skippedStepIds).toEqual(["inputs"]);
     // Skipped steps are not re-asked: resume starts at the first step that is neither
@@ -350,7 +350,7 @@ describe("what one onboarding run records as done", () => {
     await run.complete({ ...answers, stopAfter: "inputs" });
 
     expect(run.progress().completedStepIds).toEqual([
-      "data-root", "provider", "credential", "model",
+      "data-root", "library", "provider", "credential", "model",
     ]);
     expect(run.progress().skippedStepIds).toEqual(["inputs"]);
   });
@@ -364,7 +364,7 @@ describe("what one onboarding run records as done", () => {
     await run.complete({ ...answers, stopAfter: "inputs", inputsSaved: true });
 
     expect(run.progress().completedStepIds).toEqual([
-      "data-root", "provider", "credential", "model", "inputs",
+      "data-root", "library", "provider", "credential", "model", "inputs",
     ]);
     expect(run.progress().skippedStepIds).toBeUndefined();
   });
