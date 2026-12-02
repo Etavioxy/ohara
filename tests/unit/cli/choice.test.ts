@@ -334,4 +334,26 @@ describe("reading a choice", () => {
     fake.send("\r");
     expect(await read).toEqual({ kind: "chosen", candidate: many[9] });
   });
+
+  it("returns to the frame's first row, not one row above it", async () => {
+    // The frame ends on the row its last candidate is drawn on, so the cursor sits on that row and not on
+    // an empty one below it. Moving up by the frame's line count therefore lands one row *above* the
+    // frame, and the erase that follows takes the line before the question with it — which is how a list
+    // ends up sharing rows with the heading above it.
+    //
+    // The heading is written before the first frame, as the caller does: it is what the overrun erases.
+    const fake = terminal();
+    fake.frames.push("heading above the list\n");
+    const read = readChoice(fake.terminal, { prompt: "Provider:", candidates });
+    await settled();
+
+    fake.send("\u001b[B");
+    fake.send("\u001b[B");
+
+    const screen = screenOf(fake.frames);
+    expect(screen[0], "the frame overran the row it was written on").toBe("heading above the list");
+
+    fake.send("\r");
+    await read;
+  });
 });

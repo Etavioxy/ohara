@@ -98,11 +98,16 @@ const DEFAULT_PAGE_SIZE = 8;
 /**
  * Up to the first line of the previous frame, then back to the left margin.
  *
+ * `rows` is how many rows above the cursor the frame's first line is, not how many lines the frame
+ * holds. A frame is written as `lines.join("\n")` with no trailing newline, so the cursor rests on the
+ * frame's *last* row: a frame of N lines sits N−1 rows above the cursor, and asking for N moves one row
+ * too far — the erase then takes whatever was written above the frame.
+ *
  * A cursor-up moves rows and leaves the column where the last frame's text ended. Redrawing from there
  * writes the question into the middle of the row and lets the erase reach only what follows that
  * column, so the frame has to return the carriage before it paints.
  */
-const toFrameStart = (lines: number): string => `\r${lines > 0 ? `\u001b[${lines}A` : ""}`;
+const toFrameStart = (rows: number): string => `\r${rows > 0 ? `\u001b[${rows}A` : ""}`;
 const CLEAR_DOWN = "\u001b[J";
 const CURSOR = "❯";
 const GUTTER = "  ";
@@ -179,7 +184,12 @@ export function readChoice(terminal: ChoiceTerminal, options: ReadChoiceOptions)
 
     let query = "";
     let cursor = 0;
-    /** How many lines the previous frame drew, so the next one can return to its first line. */
+    /**
+     * How many rows above the cursor the previous frame's first row is.
+     *
+     * Not the frame's line count: the frame is written without a trailing newline, so the cursor rests
+     * on its last row and the first one is `lines.length - 1` rows up.
+     */
     let drawn = 0;
 
     const visible = (): ChoiceCandidate[] => filterChoices(options.candidates, query);
@@ -213,7 +223,7 @@ export function readChoice(terminal: ChoiceTerminal, options: ReadChoiceOptions)
       // the new frame may be shorter, and a leftover row from the old one would read as a candidate.
       const lines = frame();
       output.write(`${toFrameStart(drawn)}${CLEAR_DOWN}${lines.join("\n")}`);
-      drawn = lines.length;
+      drawn = lines.length - 1;
     };
 
     const finish = (outcome: ChoiceOutcome | "cancelled"): void => {
