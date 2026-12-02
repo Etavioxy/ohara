@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { OnboardingService, type OnboardingAnswers } from "../../../src/cli/onboarding.js";
+import { OnboardingService, replaceSelection, type OnboardingAnswers } from "../../../src/cli/onboarding.js";
 import { CredentialStore } from "../../../src/storage/credentials.js";
 import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
 import { parseToml } from "../../../src/host/toml.js";
@@ -367,5 +367,33 @@ describe("what one onboarding run records as done", () => {
       "data-root", "provider", "credential", "model", "inputs",
     ]);
     expect(run.progress().skippedStepIds).toBeUndefined();
+  });
+});
+
+describe("writing the selection", () => {
+  it("replaces the existing document-level key rather than appending a second one", () => {
+    // A document-level key belongs before the first table: TOML reads a bare key after a `[section]`
+    // header as that section's, so appending one would be a value nothing reads.
+    expect(replaceSelection('selected_profile = "old"\n\n[pi]\nsettings = { }\n', "new")).toBe(
+      'selected_profile = "new"\n\n[pi]\nsettings = { }\n',
+    );
+  });
+
+  it("inserts the key above the first table, not inside it", () => {
+    // The blank line between the leading comment and the header belongs to the document's own spacing,
+    // so the key goes on the line immediately before the header rather than consuming that blank.
+    expect(replaceSelection("# notes\n\n[pi]\nsettings = { }\n", "anthropic")).toBe(
+      '# notes\n\nselected_profile = "anthropic"\n[pi]\nsettings = { }\n',
+    );
+  });
+
+  it("leaves a key that merely begins with the same characters alone", () => {
+    // `docs/views/app-configuration.md` §Configuration file: the editor "does not reformat the file on
+    // save", so a user's own key survives a run that wrote a selection. Matching on a prefix would
+    // overwrite `selected_profile_note` — a key this command never wrote — and the reader's note would
+    // be gone with no message saying so.
+    expect(replaceSelection('selected_profile_note = "kept"\n\n[pi]\nsettings = { }\n', "anthropic")).toBe(
+      'selected_profile_note = "kept"\n\nselected_profile = "anthropic"\n[pi]\nsettings = { }\n',
+    );
   });
 });

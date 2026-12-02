@@ -582,7 +582,13 @@ export function declaredProfileIdsOf(value: Record<string, unknown>): string[] {
 export function replaceSelection(text: string, profileId: string): string {
   const line = `selected_profile = "${profileId}"`;
   const lines = text.split("\n");
-  const existing = lines.findIndex((candidate) => candidate.trim().startsWith("selected_profile"));
+  // The whole key, not its beginning: a prefix match rewrites `selected_profile_note` and any other
+  // key sharing the first characters, and this command would destroy a value it never wrote.
+  const key = /^(?:selected_profile)$/;
+  const existing = lines.findIndex((candidate) => {
+    const assignment = /^([A-Za-z0-9_.-]+)\s*=/.exec(candidate.trim());
+    return assignment !== null && key.test(assignment[1]!);
+  });
   if (existing !== -1) {
     return [...lines.slice(0, existing), line, ...lines.slice(existing + 1)].join("\n");
   }
