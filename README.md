@@ -101,8 +101,9 @@ earlier segments are the categories it is filed under. Arguments after the path
 pass through unchanged. A path whose last segment is a category lists its
 children and runs nothing.
 
-The toolset root is `$OHARA_TOOLSET_ROOT`, or `<data root>/toolset`. A root with
-no catalog entries is an error, not an empty catalog.
+The toolset root is `$OHARA_TOOLSET_ROOT`, or `<data root>/toolset`. A root that
+does not exist, or holds no entries, reads as no registered CLIs — a normal
+starting state. A root the host cannot read is reported instead.
 
 ## Where your data lives
 

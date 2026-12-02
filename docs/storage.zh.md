@@ -19,8 +19,11 @@ data/
 ├─ archives/          可恢复非活跃载荷
 ├─ backups/           一致性导出包
 ├─ secrets/           供应商凭据，每个引用一个文件
+├─ toolset/           受管 CLI 目录，按分类路径归档
 └─ runtime/           端点发布、宿主专属凭据与租约记录
 ```
+
+`toolset/` 保存[工具集](tool-execution.zh.md#已有工具与-cli-发现)的受管 CLI 目录，按斜线分隔的分类路径归档为子目录。它由用户或管理动作填充，宿主既不代为创建也不设定它的权限位：该目录的权限属于用户，宿主只读取。目录不存在或为空时读作什么，归[工具执行 §已有工具与 CLI 发现](tool-execution.zh.md#已有工具与-cli-发现)。其内容与 `secrets/` 出于同一理由排除在备份包之外——备份包用于跨机器迁移，而可执行文件的归档方式只描述写下它的那一台机器。
 
 一个宿主进程以写方式打开数据库，并持有活跃 Pi 会话。数据库／会话访问前取得 proper-lockfile lease，阻止第二宿主；CLI 连接已有宿主。宿主串行处理应用修改。SQLite 使用 WAL、外键与 `synchronous=FULL`；事务不含网络调用或 await。该持久性设置保护已接受的本地提交，不保护外部服务效果。
 
@@ -88,7 +91,7 @@ interface RecordReference {
 ```text
 executions
   id PK, root_run_id FK, role, parent_id FK?, active_generation,
-  state, revision, started_at?, first_task_summary?
+  state, revision, started_at?, first_task_summary?, direction?
 execution_generations
   execution_id FK, generation, session_id UNIQUE, scope_ref,
   configuration_ref, read_policies_json, state,
@@ -158,7 +161,7 @@ archives
   id PK, manifest_ref, bundle_locator, sha256, state
 ```
 
-执行 `role` 为 `main`、`child` 或 `fork`；仅 `main` 表示 Agent Run。非主执行行保留根执行与来源关系。`started_at` 是该执行被接受的时间，`first_task_summary` 是随任务提供的开场任务文本；未命名会话正是按这两项显示，因此它们是存储事实而非视图状态——[run-lifecycle §会话命名与归档](run-lifecycle.zh.md#会话命名与归档) 依赖它们做显示、排序与日期匹配，而这三者都无法从身份推出。JSON 状态引用包含 [run-lifecycle](run-lifecycle.zh.md) 的接续专属字段。Toolset 目录、Alias 绑定与提示模板作为本存储的带修订配置载荷保存，不建立独立权威注册库。载荷契约遵循 [tool-execution](tool-execution.zh.md)。领域状态值来自归属文档，不在存储层另设状态机。可变领域行是查询投影；每个已发布修订另有供事件引用的不可变 `records` 载荷。即使当前 `policies` 行推进，历史策略修订仍可在其中寻址。
+执行 `role` 为 `main`、`child` 或 `fork`；仅 `main` 表示 Agent Run。非主执行行保留根执行与来源关系。`started_at` 是该执行被接受的时间，`first_task_summary` 是随任务提供的开场任务文本，`direction` 是创建该执行时的分叉方向——`retain_task` 或 `release_task`，其余执行与早于该列的行都不带。前两项是未命名会话的显示依据，因此它们是存储事实而非视图状态——[run-lifecycle §会话命名与归档](run-lifecycle.zh.md#会话命名与归档) 依赖它们做显示、排序与日期匹配，而这三者都无法从身份推出。JSON 状态引用包含 [run-lifecycle](run-lifecycle.zh.md) 的接续专属字段。Toolset 目录、Alias 绑定与提示模板作为本存储的带修订配置载荷保存，不建立独立权威注册库。载荷契约遵循 [tool-execution](tool-execution.zh.md)。领域状态值来自归属文档，不在存储层另设状态机。可变领域行是查询投影；每个已发布修订另有供事件引用的不可变 `records` 载荷。即使当前 `policies` 行推进，历史策略修订仍可在其中寻址。
 
 `policies` 表是存储记录，不是领域概念：它保存 [tool-execution §能力约束](tool-execution.zh.md#能力约束) 为执行作用域求值的授权，以及 [concepts.zh.md §Identity Gate](../concepts.zh.md) 施加于受限 Memory 的授权。策略包含 principal 标识与获准资源动作（`read`、`write`、`invoke`、`control`、`present`）。每份受管文档归属其 Memory 或 Probe 集合资源，集合与成员均绑定策略。实际访问权为资源授权与执行作用域的交集。宿主认证的用户访问与 Agent 身份区分。对未授权调用方，拒绝与不可得不可区分。派生策略保留继承策略引用，要求全部授权通过；求值解析其当前修订，使撤权传播到派生内容。循环继承被拒绝。策略变化递增策略修订并使访问缓存失效。
 
@@ -267,4 +270,4 @@ FTS 行、入链加速与 UI 缓存可重建。执行、检查点、发布记录
 
 备份是只读导出包，不是第二活跃写入者。宿主短暂停止新修改，等待 Pi 在原生条目边界稳定结束；不能取得一致切面时明确导出失败，不发布部分备份。通过 backup API 快照 SQLite，并复制不可变对象、原生会话与可达 Memory commits，再恢复本地工作。清单绑定数据库切面、文件、哈希与策略元数据。
 
-本地目录导出采用原子发布。远端导出通过 rclone 调用用户配置的 crypt remote；凭据配置仅宿主可读。远端失败只标记该导出失败，不阻塞执行或删除本地包。恢复先校验全部哈希并写入新私有根目录，拒绝活跃目标，要求用户显式激活；不合并历史，也不自动激活恢复工作。运行锁、浏览器会话与 provider 凭据不作为活跃授权恢复；重新配置凭据，并在新宿主下重置客户端游标。
+本地目录导出采用原子发布。远端导出通过 rclone 调用用户配置的 crypt remote；凭据配置仅宿主可读。远端失败只标记该导出失败，不阻塞执行或删除本地包。恢复先校验全部哈希并写入新私有根目录，拒绝活跃目标，要求用户显式激活；不合并历史，也不自动激活恢复工作。运行锁、浏览器会话与 provider 凭据不作为活跃授权恢复；重新配置凭据，并在新宿主下重置客户端游标。工具集目录同样不恢复。备份包的清单把它们作为 `excluded` 发布，因此恢复不会带回什么，随包一并说明，而不是事后才发现。四个名字里两个是目录、两个是种类：`runtime` 与 `toolset` 是 `data/` 下的目录项，`browser_sessions` 与 `provider_credentials` 则是恢复时不得当作活跃授权的东西，这份清单用它们指浏览器会话与已存凭据，后者正是 `secrets/` 存放的内容。
