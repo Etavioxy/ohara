@@ -68,7 +68,11 @@ interface ResolvedModelProfile {
 
 `capabilities` names what the profile can do, such as `tool_use`, `vision` or `long_context`; a capability absent from this list is not available. A caller that requires a capability absent from the resolved profile fails before the session is created; the host does not substitute another provider or silently drop the requirement. An unresolvable reference, a revoked credential or a model the provider no longer serves is an explicit launch failure.
 
+A built-in provider resolves without any extra declaration: when `provider` names an entry in Pi's own catalog, the host resolves the model by that name and supplies only the value taken from the credential reference. A custom provider needs a provider configuration on the host side, whose convention and shape [app-configuration §Credentials and permissions](views/app-configuration.md#credentials-and-permissions) owns. In both cases the name is the whole input: the host looks up what that name refers to and does not infer from surrounding configuration what the user meant by it.
+
 Resolution reads the revision pinned by the launch, so a configuration edit does not change a running execution's model identity. Credential values are read at request time from protected host configuration and never enter the resolved profile record, a prompt or a viewer payload.
+
+A model name written into configuration must resolve to an entry in the catalog. A name the catalog does not offer is an explicit launch failure rather than a fallback to a neighbouring model: the name is the model identity the user selected, and substituting it would leave "which model did I choose" without an answer. Nothing exempts a default: the seeded name in [app-configuration §Configuration file](views/app-configuration.md#configuration-file) resolves the same way, and failing there is reported as the startup failure it is rather than silently repaired.
 
 ## Session calls
 

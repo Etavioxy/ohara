@@ -30,14 +30,18 @@ Sections are ordered as above and each is addressable by a stable identifier, so
 
 Configuration is one TOML document. The panel edits it; the host reads it. There is no second representation that could disagree with the file.
 
-The host writes it on first run, when the data root has no configuration file. The defaults are compiled into the host rather than read from a template shipped beside it: a default is a product decision, not a resource the user can replace. An existing file is never overwritten, and a file that fails to parse is reported rather than replaced with defaults.
+The host writes it on first run, when the data root has no configuration file. The defaults are compiled into the host rather than read from a template shipped beside it: a default is a product decision, not a resource the user can replace. An existing file is never overwritten, and a file that fails to parse is reported rather than replaced with defaults. A file the host cannot read at all is the same failure with one more cause: permission it does not have, or a path that is not a regular file. The host reports it and does not start on compiled defaults, and the panel reports it rather than presenting an editable blank document, because either would replace with defaults the file it could not read.
+
+The seeded model name is one the model catalog serves, because a name the catalog does not serve is an explicit startup failure, per [pi-integration §Model profile resolution](../pi-integration.md#model-profile-resolution). The seed uses the undated name: a dated identifier pins one snapshot, and a default that silently ages out of the catalog would make every fresh data root fail.
+
+The seed also enrols the desktop shell's fixed application origin, `app://ohara`, under `[connection] trusted_client_origins`. A fresh data root has no other moment to say it, and the shell cannot say it for itself; why the origin has to be enrolled is [desktop-app §Credentials on ordinary requests](../desktop-app.md#credentials-on-ordinary-requests)' fact. Only that origin is seeded — an enrolment is a claim made on the user's behalf, and any other entry is one they did not make.
 
 The same first run creates the data root and writes the two input placeholders. All three are the same act — establishing an editable initial state — so a user who skips onboarding still has a file to open and a configuration to edit.
 
 ```toml
 [profiles.default]
 provider = "anthropic"
-model = "claude-sonnet-4"
+model = "claude-sonnet-4-5"
 credential_ref = "ohara://credential/anthropic"
 
 [pi]
@@ -53,6 +57,7 @@ goal_round_ceiling = 12
 port = 4511
 heartbeat_ms = 15000
 reconnect_delay_ms = 1000
+trusted_client_origins = ["app://ohara"]
 
 [appearance]
 theme = "system"
@@ -154,6 +159,10 @@ Ordinary reads/writes contain only references to host credentials, never provide
 A credential is obtained by [onboarding](../onboarding.md), which is a CLI command rather than a panel surface. The panel reads the resulting readiness; it does not become a second place where a secret can be entered. The distinction is deliberate: a browser surface that accepts a provider key is a surface a remote page could be tricked into imitating, and the panel has no such surface.
 
 The credential store is `<data root>/secrets/`, one file per reference with mode `0600`. A configuration file holds the reference and never the value. An environment variable of the derived name is read as an override for automation; the store wins when both exist, because the user who ran onboarding chose that credential and did not choose the shell's.
+
+A provider configuration is supplied the same way, per provider, under `OHARA_PROVIDER_<ID>` with the identifier upper-cased and every run of characters outside `[A-Z0-9]` replaced by `_`. Its value is the provider's own configuration: an endpoint, a request shape and, for a provider Pi does not already serve, the model list. This is what makes a custom provider usable, and [pi-integration §Model profile resolution](../pi-integration.md#model-profile-resolution) leaves the convention to this surface. A provider Pi's catalog serves needs no such variable.
+
+A declaration that is present is an operator statement about where that provider points, so neither way it can be wrong is ignored in favour of the catalog entry. A value that does not read as a provider configuration is a host misconfiguration. So is a value that reads and describes a provider the runtime cannot build — a model entry with no request shape is the second, not the first. Both are reported, and both name the variable, so the operator knows which line to open.
 
 The authority section shows effective grants, inheritance, resource classes and reasons for denial. Policy edits use the host-user-only policy route with request ID, expected policy revision, principal/action grants and inherited policy references from [storage](../storage.md). Agent tools cannot invoke this route. Grants are revalidated at actual resource and tool access; the panel is not the enforcement mechanism. Revocation invalidates affected subscriptions and cached projections. Widening a policy does not silently widen an already launched child's pinned scope.
 
