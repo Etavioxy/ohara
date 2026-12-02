@@ -3,7 +3,7 @@
 ```lisp
 (import host-connection.md ("Host Connection"))
 (import home-and-history.md (Home) ("Start a Run") ("Session History"))
-(import onboarding.md ("First Use Guide"))
+(import first-use.md ("First Use Guide"))
 (import run-workspace.md ("Run Workspace"))
 (import fork.md ("Fork View"))
 (import search.md ("Unified Search"))
@@ -76,7 +76,7 @@
 (local-state
   (focused-tab-group (saved local))
   (sidebar-visible (saved local))
-  (sidebar-mode (per-window initially index))
+  (sidebar-mode (saved local per-window initially index))
   (narrow-column (temporary main))
   (command-palette-open false))
 

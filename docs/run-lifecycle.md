@@ -26,7 +26,7 @@ Run Executable and the workspace submit the same control actions to the host mod
 
 ## Run Executable
 
-The executable is `ohara`. Each control subcommand maps to one control action and prints a single JSON object on stdout.
+The executable is `ohara`. Each subcommand prints one JSON object on stdout, with one exception: a run that is talking to a person rather than to a caller prints text instead. [Output mode](#output-mode) states which is which.
 
 ```text
 ohara onboard [--non-interactive --accept-risk] [--mode <mode>] [--verify-only]
@@ -34,24 +34,56 @@ ohara start   --about-me <ref> --whither <ref> [--prompt <text>]
 ohara wake    <executionId> --prompt <text> [--expected-revision <n>]
 ohara stop    <executionId> [--expected-revision <n>]
 ohara resume  <executionId> --checkpoint <checkpointId> [--expected-revision <n>]
-ohara fork    <executionId> --checkpoint <checkpointId> --question <text>
+ohara fork    <executionId> --checkpoint <checkpointId> --question <text> [--direction retain_task|release_task]
 ohara status  <executionId>
 ohara serve   [--port <n>]
 ohara tool    <catalog-path> [args...]
 ohara backup  --to <directory>
+ohara restore --from <bundle> --to <directory>
 ohara archive <reference>
-ohara probe   <catalog-path> [args...]
-ohara memory  <catalog-path> [args...]
+ohara probe   <term> [term...]
+ohara memory  <read|change|links> [args...]
 ohara scenario --pack <id> --seed <value> [--port <n>]
 ```
 
-`backup`, `archive`, `probe` and `memory` are the archive and knowledge reads documented in [storage](storage.md); `scenario` starts an isolated development host, serves the scripted decision source the pack names and prints its published endpoint — it is the credential-free exploratory lane [agent-scenario-generator](testing/agent-scenario-generator.md) owns, not a control action.
+`backup`, `restore`, `archive`, `probe` and `memory` are the archive and knowledge reads documented in [storage](storage.md); `scenario` starts an isolated development host, serves the scripted decision source the pack names and prints its published endpoint — it is the credential-free exploratory lane [agent-scenario-generator](testing/agent-scenario-generator.md) owns, not a control action.
 
-`start`, `wake`, `stop`, `resume` and `fork` submit the corresponding action and print `{ "requestId": string, "accepted": boolean, "state": ExecutionState }`. `status` prints the current execution row without submitting an action. `serve` starts the host in the foreground and prints its actual origin once ready. `tool` resolves a catalog path and executes the managed CLI; [tool-execution §Invocation entry](tool-execution.md#invocation-entry) owns its resolution and authority rules, and `_` is the same subcommand without the prefix.
+`restore` verifies a bundle's hashes into a new private root and refuses an active destination. It is on this list because the capability is reachable: a restore that exists in the service and not in the executable is a capability nobody can use.
+
+`probe` takes search terms and prints one page of results; `memory` takes one of three verbs and prints that verb's result. Neither takes a catalog path: they read what the host has already published, and a path argument would suggest they operate on a file the caller names.
+
+`start`, `wake`, `stop`, `resume` and `fork` submit the corresponding action and print `{ "requestId": string, "accepted": boolean, "state": ExecutionState }`. `status` prints the current execution row without submitting an action. `serve` starts the host in the foreground and prints one line of JSON once ready:
+
+```typescript
+interface ServeReport {
+  origin: string;        // The actually bound origin, not the configured port
+  port: number;
+  instanceId: string;
+  workspaceUrl?: string; // An openable workspace address carrying a single-use pairing token
+  alreadyRunning?: boolean; // An endpoint already existed, so no host was started
+}
+```
+
+`workspaceUrl` carries a [pairing token](host-connection-protocol.md#pairing-and-session-lifetime), so a browser or a command-line user opens the workspace without assembling a pairing itself. It appears only when this run issued a token; an endpoint that already existed relays no token of its own, so the field is absent. `origin` matches the actual port, and when the configured port is taken and the host advanced, the advanced value is the one reported.
+
+`tool` resolves a catalog path and executes the managed CLI; [tool-execution §Invocation entry](tool-execution.md#invocation-entry) owns its resolution and authority rules, and `_` is the same subcommand without the prefix.
 
 `onboard` does not submit a control action: it writes configuration and verifies it. Its prompts, modes, resumability and verification step belong to [onboarding](onboarding.md).
 
 Exit codes are `0` for an accepted request or a successful read, `2` for malformed arguments, `3` for an unavailable host, `4` for a revision conflict and `5` for a rejected action. A rejected action still prints its JSON body, so a caller distinguishes rejection from transport failure by exit code rather than by parsing prose.
+
+### Output mode
+
+Which of the two each run prints is decided by where stdout goes, not by a flag, because the stream is where the reader is.
+
+| stdout | Prints |
+| --- | --- |
+| a terminal | Text: what happened, and what to run next |
+| not a terminal | One JSON object, and nothing else |
+
+`onboard` is the subcommand this matters for: it is the one that can wait on a person, so it is the one whose output has a reader who is not parsing. `serve` prints its one JSON line either way, because a host's endpoint is a fact a person reads and a script parses without wanting it reformatted.
+
+A run whose stdout is redirected is a machine run even when its stdin is a terminal, so a piped `onboard` emits the object and the prompts it still needs go to the terminal's stderr. Two readers, two streams.
 
 The executable reads the host endpoint and its local credential from the private runtime directory in [storage](storage.md). It never assumes port `4511` and never creates a second host while a live lease exists. `--expected-revision` is optional; when omitted, the host applies the action to the current revision and reports the revision it used.
 
@@ -114,6 +146,26 @@ A delivery whose due instant passed while the host was suspended is recorded as 
 A Run or Fork can carry a display name. The name is a user-assigned label, not an execution identity: renaming changes no execution ID, creates no execution and invalidates no record reference. An unnamed session is displayed by its start time and first task summary.
 
 Archiving moves a session out of the default list while retaining every record, keeping it searchable and explicitly restorable. Archiving is not deletion, not record compaction and not a stop request; archiving a running session does not change its state. Archive and unarchive are reversible local operations that write no host record.
+
+### Session listing
+
+A session list is a page of sessions a reader may see, not a report of what the host is doing. The selection is closed:
+
+```typescript
+interface SessionSelection {
+  hostIds: string[];
+  startedAfter?: string;
+  startedBefore?: string;
+  roles?: ("main" | "child" | "fork")[];
+  direction?: "retain_task" | "release_task";
+}
+```
+
+Each listed row carries `executionId`, `startedAt`, `firstTaskSummary`, `role`, `parentId` and `direction`, so a reader can order rows, nest forks and chats under their source Run, and tell a released Fork from a task-keeping one without a second request. `startedAt` is the execution's accepted time as [storage §Database relations](storage.md#database-relations) records it, so a retried request reproduces the same value; a row whose acceptance predates that stamping carries no start time and reads as unknown rather than as the moment something later wrote it. Archive membership is device state and is not part of this listing; the client removes archived rows it already knows about. Rows are ordered by `startedAt` descending, with execution identity breaking ties, and the cursor continues that order without repeating or skipping a row. A selection the host cannot serve returns an explicit error rather than an empty page.
+
+### Fork direction on the record
+
+The direction a Fork was started with is recorded on its execution row, not only in the request that created it: `retain_task` and `release_task` produce executions that read back differently. A row without a recorded direction was created before directions were recorded and reads as unknown; it is neither a Chat nor a task-keeping Fork. The application decides what counts as a conversation from this recorded direction and the initial-checkpoint origin, so the distinction survives a restart and needs no Chat role.
 
 ## Checkpoints
 

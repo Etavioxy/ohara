@@ -3,7 +3,7 @@
 ```lisp
 (import host-connection.zh.md (宿主连接))
 (import home-and-history.zh.md (首页) ("启动 Run") (会话历史))
-(import onboarding.zh.md (首次使用引导))
+(import first-use.zh.md (首次使用引导))
 (import run-workspace.zh.md ("Run 工作台"))
 (import fork.zh.md (分叉视图))
 (import search.zh.md (统一搜索))
@@ -76,7 +76,7 @@
 (局部状态
   (聚焦标签组 (本地保存))
   (侧栏可见 (本地保存))
-  (侧栏模式 (按窗口 初始为索引))
+  (侧栏模式 (本地保存 按窗口 初始为索引))
   (窄窗显示列 (临时 主区))
   (命令面板打开 false))
 

@@ -16,33 +16,92 @@ A user who has just installed O'Hara has no host, no profile and no credential. 
 
 This is the shape OpenClaw's onboarding takes. O'Hara adopts it rather than inventing a second convention for the same problem.
 
+## Help does not run a step
+
+`ohara onboard --help` prints this command's usage and runs nothing. A request for help is a question about the surface, and a question must not read a data root, write a profile or begin a listener.
+
+The surface-wide rule and the usage text live in [run-lifecycle §Run Executable](run-lifecycle.md); this document only states that onboarding obeys it.
+
 ## Flow
 
 ```text
 ohara onboard
   │
-  ├─ 1. data root        show the resolved path, confirm or change
-  ├─ 2. provider         choose from known providers, or enter a custom one
-  ├─ 3. credential       sign in with a browser, or paste a key
-  ├─ 4. model            list the provider's models, choose one
-  ├─ 5. inputs           offer to open About Me and Whither
-  ├─ 6. verify           one real completion on the chosen model
-  └─ 7. report           what was written, where, and what to run next
+  ├─ 1. data-root       report the resolved path, then confirm or change it
+  ├─ 2. provider        choose from Pi's catalog, filtered by name
+  ├─ 3. credential      paste a key, or sign in where the provider offers a page
+  ├─ 4. model           choose from what that provider serves
+  ├─ 5. inputs          offer to open About Me and Whither
+  └─ 6. verify          one real completion, then report what was written
 ```
+
+`ONBOARDING_STEPS` in `onboarding.ts` names these six ids in this order, and the progress record stores those ids. The report is not a seventh step: it is what the verify step prints.
 
 Each step shows what it is about to write before writing it. A step that would overwrite an existing value says so and asks before replacing it.
 
-## Credential
+Steps 2 and 4 present a choice rather than a blank prompt, and both read their candidates from the catalog instead of from a list written into this document. A provider added upstream appears without editing the command; one removed stops appearing.
 
-Step 3 offers two ways to obtain a credential, and stores it either way. The user never handles a variable name.
+```typescript
+// src/pi/model-catalog.ts
+cataloguedProviders(): string[]        // the provider ids Pi's catalog serves
 
-```text
-? How do you want to authenticate?
-  ❯ Sign in with browser
-    Paste an API key
+// src/pi/provider-configuration.ts
+modelResolutionOf(resolution, model): Promise<"resolved" | "unserved" | "unusable-declaration">
 ```
 
-**Browser sign-in** opens the provider's authorization page on a loopback listener. The user signs in there; the provider redirects back to the loopback address with a code, and onboarding exchanges it for a token. The `state` parameter is generated per attempt and consumed once, so a redirect that does not match the attempt is refused. A listener that receives nothing within its timeout closes and reports the timeout rather than waiting indefinitely.
+`cataloguedProviders()` is `getBuiltinProviders()` from `@earendil-works/pi-ai/providers/all`, and the models one provider serves are that package's `getBuiltinModels(provider)`. Both read the installed package, so neither is fetched and a list that could not be fetched is not a state this command can reach.
+
+A model name is accepted only when `modelResolutionOf` returns `resolved`. That check goes through the runtime rather than comparing ids, because a declared entry can pass an id comparison and still fail `getModel` — and `getModel` is the call a launch makes.
+
+The catalog does not say which providers work with a key alone and which need a deployment first. `amazon-bedrock`, `azure`, `google-vertex` and the gateway providers authenticate against an account with endpoints of its own; the rest take a key. This document does not enumerate them — the catalog is the list — but the order presents the ones that work with a key first, so the common case is the first row rather than a search result.
+
+### Ones the catalog does not serve
+
+Step 2 refuses a provider id the catalog does not contain, and step 4 refuses a model name `modelResolutionOf` does not resolve. Both refusals happen at the step that asked, name the value that was rejected, and leave the step reachable.
+
+The model refusal is the one that matters. A written profile the host cannot resolve is an explicit launch failure, so accepting an unknown name would finish setup and then fail the first real run, where nothing points back to setup as the cause. The same reason makes `--verify-only` insufficient for this failure: retrying cannot fix a name no provider serves, so the failure offers the model step again.
+
+A provider name the catalog does not contain is refused at step 2, before any credential is read, so a mistyped provider never leaves a credential file behind. The two refusals are separate because they are separate facts: one is about who serves the model at all, the other about whether this provider serves it.
+
+## Credential
+
+Step 3 offers the ways to obtain a credential that the chosen provider declares, and stores it either way. The user never handles a variable name.
+
+```text
+? How do you want to authenticate?          ← the provider declares both
+  ❯ Sign in with ChatGPT
+    Paste an API key
+
+? How do you want to authenticate?          ← the provider declares apiKey only
+  ❯ Paste an API key
+```
+
+The choices come from the provider's own `auth` declaration in the catalog, not from a table this command keeps. A provider whose declaration has `oauth` offers browser sign-in; one with only `apiKey` does not; one with both offers both, browser sign-in first, because a subscription holder has no key to paste.
+
+```typescript
+// The catalog entry, one per provider id
+interface ProviderAuth {
+  apiKey?: ApiKeyAuth;   // { name, login?, check?, resolve }
+  oauth?: OAuthAuth;     // { name, isSubscription?, loginLabel?, login, refresh, toAuth }
+}
+```
+
+Where a provider declares both, browser sign-in comes first, because a subscription holder has no key to paste. Where it declares `oauth` alone — `openai-codex` is the one such entry — the paste choice is absent rather than shown and refused. The rest declare `apiKey` alone and show that choice by itself.
+
+The label the choice carries is the declaration's own: `loginLabel` where the provider sets one — `Sign in with ChatGPT`, `Sign in with OpenRouter`, `Sign in with SuperGrok or X Premium` — and `name` where it does not, which is how Anthropic's choice reads as `Anthropic (Claude Pro/Max)`. A label written here would be a second name for a flow the catalog already named.
+
+No set is enumerated in this document. A provider that gains `oauth` upstream gains the choice, and one that drops it loses the choice, without an edit here.
+
+**Browser sign-in** runs the provider's own flow through `Models.login`. The flow asks what it needs and tells the command what to open; the command does not construct an authorization URL, because a URL assembled from a guess is a URL that leads nowhere:
+
+```typescript
+interface AuthInteraction {
+  prompt(prompt: AuthPrompt): Promise<string>;  // text | secret | select
+  notify(event: AuthEvent): void;               // info | auth_url | device_code
+}
+```
+
+An `auth_url` event carries the address to open; a `device_code` event carries a `userCode` and a `verificationUri` for a flow that is confirmed elsewhere. Both are provider-owned: the exchange, the token refresh and the shape of the stored credential stay in the flow that knows them.
 
 **Pasting a key** reads without echo. An empty value fails the step; a value is never echoed back, not even truncated.
 
@@ -53,6 +112,10 @@ Either way the credential is written to the host's private credential store and 
 ```
 
 The store is `<data root>/secrets/`, one file per credential reference, mode `0600`. The configuration file holds the reference, never the value.
+
+### A provider with no page to open
+
+A provider that declares `apiKey` alone shows the paste choice by itself. Offering a sign-in there would mean constructing an address the provider never issued, and the person sent to it would learn nothing about why it failed. The absence of the choice is the statement: this provider takes a key.
 
 ### Environment override
 
@@ -77,13 +140,24 @@ interface OnboardingVerification {
 }
 ```
 
-A failed verification does not roll back the configuration. The profile stays written and inactive, and onboarding prints the exact command to retry verification without re-entering everything:
+A failed verification does not roll back the configuration. The profile stays written and inactive, and the run reports which of two things to retry, because they are not the same repair:
+
+| Cause | Next action |
+| --- | --- |
+| The model name is one no provider serves | The model step again; `--verify-only` cannot fix a name that does not resolve |
+| Anything else — a rejected credential, a rate limit, an outage | `ohara onboard --verify-only`, which reuses the written profile |
 
 ```console
 $ ohara onboard --verify-only
 ```
 
 Reporting success without a successful completion would mean the user discovers the problem on their first real run, with no indication that setup was the cause.
+
+### What the run prints
+
+The interactive run is read by a person, so its ordinary output is text: what was written, where, and what to run next. It does not print the `OnboardingVerification` object.
+
+That object is what a redirected run prints. [run-lifecycle §Output mode](run-lifecycle.md#output-mode) owns the rule — stdout decides, a flag does not — and this section only records that onboarding follows it rather than inventing a second switch. The prompts a piped run still needs go to stderr, so the piped stdout stays parseable.
 
 ## Non-interactive mode
 
@@ -92,7 +166,7 @@ Automation needs the same steps without prompts. Every value the interactive flo
 ```console
 $ ohara onboard --non-interactive \
     --provider anthropic \
-    --model claude-sonnet-4-20250514 \
+    --model claude-sonnet-4-5 \
     --credential-stdin \
     --accept-risk
 ```
@@ -107,13 +181,15 @@ A missing required flag fails with the flag named, rather than falling back to a
 
 `--mode` selects how much is asked.
 
-| Mode | Asks |
-| --- | --- |
-| `quickstart` | Provider, credential and model only; everything else takes its default |
-| `manual` | Every value, including port, bind address and authentication |
-| `local` | The default; `quickstart` plus a loopback-only bind |
+| Mode | Asks | Writes |
+| --- | --- | --- |
+| `quickstart` | Provider, credential and model only | Everything else takes its seed default |
+| `local` | The same three | `quickstart`, plus a loopback-only bind |
+| `manual` | Every value, including port, bind address and authentication | What the answers name |
 
-`manual` is an alias of `advanced`. A mode that is not one of these is rejected with the accepted values listed.
+`local` is the default. `manual` is the canonical name and `advanced` is accepted as its alias; both are recorded as `manual`, because two names for one mode in the configuration would be two things a reader has to compare. A mode that is not one of these is rejected with the accepted values listed.
+
+`quickstart` and `local` take the bind address from the mode rather than from a question the mode skips, so a skipped field is one the mode decided, not one this flow left to a guess.
 
 ## Resumability
 
@@ -136,10 +212,12 @@ Onboarding writes the same configuration the panel edits, through the same revis
 
 | Step | Writes |
 | --- | --- |
-| Data root | Nothing; it reports the resolved path |
-| Provider, credential, model | One Model Profile, and one credential file under `<data root>/secrets/` |
-| Inputs | Offers to open the editor; writes only if the user saves |
-| Verification | Nothing; it records the outcome and reports it |
+| `data-root` | Nothing; it reports the resolved path |
+| `provider` | Nothing yet; the value is written with the profile at the model step |
+| `credential` | One file under `<data root>/secrets/`, mode `0600` |
+| `model` | The profile: provider, model and the credential reference |
+| `inputs` | Offers to open the editor; writes only if the user saves |
+| `verify` | Nothing; it records the outcome and reports it |
 
 The configuration file holds the credential reference, never the value. The value goes to the credential store, which is a separate file with mode `0600`.
 
@@ -148,10 +226,12 @@ The configuration file holds the credential reference, never the value. The valu
 | Situation | Behaviour |
 | --- | --- |
 | Credential empty or rejected | Step 3 fails with the provider's error; nothing is written |
-| Browser sign-in times out | The listener closes and the step reports the timeout; the user may retry or paste a key |
-| Redirect does not match the attempt | Refused; the listener stays open for the correct redirect until its timeout |
-| Model list unavailable | Step 4 offers manual entry and says the list could not be fetched |
-| Verification failed | Configuration stays written and inactive; `--verify-only` retries |
+| Browser sign-in times out | The flow's listener closes and the step reports the timeout; the user may retry or paste a key |
+| Redirect does not match the attempt | Refused by the provider's flow; the listener stays open for the correct redirect until its timeout |
+| Provider declares no `oauth` | Step 3 offers the paste choice alone, and says the provider takes a key |
+| Provider not in the catalog | Step 2 refuses it and names the nearest catalogued id |
+| Model not served by the provider | Step 4 refuses it and returns to that step, because a retry cannot fix a name no provider serves |
+| Verification failed for any other reason | Configuration stays written and inactive; `--verify-only` retries |
 | Interrupted | Resumes at the first incomplete step |
 | Existing profile | Shows the current value and asks before replacing |
 
@@ -160,3 +240,7 @@ The configuration file holds the credential reference, never the value. The valu
 Checks use a stub provider, so no check makes a billable call.
 
 A completed onboarding leaves one profile written and reports the verification outcome. A failed verification leaves that profile inactive and does not report success. `--non-interactive` without `--accept-risk` fails with that flag named. An interrupted run resumes at the first incomplete step. A credential is never present in the written configuration file, in stdout, or in the progress record. A credential written by onboarding is read in preference to an environment variable of the same reference.
+
+The refusals are checked at the step that asks. A provider id absent from `cataloguedProviders()` is refused before a credential is read, and a model name `modelResolutionOf` does not resolve is refused before the configuration is written, so neither leaves a profile the host would fail to launch.
+
+The output contract is checked against the stream, not the flag. A run with stdout attached to a terminal prints no JSON object, and a run with stdout redirected prints nothing but one.

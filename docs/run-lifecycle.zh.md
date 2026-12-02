@@ -26,7 +26,7 @@ Run Executable 与工作台向 Run Executable 的宿主模式提交同一控制�
 
 ## Run Executable
 
-可执行文件名为 `ohara`。每个控制子命令对应一个控制动作，并在标准输出打印单个 JSON 对象。
+可执行文件名为 `ohara`。每个子命令在标准输出打印一个 JSON 对象，只有一处例外：面向人而不是面向调用方的运行改为打印文本。[输出模式](#输出模式) 说明何时是哪一种。
 
 ```text
 ohara onboard [--non-interactive --accept-risk] [--mode <mode>] [--verify-only]
@@ -34,24 +34,56 @@ ohara start   --about-me <ref> --whither <ref> [--prompt <text>]
 ohara wake    <executionId> --prompt <text> [--expected-revision <n>]
 ohara stop    <executionId> [--expected-revision <n>]
 ohara resume  <executionId> --checkpoint <checkpointId> [--expected-revision <n>]
-ohara fork    <executionId> --checkpoint <checkpointId> --question <text>
+ohara fork    <executionId> --checkpoint <checkpointId> --question <text> [--direction retain_task|release_task]
 ohara status  <executionId>
 ohara serve   [--port <n>]
 ohara tool    <catalog-path> [args...]
 ohara backup  --to <directory>
+ohara restore --from <bundle> --to <directory>
 ohara archive <reference>
-ohara probe   <catalog-path> [args...]
-ohara memory  <catalog-path> [args...]
+ohara probe   <term> [term...]
+ohara memory  <read|change|links> [args...]
 ohara scenario --pack <id> --seed <value> [--port <n>]
 ```
 
-`backup`、`archive`、`probe` 与 `memory` 是 [storage](storage.zh.md) 记录的归档与知识读取；`scenario` 启动一个隔离的开发宿主，提供该包指定的脚本决策源并打印其发布端点——它属于 [agent-scenario-generator](testing/agent-scenario-generator.zh.md) 拥有的无凭据探索通道，不是控制动作。
+`backup`、`restore`、`archive`、`probe` 与 `memory` 是 [storage](storage.zh.md) 记录的归档与知识读取；`scenario` 启动一个隔离的开发宿主，提供该包指定的脚本决策源并打印其发布端点——它属于 [agent-scenario-generator](testing/agent-scenario-generator.zh.md) 拥有的无凭据探索通道，不是控制动作。
 
-`start`、`wake`、`stop`、`resume` 与 `fork` 提交对应动作并打印 `{ "requestId": string, "accepted": boolean, "state": ExecutionState }`。`status` 打印当前执行行，不提交动作。`serve` 在前台启动宿主，就绪后打印实际来源。`tool` 解析分类路径并执行受管 CLI；解析与权限规则归 [tool-execution §调用入口](tool-execution.zh.md#调用入口)，`_` 是同一子命令去掉前缀的形式。
+`restore` 把一份备份包的哈希校验进一个新的私有根，并拒绝活跃目标。它出现在这份清单上，因为该能力可达：存在于服务里却不在可执行文件里的恢复，是没人用得上的能力。
+
+`probe` 接受检索词并打印一页结果；`memory` 接受三个动词之一并打印该动词的结果。两者都不接受分类路径：它们读宿主已经发布的东西，而一个路径参数会暗示它们操作调用方指名的文件。
+
+`start`、`wake`、`stop`、`resume` 与 `fork` 提交对应动作并打印 `{ "requestId": string, "accepted": boolean, "state": ExecutionState }`。`status` 打印当前执行行，不提交动作。`serve` 在前台启动宿主，就绪后打印一行 JSON：
+
+```typescript
+interface ServeReport {
+  origin: string;        // 实际绑定的来源，不是配置端口
+  port: number;
+  instanceId: string;
+  workspaceUrl?: string; // 可直接打开的工作台地址，携带一次性配对令牌
+  alreadyRunning?: boolean; // 端点已存在时，本次未启动新宿主
+}
+```
+
+`workspaceUrl` 承载[配对令牌](host-connection-protocol.zh.md#配对与会话生命周期)，使浏览器或命令行用户不必自行拼装一次配对就能打开工作台。它只在本次运行签发令牌时出现；端点已经存在时不由这里转发那个宿主自身的令牌，字段因此缺席。`origin` 与实际端口一致，配置端口被占用而递增时以递增后的值为准。
+
+`tool` 解析分类路径并执行受管 CLI；解析与权限规则归 [tool-execution §调用入口](tool-execution.zh.md#调用入口)，`_` 是同一子命令去掉前缀的形式。
 
 `onboard` 不提交控制动作：它写入配置并验证它。其提问、模式、可续跑性与验证步骤归[引导安装](onboarding.zh.md)。
 
 退出码：`0` 表示请求已接受或读取成功，`2` 表示参数格式错误，`3` 表示宿主不可用，`4` 表示修订冲突，`5` 表示动作被拒。被拒动作仍打印 JSON 体，调用方以退出码而非解析文字区分拒绝与传输失败。
+
+### 输出模式
+
+每次运行打印这两种中的哪一种，由 stdout 的去向决定，不由开关决定，因为读者就在流的那一端。
+
+| stdout | 打印 |
+| --- | --- |
+| 终端 | 文本：发生了什么，接下来跑什么 |
+| 不是终端 | 一个 JSON 对象，别无其他 |
+
+`onboard` 是这条规则要紧的子命令：它是唯一会等人作出反应的那个，因此它的输出有一位不做解析的读者。`serve` 两种情形都打印它那一行 JSON，因为宿主的端点是人也读、脚本也解析而不希望改写格式的事实。
+
+stdout 被重定向的运行是机器运行，即使它的 stdin 是终端；因此被管道的 `onboard` 输出对象，而它仍然需要的提问走终端的 stderr。两位读者，两条流。
 
 可执行文件从 [storage](storage.zh.md) 描述的私有运行目录读取宿主端点与本地凭据。它不假定端口 `4511`，在租约存活时不创建第二个宿主。`--expected-revision` 可选；省略时宿主对当前修订执行动作并报告所用修订。
 
@@ -114,6 +146,26 @@ HTML 注释是给编辑这份文件的人看的引导，因此在正文进入 pr
 执行或分叉可以携带显示名。名字是用户赋予的标签而非执行身份：改名不改变执行 ID、不产生新执行、不使任何记录引用失效。未命名会话按起始时间与首个任务摘要显示。
 
 归档把会话移出默认列表，同时保留其全部记录、保持可被搜索命中并可被显式恢复。归档不是删除，不是记录压缩，也不是停止请求；归档一个仍在运行的会话不改变其状态。归档与取消归档是可撤销的本地操作，不写宿主记录。
+
+### 会话列表
+
+会话列表是读者可见的一页会话，不是宿主状况的报告。筛选条件封闭：
+
+```typescript
+interface SessionSelection {
+  hostIds: string[];
+  startedAfter?: string;
+  startedBefore?: string;
+  roles?: ("main" | "child" | "fork")[];
+  direction?: "retain_task" | "release_task";
+}
+```
+
+每一行携带 `executionId`、`startedAt`、`firstTaskSummary`、`role`、`parentId` 与 `direction`，读者据此排序、把分叉与对话挂到来源执行之下、区分卸载任务的分叉与保留任务的，无需第二次请求。`startedAt` 是该执行的接受时刻，按 [storage §数据库关系](storage.zh.md#数据库关系) 所记，重试的请求因此复现同一个值；接受早于该时间戳打点的行不带开始时间，读作未知，而不是被后来写它的那一刻顶替。归档归属是设备状态，不在此列表内；客户端自行移除它已知的已归档行。行按 `startedAt` 倒序，以执行身份破平，游标按同一顺序续页，不重复也不跳行。宿主无法满足的筛选返回明确错误，而不是空页。
+
+### 记录上的分叉方向
+
+分叉创建时的方向记在它的执行行上，而不仅留在创建它的请求里：`retain_task` 与 `release_task` 产出的执行读回来就是不同的。没有记录方向的行早于该记录方式，读作未知；它既不是对话，也不是保留任务的分叉。应用依据这个已记录的方向与初始检查点来源判定什么算对话，因此该区分在重启后仍在，也不需要 Chat 角色。
 
 ## 检查点
 
