@@ -33,7 +33,7 @@ This specification governs the O'Hara project. Terminology and concept relations
 - Keep model intelligence central to analysis and decisions, avoiding a product organized around rigid, prewritten decision workflows.
 - Treat O'Hara as a user-facing personal agent rather than a coding agent, keeping temporary computation subordinate to its work.
 - Treat App Workspace as a management panel over host-owned execution so interface development does not require a live model or provider credential.
-- Keep provider-secret provisioning outside the management application so onboarding selects an existing host/profile or an explicitly simulated scenario rather than collecting API keys.
+- Keep provider-secret provisioning outside the management application so onboarding collects API keys and the panel never does; both may write the profile structure around them, because a profile is a document section rather than a secret, and a second surface that could not correct a stale one would leave the panel as the only way to finish setup.
 
 Application-side decisions are in [app/spec.md](app/spec.md); desktop-side decisions are in [desktop/spec.md](desktop/spec.md).
 

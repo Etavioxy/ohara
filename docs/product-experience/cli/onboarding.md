@@ -8,6 +8,10 @@
 (local-state
   (step (first-incomplete-step))
   (mode local)
+  (library-query "")
+  (intent add)
+  (target nil)
+  (new-id "")
   (provider nil)
   (provider-query "")
   (credential nil)
@@ -19,7 +23,6 @@
 
 (onboarding
   (text "O'Hara setup")
-  (text "Data root" (data-root))
   (text "Step" step-number "of" step-total)
   ; The position stays visible: a person returning after an interruption wants to know how much is
   ; left before answering anything.
@@ -27,10 +30,111 @@
   (case step
     (data-root
       (text "Data root" (data-root))
+      (explain "The directory already exists; this reports where it resolves. Creating it is the host's first run.")
+      (advance library))
+
+    (library
+      (text "Profiles in this document")
+      ; Every profile, not just the one a launch would use: a document holding two of them is the
+      ; ordinary case here, and a reader deciding what to do next needs to see what is already there.
+      (list
+        (for profile (declared-profiles)
+          (item
+            (text profile.id)
+            (text profile.provider)
+            (text profile.model)
+            (if (= profile.id (selected-profile-id)) (badge "selected"))
+            (if (not (launchable profile)) (badge "not launchable")))
+          ; "Not launchable" is a state of its own: the profile is written, and the model name is one
+          ; the catalog no longer serves. It is not the same as a broken selection, which is two facts
+          ; in one document disagreeing.
+        )
+        (if (no-declared-profile)
+          (text "No profile yet. This run writes the first one.")))
+      ; The library is where a run says what it is about to do before it asks anything about a
+      ; provider. Without it the first question is a provider list, and a person who already had
+      ; three profiles has no way to add a fourth — the only reading of "a profile exists" being
+      ; "replace it".
       (choose
-        (option use-this-location "Use this location" (advance provider))
-        (option choose-another "Choose another" (input path)))
-      (explain "The directory already exists; this reports where it resolves. Creating it is the host's first run."))
+        (option add-a-profile "Add a profile" (set intent add) (advance provider))
+        (if (any-declared-profile)
+          (option change-a-profile "Change a profile" (set intent change) (advance choose-target)))
+        (if (any-declared-profile)
+          (option rename-a-profile "Rename a profile" (set intent rename) (advance choose-target)))
+        (if (any-declared-profile)
+          (option remove-a-profile "Remove a profile" (set intent remove) (advance choose-target)))
+        (option finish "Finish here" (advance report)))
+      (if (not (launchable-any-profile))
+        (explain "Nothing here can launch yet. Add a profile, or change the one whose model is gone.")
+        (explain "Adding one writes a new profile and leaves the others as they are."))
+      ; The caption states the effect rather than the word "add": someone who has been burned by a
+      ; setup command overwriting their file is asking what this run will do to it.
+
+    (choose-target
+      (text (case intent
+        (change "Which profile to change?")
+        (rename "Which profile to rename?")
+        (remove "Which profile to remove?")))
+      (list
+        (for profile (declared-profiles)
+          (item
+            (text profile.id)
+            (text profile.provider)
+            (text profile.model)
+            (on :select (set target profile) (advance (case intent
+              (change change-fields)
+              (rename rename-input)
+              (remove remove-confirm)))))
+        (option back "Back" (advance library))))
+      ; Choosing the profile is a step of its own rather than a parameter on the option: the list of
+      ; what can be renamed is the document's contents, and reading it is the same act as choosing.
+
+    (change-fields
+      (text "Changing" target.id)
+      (choose
+        (option provider "Provider" (advance provider))
+        (option model "Model" (advance model))
+        (option credential "Credential" (advance credential))
+        (option id "Name" (advance rename-input)))
+      (explain "Only the chosen value is rewritten; the rest of the profile and the rest of the file stay as they are."))
+      ; Editing one field does not re-ask the others. A person changing a model has not asked to re-enter
+      ; a key, and a flow that demanded one would be answering a question they did not ask.
+
+    (rename-input
+      (input (bind new-id) (placeholder target.id))
+      (if (not (valid-profile-id new-id))
+        (show-id-refusal "A profile name is lowercase letters, digits and dashes, and may not begin or end with a dash"
+          (stay-at rename-input)))
+      (if (and (not (= new-id target.id)) (declared-profile-p new-id))
+        (show-id-refusal (name-the-profile-that-holds-it) (stay-at rename-input)))
+      (choose
+        (option rename "Rename" (advance commit-rename))
+        (option cancel "Cancel" (advance library))))
+      ; A rename that keeps the id is not a rename, and one that takes another profile's id is the
+      ; duplicate the document already refuses. Both are answered here, where the value was typed.
+
+    (remove-confirm
+      (text "Removing" target.id)
+      (text target.provider target.model)
+      (choose
+        (option remove "Remove it" (advance commit-remove))
+        (option cancel "Cancel" (advance library)))
+      (if (= target.id (selected-profile-id))
+        (explain "This is the selected profile, so the selection is cleared in the same write."))
+      (explain "Removing a profile deletes no run, no record and no probe. It deletes no credential file either."))
+      ; What is *not* deleted is stated because a person about to delete a profile needs to know the
+      ; blast radius, and a sentence that named only what goes would leave the rest to be guessed.
+
+    (commit-rename
+      (write (rename-profile target.id new-id))
+      (text "Renamed" target.id "to" new-id)
+      (advance report))
+
+    (commit-remove
+      (write (remove-profile target.id))
+      (text "Removed" target.id)
+      (move-selection-if-it-named target.id)
+      (advance report))
 
     (provider
       (input (bind provider-query) (placeholder "Filter"))
@@ -40,7 +144,9 @@
             (item
               (text candidate)
               (text (one-line-description candidate))
-              (on :select (set provider candidate) (advance credential)))))
+              (on :select (set provider candidate) (advance (case intent
+                (add credential)
+                (change credential)))))
         (if (typed-a-name-outside-the-catalog)
           (show-provider-refusal "The host does not know this provider name"
             (suggest (nearest-catalogued-provider input))
@@ -55,6 +161,8 @@
 
     (credential
       (explain "The credential is entered here, not written into the configuration document, and not passed through the application window.")
+      ; A change that keeps the credential skips this step: the value it would collect is the one
+      ; already stored under the reference the profile keeps.
       (choose
         (option paste-an-api-key "Paste an API key" (set credential-source paste))
         (if (provider-has-authorization-page)
@@ -152,19 +260,13 @@
   (resume-at first-incomplete-step)
   (show (already-written-values)))
 
-(on :existing-configuration
-  (show (current-value step))
-  (choose
-    (option keep "Keep" (record step complete))
-    (option replace "Replace" (ask-again step))))
-; Replacing an existing value is asked first: someone re-running setup is most afraid of overwriting
-; a working configuration.
-
 (invariant (the-candidate-lists-are-the-catalog))
 (invariant (a-provider-or-model-name-the-catalog-does-not-serve-never-advances))
 (invariant (the-credential-appears-in-no-configuration-document-progress-record-or-output))
 (invariant (between-writing-and-a-successful-call-the-state-reads-written-unverified-and-never-ready))
 (invariant (colour-carries-no-information-alone))
+(invariant (a-profile-not-named-by-the-run-is-never-rewritten))
+(invariant (the-library-lists-every-declared-profile))
 ```
 
 ## Non-interactive
@@ -177,7 +279,7 @@
   (case (missing-required-value)
     (missing (show-flag-refusal (name-the-flag)))
     (complete (output one-machine-readable-object))))
-; A missing flag does not fall back to a default: the flag a script omitted is the one its author did
+; A missing flag does not fall back to a default: the flag the script omitted is the one its author did
 ; not decide.
 
 (invariant (the-machine-readable-object-is-the-only-output-automation-parses))

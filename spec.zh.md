@@ -33,7 +33,7 @@
 - 以模型智能承担分析与判断，避免用固定的预写决策流程组织产品。
 - 将产品定位为面向用户的个人 Agent，而非 coding agent，使临时计算服务于实际工作。
 - 应用工作台是管理宿主执行的面板，使界面开发不依赖真实模型或 provider 凭据。
-- Provider 秘密配置留在管理应用之外，引导只选择已有宿主／profile 或明确的模拟场景，不收集 API key。
+- Provider 秘密配置留在管理应用之外，即由引导收集 API key 而面板永不收集；两者都可以写入围绕它的 profile 结构，因为 profile 是文档的一个分节而不是秘密，而一个无法修正过期分节的第二个界面，会让面板成为完成安装的唯一途径。
 
 应用侧决策见 [app/spec.zh.md](app/spec.zh.md)，桌面侧决策见 [desktop/spec.zh.md](desktop/spec.zh.md)。
 

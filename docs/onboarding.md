@@ -28,18 +28,23 @@ The surface-wide rule and the usage text live in [run-lifecycle §Run Executable
 ohara onboard
   │
   ├─ 1. data-root       report the resolved path, then confirm or change it
-  ├─ 2. provider        choose from Pi's catalog, filtered by name
-  ├─ 3. credential      paste a key, or sign in where the provider offers a page
-  ├─ 4. model           choose from what that provider serves
-  ├─ 5. inputs          offer to open About Me and Whither
-  └─ 6. verify          one real completion, then report what was written
+  ├─ 2. library         list every declared profile, then say what this run will do
+  ├─ 3. provider        choose from Pi's catalog, filtered by name
+  ├─ 4. credential      paste a key, or sign in where the provider offers a page
+  ├─ 5. model           choose from what that provider serves
+  ├─ 6. inputs          offer to open About Me and Whither
+  └─ 7. verify          one real completion, then report what was written
 ```
 
-`ONBOARDING_STEPS` in `onboarding.ts` names these six ids in this order, and the progress record stores those ids. The report is not a seventh step: it is what the verify step prints.
+`ONBOARDING_STEPS` in `onboarding.ts` names these seven ids in this order, and the progress record stores those ids. The report is not an eighth step: it is what the verify step prints.
+
+A run that only renames or removes a profile visits the library and its own confirmation, then reports: those two intents write a section's name or its presence, and neither asks a provider question.
+
+`ONBOARDING_STEPS` holds the steps a run of the `add` intent walks. Rename and remove are entry points into the same document-writing machinery rather than shorter paths through the list, because a second list of step ids would let a resume point disagree with the flow it resumes.
 
 Each step shows what it is about to write before writing it. A step that would overwrite an existing value says so and asks before replacing it.
 
-Steps 2 and 4 present a choice rather than a blank prompt, and both read their candidates from the catalog instead of from a list written into this document. A provider added upstream appears without editing the command; one removed stops appearing.
+Steps 3 and 5 present a choice rather than a blank prompt, and both read their candidates from the catalog instead of from a list written into this document. A provider added upstream appears without editing the command; one removed stops appearing.
 
 ```typescript
 // src/pi/model-catalog.ts
@@ -57,11 +62,28 @@ The catalog does not say which providers work with a key alone and which need a 
 
 ### Ones the catalog does not serve
 
-Step 2 refuses a provider id the catalog does not contain, and step 4 refuses a model name `modelResolutionOf` does not resolve. Both refusals happen at the step that asked, name the value that was rejected, and leave the step reachable.
+Step 3 refuses a provider id the catalog does not contain, and step 5 refuses a model name `modelResolutionOf` does not resolve. Both refusals happen at the step that asked, name the value that was rejected, and leave the step reachable.
 
 The model refusal is the one that matters. A written profile the host cannot resolve is an explicit launch failure, so accepting an unknown name would finish setup and then fail the first real run, where nothing points back to setup as the cause. The same reason makes `--verify-only` insufficient for this failure: retrying cannot fix a name no provider serves, so the failure offers the model step again.
 
-A provider name the catalog does not contain is refused at step 2, before any credential is read, so a mistyped provider never leaves a credential file behind. The two refusals are separate because they are separate facts: one is about who serves the model at all, the other about whether this provider serves it.
+A provider name the catalog does not contain is refused at step 3, before any credential is read, so a mistyped provider never leaves a credential file behind. The two refusals are separate because they are separate facts: one is about who serves the model at all, the other about whether this provider serves it.
+
+## The library
+
+Step 2 lists every profile the document declares, marks the one `selected_profile` names, and says of each whether it can launch. It then asks what this run does, because a document holding a profile is not a document asking to be overwritten: a person with three providers configured opens this command to add a fourth.
+
+| Intent | Asks | Writes |
+| --- | --- | --- |
+| `add` | provider, credential, model | A new section |
+| `change` | The one field chosen | That field |
+| `rename` | Which profile, then an id | The section header |
+| `remove` | Which profile, then a confirmation | Deleting the section |
+
+`add` is the intent a run starts with, so a fresh data root reaches the provider list without being asked a question about profiles it does not have. The option that finishes at the library exists because a person who opened the command while already configured may have work to do that is not this.
+
+A profile whose model the catalog no longer serves is marked not launchable rather than called a broken document. It is written, incomplete, and repairable by `change` to its model; a selection naming no declared section is the different state the startup gate refuses.
+
+Renaming and removing live here because this surface is the one that collects credentials: a person correcting a stale or duplicated profile is already in the flow that decides which profile a launch uses, and requiring them to correct it by hand would put the file's structure out of reach of the command that writes it. Which surface may edit a section is [app-configuration §Configuration file](views/app-configuration.md#configuration-file)' fact, and it holds here too.
 
 ## Credential
 
@@ -216,15 +238,22 @@ Onboarding writes the same configuration the panel edits, through the same revis
 | Step | Writes |
 | --- | --- |
 | `data-root` | Nothing; it reports the resolved path |
+| `library` | Nothing; it lists the declared profiles and records which intent the run carries |
 | `provider` | Nothing yet; the value is written with the profile at the model step |
 | `credential` | One file under `<data root>/secrets/`, mode `0600` |
 | `model` | One `[profiles.<id>]` section: provider, model and the credential reference |
 | `inputs` | Offers to open the editor; writes only if the user saves |
 | `verify` | Nothing; it records the outcome and reports it |
 
-The profile id is the one the step writes: the provider's id when the document has no other profile, and a name the user confirms otherwise, because two providers configured side by side cannot both be `anthropic`. A document that already declares the id presents that section's current values, and replacing them is a question rather than an overwrite. Onboarding is the only writer of the first profile, because which provider a data root uses is a fact about that instance rather than a product decision, so the model step is what makes a launch possible at all.
+A run whose intent is `rename` writes the section's header and the `selected_profile` value when it named the renamed id; one whose intent is `remove` deletes the section and clears the selection when it named the removed id. Neither writes a credential, and neither asks a provider question — the values they would collect are already in the document.
 
-Onboarding also sets the document's `selected_profile` to the id it wrote, because the run it just verified is the one a launch that names no profile should use. It does so once the verification succeeds: a profile that failed verification stays written and unselected, so a later launch does not inherit a configuration this run already knows does not work.
+The profile id is the one the run composes from the provider and the model, and the user may replace it. A composed id that another profile already holds is not silently suffixed: the run asks for a name instead, because a suffix states a relationship between two profiles that nobody chose. The id is a name for *this model in this configuration*, which is why it comes from the pair rather than from the provider alone — `deepseek` serves `deepseek-flash` and `deepseek-v4-pro` alike.
+
+Onboarding sets the document's `selected_profile` to the id it wrote, because the run it just verified is the one a launch that names no profile should use. It does so once the verification succeeds: a profile that failed verification stays written and unselected, so a later launch does not inherit a configuration this run already knows does not work.
+
+A rename and a removal move the selection in the same write. Renaming the selected profile writes the new id into `selected_profile`; removing it clears `selected_profile`, because a selection naming a section that no longer exists is the contradiction [app-configuration §Configuration file](views/app-configuration.md#configuration-file) reserves a startup failure for, and the panel's own rule for deletion is the same.
+
+A change of one field rewrites that field and nothing else: the section keeps its id, its other values and its position in the file. A change to a field other than the credential collects none, because the reference the profile keeps already names the value it would have asked for.
 
 The configuration file holds the credential reference, never the value. The value goes to the credential store, which is a separate file with mode `0600`.
 
@@ -232,15 +261,17 @@ The configuration file holds the credential reference, never the value. The valu
 
 | Situation | Behaviour |
 | --- | --- |
-| Credential empty or rejected | Step 3 fails with the provider's error; nothing is written |
+| Credential empty or rejected | The credential step fails with the provider's error; nothing is written |
 | Browser sign-in times out | The flow's listener closes and the step reports the timeout; the user may retry or paste a key |
 | Redirect does not match the attempt | Refused by the provider's flow; the listener stays open for the correct redirect until its timeout |
-| Provider declares no `oauth` | Step 3 offers the paste choice alone, and says the provider takes a key |
-| Provider not in the catalog | Step 2 refuses it and names the nearest catalogued id |
-| Model not served by the provider | Step 4 refuses it and returns to that step, because a retry cannot fix a name no provider serves |
+| Provider declares no `oauth` | The credential step offers the paste choice alone, and says the provider takes a key |
+| Provider not in the catalog | The provider step refuses it and names the nearest catalogued id |
+| Model not served by the provider | The model step refuses it and returns to that step, because a retry cannot fix a name no provider serves |
 | Verification failed for any other reason | Configuration stays written and inactive; `--verify-only` retries |
 | Interrupted | Resumes at the first incomplete step |
-| Existing profile | Shows the current value and asks before replacing |
+| Profile that cannot launch | The library marks it and offers `change`; it is a repairable state, not a refusal |
+| Rename to an id the document declares | The name step refuses it, naming the profile that holds the id |
+| Rename or removal that would leave the selection naming nothing | The selection moves in the same write |
 
 ## Observable checks
 
@@ -249,5 +280,7 @@ Checks use a stub provider, so no check makes a billable call.
 A completed onboarding leaves one profile written and selected, and reports the verification outcome. A failed verification leaves that profile inactive and unselected, and does not report success. `--non-interactive` without `--accept-risk` fails with that flag named. An interrupted run resumes at the first incomplete step. A credential is never present in the written configuration file, in stdout, or in the progress record. A credential written by onboarding is read in preference to an environment variable of the same reference.
 
 The refusals are checked at the step that asks. A provider id absent from `cataloguedProviders()` is refused before a credential is read, and a model name `modelResolutionOf` does not resolve is refused before the configuration is written, so neither leaves a profile the host would fail to launch.
+
+The library is checked for the interests the other intents could break: a run that adds a profile leaves the profiles already declared byte-for-byte, a rename rewrites one header and no value, and a removal of the selected profile clears `selected_profile` in the same write. A document with no profile reaches the provider step without a question about profiles, and a document with one is never read as a request to replace it.
 
 The output contract is checked against the stream, not the flag. A run with stdout attached to a terminal prints no JSON object, and a run with stdout redirected prints nothing but one.
