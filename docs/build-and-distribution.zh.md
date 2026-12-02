@@ -1,33 +1,27 @@
 # 构建与分发
 
-> - **本文档范围**——定义仓库如何产出 npm 包与独立二进制、各自包含什么、可执行文件如何变得可运行、以及各运行时使用哪个 SQLite 驱动；子命令面归 [run-lifecycle](run-lifecycle.zh.md)，持久性与数据布局归 [storage](storage.zh.md)，构建资源服务归 [run-workspace](views/run-workspace.zh.md)。
-> - **双通道一核心**——npm 包与独立二进制共享同一份源码，只在运行时选用的驱动上不同。
-> - **锚定上游**——通道形态、包字段与驱动缝遵循 Pi 的 npm 通道与二进制通道。
-> - **无原生产物**——两个通道都不在目标机器上编译任何东西。
-> - **构建产物是包输入**——`dist/` 与 `app/dist/` 既是构建产物又是包成员。
+> - **本文档范围**——定义仓库如何产出 npm 包、独立二进制与 macOS 应用包：各自包含什么、可执行文件如何变得可运行、以及各运行时使用哪个 SQLite 驱动。外壳的窗口与原生能力归 [desktop-app](desktop-app.zh.md)。
+> - **一份核心三种载体**——三种形态共享同一份源码与同一份工作台构建，只在运行时、驱动与承载形式上不同。
+> - **锚定上游**——形态、包字段与驱动缝遵循 Pi 的 npm 通道与二进制通道。
+> - **无原生产物**——三种形态都不在目标机器上编译任何东西。
+> - **产物是包输入**——`dist/` 与 `app/dist/` 既是构建产物又是包成员。
 > - **可执行性属入口文件**——文件可执行是因为首行指明解释器，不是因为构建步骤执行了 chmod。
 
 术语遵循 [concepts.zh.md §Run Executable](../concepts.zh.md)。打包逐字段沿用 Pi；驱动缝沿用 §存储驱动 记录的机制。
 
 ## 分发形态
 
-```text
-                    一份源码
-                          │
-        ┌─────────────────┴─────────────────┐
-        │                                   │
-   npm 包                            独立二进制
-   运行时：Node                      运行时：Bun
-   驱动：node:sqlite                 驱动：bun:sqlite
-   产物：ohara-<version>.tgz         产物：单个可执行文件
-```
+一份源码产出三种分发形态，三者都不在目标机器上编译任何东西：
 
-| 通道 | 运行时 | 驱动 |
-| --- | --- | --- |
-| npm 包 | Node | `node:sqlite` |
-| 独立二进制 | Bun | `bun:sqlite` |
+| 形态 | 运行时 | 驱动 | 产物 |
+| --- | --- | --- | --- |
+| npm 包 | Node | `node:sqlite` | `ohara-<version>.tgz` |
+| 独立二进制 | Bun | `bun:sqlite` | `dist/ohara` |
+| macOS 应用包 | Electron 外壳、Bun 宿主 | `bun:sqlite` | `O'Hara.app` |
 
-两个通道都不需要 C 工具链。安装会编译原生 addon 的包，在构建脚本被拦截的环境里必然失败（而这是 pnpm 消费方的默认行为）；编译归档则直接失败，因为 Bun 运行时拒绝 Node addon，且归档包没有模块根可解析预构建的 `.node`。
+前两种由 `bin` 入口驱动，第三种由应用包驱动。三者共享同一份源码与同一份 `app/dist` 构建产物；外壳是独立包，有自己的清单、锁文件与依赖，因为 Electron 不能并入宿主所在的 workspace。
+
+前两种形态都不需要 C 工具链。安装会编译原生 addon 的包，在构建脚本被拦截的环境里必然失败（而这是 pnpm 消费方的默认行为）；编译归档则直接失败，因为 Bun 运行时拒绝 Node addon，且归档包没有模块根可解析预构建的 `.node`。
 
 Pi 从同一棵树发布两个通道，其 npm 包记录的形态正是 O'Hara 沿用的：
 
@@ -77,13 +71,13 @@ O'Hara 把同一原理用于更小的面：两个驱动置于单模块内的同�
 
 `files` 是白名单，因为另一种做法会发布忽略文件恰好没排除的一切：源码、测试、工作区配置与生成的 source map 都会进包。白名单直接声明包内容。
 
-`!dist/ohara` 把二进制通道的可执行文件挡在 npm tarball 之外。`build:binary` 把它写进 `dist/`，也就是 `files` 指名的同一目录，因此在其后打包的 tarball 会带上 75 MB 的可执行文件，包从 0.9 MB 变成 25 MB。npm 包与独立二进制是两条通道，各自只携带自己的产物。
+`!dist/ohara` 把二进制通道的可执行文件挡在 npm tarball 之外。`build:binary` 把它写进 `dist/`，也就是 `files` 指名的同一目录，因此在其后打包的 tarball 会带上 75 MB 的可执行文件，包从 0.9 MB 变成 25 MB。npm 包与独立二进制是两种形态，各自只携带自己的产物。
 
 引擎下限即 [README §Requirements](../README.zh.md#环境要求) 所述，在此声明使不受支持的安装于安装时失败，而不是在首次 `node:sqlite` 导入时失败。
 
 `prepack` 使 tarball 自足：`pnpm pack` 会执行两次构建，包因此不会携带陈旧的 CLI 或缺失的工作台。
 
-两个可执行文件保持 [tool-execution §Invocation entry](tool-execution.zh.md#invocation-entry) 定义的关系：`ohara` 是子命令面，`_` 是同一入口去掉前缀。
+两个可执行文件保持 [tool-execution §调用入口](tool-execution.zh.md#调用入口) 定义的关系：`ohara` 是子命令面，`_` 是同一入口去掉前缀。
 
 ## 存储驱动
 
@@ -157,9 +151,29 @@ dist/ohara                 单个可执行文件，内嵌 Bun 运行时与模块
 app/dist/                  可执行文件提供的资源，在其旁解析
 ```
 
-编译归档不暴露真实目录，`import.meta.dirname` 在归档内解析、指向不存在的文件系统位置。可执行文件因此经 `process.execPath` 定位资源；该值在 `bun run` 下与编译后都是文件自身路径。CLI 在构造宿主之前解析该目录，两条通道因此都从存在的目录提供工作台，而不是按假定路径提供。
+编译归档不暴露真实目录，`import.meta.dirname` 在归档内解析、指向不存在的文件系统位置。可执行文件因此经 `process.execPath` 定位资源；该值在 `bun run` 下与编译后都是文件自身路径。CLI 在构造宿主之前解析该目录，npm 包与独立二进制因此都从存在的目录提供工作台，而不是按假定路径提供。
 
 资源不内嵌进可执行文件。Pi 的二进制通道出于同样原因把主题、模板与图片拷贝到二进制旁，由此带来的后果在此同样成立：目录与可执行文件一同分发，分发中缺失资源目录即宿主无法提供的工作台。
+
+## 桌面应用包
+
+```text
+O'Hara.app/Contents/
+├─ MacOS/O'Hara                 Electron 外壳
+└─ Resources/ohara/
+   ├─ ohara                     宿主，Bun 编译的二进制
+   └─ app/dist/                 工作台，宿主在其父目录旁解析
+```
+
+树只列 O'Hara 决定的部分，其余 bundle 结构归 electron-builder。
+
+`Resources/ohara/ohara` 与独立二进制形态是同一个文件，`Resources/ohara/app/dist` 与 npm 包成员是同一份构建输出。外壳只负责窗口与原生能力，宿主仍以独立进程运行，数据库驱动因此仍是 `bun:sqlite`。
+
+资源目录层级要同时满足两个读取方。宿主从可执行文件旁找 `app/dist`，见 [§独立二进制](#独立二进制)；外壳的固定来源处理器为窗口提供同一目录，见 [desktop-app §工作台来源](desktop-app.zh.md#工作台来源)。摊平为 `Resources/ohara/app-dist` 会同时打断两者：宿主照常启动却不提供工作台，窗口打开后处理器解析不到任何文档，两类错误都表现为界面空白而不是启动错误。
+
+应用包的白名单与 npm 包不是同一份：npm 包随 `docs/` 与 `concepts.md` 分发实现契约，应用包不携带 `src/`、`tests/` 或 `docs/`。
+
+macOS 上未做 Developer ID 签名与公证的包，需用户在系统设置中允许后才能打开。用户拒绝时表现为应用打不开，与缺少依赖不可区分。
 
 ## 入口可执行性
 

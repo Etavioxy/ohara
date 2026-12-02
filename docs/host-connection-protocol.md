@@ -24,11 +24,15 @@ An enrollment is a whole origin, scheme and port included, and the comparison do
 
 CORS permits only compiled origins, methods and headers; reflected arbitrary origins, credentialed wildcard access and ambient cookies are forbidden. A preflight is answered only for these origins, and an unenrolled origin gets the result it would get without CORS support. `Origin: null` is not a trusted desktop identity. Native CLI requests without Origin use the host-only local credential published per [storage §Runtime directory](storage.md#runtime-directory), not browser-session privileges.
 
-An observation connection runs the same decision at upgrade: the Origin of the upgrade request must fall in the same allowed set before the authentication frame exchange begins. A refused upgrade establishes no connection and returns no authentication error — it did not pass the origin check, which is not an authentication failure.
+An observation connection runs the same decision at upgrade: the Origin of the upgrade request must fall in the same allowed set before the authentication frame exchange begins. An upgrade refused by that decision establishes no connection and returns no authentication error — it did not pass the origin check, which is not an authentication failure.
 
 ## Pairing and session lifetime
 
 Run Executable obtains a single-use pairing token from the host. A local workspace link can carry it in `/#pair=token`; the client removes the fragment immediately, exchanges it at `POST /auth/exchange`, and never persists that fragment in navigation history. For remote enrollment the same short-lived token is delivered over the trusted channel, not an insecure query parameter. Exchange consumes it atomically and binds a session to the authenticated principal, host, permitted origin and current instance.
+
+The executable reports the address it issued. `ServeReport.workspaceUrl` in [run-lifecycle §Run Executable](run-lifecycle.md#run-executable) is that address, carrying the token this run issued, which is what a browser or a command-line user opens directly.
+
+The desktop does not use that address to authenticate. It is a local non-browser client and authenticates through the host-only credential published in [storage §Runtime directory](storage.md#runtime-directory), keeping the token out of the renderer entirely. The two are separate paths: a pairing token yields a browser session, and the published credential authenticates a native process.
 
 Browser bearer tokens live in origin-scoped `sessionStorage`; the desktop holds them in the **Desktop Shell**'s session broker within the main process and applies them to requests bound for that host, not page snapshots. HTTP uses Authorization. Tokens are never loopback cookies, URL query parameters, ordinary workspace history or agent-visible resource content. Logout revokes the session and clears protected caches. Host restart requires session reauthentication; durable host identity alone is not an active session. Only protected credential references appear in configuration. Provider-secret provisioning is external host administration, not an App form, ordinary configuration response or general resource edit; the management protocol does not add a provider-key endpoint.
 
@@ -78,11 +82,13 @@ Resource edits use `{requestId, expectedRevision, operation, payload}` against a
 
 Mutation IDs are scoped to authenticated principal and host. A repeated ID with the same canonical payload returns the original result; a changed payload returns conflict. A control response is accepted only after durable recording. Asynchronous work returns 202 and a request ID; committed synchronous edits return their new revision. Request lookup returns pending, completed or failed outcome, with safe error and resulting references. No caller treats a network timeout as permission to invent a new request identity.
 
-JSON failures contain `code`, safe `message` and optional `requestId`. Status 400 means invalid input, 401 unauthenticated, 403 origin not permitted, 404 unavailable or inaccessible resource, 409 revision/request conflict, 413 configured payload limit exceeded, 429 bounded capacity exhausted and 503 unavailable host capability. Errors do not reveal protected resource existence. Mutations require session validation, configured Origin and current resource authority before effects. Query counts, facets and fragments are filtered before pagination or projection.
+JSON failures contain `code`, safe `message` and optional `requestId`. Status 400 means invalid input, 401 unauthenticated, 403 origin not permitted, 404 unavailable or inaccessible resource, 409 revision/request conflict, 413 configured payload limit exceeded, 429 bounded capacity exhausted and 503 unavailable host capability. A resource the host cannot read is 404 where the caller named it, and 503 where the host itself is the one that cannot reach it: a configuration document the process may not read is the host's own inability, and the answer is that status rather than a document-shaped 200 that would present an empty document as the user's. Errors do not reveal protected resource existence. Mutations require session validation, configured Origin and current resource authority before effects. Query counts, facets and fragments are filtered before pagination or projection.
 
 ## Observation frames
 
 `/api/observe` checks Origin at upgrade and accepts only authentication until the session is valid. Authentication must finish within the configured heartbeat interval. Every reconnect authenticates again. Revocation closes related sockets; malformed or oversized frames are rejected without property access on unchecked JSON.
+
+A connection that is not a browser need not send an authentication frame: a bearer on the upgrade request authenticates it, and the host states the identity it resolved before any frame arrives. A presented bearer it cannot honour refuses the upgrade with `401` rather than opening a connection no frame could authenticate on. An upgrade with no bearer is admitted and waits for its frame, which is the browser's path.
 
 ```typescript
 interface ExecutionFact {

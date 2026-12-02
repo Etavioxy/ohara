@@ -25,7 +25,6 @@ This specification governs the O'Hara project. Terminology and concept relations
 | remark-parse | Parse Memory links. |
 | Vitest | Test host modules. |
 | Playwright | Test browser and Electron flows. |
-| Electron | Package the shared application as an isolated desktop client. |
 
 ## Technical Decisions
 
@@ -36,7 +35,7 @@ This specification governs the O'Hara project. Terminology and concept relations
 - Treat App Workspace as a management panel over host-owned execution so interface development does not require a live model or provider credential.
 - Keep provider-secret provisioning outside the management application so onboarding selects an existing host/profile or an explicitly simulated scenario rather than collecting API keys.
 
-Application-side decisions are in [app/spec.md](app/spec.md).
+Application-side decisions are in [app/spec.md](app/spec.md); desktop-side decisions are in [desktop/spec.md](desktop/spec.md).
 
 ### Scripted application scenarios
 
@@ -220,6 +219,7 @@ Mechanics in [presentation-harness](docs/presentation-harness.md).
 │   ├── integration/            Real Pi modules, SQLite, Git, extensions
 │   └── e2e/                    Headless scenario drivers and browser flows
 ├── app/                        Shared application package; see app/spec.md
+├── desktop/                    Electron shell; see desktop/spec.md
 └── docs/                       Implementation contracts
     ├── views/                  View contracts
     └── testing/                Test construction

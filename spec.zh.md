@@ -25,7 +25,6 @@
 | remark-parse | 解析 Memory 链接。 |
 | Vitest | 测试宿主模块。 |
 | Playwright | 测试浏览器与 Electron 流程。 |
-| Electron | 将共享应用封装为隔离的桌面客户端。 |
 
 ## 技术决策
 
@@ -36,7 +35,7 @@
 - 应用工作台是管理宿主执行的面板，使界面开发不依赖真实模型或 provider 凭据。
 - Provider 秘密配置留在管理应用之外，引导只选择已有宿主／profile 或明确的模拟场景，不收集 API key。
 
-应用侧决策见 [app/spec.zh.md](app/spec.zh.md)。
+应用侧决策见 [app/spec.zh.md](app/spec.zh.md)，桌面侧决策见 [desktop/spec.zh.md](desktop/spec.zh.md)。
 
 ### 脚本化应用场景
 
@@ -221,6 +220,7 @@
 │   ├── integration/            真实 Pi 模块、SQLite、Git、扩展
 │   └── e2e/                    无头剧本驱动与浏览器流程
 ├── app/                        共享应用包；见 app/spec.md
+├── desktop/                    Electron 外壳；见 desktop/spec.md
 └── docs/                       实现契约
     ├── views/                  视图契约
     └── testing/                测试构建

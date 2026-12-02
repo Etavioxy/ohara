@@ -1,33 +1,27 @@
 # Build and Distribution
 
-> - **Document scope** — Defines how the repository becomes an npm package and a standalone binary, what each contains, how the executables become runnable, and which SQLite driver each runtime uses; the subcommand surface belongs to [run-lifecycle](run-lifecycle.md), durability and data layout to [storage](storage.md), built-asset serving to [run-workspace](views/run-workspace.md).
-> - **Two channels, one core** — The npm package and the standalone binary share one source tree and differ only in the driver each runtime selects.
-> - **Anchored on upstream** — Channel shape, package fields and the driver seam follow Pi's npm and binary channels.
-> - **No native artifact** — Neither channel compiles anything on the target machine.
-> - **Build output is a package input** — `dist/` and `app/dist/` are products of the build and members of the package.
+> - **Document scope** — Defines how the repository becomes an npm package, a standalone binary and a macOS bundle: what each contains, how the executables become runnable, and which SQLite driver each runtime uses. The shell's windows and native capabilities belong to [desktop-app](desktop-app.md).
+> - **One core, three carriers** — The three forms share one source tree and one workspace build, and differ only in runtime, driver and carrier.
+> - **Anchored on upstream** — Form shape, package fields and the driver seam follow Pi's npm and binary channels.
+> - **No native artifact** — None of the three forms compiles anything on the target machine.
+> - **Build output is a package input** — `dist/` and `app/dist/` are products of the build and members of the packages.
 > - **Executability belongs to the entry file** — A file is runnable because its first line names an interpreter, not because a build step chmods it.
 
 Terminology follows [concepts.md §Run Executable](../concepts.md). Packaging follows Pi field by field; the driver seam follows the mechanism recorded under §Storage driver.
 
 ## Distribution form
 
-```text
-                    one source tree
-                          │
-        ┌─────────────────┴─────────────────┐
-        │                                   │
-   npm package                       standalone binary
-   runtime: Node                      runtime: Bun
-   driver: node:sqlite                driver: bun:sqlite
-   artifact: ohara-<version>.tgz      artifact: one executable
-```
+One source tree yields three distribution forms, and none of them compiles anything on the target machine:
 
-| Channel | Runtime | Driver |
-| --- | --- | --- |
-| npm package | Node | `node:sqlite` |
-| standalone binary | Bun | `bun:sqlite` |
+| Form | Runtime | Driver | Artifact |
+| --- | --- | --- | --- |
+| npm package | Node | `node:sqlite` | `ohara-<version>.tgz` |
+| standalone binary | Bun | `bun:sqlite` | `dist/ohara` |
+| macOS bundle | Electron shell, Bun host | `bun:sqlite` | `O'Hara.app` |
 
-Neither channel requires a C toolchain. Installing a package that compiled a native addon would fail wherever build scripts are blocked, which is the default for pnpm consumers; a compiled archive would fail outright, since the Bun runtime refuses a Node addon and an archived bundle has no module root to resolve a prebuilt `.node` against.
+The first two forms are driven by the `bin` entry and the third by the bundle. All three share one source tree and one `app/dist` build product, and the shell is a package of its own with its own manifest, lockfile and dependencies, because Electron cannot join the workspace the host runs under.
+
+Neither of the first two forms requires a C toolchain. Installing a package that compiled a native addon would fail wherever build scripts are blocked, which is the default for pnpm consumers; a compiled archive would fail outright, since the Bun runtime refuses a Node addon and an archived bundle has no module root to resolve a prebuilt `.node` against.
 
 Pi publishes both channels from one tree, and its npm package records the shape O'Hara copies:
 
@@ -77,7 +71,7 @@ A literal specifier is resolvable at build time, so `bun build --compile` and `b
 
 `files` is a whitelist because the alternative publishes whatever the ignore files happen not to exclude: sources, tests, workspace configuration and emitted source maps all ship. A whitelist states the package contents directly.
 
-`!dist/ohara` keeps the binary channel's executable out of the npm tarball. `build:binary` writes it into `dist/`, the same directory `files` names, so a tarball packed after a binary build would carry a 75 MB executable and a package of 25 MB instead of 0.9 MB. The npm package and the standalone binary are separate channels, so each carries only its own artifact.
+`!dist/ohara` keeps the binary channel's executable out of the npm tarball. `build:binary` writes it into `dist/`, the same directory `files` names, so a tarball packed after a binary build would carry a 75 MB executable and a package of 25 MB instead of 0.9 MB. The npm package and the standalone binary are separate forms, so each carries only its own artifact.
 
 The engine floor is the one [README §Requirements](../README.md#requirements) states, declared here so an unsupported install fails at install time rather than at the first `node:sqlite` import.
 
@@ -157,9 +151,30 @@ dist/ohara                 one executable, Bun runtime and modules embedded
 app/dist/                  assets the executable serves, resolved beside it
 ```
 
-A compiled archive exposes no real directory, so `import.meta.dirname` resolves inside the archive and points at no filesystem location. The executable therefore locates its assets from `process.execPath`, which is the file's own path both under `bun run` and when compiled. The CLI resolves the directory before it constructs a host, so both channels serve the workspace from a directory that exists rather than from a path that is assumed.
+A compiled archive exposes no real directory, so `import.meta.dirname` resolves inside the archive and points at no filesystem location. The executable therefore locates its assets from `process.execPath`, which is the file's own path both under `bun run` and when compiled. The CLI resolves the directory before it constructs a host, so the npm package and the standalone binary both serve the workspace from a directory that exists rather than from a path that is assumed.
 
 Assets are not embedded in the executable. Pi's binary channel copies its themes, templates and images beside the binary for the same reason, and the consequence carries over here: the directory and the executable ship together, and an asset directory missing from the distribution is a workspace the host cannot serve.
+
+## Desktop bundle
+
+```text
+O'Hara.app/Contents/
+├─ MacOS/O'Hara                 the Electron shell
+└─ Resources/ohara/
+   ├─ ohara                     the host, a Bun-compiled binary
+   └─ app/dist/                 the workspace, resolved beside its parent
+```
+
+The tree lists only what O'Hara decides; the remaining bundle structure belongs to electron-builder.
+
+`Resources/ohara/ohara` is the same file the standalone binary form produces, and `Resources/ohara/app/dist` is the same build output that is an npm package member. The shell supplies windows and native capabilities only, and the host still runs as its own process, so the database driver remains `bun:sqlite`.
+
+The resource level serves both readers of that directory. The host resolves `app/dist` beside its executable, per [§Standalone binary](#standalone-binary), and the shell's fixed-origin handler serves the same directory for the window, per [desktop-app §Workspace origin](desktop-app.md#workspace-origin). Flattening it to `Resources/ohara/app-dist` breaks both at once: the host starts normally while serving no workspace, and the window opens on a handler that resolves no document, so the failure presents as a blank interface rather than as a startup error.
+
+The bundle membership is not the npm package's allow-list: the npm package ships `docs/` and `concepts.md` as implementation contracts, while the bundle carries no `src/`, `tests/` or `docs/`.
+
+On macOS a bundle without Developer ID signing and notarization opens only after the user allows it in system settings. A refusal presents as an application that will not open, which is indistinguishable from a missing dependency.
+
 
 ## Entry executability
 
