@@ -112,6 +112,13 @@ interface MainDisplay {
   revision?: string;
   title?: string;
 }
+type NewRunReadiness =
+  | { kind: "ready"; host: string; profile: ResolvedProfile;
+      aboutMe: string; whither: string }
+  | { kind: "no_selection"; next: string }
+  | { kind: "broken_selection"; selectedId: string; next: string }
+  | { kind: "unavailable"; reason: string; next: string };
+interface ResolvedProfile { id: string; provider: string; model: string }
 interface WorkspaceViewModel {
   connection: { state: ProjectionState["connection"]; lastConfirmedRevision: number };
   unavailable?: { code: string; message: string };

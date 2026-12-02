@@ -72,7 +72,21 @@ A built-in provider resolves without any extra declaration: when `provider` name
 
 Resolution reads the revision pinned by the launch, so a configuration edit does not change a running execution's model identity. Credential values are read at request time from protected host configuration and never enter the resolved profile record, a prompt or a viewer payload.
 
-A model name written into configuration must resolve to an entry in the catalog. A name the catalog does not offer is an explicit launch failure rather than a fallback to a neighbouring model: the name is the model identity the user selected, and substituting it would leave "which model did I choose" without an answer. Nothing exempts a default: the seeded name in [app-configuration §Configuration file](views/app-configuration.md#configuration-file) resolves the same way, and failing there is reported as the startup failure it is rather than silently repaired.
+A model name written into configuration must resolve to an entry in the catalog. A name the catalog does not offer is an explicit launch failure rather than a fallback to a neighbouring model: the name is the model identity the user selected, and substituting it would leave "which model did I choose" without an answer. That rule has no exception, so the profile [onboarding](onboarding.md) writes resolves the same way, and a name it cannot resolve is reported as the startup failure it is rather than silently repaired.
+
+### Which profile a launch resolves
+
+A launch that names a profile uses that one. A launch that names none uses the document's `selected_profile`, because a launch that picked a section by its name or its position would answer the model question with a guess.
+
+```typescript
+// src/cli/configured-profile.ts
+configuredProfile(dataRoot: string, profileId: string): ModelProfileRecord | undefined
+profileRefusalOf(value: Record<string, unknown>, environment?): Promise<string | undefined>
+```
+
+Both read the parsed document rather than a second copy of it, and `profileRefusalOf` judges the selected profile, since that is the one a launch that names none will resolve. A document that selects nothing is not a refusal: the host starts, and a launch that names no profile reports that nothing is selected and which field to write. The refusal is reserved for a selection naming a section the document does not declare, because that is two facts in one document that disagree.
+
+Env overrides name a profile rather than replace the document: `OHARA_MODEL_PROFILE` holds a whole reference, `ohara://configuration/<id>?revision=<n>`, and `OHARA_PROFILE_<ID>` holds that profile's payload as JSON, the id upper-cased with every run of characters outside `[A-Z0-9]` replaced by `_` — the same derivation `OHARA_PROVIDER_<ID>` uses. The document wins for an id it declares, and the environment is read for an id it does not, so a scenario can supply a profile before a document exists without shadowing one the user wrote. [app-configuration §Configuration file](views/app-configuration.md#configuration-file) restricts profile ids to lowercase letters, digits and `-`, which is what keeps the derived variable an upper-cased spelling of the id. Both forms are the automation path, not a second configuration surface: neither is written by the panel, and neither changes what the document says.
 
 ## Session calls
 

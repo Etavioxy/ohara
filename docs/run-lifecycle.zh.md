@@ -12,7 +12,8 @@
 type ExecutionState = "ready" | "running" | "waiting" | "stopping"
   | "stopped" | "completed" | "failed" | "interrupted";
 type ExecutionAction =
-  | { kind: "start"; aboutMeRef: string; whitherRef: string; prompt?: string }
+  | { kind: "start"; aboutMeRef: string; whitherRef: string; prompt?: string;
+      profileId?: string }
   | { kind: "wake"; executionId: string; prompt: string }
   | { kind: "stop"; executionId: string }
   | { kind: "resume"; executionId: string; checkpointId: string }
@@ -29,8 +30,8 @@ Run Executable 与工作台向 Run Executable 的宿主模式提交同一控制�
 可执行文件名为 `ohara`。每个子命令在标准输出打印一个 JSON 对象，只有一处例外：面向人而不是面向调用方的运行改为打印文本。[输出模式](#输出模式) 说明何时是哪一种。
 
 ```text
-ohara onboard [--non-interactive --accept-risk] [--mode <mode>] [--verify-only]
-ohara start   --about-me <ref> --whither <ref> [--prompt <text>]
+ohara onboard [--non-interactive --accept-risk] [--mode <mode>] [--verify-only [--profile <id>]]
+ohara start   --about-me <ref> --whither <ref> [--prompt <text>] [--profile <id>]
 ohara wake    <executionId> --prompt <text> [--expected-revision <n>]
 ohara stop    <executionId> [--expected-revision <n>]
 ohara resume  <executionId> --checkpoint <checkpointId> [--expected-revision <n>]
@@ -102,6 +103,8 @@ stopped / completed / failed / interrupted ──resume──→ running
 
 `start` 解析可读的 About Me 与 Whither，在提交工作前保存配置引用。输入缺失或未授权时不激活。对运行中执行的 `wake` 排队为下个投递边界的 follow-up，对等待中的执行则激活工作。已停止执行要求显式 resume，不隐式 wake。终态执行拒绝 wake。
 
+`start` 是唯一选定配置的动作，`profileId` 是它的指名方式。指名的启动使用该配置；未指名的启动使用文档的选定，因此代一位没有选择模型的读者提交时，调用方不必编造一个。指名了文档未声明的配置，或既无选定又无指名，是被拒绝的动作，而不是用替代配置启动：解析配置的挂点在会话存在之前就拒绝，因此拒绝不创建任何 AgentSession。子调用继承其调用方代际启动时的配置，除非该调用自己指名，这条规则归 [rlm-runtime](rlm-runtime.zh.md)。
+
 ### 输入解析
 
 输入从数据根按固定文件名读取，返回时已移除其 HTML 注释。
@@ -121,7 +124,7 @@ HTML 注释是给编辑这份文件的人看的引导，因此在正文进入 pr
 
 没有输入的数据根会为每份写一个占位，只写一次，绝不覆盖。占位内容归 [user-guide §输入占位](user-guide.zh.md#输入占位)。
 
-宿主在首次运行时写入占位，与创建数据根、写入默认配置是同一个动作。因此跳过引导安装的用户仍有文件可打开。[app-configuration §配置文件](views/app-configuration.zh.md#配置文件) 拥有该首次运行动作。
+宿主在首次运行时写入占位，与创建数据根、写入初始配置是同一个动作。因此跳过引导安装的用户仍有文件可打开。[app-configuration §配置文件](views/app-configuration.zh.md#配置文件) 拥有该首次运行动作，同一节也陈述全新文档含有什么、不含有什么。
 
 `waiting` 表示收到输入或已记录条件后可以继续，不表示目标完成。目标分类遵循 [rlm-runtime §Goal Harness](rlm-runtime.zh.md#goal-harness)。宿主／会话失败但未对账出完成记录时，进入 `interrupted` 或 `failed`，不进入 `completed`。驱动宿主创建的子执行或已完成对账的保留执行之前，宿主向控制服务内部登记其权威身份、不透明代次、状态与修订。登记不发提示、不恢复也不创建任务；已有身份不能通过登记覆盖。这不是 HTTP 控制动作，也不是 Agent 工具。
 

@@ -241,7 +241,7 @@ The palette's command set is closed. Besides the layout and tab commands it alre
 | Storage | always |
 | Toolset | always |
 | Configuration | always |
-| New Run | a host is configured and its model profile resolves |
+| New Run | a host is configured and a profile is selected that resolves |
 
 A destination command is enabled by whether its view can be opened, not by whether the host can fill it: the view states its own unavailable reason when a capability or a connection is missing, so a destination is never unreachable merely because this host serves less. `New Run` is the exception, because a dialog that cannot start a run has nothing to do; it stays listed with the reason and never switches hosts on its own. `New Run` is available with no tab open. These commands open their destination as a view through the ordinary open placement; they are not a second navigation mechanism.
 

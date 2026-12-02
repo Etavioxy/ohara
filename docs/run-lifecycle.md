@@ -12,7 +12,8 @@ Terminology follows [concepts.md §Agent Run, §Checkpoint and §Fork](../concep
 type ExecutionState = "ready" | "running" | "waiting" | "stopping"
   | "stopped" | "completed" | "failed" | "interrupted";
 type ExecutionAction =
-  | { kind: "start"; aboutMeRef: string; whitherRef: string; prompt?: string }
+  | { kind: "start"; aboutMeRef: string; whitherRef: string; prompt?: string;
+      profileId?: string }
   | { kind: "wake"; executionId: string; prompt: string }
   | { kind: "stop"; executionId: string }
   | { kind: "resume"; executionId: string; checkpointId: string }
@@ -29,8 +30,8 @@ Run Executable and the workspace submit the same control actions to the host mod
 The executable is `ohara`. Each subcommand prints one JSON object on stdout, with one exception: a run that is talking to a person rather than to a caller prints text instead. [Output mode](#output-mode) states which is which.
 
 ```text
-ohara onboard [--non-interactive --accept-risk] [--mode <mode>] [--verify-only]
-ohara start   --about-me <ref> --whither <ref> [--prompt <text>]
+ohara onboard [--non-interactive --accept-risk] [--mode <mode>] [--verify-only [--profile <id>]]
+ohara start   --about-me <ref> --whither <ref> [--prompt <text>] [--profile <id>]
 ohara wake    <executionId> --prompt <text> [--expected-revision <n>]
 ohara stop    <executionId> [--expected-revision <n>]
 ohara resume  <executionId> --checkpoint <checkpointId> [--expected-revision <n>]
@@ -102,6 +103,8 @@ stopped / completed / failed / interrupted ──resume──→ running
 
 `start` resolves readable About Me and Whither and captures configuration references before submitting work. Missing or unauthorized input prevents activation. `wake` on a running execution queues a follow-up at the next delivery boundary; on a waiting execution it activates work. A stopped execution requires explicit resume, not an implicit wake. Terminal executions reject wake.
 
+`start` is the one action that selects a profile, and `profileId` is how it says which. A start that names one uses it; a start that names none uses the document's selection, so a caller submitting on behalf of a reader who did not choose a model does not have to invent one. A named profile the document does not declare, or no selection and no name, is a rejected action rather than a start on a substitute: the seam that resolves profiles refuses before a session exists, so no AgentSession is created for a rejection. A child invocation inherits the profile its caller's generation was launched with unless the invocation names its own, and [rlm-runtime](rlm-runtime.md) carries that rule.
+
 ### Input resolution
 
 An input is read from the data root under a fixed filename and returned with its HTML comments removed.
@@ -121,7 +124,7 @@ A missing input and an unreadable input are the same result: the caller refuses 
 
 A data root with no inputs gets a placeholder for each, written once and never overwritten. The placeholder's content belongs to [user-guide §Input placeholders](user-guide.md#input-placeholders).
 
-The host writes the placeholders on first run, in the same act that creates the data root and writes the default configuration. A user who skips onboarding therefore still has a file to open. [app-configuration §Configuration file](views/app-configuration.md#configuration-file) owns that first-run act.
+The host writes the placeholders on first run, in the same act that creates the data root and writes the initial configuration. A user who skips onboarding therefore still has a file to open. [app-configuration §Configuration file](views/app-configuration.md#configuration-file) owns that first-run act, and the same section states what a fresh document does and does not contain.
 
 `waiting` means work can continue on input or a recorded condition, not that the goal is complete. Goal classification follows [rlm-runtime §Goal Harness](rlm-runtime.md#goal-harness). A host/session failure without a reconciled completion record becomes `interrupted` or `failed`, not `completed`. Before driving a host-created child or a reconciled retained execution, the host internally registers its authoritative identity, opaque generation, state and revision with the control service. Registration does not prompt, resume or create a task; an existing identity cannot be overwritten through registration. This is not an HTTP control action or an agent tool.
 

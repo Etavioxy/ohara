@@ -145,11 +145,14 @@ A failed verification does not roll back the configuration. The profile stays wr
 | Cause | Next action |
 | --- | --- |
 | The model name is one no provider serves | The model step again; `--verify-only` cannot fix a name that does not resolve |
-| Anything else — a rejected credential, a rate limit, an outage | `ohara onboard --verify-only`, which reuses the written profile |
+| Anything else — a rejected credential, a rate limit, an outage | `ohara onboard --verify-only`, which reuses the selected profile |
 
 ```console
 $ ohara onboard --verify-only
+$ ohara onboard --verify-only --profile anthropic   # when nothing is selected
 ```
+
+`--verify-only` verifies the selected profile, and `--profile <id>` names one instead. The flag exists because a failed verification leaves the profile written and unselected: the run that repairs it must therefore be able to name what it is repairing, or the repair has nothing to verify. A `--verify-only` with no selection and no name fails with the selection named, rather than picking a profile to test.
 
 Reporting success without a successful completion would mean the user discovers the problem on their first real run, with no indication that setup was the cause.
 
@@ -183,7 +186,7 @@ A missing required flag fails with the flag named, rather than falling back to a
 
 | Mode | Asks | Writes |
 | --- | --- | --- |
-| `quickstart` | Provider, credential and model only | Everything else takes its seed default |
+| `quickstart` | Provider, credential and model only | Everything else takes its seeded value |
 | `local` | The same three | `quickstart`, plus a loopback-only bind |
 | `manual` | Every value, including port, bind address and authentication | What the answers name |
 
@@ -215,9 +218,13 @@ Onboarding writes the same configuration the panel edits, through the same revis
 | `data-root` | Nothing; it reports the resolved path |
 | `provider` | Nothing yet; the value is written with the profile at the model step |
 | `credential` | One file under `<data root>/secrets/`, mode `0600` |
-| `model` | The profile: provider, model and the credential reference |
+| `model` | One `[profiles.<id>]` section: provider, model and the credential reference |
 | `inputs` | Offers to open the editor; writes only if the user saves |
 | `verify` | Nothing; it records the outcome and reports it |
+
+The profile id is the one the step writes: the provider's id when the document has no other profile, and a name the user confirms otherwise, because two providers configured side by side cannot both be `anthropic`. A document that already declares the id presents that section's current values, and replacing them is a question rather than an overwrite. Onboarding is the only writer of the first profile, because which provider a data root uses is a fact about that instance rather than a product decision, so the model step is what makes a launch possible at all.
+
+Onboarding also sets the document's `selected_profile` to the id it wrote, because the run it just verified is the one a launch that names no profile should use. It does so once the verification succeeds: a profile that failed verification stays written and unselected, so a later launch does not inherit a configuration this run already knows does not work.
 
 The configuration file holds the credential reference, never the value. The value goes to the credential store, which is a separate file with mode `0600`.
 
@@ -239,7 +246,7 @@ The configuration file holds the credential reference, never the value. The valu
 
 Checks use a stub provider, so no check makes a billable call.
 
-A completed onboarding leaves one profile written and reports the verification outcome. A failed verification leaves that profile inactive and does not report success. `--non-interactive` without `--accept-risk` fails with that flag named. An interrupted run resumes at the first incomplete step. A credential is never present in the written configuration file, in stdout, or in the progress record. A credential written by onboarding is read in preference to an environment variable of the same reference.
+A completed onboarding leaves one profile written and selected, and reports the verification outcome. A failed verification leaves that profile inactive and unselected, and does not report success. `--non-interactive` without `--accept-risk` fails with that flag named. An interrupted run resumes at the first incomplete step. A credential is never present in the written configuration file, in stdout, or in the progress record. A credential written by onboarding is read in preference to an environment variable of the same reference.
 
 The refusals are checked at the step that asks. A provider id absent from `cataloguedProviders()` is refused before a credential is read, and a model name `modelResolutionOf` does not resolve is refused before the configuration is written, so neither leaves a profile the host would fail to launch.
 

@@ -72,7 +72,21 @@ interface ResolvedModelProfile {
 
 解析读取启动时钉住的修订，因此配置编辑不改变运行中执行的模型身份。凭据值在请求时从受保护宿主配置读取，从不进入已解析配置记录、提示或观察载荷。
 
-配置写入的模型名必须能解析到目录中的一项。目录不提供该名字时是显式启动失败，而不是回退到相邻模型：名字是用户选定的模型身份，替换它会让「我选的是哪个模型」这件事失去答案。默认值不享受例外：[应用配置 §配置文件](views/app-configuration.zh.md#配置文件) 里的种子名按同一规则解析，解析不到就按启动失败报出，不静默修好。
+配置写入的模型名必须能解析到目录中的一项。目录不提供该名字时是显式启动失败，而不是回退到相邻模型：名字是用户选定的模型身份，替换它会让「我选的是哪个模型」这件事失去答案。这条规则没有例外，因此[引导安装](onboarding.zh.md) 写入的那份配置按同一规则解析，解析不到就按启动失败报出，不静默修好。
+
+### 启动解析哪份配置
+
+指名配置的启动使用它指名的那份。未指名的启动使用文档的 `selected_profile`，因为一个按名字或位置挑分节的启动，会把模型问题答成一个猜测。
+
+```typescript
+// src/cli/configured-profile.ts
+configuredProfile(dataRoot: string, profileId: string): ModelProfileRecord | undefined
+profileRefusalOf(value: Record<string, unknown>, environment?): Promise<string | undefined>
+```
+
+两者都读取已解析的文档，而不是它的第二份副本；`profileRefusalOf` 判定的是被选定的那份配置，因为未指名的启动要解析的正是它。什么都不选定不构成拒绝：宿主照常启动，未指名配置的启动报告没有选定并说明该写哪个字段。拒绝只留给指向文档未声明分节的选定，因为那是同一份文档里两件互相矛盾的事实。
+
+环境变量按 id 指名配置，而不是替换文档：`OHARA_MODEL_PROFILE` 持有完整引用 `ohara://configuration/<id>?revision=<n>`，`OHARA_PROFILE_<ID>` 持有该配置的 JSON 载荷，id 转大写并把所有不在 `[A-Z0-9]` 内的连续字符替换为 `_`——与 `OHARA_PROVIDER_<ID>` 同一派生方式。文档对它有声明的 id 优先，环境变量只在文档未声明该 id 时被读取，因此场景可以在文档存在之前提供一份配置，而不遮蔽用户写下的那份。[应用配置 §配置文件](views/app-configuration.zh.md#配置文件) 把配置 id 限制为小写字母、数字与 `-`，这正是使派生变量成为该 id 大写拼写的原因。两种形式都是自动化路径，不是第二套配置表面：面板不写它们，它们也不改变文档所说的内容。
 
 ## 会话调用
 
