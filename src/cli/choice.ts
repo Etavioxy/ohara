@@ -95,8 +95,14 @@ export interface ReadChoiceOptions {
 }
 
 const DEFAULT_PAGE_SIZE = 8;
-/** Up, then clear from the cursor to the end of the screen. */
-const moveUp = (lines: number): string => (lines > 0 ? `\u001b[${lines}A` : "");
+/**
+ * Up to the first line of the previous frame, then back to the left margin.
+ *
+ * A cursor-up moves rows and leaves the column where the last frame's text ended. Redrawing from there
+ * writes the question into the middle of the row and lets the erase reach only what follows that
+ * column, so the frame has to return the carriage before it paints.
+ */
+const toFrameStart = (lines: number): string => `\r${lines > 0 ? `\u001b[${lines}A` : ""}`;
 const CLEAR_DOWN = "\u001b[J";
 const CURSOR = "❯";
 const GUTTER = "  ";
@@ -127,14 +133,19 @@ function keysOf(chunk: string): Key[] {
   for (let index = 0; index < chunk.length; index += 1) {
     const character = chunk[index]!;
     if (character === "\u001b") {
-      // `ESC [ A` and `ESC [ B`, and the `ESC O A` variant some terminals send. A bare `ESC` is the
-      // start of a sequence with no known end, and it is not a character to type.
+      // A control sequence is `ESC [` plus parameter bytes plus one final byte, and the sequences this
+      // driver has no meaning for still have to be consumed whole: skipping a fixed two bytes leaves
+      // the tail of `ESC [ 3 ~` to be typed into the filter, so Delete silently replaces the list with
+      // the words "nothing matches".
       const next = chunk[index + 1];
-      const after = chunk[index + 2];
       if (next === "[" || next === "O") {
-        if (after === "A") keys.push({ kind: "up" });
-        else if (after === "B") keys.push({ kind: "down" });
-        index += 2;
+        let end = index + 2;
+        // Parameter bytes are `0x30–0x3F`; the final byte that ends the sequence follows them.
+        while (end < chunk.length && /[0-9;?<>:=]/.test(chunk[end]!)) end += 1;
+        // `ESC O A` is the variant some terminals send for the same arrow key as `ESC [ A`.
+        if (chunk[end] === "A") keys.push({ kind: "up" });
+        else if (chunk[end] === "B") keys.push({ kind: "down" });
+        index = end;
         continue;
       }
       continue;
@@ -180,10 +191,14 @@ export function readChoice(terminal: ChoiceTerminal, options: ReadChoiceOptions)
       if (cursor >= matches.length) cursor = Math.max(0, matches.length - 1);
       const width = matches.reduce((widest, candidate) => Math.max(widest, candidate.label.length), 0);
       const lines = [`${options.prompt}  ${query.length > 0 ? query : ""}`];
-      const window = matches.slice(0, pageSize);
+      // The window follows the cursor. A window fixed at the first page leaves the cursor undrawn as
+      // soon as it moves past the last row, so a reader pressing Down sees the highlight disappear and
+      // Enter selects a row they cannot see.
+      const start = Math.max(0, Math.min(cursor - pageSize + 1, matches.length - pageSize));
+      const window = matches.slice(start, start + pageSize);
       if (window.length === 0) lines.push(`${GUTTER}(nothing matches — Enter uses what you typed)`);
-      for (const [index, candidate] of window.entries()) {
-        const marker = index === cursor ? CURSOR : " ";
+      for (const [offset, candidate] of window.entries()) {
+        const marker = start + offset === cursor ? CURSOR : " ";
         const label = candidate.label.padEnd(width);
         lines.push(`${marker} ${label}${candidate.detail === undefined ? "" : `  ${candidate.detail}`}`);
       }
@@ -197,7 +212,7 @@ export function readChoice(terminal: ChoiceTerminal, options: ReadChoiceOptions)
       // Return to the first line the previous frame occupied, then overwrite it and everything below:
       // the new frame may be shorter, and a leftover row from the old one would read as a candidate.
       const lines = frame();
-      output.write(`${moveUp(drawn)}${CLEAR_DOWN}${lines.join("\n")}`);
+      output.write(`${toFrameStart(drawn)}${CLEAR_DOWN}${lines.join("\n")}`);
       drawn = lines.length;
     };
 
@@ -207,7 +222,7 @@ export function readChoice(terminal: ChoiceTerminal, options: ReadChoiceOptions)
       input.pause?.();
       // The list is a frame, not the record: the caller writes the chosen value as a line of its own, so
       // the transcript keeps one line per answer rather than the frames it took to pick it.
-      output.write(`${moveUp(drawn)}${CLEAR_DOWN}`);
+      output.write(`${toFrameStart(drawn)}${CLEAR_DOWN}`);
       drawn = 0;
       if (outcome === "cancelled") {
         reject(new ChoiceCancelled());

@@ -51,6 +51,70 @@ function terminal(): {
 
 const settled = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+/** The marker a row carries when the cursor is on it. A literal, not an import of the driver's own. */
+const CURSOR_MARK = "❯";
+
+/**
+ * What a terminal would show after receiving these writes.
+ *
+ * An independent source of truth for the frames: `readChoice` emits escape sequences, and asserting on
+ * the strings it emitted would restate how it builds them. A terminal does not read them that way — it
+ * applies them to a screen — so the screen is what a check can disagree with. Only the three sequences
+ * the driver uses are interpreted: cursor up (`ESC[nA`), erase to end of screen (`ESC[J`), and
+ * carriage return. Text lands at the cursor's column, which is what makes a cursor-up without a
+ * carriage return visible here.
+ */
+function screenOf(frames: readonly string[]): string[] {
+  const lines: string[] = [""];
+  let row = 0;
+  let column = 0;
+
+  const pad = (row: number, width: number): void => {
+    while ((lines[row] ?? "").length < width) lines[row] += " ";
+  };
+
+  for (const text of frames) {
+    for (let index = 0; index < text.length; index += 1) {
+      const character = text[index]!;
+      if (character === "\u001b") {
+        const rest = text.slice(index + 1);
+        const counted = /^\[(\d+)?A/.exec(rest);
+        const erase = /^\[J/.exec(rest);
+        if (counted !== null) {
+          // Cursor up moves rows only. The column is untouched, exactly as a terminal leaves it.
+          row = Math.max(0, row - Number(counted[1] ?? 1));
+          index += counted[0].length;
+          continue;
+        }
+        if (erase !== null) {
+          lines[row] = lines[row]!.slice(0, column);
+          lines.length = row + 1;
+          index += erase[0].length;
+          continue;
+        }
+        // An escape this emulator does not know: skip to the end of a `ESC[…` sequence.
+        const skipped = /^\[[0-9;]*[A-Za-z~]/.exec(rest);
+        index += skipped === null ? 0 : skipped[0].length;
+        continue;
+      }
+      if (character === "\n") {
+        row += 1;
+        column = 0;
+        if (lines[row] === undefined) lines[row] = "";
+        continue;
+      }
+      if (character === "\r") {
+        column = 0;
+        continue;
+      }
+      pad(row, column);
+      lines[row] = lines[row]!.slice(0, column) + character;
+      column += 1;
+    }
+  }
+  return lines.map((line) => line.trimEnd());
+}
+
 const candidates: ChoiceCandidate[] = [
   { id: "openrouter", label: "OpenRouter", detail: "403 models" },
   { id: "openai", label: "OpenAI", detail: "44 models" },
@@ -218,5 +282,56 @@ describe("reading a choice", () => {
 
     await expect(readChoice(notATerminal, { prompt: "Provider:", candidates }))
       .rejects.toBeInstanceOf(ChoiceNeedsTerminal);
+  });
+
+  it("does not let an unrecognised escape sequence into the query", async () => {
+    // Arrow keys are `ESC [ A`, but the Delete key is `ESC [ 3 ~` and Page Down is `ESC [ 6 ~`. A reader
+    // that skips two bytes after `ESC [` leaves the trailing `~` to be typed into the filter, so a
+    // keystroke that selects nothing quietly replaces the list with "nothing matches".
+    const fake = terminal();
+    const read = readChoice(fake.terminal, { prompt: "Provider:", candidates });
+    await settled();
+    fake.send("\u001b[3~");
+
+    expect(screenOf(fake.frames)[0]).toBe("Provider:");
+
+    fake.send("\r");
+    expect(await read).toEqual({ kind: "chosen", candidate: candidates[0] });
+  });
+
+  it("returns to the left margin before redrawing", async () => {
+    // A cursor-up moves rows and leaves the column where the previous frame ended. Redrawing from there
+    // writes the question into the middle of the line and erases whatever the previous frame had after
+    // that column, so the reader sees a row starting at an indent and a half-eaten list above it.
+    const fake = terminal();
+    const read = readChoice(fake.terminal, { prompt: "Provider:", candidates });
+    await settled();
+    fake.send("o");
+    fake.send("e");
+
+    const screen = screenOf(fake.frames);
+    expect(screen[0]).toBe("Provider:  oe");
+
+    fake.send("\r");
+    await read;
+  });
+
+  it("keeps the cursor row inside the window it draws", async () => {
+    // The window is fixed at the first page, so a cursor moved past it is drawn nowhere: the reader
+    // presses Down and the highlight vanishes while Enter selects a row they cannot see.
+    const many: ChoiceCandidate[] = Array.from({ length: 20 }, (_, index) => ({
+      id: `provider-${index}`,
+      label: `Provider ${index}`,
+    }));
+    const fake = terminal();
+    const read = readChoice(fake.terminal, { prompt: "Provider:", candidates: many, pageSize: 5 });
+    await settled();
+    for (let press = 0; press < 9; press += 1) fake.send("\u001b[B");
+
+    const screen = screenOf(fake.frames);
+    expect(screen.join("\n")).toContain(`${CURSOR_MARK} Provider 9`);
+
+    fake.send("\r");
+    expect(await read).toEqual({ kind: "chosen", candidate: many[9] });
   });
 });
