@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { OnboardingService, type OnboardingAnswers } from "../../../src/cli/onboarding.js";
 import { CredentialStore } from "../../../src/storage/credentials.js";
 import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
+import { parseToml } from "../../../src/host/toml.js";
 
 const roots: string[] = [];
 
@@ -180,17 +181,17 @@ describe("onboarding", () => {
     expect(callCount).toEqual(["verified"]);
   });
 
-  it("reports a verify-only run that has nothing to verify", async () => {
+  it("reports a verify-only run on a document that selects no profile", async () => {
     const dataRoot = await root();
     seedConfiguration(dataRoot);
 
     const result = await service(dataRoot).verifyOnly();
 
-    // The defaults ship a profile but no credential, so the honest answer is that the
-    // credential is missing — not success, which is the failure the contract warns
-    // about, and not "no profile", which would send the user to the wrong step.
+    // A fresh data root declares no profile and selects none, which `docs/views/app-configuration.md`
+    // §Configuration file makes legal: what is missing is the profile, not the credential. Reporting
+    // `credential_unavailable` would send the user to install a secret for a profile nobody wrote.
     expect(result.outcome).toBe("failed");
-    expect(result.error?.code).toBe("credential_unavailable");
+    expect(result.error?.code).toBe("profile_missing");
   });
 
   it("prefers the credential it wrote over an environment variable of the same name", async () => {
@@ -269,6 +270,46 @@ describe("resuming a real interrupted run", () => {
  * The mode was validated and then discarded, which made three documented answers behave
  * identically. The bind is the one value a mode decides, so it is what the check reads.
  */
+describe("the profile one run writes", () => {
+  it("names the section after the provider and selects it", async () => {
+    // `docs/onboarding.md` §What it writes: "The profile id is the one the step writes: the provider's
+    // id when the document has no other profile". And "Onboarding also sets the document's
+    // `selected_profile` to the id it wrote, because the run it just verified is the one a launch that
+    // names no profile should use." Read through the parser, so what is checked is the document the
+    // host sees rather than the text a writer happened to produce.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    await service(dataRoot).complete(answers);
+
+    const parsed = parseToml(await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8")).value;
+    expect(parsed["selected_profile"]).toBe("anthropic");
+    const profiles = parsed["profiles"] as Record<string, Record<string, unknown>> | undefined;
+    expect(profiles?.["anthropic"]).toMatchObject({
+      provider: "anthropic",
+      model: "claude-sonnet-4-5",
+      credential_ref: "ohara://credential/anthropic",
+    });
+  });
+
+  it("leaves an existing profile unselected when verification fails", async () => {
+    // §Observable checks: "A failed verification leaves that profile inactive and unselected, and does
+    // not report success." The written profile is still there — the run did what the user asked — but
+    // a later launch must not inherit a configuration this run already knows does not work.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    const report = await service(dataRoot, {
+      verify: async () => { throw new Error("the provider rejected the request"); },
+    }).complete(answers);
+
+    expect(report.outcome).toBe("failed");
+    const parsed = parseToml(await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8")).value;
+    expect(parsed["selected_profile"]).toBeUndefined();
+    expect(parsed["profiles"]).toBeDefined();
+  });
+});
+
 describe("the mode decides what is asked", () => {
   it("keeps the loopback bind for the default and for quickstart", async () => {
     for (const mode of [undefined, "quickstart", "local"] as const) {
@@ -293,7 +334,7 @@ describe("the mode decides what is asked", () => {
     const configuration = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
     expect(configuration).toContain('bind = "configurable"');
     // And the rest of the document survives: the mode changes one line, not the file.
-    expect(configuration).toContain("[profiles.default]");
+    expect(configuration).toContain("[profiles.anthropic]");
     expect(configuration).toContain("[limits]");
   });
 });

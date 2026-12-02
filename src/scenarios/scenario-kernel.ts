@@ -115,7 +115,7 @@ export class ScenarioKernel {
       recordInvocation: (record) => this.#recordInvocation(record),
       settleInvocation: async (record) => this.#settleInvocation(record),
     });
-    tools.register(rlmTool({ runtime: this.#runtime, childProfileRef: profileRef }));
+    tools.register(rlmTool({ runtime: this.#runtime, childProfileRef: () => profileRef }));
     this.#player = new ScenarioPlayer(pack.program, {
       maxSteps: pack.program.steps.length + 1,
       effects: { apply: (step, context) => this.#apply(step, context), reset: () => this.#port.reset() },

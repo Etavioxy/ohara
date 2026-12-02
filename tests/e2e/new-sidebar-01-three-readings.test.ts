@@ -438,23 +438,24 @@ describe("sidebar 01: one list, three readings, and the places it leads", () => 
     const ready = await dialog.innerText();
     lane.record("new run, resolved", { text: ready });
     for (const field of ["Host", "Profile", "About Me", "Whither"]) expect(ready).toContain(field);
-    // The document the host writes on first run, so this is the profile a fresh data root starts
-    // with rather than one the fixture invented.
-    expect(ready, "the dialog resolved no model profile").toMatch(/default\s*·\s*anthropic\s*·\s*claude-sonnet-4/);
+    // The profile the scenario harness declares and selects, so this is what a data root whose
+    // document resolves actually starts from rather than one the fixture invented.
+    expect(ready, "the dialog resolved no model profile").toMatch(/anthropic\s*·\s*anthropic\s*·\s*claude-sonnet-4/);
     expect(await dialog.getByRole("button", { name: "Start Run" }).isDisabled()).toBe(false);
     await dialog.getByRole("button", { name: "Cancel" }).click();
 
-    // 14. The unresolved profile is the fixture: the document is rewritten to declare no default,
-    //     through the same revision-checked route the panel uses. The dialog must give that state
-    //     its own reason and next step, refuse the start, and not pick another host.
-    await rewriteConfiguration(fixture.host, page, "[connection]\nport = 4599\n", "sidebar-01-unresolved");
+    // 14. The unselected document is the fixture: the document is rewritten to declare no selection,
+    //     through the same revision-checked route the panel uses. `docs/views/app-configuration.md`
+    //     §Configuration file makes that legal, so the dialog gives that state its own reason and next
+    //     step, refuses the start, and does not pick another host.
+    await rewriteConfiguration(fixture.host, page, "[connection]\nport = 4599\n", "sidebar-01-unselected");
     const unresolvedPalette = await openPalette(page);
     await commandIn(unresolvedPalette, "New Run").click();
     if (await unresolvedPalette.evaluate((node) => (node as HTMLDialogElement).open)) await page.keyboard.press("Escape");
     await expect.poll(async () => dialog.evaluate((node) => (node as HTMLDialogElement).open), { timeout: 10_000 }).toBe(true);
     // The dialog opens on the readiness the page last resolved and re-reads it, so the state to
     // wait on is the text — the same fact the contract names, not the dialog having opened.
-    await expect.poll(async () => (await dialog.innerText()).includes("declares no default model profile"),
+    await expect.poll(async () => (await dialog.innerText()).includes("No profile is selected"),
       { timeout: 10_000 }).toBe(true);
     const unresolved = await dialog.innerText();
     lane.record("new run, unresolved", { text: unresolved });
@@ -545,9 +546,11 @@ async function rewriteConfiguration(
   expect(saved.status, `the configuration write was refused: ${String(saved.status)}`).toBe(200);
 }
 
-/** Puts back the document the host writes on first run. */
+/** Puts back a document that selects a profile the catalog serves. */
 async function restoreConfiguration(host: ScenarioHost, page: BrowserLane["page"]): Promise<void> {
   await rewriteConfiguration(host, page, [
+    'selected_profile = "default"',
+    "",
     "[connection]",
     "port = 4599",
     "",

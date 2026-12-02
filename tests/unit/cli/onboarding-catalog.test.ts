@@ -51,10 +51,11 @@ describe("a name the catalog does not serve", () => {
     expect(result.error?.code).toBe("model_not_served");
     // The nearest served name is what the reader needs, not just the refusal.
     expect(result.error?.message).toContain("claude-sonnet-4-5");
-    // The seed's own profile is still the one in the file: the run refused rather than replacing a
-    // working profile with a name the host will not launch.
+    // The document is left as it was: the run refused rather than writing a profile with a name the host
+    // will not launch. It writes nothing at all, because `docs/views/app-configuration.md` §Configuration
+    // file makes the seed declare no profile — there is no earlier section to leave in place.
     const configuration = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
-    expect(configuration).toContain('model = "claude-sonnet-4-5"');
+    expect(configuration).not.toContain("profiles.");
     expect(configuration).not.toContain('model = "claude-sonnet-4"');
   });
 

@@ -33,8 +33,15 @@ export interface ProbeFinishPublication {
 
 export interface RlmToolOptions {
   runtime: RlmRuntime;
-  /** The model profile a child runs under. */
-  childProfileRef: string;
+  /**
+   * The model profile a child runs under.
+   *
+   * A function rather than a string because the answer is only needed when a child is launched:
+   * `docs/views/app-configuration.md` §Configuration file makes a document that selects nothing legal,
+   * so the host starts and serves without one, and the absent selection has to be reported at the
+   * launch that needs it rather than at startup.
+   */
+  childProfileRef(): string;
   /**
    * Publishes a Probe from a `finish` that carries everything a publication
    * needs.
@@ -84,7 +91,7 @@ export function rlmTool(options: RlmToolOptions): ApplicationTool {
       requestId: `rlm-${context.toolCallId}`,
       callerExecutionId: context.scope.executionId,
       task: request.task ?? "",
-      modelProfileRef: options.childProfileRef,
+      modelProfileRef: options.childProfileRef(),
       // The material the caller selected for the child. `docs/rlm-runtime.md`
       // §Model Input: "The initial input carries a concise Memory selection and
       // source references" — the selection travels with the request, and the

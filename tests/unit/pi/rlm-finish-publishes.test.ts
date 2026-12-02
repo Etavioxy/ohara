@@ -28,7 +28,7 @@ describe("rlm finish publication", () => {
 
     const tool = rlmTool({
       runtime,
-      childProfileRef: "ohara://profile/child",
+      childProfileRef: () => "ohara://profile/child",
       publishProbe: async (input) => {
         published.push(input);
         return { probeId: "probe-1", revision: "1" };
@@ -62,7 +62,7 @@ describe("rlm finish publication", () => {
 
     const tool = rlmTool({
       runtime,
-      childProfileRef: "ohara://profile/child",
+      childProfileRef: () => "ohara://profile/child",
       publishProbe: async (input) => {
         published.push(input);
         return { probeId: "probe-1", revision: "1" };

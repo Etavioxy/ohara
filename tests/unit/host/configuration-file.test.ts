@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
+import { startupConfigurationFailure } from "../../../src/cli/configuration-gate.js";
 import { configuredTrustedClientOrigins } from "../../../src/cli/host-settings.js";
 import { parseToml } from "../../../src/host/toml.js";
 import { modelResolutionOf, providerRegistrationOf } from "../../../src/pi/provider-configuration.js";
@@ -39,21 +40,38 @@ describe("the first-run configuration file", () => {
     const text = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
     // The sections the contract lists, each with at least one key: a file that
     // parsed to an empty document would leave the panel with nothing to edit.
-    expect(text).toContain("[profiles.default]");
     expect(text).toContain("[limits]");
     expect(text).toContain("[connection]");
     expect(text).toContain("[appearance]");
     expect(text).toContain("[shortcuts]");
   });
 
-  it("holds a credential reference and never a credential", async () => {
+  it("declares no profile and selects none", async () => {
+    // `docs/views/app-configuration.md` §Configuration file: "Which provider and model a data root uses
+    // is therefore not among the compiled defaults: it is a fact about the instance, the provider the
+    // person holds an account with, and a value compiled into the host would make every fresh data root
+    // claim a credential nobody has." A seed that declared one would also make `docs/onboarding.md`
+    // §Why a command rather than a document wrong, since that section's premise is a user who "has no
+    // host, no profile and no credential".
     const dataRoot = await root();
     seedConfiguration(dataRoot);
 
     const text = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
-    // `docs/onboarding.md` §What it writes: "The configuration file holds the
-    // credential reference, never the value."
-    expect(text).toMatch(/credential_ref\s*=\s*"ohara:\/\/credential\//);
+    expect(text).not.toContain("[profiles.");
+    expect(text).not.toContain("selected_profile");
+    // No credential reference either, for the same reason: a reference without the value it names would
+    // send a fresh host looking for a credential nobody installed.
+    expect(text).not.toMatch(/credential_ref/);
+  });
+
+  it("holds no credential and no reference to one", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    const text = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
+    // `docs/onboarding.md` §What it writes: "The configuration file holds the credential reference,
+    // never the value." The seed holds neither, because it declares no profile to reference one from;
+    // what this pins is that the first run never writes a value, which is the half with a cost.
     expect(text).not.toMatch(/api[_-]?key/i);
     expect(text).not.toMatch(/sk-/);
   });
@@ -99,38 +117,14 @@ describe("the first-run configuration file", () => {
     expect(parseToml(text).errors).toEqual([]);
   });
 
-  it("seeds a model the catalog serves, so a fresh data root can start", async () => {
-    // `docs/views/app-configuration.md` §Configuration file: "The seeded model name is one the model
-    // catalog serves, because a name the catalog does not serve is an explicit startup failure, per
-    // pi-integration §Model profile resolution. The seed uses the undated name: a dated identifier
-    // pins one snapshot, and a default that silently ages out of the catalog would make every fresh
-    // data root fail."
-    //
-    // The catalog is the package's own, read here rather than restated: a literal list in this test
-    // would agree with a seed nobody can launch and pass anyway.
+  it("starts on a document that declares no profile", async () => {
+    // A fresh data root is the state §Configuration file describes as legal: "the host starts, serves
+    // and edits, and the absence is not among the failures a document can be reported for." Asked
+    // through the gate the host itself runs, so a seed that started failing at startup would fail here.
     const dataRoot = await root();
     seedConfiguration(dataRoot);
-    const parsed = parseToml(await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8"));
-    // Read through the parser the host reads the file with, not a regex over the text: the seed is a
-    // document, and what the host sees is the parsed value.
-    const profile = parsed.value["profiles"] as { default?: { provider?: string; model?: string } } | undefined;
-    const provider = profile?.default?.provider;
-    const model = profile?.default?.model;
-    expect(model, "the seeded document names no model").toBeDefined();
-    expect(provider, "the seeded document names no provider").toBeDefined();
 
-    // Asked the way startup asks, not with a list comparison of its own. The startup refusal resolves
-    // the name through `modelResolutionOf`, which registers the provider and calls `getModel`; a check
-    // that compared catalog ids instead could pass while startup refused, which is exactly the drift
-    // this pin exists to prevent.
-    const resolution = providerRegistrationOf(String(provider), {});
-    expect(resolution.ok, `the catalog serves no provider named ${String(provider)}`).toBe(true);
-    expect(await modelResolutionOf(resolution, String(model)), `the seeded model ${String(model)} does not resolve`)
-      .toBe("resolved");
-    // The undated form, which is how the name survives a catalog regeneration. A dated identifier ends
-    // in `YYYYMMDD`; the undated one is a prefix of it, so a "starts with" check would call the seed
-    // dated merely because a dated snapshot exists beside it.
-    expect(String(model), "the seed is a dated identifier, which pins one snapshot").not.toMatch(/-\d{8}$/);
+    expect(await startupConfigurationFailure(dataRoot, {})).toBeUndefined();
   });
   it("enrols the desktop shell's fixed origin", async () => {
     // `docs/desktop-app.md` §Credentials on ordinary requests: "The desktop build serves packaged assets from

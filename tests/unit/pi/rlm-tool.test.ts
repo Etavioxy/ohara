@@ -37,7 +37,7 @@ function runtimeWith(
 describe("rlmTool", () => {
   it("takes the caller from the session, not from the tool's arguments", async () => {
     const invoked: Invoked[] = [];
-    const tool = rlmTool({ runtime: runtimeWith(invoked, "completed"), childProfileRef: "profile-child" });
+    const tool = rlmTool({ runtime: runtimeWith(invoked, "completed"), childProfileRef: () => "profile-child" });
 
     await tool.execute(
       { toolCallId: "call-1", signal: undefined, scope: { executionId: "execution-1", generation: "1" } },
@@ -51,7 +51,7 @@ describe("rlmTool", () => {
   });
 
   it("reports a limited launch as a failure with the unresolved work", async () => {
-    const tool = rlmTool({ runtime: runtimeWith([], "limited"), childProfileRef: "profile-child" });
+    const tool = rlmTool({ runtime: runtimeWith([], "limited"), childProfileRef: () => "profile-child" });
 
     const result = await tool.execute(
       { toolCallId: "call-1", signal: undefined, scope: { executionId: "execution-1", generation: "1" } },
@@ -64,7 +64,7 @@ describe("rlmTool", () => {
   });
 
   it("reports a failed launch with its reason", async () => {
-    const tool = rlmTool({ runtime: runtimeWith([], "failed"), childProfileRef: "profile-child" });
+    const tool = rlmTool({ runtime: runtimeWith([], "failed"), childProfileRef: () => "profile-child" });
 
     const result = await tool.execute(
       { toolCallId: "call-1", signal: undefined, scope: { executionId: "execution-1", generation: "1" } },
@@ -76,7 +76,7 @@ describe("rlmTool", () => {
   });
 
   it("returns the report reference of a completed launch", async () => {
-    const tool = rlmTool({ runtime: runtimeWith([], "completed"), childProfileRef: "profile-child" });
+    const tool = rlmTool({ runtime: runtimeWith([], "completed"), childProfileRef: () => "profile-child" });
 
     const result = await tool.execute(
       { toolCallId: "call-1", signal: undefined, scope: { executionId: "execution-1", generation: "1" } },
@@ -110,7 +110,7 @@ function recordingRuntime(calls: string[]): RlmRuntime {
 
 describe("rlmTool operations", () => {
   it("declares the operations the contract names", () => {
-    const tool = rlmTool({ runtime: recordingRuntime([]), childProfileRef: "profile-child" });
+    const tool = rlmTool({ runtime: recordingRuntime([]), childProfileRef: () => "profile-child" });
     const properties = (tool.parameters as { properties: Record<string, unknown> }).properties;
 
     // `status` and `cancel` address an invocation the caller owns; a `finish`
@@ -120,7 +120,7 @@ describe("rlmTool operations", () => {
 
   it("addresses status and cancel with the session's own identity", async () => {
     const calls: string[] = [];
-    const tool = rlmTool({ runtime: recordingRuntime(calls), childProfileRef: "profile-child" });
+    const tool = rlmTool({ runtime: recordingRuntime(calls), childProfileRef: () => "profile-child" });
     const context = { toolCallId: "call-1", signal: undefined, scope: { executionId: "execution-1", generation: "1" } };
 
     await tool.execute(context, { operation: "status", invocationId: "invocation-9" } as never);
@@ -133,7 +133,7 @@ describe("rlmTool operations", () => {
 
   it("settles a child's own slot through finish, with the staged result", async () => {
     const calls: string[] = [];
-    const tool = rlmTool({ runtime: recordingRuntime(calls), childProfileRef: "profile-child" });
+    const tool = rlmTool({ runtime: recordingRuntime(calls), childProfileRef: () => "profile-child" });
     const context = { toolCallId: "call-1", signal: undefined, scope: { executionId: "execution-1", generation: "1" } };
 
     const result = await tool.execute(context, {
@@ -149,7 +149,7 @@ describe("rlmTool operations", () => {
   });
 
   it("rejects an operation it does not declare", async () => {
-    const tool = rlmTool({ runtime: recordingRuntime([]), childProfileRef: "profile-child" });
+    const tool = rlmTool({ runtime: recordingRuntime([]), childProfileRef: () => "profile-child" });
 
     const result = await tool.execute(
       { toolCallId: "call-1", signal: undefined, scope: { executionId: "execution-1", generation: "1" } },

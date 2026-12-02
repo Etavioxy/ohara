@@ -209,7 +209,7 @@ describe("old set 04: a child invocation returns its result to the caller", () =
           });
         },
       });
-      const tool = rlmTool({ runtime, childProfileRef: "profile-child" });
+      const tool = rlmTool({ runtime, childProfileRef: () => "profile-child" });
 
       const result = await tool.execute(
         { toolCallId: "call-1", signal: undefined, scope: { executionId: "execution-1", generation: "1" } },
@@ -322,7 +322,7 @@ describe("old set 04: a child invocation returns its result to the caller", () =
         },
       };
       const first = buildRlmRuntime(options);
-      const tool = rlmTool({ runtime: first, childProfileRef: "profile-child" });
+      const tool = rlmTool({ runtime: first, childProfileRef: () => "profile-child" });
       const context = {
         toolCallId: "call-1", signal: undefined,
         scope: { executionId: "execution-1", generation: "1" },
@@ -360,7 +360,7 @@ describe("old set 04: a child invocation returns its result to the caller", () =
           };
         },
       });
-      const restarted = rlmTool({ runtime: second, childProfileRef: "profile-child" });
+      const restarted = rlmTool({ runtime: second, childProfileRef: () => "profile-child" });
       const result = await restarted.execute(context, {
         task: "investigate", scopeRef: "ohara://scope/child?revision=1",
       } as never);

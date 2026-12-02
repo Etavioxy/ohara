@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { configuredProfile, profileRefusalOf } from "../../../src/cli/configured-profile.js";
+import { configuredProfile, profileRefusalOf, selectedProfileOf, selectedProfileRefOf } from "../../../src/cli/configured-profile.js";
 import { parseToml } from "../../../src/host/toml.js";
 
 const roots: string[] = [];
@@ -19,7 +19,16 @@ async function document(dataRoot: string, lines: readonly string[]): Promise<voi
   await writeFile(join(dataRoot, "config.toml"), `${lines.join("\n")}\n`, "utf8");
 }
 
+/**
+ * A document that selects the profile it declares.
+ *
+ * `docs/pi-integration.md` §Which profile a launch resolves: the gate judges the profile the document
+ * selects, so a case about the catalog has to select one. A document that declares a section and
+ * selects nothing is the separate case `judges the selected profile rather than a reserved section
+ * name` covers, where nothing is refused.
+ */
 const profileDocument = (provider: string, model: string, credentialRef: string) => [
+  'selected_profile = "default"',
   "[profiles.default]",
   `provider = "${provider}"`,
   `model = "${model}"`,
@@ -169,11 +178,104 @@ describe("the default profile against the catalog", () => {
   });
 
   it("says nothing about a data root with no profile at all", async () => {
-    // Onboarding may not have run yet; the seed writes a profile, so an absent one is not a wrong one.
+    // Onboarding may not have run yet. A fresh data root declares no profile and selects none, which
+    // `docs/views/app-configuration.md` §Configuration file makes a legal configuration rather than a
+    // failure: the host starts, serves and edits, and only a launch that names no profile has nothing
+    // to resolve.
     const dataRoot = await root();
     await document(dataRoot, ["[connection]", "port = 4511"]);
 
     expect(await refusalOf(dataRoot)).toBeUndefined();
+  });
+
+  it("judges the selected profile rather than a reserved section name", async () => {
+    // `docs/pi-integration.md` §Which profile a launch resolves: "A launch that names none uses the
+    // document's `selected_profile`", and `docs/views/app-configuration.md` §Configuration file: "Nothing
+    // about the name makes a profile special". A section called `default` that nothing selects is an
+    // unselected profile, and judging it would refuse a launch that resolves a working one.
+    const dataRoot = await root();
+    await document(dataRoot, [
+      'selected_profile = "house"',
+      "[profiles.default]",
+      'provider = "anthropic"',
+      'model = "claude-sonnet-4"',
+      'credential_ref = "ohara://credential/anthropic"',
+      "[profiles.house]",
+      'provider = "anthropic"',
+      'model = "claude-sonnet-4-5"',
+      'credential_ref = "ohara://credential/anthropic"',
+    ]);
+
+    expect(await refusalOf(dataRoot)).toBeUndefined();
+  });
+
+  it("reports a selection naming a section the document does not declare", async () => {
+    // §Which profile a launch resolves: "The refusal is reserved for a selection naming a section the
+    // document does not declare, because that is two facts in one document that disagree."
+    const dataRoot = await root();
+    await document(dataRoot, [
+      'selected_profile = "house"',
+      "[profiles.default]",
+      'provider = "anthropic"',
+      'model = "claude-sonnet-4-5"',
+      'credential_ref = "ohara://credential/anthropic"',
+    ]);
+
+    expect(await refusalOf(dataRoot)).toContain("selected_profile");
+    expect(await refusalOf(dataRoot)).toContain("house");
+  });
+});
+
+describe("which profile the document selects", () => {
+  it("reports the selected profile", async () => {
+    const dataRoot = await root();
+    await document(dataRoot, [
+      'selected_profile = "house"',
+      "[profiles.house]",
+      'provider = "anthropic"',
+      'model = "claude-sonnet-4-5"',
+      'credential_ref = "ohara://credential/anthropic"',
+    ]);
+
+    expect(selectedProfileOf(parseToml(readFileSync(join(dataRoot, "config.toml"), "utf8")).value)).toEqual({
+      kind: "selected",
+      id: "house",
+      profile: {
+        id: "house",
+        revision: "1",
+        provider: "anthropic",
+        model: "claude-sonnet-4-5",
+        settings: {},
+        credentialRef: "ohara://credential/anthropic",
+        capabilities: ["tool_use"],
+      },
+    });
+  });
+
+  it("reports a document that selects nothing", async () => {
+    // §Configuration file: the absence is not among the failures a document can be reported for. It is
+    // a distinct answer, so a launch can name it instead of reporting a broken document.
+    const dataRoot = await root();
+    await document(dataRoot, [
+      "[profiles.default]",
+      'provider = "anthropic"',
+      'model = "claude-sonnet-4-5"',
+      'credential_ref = "ohara://credential/anthropic"',
+    ]);
+
+    expect(selectedProfileOf(parseToml(readFileSync(join(dataRoot, "config.toml"), "utf8")).value)).toEqual({
+      kind: "none",
+    });
+  });
+
+  it("reports a selection the document does not declare", async () => {
+    const dataRoot = await root();
+    await document(dataRoot, ['selected_profile = "house"', "[profiles.default]", 'provider = "anthropic"']);
+
+    expect(selectedProfileOf(parseToml(readFileSync(join(dataRoot, "config.toml"), "utf8")).value)).toEqual({
+      kind: "broken",
+      id: "house",
+    });
   });
 });
 
@@ -184,3 +286,30 @@ async function refusalOf(
 ): Promise<string | undefined> {
   return profileRefusalOf(parseToml(readFileSync(join(dataRoot, "config.toml"), "utf8")).value, environment);
 }
+
+describe("the reference a launch uses when it names no profile", () => {
+  it("names the selected profile", async () => {
+    // `docs/pi-integration.md` §Which profile a launch resolves: "A launch that names none uses the
+    // document's `selected_profile`", so the reference is derived from the selection rather than from a
+    // constant. A host that kept a built-in id would launch a profile the user never chose.
+    const dataRoot = await root();
+    await document(dataRoot, [
+      'selected_profile = "anthropic"',
+      "[profiles.anthropic]",
+      'provider = "anthropic"',
+      'model = "claude-sonnet-4-5"',
+      'credential_ref = "ohara://credential/anthropic"',
+    ]);
+
+    expect(selectedProfileRefOf(dataRoot)).toBe("ohara://configuration/anthropic?revision=1");
+  });
+
+  it("names nothing when the document selects nothing", async () => {
+    // §Configuration file makes the absence legal, so the answer is an absence rather than a reference
+    // to a section that does not exist: a launch can then report that nothing is selected.
+    const dataRoot = await root();
+    await document(dataRoot, ["[profiles.anthropic]", 'provider = "anthropic"']);
+
+    expect(selectedProfileRefOf(dataRoot)).toBeUndefined();
+  });
+});

@@ -82,7 +82,9 @@ describe("the configuration route", () => {
       const view = (await response.json()) as Record<string, unknown>;
       expect(view["path"]).toBe(join(host.dataRoot, CONFIGURATION_FILENAME));
       expect(typeof view["text"]).toBe("string");
-      expect(view["text"]).toContain("[profiles.default]");
+      // The document the host writes on first run, recognised by a section it always carries. It
+      // declares no profile, so an assertion on one would demand a value the contract forbids.
+      expect(view["text"]).toContain("[connection]");
       expect(typeof view["revision"]).toBe("string");
       expect(view["parseErrors"]).toEqual([]);
     } finally {

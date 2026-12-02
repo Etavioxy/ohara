@@ -40,6 +40,23 @@ export type NewRunReadiness =
       whither: string;
     }
   | {
+      /**
+       * The document selects no profile.
+       *
+       * `docs/views/app-configuration.md` §Configuration file makes that a legal configuration, so this
+       * is its own answer: the dialog names the choice that is missing and the field that states it,
+       * rather than calling the document broken.
+       */
+      kind: "no_selection";
+      next: string;
+    }
+  | {
+      /** The selection names a section the document does not declare — two facts that disagree. */
+      kind: "broken_selection";
+      selectedId: string;
+      next: string;
+    }
+  | {
       kind: "unavailable";
       reason: string;
       next: string;
@@ -89,14 +106,21 @@ export function newRunReadiness(input: NewRunInput): NewRunReadiness {
       next: "Fix the document in Configuration; a start uses the profile it declares.",
     };
   }
-  const profile = defaultProfileOf(configuration.text);
-  if (profile === undefined) {
+  const selection = selectedProfileOf(configuration.text);
+  if (selection.kind === "none") {
     return {
-      kind: "unavailable",
-      reason: "The configuration declares no default model profile, so Start Run cannot resolve one.",
-      next: "Add a [profiles.default] section in Configuration.",
+      kind: "no_selection",
+      next: 'Add a profile section under [profiles.<id>] in Configuration and set selected_profile to its id.',
     };
   }
+  if (selection.kind === "broken") {
+    return {
+      kind: "broken_selection",
+      selectedId: selection.id,
+      next: `Declare [profiles.${selection.id}] in Configuration, or point selected_profile at a section the document declares.`,
+    };
+  }
+  const profile = selection.profile;
   if (profile.credentialRef.length === 0) {
     // The dialog reports the absent reference and does not ask for the secret: "never switch hosts
     // automatically or request provider secrets."
@@ -123,33 +147,34 @@ export function newRunReadiness(input: NewRunInput): NewRunReadiness {
 }
 
 /**
- * The default profile the document declares.
+ * Which profile the document selects.
  *
  * A narrow reader rather than a TOML parser: the dialog shows a provider, a model and whether a
  * credential is referenced, and those are three string values in one section. The host owns the
  * document's grammar — it parses it, reports positions and refuses an invalid file — so a second full
  * parser here would be a second answer to a question the host already answers.
  *
- * `undefined` means the document names no default profile, which is the `unresolved profile` state
- * the contract asks the dialog to report.
+ * Three answers rather than one absence, because `docs/pi-integration.md` §Which profile a launch
+ * resolves separates them and the dialog says something different for each: a document that selects
+ * nothing is legal, a selection naming no declared section disagrees with itself, and only the third
+ * case is a profile a start can use.
  */
-export function defaultProfileOf(text: string): (ResolvedProfile & { credentialRef: string }) | undefined {
+export type ProfileSelection =
+  | { kind: "selected"; profile: ResolvedProfile & { credentialRef: string } }
+  | { kind: "none" }
+  | { kind: "broken"; id: string };
+
+export function selectedProfileOf(text: string): ProfileSelection {
   const lines = text.split(/\r?\n/);
   let section: string | undefined;
-  let found: (ResolvedProfile & { credentialRef: string }) | undefined;
+  const sections = new Map<string, Record<string, string>>();
+  let selection: string | undefined;
   const fields: Record<string, string> = {};
 
   const flush = (): void => {
-    if (found !== undefined || section === undefined) return;
-    const id = section.startsWith("profiles.") ? section.slice("profiles.".length) : undefined;
-    if (id === undefined) return;
-    // The first profile is the default when several are declared: `[profiles.default]` is the
-    // section the host writes on first run, and a document with more than one has not said which
-    // the launch should use.
-    const provider = fields["provider"];
-    const model = fields["model"];
-    if (provider === undefined || model === undefined) return;
-    found = { id, provider, model, credentialRef: fields["credential_ref"] ?? "" };
+    if (section === undefined) return;
+    sections.set(section, { ...fields });
+    for (const key of Object.keys(fields)) delete fields[key];
   };
 
   for (const line of lines) {
@@ -159,14 +184,32 @@ export function defaultProfileOf(text: string): (ResolvedProfile & { credentialR
       section = trimmed.replace(/^\[+/, "").replace(/\]+$/, "").trim();
       continue;
     }
-    if (section === undefined || found !== undefined) continue;
     const assignment = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(trimmed);
     if (assignment === null) continue;
-    fields[assignment[1]!] = unquote(assignment[2]!);
+    const key = assignment[1]!;
+    if (section === undefined) {
+      // A bare key before the first header is a document-level value. `selected_profile` is one of
+      // those: written under a section it would be that section's key, which nothing reads.
+      if (key === SELECTION_KEY) selection = unquote(assignment[2]!);
+      continue;
+    }
+    fields[key] = unquote(assignment[2]!);
   }
   flush();
-  return found;
+
+  if (selection === undefined || selection.length === 0) return { kind: "none" };
+  const declared = sections.get(`profiles.${selection}`);
+  if (declared === undefined) return { kind: "broken", id: selection };
+  const provider = declared["provider"];
+  const model = declared["model"];
+  // A section without a provider and a model is not a profile the dialog can show; the host refuses it
+  // at the reference, and calling it selected here would present an empty row as a launch.
+  if (provider === undefined || model === undefined) return { kind: "broken", id: selection };
+  return { kind: "selected", profile: { id: selection, provider, model, credentialRef: declared["credential_ref"] ?? "" } };
 }
+
+/** The document-level key that names the profile a launch resolves. */
+const SELECTION_KEY = "selected_profile";
 
 /** A TOML string value without its quotes; anything else is returned as written. */
 function unquote(value: string): string {

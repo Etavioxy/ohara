@@ -24,7 +24,7 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { CredentialStore } from "../storage/credentials.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
-import { DEFAULT_PROFILE_ID } from "./configured-profile.js";
+import { selectedProfileOf } from "./configured-profile.js";
 import { nearestCataloguedModel, nearestCataloguedProvider } from "../pi/model-catalog.js";
 import { modelResolutionOf, providerRegistrationOf } from "../pi/provider-configuration.js";
 
@@ -47,6 +47,15 @@ export interface OnboardingAnswers {
   provider: string;
   model: string;
   credential: string;
+  /**
+   * The section id to write, when the user named one.
+   *
+   * `docs/onboarding.md` §What it writes: "The profile id is the one the step writes: the provider's id
+   * when the document has no other profile, and a name the user confirms otherwise, because two providers
+   * configured side by side cannot both be `anthropic`." A run that supplies none gets the derived name,
+   * so the interactive session can pass the confirmed one and every other caller need not know the rule.
+   */
+  profileId?: string;
   /**
    * Set when the credential step already wrote one — the browser sign-in path.
    *
@@ -121,9 +130,6 @@ export interface OnboardingServiceOptions {
 }
 
 const PROGRESS_FILENAME = "onboarding-progress.json";
-// The section onboarding writes is the one a launch resolves: `DEFAULT_PROFILE_ID` is spelled once,
-// in `configured-profile.ts`, so the document this writes and the profile the host reads agree.
-const PROFILE_ID = DEFAULT_PROFILE_ID;
 
 export class OnboardingService {
   readonly #options: OnboardingServiceOptions;
@@ -167,7 +173,9 @@ export class OnboardingService {
   report(): OnboardingVerification {
     const verification = this.#lastReport;
     if (verification === undefined) {
-      return { profileId: PROFILE_ID, model: "", outcome: "failed", latencyMs: 0, error: { code: "not_run", message: "Onboarding has not run." } };
+      // No profile id: a run that has not happened has written no section, so naming one would report a
+      // profile this run never made.
+      return { profileId: "", model: "", outcome: "failed", latencyMs: 0, error: { code: "not_run", message: "Onboarding has not run." } };
     }
     return verification;
   }
@@ -180,10 +188,25 @@ export class OnboardingService {
    * document itself: a second reader would eventually disagree with the writer about which fields make a
    * profile, and the disagreement would land on the one question a re-running user is most afraid of.
    */
-  currentProfile(): { provider: string; model: string; credentialRef: string } | undefined {
+  /**
+   * The profile the document selects, or `undefined` when it selects none.
+   *
+   * `docs/onboarding.md` §Failure and recovery: "Existing profile | Shows the current value and asks before
+   * replacing". The session needs the current value to show it, and it asks this rather than reading the
+   * document itself: a second reader would eventually disagree with the writer about which fields make a
+   * profile, and the disagreement would land on the one question a re-running user is most afraid of.
+   *
+   * The selected profile rather than a reserved section: §What it writes names the section after the
+   * provider, so a rule that looked under `default` would find nothing this run wrote and report every
+   * completed onboarding as unconfigured.
+   */
+  currentProfile(): { profileId: string; provider: string; model: string; credentialRef: string } | undefined {
     const document = this.#configuration.read();
     if (document.unreadable !== undefined) return undefined;
-    return readProfileFrom(document.value);
+    const selection = selectedProfileOf(document.value);
+    return selection.kind === "selected"
+      ? { profileId: selection.id, provider: selection.profile.provider, model: selection.profile.model, credentialRef: selection.profile.credentialRef }
+      : undefined;
   }
 
   #lastReport: OnboardingVerification | undefined;
@@ -294,7 +317,9 @@ export class OnboardingService {
           : `${answers.provider} does not serve ${answers.model}; did you mean ${nearest}?`,
       );
     }
+    const profileId = this.#profileIdFor(answers);
     const saved = this.#writeProfile({
+      profileId,
       provider: answers.provider,
       model: answers.model,
       credentialRef,
@@ -329,7 +354,7 @@ export class OnboardingService {
     if (stored === undefined) {
       return this.#failed("credential_unavailable", "The credential for the configured profile is unavailable.");
     }
-    return this.#verifyAndReport({ provider: answers.provider, model: answers.model, credential: stored });
+    return this.#verifyAndReport({ profileId: profileId, provider: answers.provider, model: answers.model, credential: stored });
   }
 
   /**
@@ -349,18 +374,31 @@ export class OnboardingService {
         `The configuration document cannot be read: ${document.unreadable}`,
       );
     }
-    const profile = readProfileFrom(document.value);
-    if (profile === undefined) {
-      return this.#failed("profile_missing", "No profile is configured; run onboarding first.");
+    const profile = selectedProfileOf(document.value);
+    if (profile.kind !== "selected") {
+      // §Configuration file: selecting nothing is legal, so the honest sentence names what is missing
+      // rather than calling the document broken. A broken selection is the gate's failure and never
+      // reaches here, but saying "nothing is selected" for it too would hide the id that disagrees.
+      return this.#failed(
+        "profile_missing",
+        profile.kind === "broken"
+          ? `selected_profile names ${profile.id}, which the document does not declare.`
+          : "No profile is selected; run onboarding first.",
+      );
     }
-    const credential = this.#credentials.resolve(profile.credentialRef, this.#options.environment);
+    const credential = this.#credentials.resolve(profile.profile.credentialRef, this.#options.environment);
     if (credential === undefined) {
       return this.#failed("credential_unavailable", "The credential for the configured profile is unavailable.");
     }
-    return this.#verifyAndReport({ provider: profile.provider, model: profile.model, credential });
+    return this.#verifyAndReport({
+      profileId: profile.id,
+      provider: profile.profile.provider,
+      model: profile.profile.model,
+      credential,
+    });
   }
 
-  async #verifyAndReport(profile: { provider: string; model: string; credential: string }): Promise<OnboardingVerification> {
+  async #verifyAndReport(profile: { profileId: string; provider: string; model: string; credential: string }): Promise<OnboardingVerification> {
     const startedAt = Date.now();
     try {
       await this.#options.verify(profile);
@@ -376,7 +414,7 @@ export class OnboardingService {
       const message = redactCredential(error instanceof Error ? error.message : String(error), profile.credential);
       const [code, ...rest] = message.split(":");
       this.#lastReport = {
-        profileId: PROFILE_ID,
+        profileId: profile.profileId,
         model: profile.model,
         outcome: "failed",
         error: { code: (code ?? "verification_failed").trim(), message: (rest.join(":") || message).trim() },
@@ -386,10 +424,14 @@ export class OnboardingService {
       this.#writeProgress({ completedStepIds: [...this.progress().completedStepIds.filter((id) => id !== "verify")], updatedAt: this.#now() });
       return this.#lastReport;
     }
+    // §Observable checks: the selection is written once the verification succeeds, never before, so a
+    // failed run leaves the profile written and unselected rather than handing the next launch a
+    // configuration this run already knows does not work.
+    this.#selectProfile(profile.profileId);
     const completed = this.progress().completedStepIds;
     this.#writeProgress({ completedStepIds: [...new Set([...completed, "verify"])], updatedAt: this.#now() });
     this.#lastReport = {
-      profileId: PROFILE_ID,
+      profileId: profile.profileId,
       model: profile.model,
       outcome: "succeeded",
       latencyMs: Date.now() - startedAt,
@@ -401,7 +443,7 @@ export class OnboardingService {
     const progress = this.progress();
     this.#writeProgress({ ...progress, interruptedAt: step, updatedAt: this.#now() });
     this.#lastReport = {
-      profileId: PROFILE_ID,
+      profileId: "",
       model: "",
       outcome: "failed",
       error: { code: "interrupted", message: `Onboarding stopped after ${step}.` },
@@ -413,7 +455,7 @@ export class OnboardingService {
 
   #failed(code: string, message: string): OnboardingVerification {
     this.#lastReport = {
-      profileId: PROFILE_ID,
+      profileId: "",
       model: "",
       outcome: "failed",
       error: { code, message },
@@ -423,7 +465,49 @@ export class OnboardingService {
     return this.#lastReport;
   }
 
-  #writeProfile(profile: { provider: string; model: string; credentialRef: string; bind: "loopback" | "configurable" }): { ok: boolean; unreadable?: string } {
+  /**
+   * The section id this run writes.
+   *
+   * §What it writes: "the provider's id when the document has no other profile, and a name the user
+   * confirms otherwise, because two providers configured side by side cannot both be `anthropic`". The
+   * answer wins over the derivation because it is the one the user confirmed; a run that supplies none
+   * gets the provider's id, which is right whenever no other profile holds it.
+   */
+  #profileIdFor(answers: OnboardingAnswers): string {
+    if (answers.profileId !== undefined && answers.profileId.length > 0) return answers.profileId;
+    const document = this.#configuration.read();
+    const declared = document.unreadable === undefined ? declaredProfileIdsOf(document.value) : [];
+    // Every other profile is one the document already holds, so a provider id already in that list would
+    // collide with it. Suffixing rather than failing keeps a second run on the same provider advancing:
+    // the user reconfigures that provider, and the contradictory id was never theirs.
+    if (!declared.includes(answers.provider)) return answers.provider;
+    let counter = 2;
+    while (declared.includes(`${answers.provider}-${counter}`)) counter += 1;
+    return `${answers.provider}-${counter}`;
+  }
+
+  /**
+   * Records the id this run wrote as the document's selection.
+   *
+   * §Observable checks: "Onboarding also sets the document's `selected_profile` to the id it wrote,
+   * because the run it just verified is the one a launch that names no profile should use. It does so
+   * once the verification succeeds: a profile that failed verification stays written and unselected, so
+   * a later launch does not inherit a configuration this run already knows does not work."
+   */
+  #selectProfile(profileId: string): { ok: boolean; unreadable?: string } {
+    const current = this.#configuration.read();
+    if (current.unreadable !== undefined) return { ok: false, unreadable: current.unreadable };
+    const result = this.#configuration.save(current.revision, replaceSelection(current.text, profileId));
+    return { ok: result.ok };
+  }
+
+  #writeProfile(profile: {
+    profileId: string;
+    provider: string;
+    model: string;
+    credentialRef: string;
+    bind: "loopback" | "configurable";
+  }): { ok: boolean; unreadable?: string; profileId?: string } {
     const current = this.#configuration.read();
     // `docs/views/app-configuration.md` §Configuration file: "An existing file is never overwritten, and
     // a file that fails to parse is reported rather than replaced with defaults." A file that cannot be
@@ -434,9 +518,9 @@ export class OnboardingService {
     // The document is edited rather than regenerated, so a user's own keys, comments
     // and ordering survive an onboarding run. The contract is explicit that the panel
     // and onboarding edit the same document.
-    const text = replaceConnectionBind(replaceProfileSection(current.text, profile), profile.bind);
+    const text = replaceConnectionBind(replaceProfileSection(current.text, profile, profile.profileId), profile.bind);
     const result = this.#configuration.save(current.revision, text);
-    return { ok: result.ok };
+    return { ok: result.ok, profileId: profile.profileId };
   }
 
   #progressPath(): string {
@@ -475,18 +559,36 @@ export function redactCredential(text: string, credential: string): string {
   return text.split(credential).join("[redacted]");
 }
 
-/** The `[profiles.default]` values, or `undefined` when the section is absent. */
-export function readProfileFrom(value: Record<string, unknown>): { provider: string; model: string; credentialRef: string } | undefined {
+/**
+ * The section ids a document declares, in document order.
+ *
+ * The id a run derives has to avoid these: §What it writes makes the provider's id the answer only
+ * "when the document has no other profile", so colliding would overwrite a section the user wrote.
+ */
+export function declaredProfileIdsOf(value: Record<string, unknown>): string[] {
   const profiles = value["profiles"];
-  if (typeof profiles !== "object" || profiles === null) return undefined;
-  const profile = (profiles as Record<string, unknown>)[PROFILE_ID];
-  if (typeof profile !== "object" || profile === null) return undefined;
-  const record = profile as Record<string, unknown>;
-  const provider = record["provider"];
-  const model = record["model"];
-  const credentialRef = record["credential_ref"];
-  if (typeof provider !== "string" || typeof model !== "string" || typeof credentialRef !== "string") return undefined;
-  return { provider, model, credentialRef };
+  if (typeof profiles !== "object" || profiles === null) return [];
+  return Object.keys(profiles as Record<string, unknown>);
+}
+
+/**
+ * Rewrites `selected_profile` in the document, or inserts it when the document names none.
+ *
+ * A document-level key, so it belongs before the first table: TOML reads a bare key after a `[section]`
+ * header as that section's, and `selected_profile` written there would be a value nothing reads. The
+ * field goes immediately above the first header, which is where it stays readable as a statement about
+ * the whole document rather than one section of it.
+ */
+export function replaceSelection(text: string, profileId: string): string {
+  const line = `selected_profile = "${profileId}"`;
+  const lines = text.split("\n");
+  const existing = lines.findIndex((candidate) => candidate.trim().startsWith("selected_profile"));
+  if (existing !== -1) {
+    return [...lines.slice(0, existing), line, ...lines.slice(existing + 1)].join("\n");
+  }
+  const firstHeader = lines.findIndex((candidate) => /^\s*\[/.test(candidate));
+  if (firstHeader === -1) return `${text.replace(/\n*$/, "\n")}${line}\n`;
+  return [...lines.slice(0, firstHeader), line, ...lines.slice(firstHeader)].join("\n");
 }
 
 /**
@@ -512,20 +614,21 @@ export function replaceConnectionBind(text: string, bind: "loopback" | "configur
 }
 
 /**
- * Rewrites `[profiles.default]` in place, leaving everything else byte-for-byte.
+ * Rewrites `[profiles.<id>]` in place, leaving everything else byte-for-byte.
  *
  * Written as a line edit rather than a re-serialisation because the same document
  * carries the user's comments and key order, and "the editor does not reformat the
  * file on save".
+ *
+ * The id is a parameter rather than a constant: §What it writes makes the section the provider's id,
+ * or a name the user confirmed, so a fixed name here would write a section the reader does not select.
  */
 export function replaceProfileSection(
   text: string,
   profile: { provider: string; model: string; credentialRef: string },
+  profileId: string,
 ): string {
-  // The section name comes from the one constant, not a literal: `readProfileFrom` reads under the
-  // same id, so a literal here would let the writer and the reader address different sections — the
-  // writer appending a second one while the reader found none.
-  const header = `[profiles.${DEFAULT_PROFILE_ID}]`;
+  const header = `[profiles.${profileId}]`;
   const replacement = [
     header,
     `provider = "${profile.provider}"`,

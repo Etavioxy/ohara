@@ -50,11 +50,6 @@ const DEFAULT_CONFIGURATION = `# O'Hara configuration.
 # representation. Defaults are written here on first run and are never
 # overwritten afterwards, so editing this file is safe.
 
-[profiles.default]
-provider = "anthropic"
-model = "claude-sonnet-4-5"
-credential_ref = "ohara://credential/anthropic"
-
 [pi]
 settings = { }
 

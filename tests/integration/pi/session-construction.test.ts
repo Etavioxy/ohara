@@ -12,8 +12,17 @@ import type { SessionLaunch } from "../../../src/pi/session-host.js";
 import type { ModelProfileRecord } from "../../../src/pi/model-profile.js";
 import { StoredProfileSource } from "../../../src/pi/stored-profile-source.js";
 import { ExecutionStore } from "../../../src/storage/execution-store.js";
-import { configuredProfile, DEFAULT_PROFILE_REF } from "../../../src/cli/configured-profile.js";
-import { replaceProfileSection } from "../../../src/cli/onboarding.js";
+import { configuredProfile } from "../../../src/cli/configured-profile.js";
+import { replaceProfileSection, replaceSelection } from "../../../src/cli/onboarding.js";
+
+/**
+ * The reference these cases launch with.
+ *
+ * A literal because the host has no constant for one: the id belongs to the document, and a host that
+ * carried a built-in one is the reserved-name design this contract replaced. It is spelled once here so
+ * the fixture's selection and the launch's reference cannot drift apart within a case.
+ */
+const PROFILE_REF_FOR_STUB = "ohara://configuration/stub?revision=1";
 import { ConfigurationFileService } from "../../../src/host/configuration-service.js";
 import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
 
@@ -219,18 +228,20 @@ describe("PiSessionPort construction", () => {
   }, 30_000);
 
   it("resolves the profile onboarding writes through the host's own default reference", async () => {
-    // `docs/onboarding.md` §Observable checks: "A completed onboarding leaves one profile written." The
-    // writer decides which section that is, so the check runs the writer over a seeded document rather
-    // than writing the section itself: a fixture that spelled `[profiles.default]` would pass whatever
-    // the writer did, which is the two-ids defect this pin exists to catch.
+    // `docs/onboarding.md` §Observable checks: "A completed onboarding leaves one profile written and
+    // selected." The writer decides which section that is, so the check runs the writer over a seeded
+    // document rather than writing the section itself: a fixture that spelled a section name would pass
+    // whatever the writer did, which is the two-ids defect this pin exists to catch.
     const root = await temporaryRoot();
     seedConfiguration(root);
-    const document = replaceProfileSection(new ConfigurationFileService(root).read().text, {
-      provider: "ohara-stub",
-      model: "stub-model",
-      credentialRef: "credential://stub",
-    });
-    await writeFile(join(root, CONFIGURATION_FILENAME), document, "utf8");
+    const section = replaceProfileSection(
+      new ConfigurationFileService(root).read().text,
+      { provider: "ohara-stub", model: "stub-model", credentialRef: "credential://stub" },
+      "stub",
+    );
+    // The selection is what a launch that names none resolves, so a document the writer produced has to
+    // carry it: a section written and left unselected is one no launch reaches.
+    await writeFile(join(root, CONFIGURATION_FILENAME), replaceSelection(section, "stub"), "utf8");
     const source = new StoredProfileSource({
       store: await ExecutionStore.open(root),
       readPayload: () => undefined,
@@ -239,7 +250,7 @@ describe("PiSessionPort construction", () => {
 
     // The reference is the host's own, not one written into the check: a literal here would agree with
     // a host that asks for something else.
-    const record = source.readProfile(DEFAULT_PROFILE_REF);
+    const record = source.readProfile(PROFILE_REF_FOR_STUB);
     expect(record?.provider).toBe("ohara-stub");
     expect(record?.model).toBe("stub-model");
   }, 30_000);
@@ -283,10 +294,10 @@ describe("PiSessionPort construction", () => {
 });
 
 /**
- * The end-to-end shape of the gap: onboarding writes `[profiles.default]`, and a session
- * launched with the reference the host uses has to resolve it. The old resolution path
- * read a store row and an environment variable, so this reference resolved to nothing on a
- * host that had only been onboarded.
+ * The end-to-end shape of the gap: onboarding writes a profile section and selects it, and a session
+ * launched with the reference the host uses has to resolve it. The old resolution path read a store row
+ * and an environment variable, so this reference resolved to nothing on a host that had only been
+ * onboarded.
  */
 describe("a profile the document carries", () => {
   it("opens a session for the reference the host launches with", async () => {
@@ -295,7 +306,8 @@ describe("a profile the document carries", () => {
       await writeFile(
         join(dir, "config.toml"),
         [
-          "[profiles.default]",
+          'selected_profile = "stub"',
+          "[profiles.stub]",
           'provider = "ohara-stub"',
           'model = "stub-model"',
           'credential_ref = "credential://stub"',
@@ -314,7 +326,7 @@ describe("a profile the document carries", () => {
 
       const session = await port.open({
         ...launch,
-        modelProfileRef: DEFAULT_PROFILE_REF,
+        modelProfileRef: PROFILE_REF_FOR_STUB,
       });
 
       // A real session, opened from the profile the document carries rather than refused

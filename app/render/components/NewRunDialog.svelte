@@ -98,7 +98,19 @@
       -->
       <button type="button" class={field} onclick={onOpenConfiguration}>Change the launch host in Configuration</button>
     {:else}
-      <p role="status" class="text-[length:var(--text-sm)]">{readiness.reason}</p>
+      <p role="status" class="text-[length:var(--text-sm)]">
+        {#if readiness.kind === "no_selection"}
+          <!--
+            `docs/views/app-configuration.md` §Configuration file makes a document that selects nothing
+            legal, so this names the choice that is missing rather than calling the file broken.
+          -->
+          No profile is selected, so Start Run has no model to resolve.
+        {:else if readiness.kind === "broken_selection"}
+          selected_profile names <code>{readiness.selectedId}</code>, which the document does not declare.
+        {:else}
+          {readiness.reason}
+        {/if}
+      </p>
       <p class="text-[length:var(--text-sm)]" style="color: var(--color-text-muted)">{readiness.next}</p>
       <button type="button" class={field} onclick={onOpenConfiguration}>Open Configuration</button>
     {/if}

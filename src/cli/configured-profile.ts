@@ -23,18 +23,32 @@ import type { ModelProfileRecord } from "../pi/model-profile.js";
 import { modelResolutionOf, providerRegistrationOf } from "../pi/provider-configuration.js";
 
 /**
- * The profile onboarding writes, and the one a launch resolves when it names none.
+ * The reference a launch uses when it names no profile, or `undefined` when the document selects none.
  *
- * `docs/onboarding.md` §Observable checks: "A completed onboarding leaves one profile written", and it
- * is written to `[profiles.default]`. The section id is spelled once here and the reference is derived
- * from it, so the section the gate judges, the section onboarding writes and the profile a launch
- * resolves cannot be three different ones. A reference naming a different id would resolve nothing,
- * which would make a completed onboarding a configuration the first launch never reads.
+ * `docs/pi-integration.md` §Which profile a launch resolves: "A launch that names none uses the document's
+ * `selected_profile`". Derived from the document rather than held as a constant: a host that carried one
+ * would launch a profile the user never chose, and which profile is right differs per data root, so no
+ * value compiled into the host could be that constant.
+ *
+ * `undefined` rather than a reference to a name that might exist: §Configuration file makes a document
+ * that selects nothing legal, so a launch reports having nothing to resolve instead of a reference that
+ * resolves to nothing.
+ *
+ * A broken selection names the id anyway. The gate refuses it at startup, so no launch reaches this
+ * answer, and a caller that asked without going through the gate gets a reference that fails at the one
+ * place able to say which id the document named.
  */
-export const DEFAULT_PROFILE_ID = "default";
+export function selectedProfileRefOf(dataRoot: string): string | undefined {
+  const document = new ConfigurationFileService(dataRoot).read();
+  if (document.unreadable !== undefined) return undefined;
+  const id = selectedProfileIdOf(document.value);
+  return id === undefined ? undefined : profileRefFor(id);
+}
 
-/** The reference a launch uses when it names no profile: the document's `[profiles.default]`. */
-export const DEFAULT_PROFILE_REF = `ohara://configuration/${DEFAULT_PROFILE_ID}?revision=1`;
+/** The reference shape one id resolves under. Spelled once so reader and writer agree on it. */
+export function profileRefFor(profileId: string): string {
+  return `ohara://configuration/${profileId}?revision=1`;
+}
 
 /** The section `[profiles.<id>]` a profile is written under. */
 export function configuredProfile(
@@ -81,6 +95,55 @@ function profileOf(value: { [key: string]: unknown }, profileId: string): ModelP
   };
 }
 
+/** The field a document uses to name the profile a launch that names none resolves. */
+const SELECTION_KEY = "selected_profile";
+
+/**
+ * Which profile a document selects.
+ *
+ * `docs/pi-integration.md` §Which profile a launch resolves: "A launch that names none uses the
+ * document's `selected_profile`, because a launch that picked a section by its name or its position
+ * would answer the model question with a guess." Three answers, because they are three facts a
+ * caller has to tell apart rather than one absence:
+ *
+ * - `selected`: the document names a profile, and that profile is complete.
+ * - `none`: the document names no profile. `docs/views/app-configuration.md` §Configuration file:
+ *   "A document that selects nothing is a legal configuration… the absence is not among the failures
+ *   a document can be reported for." A launch reports it as having nothing to resolve.
+ * - `broken`: the document names a profile it does not declare — two facts in one document that
+ *   disagree, which §Which profile a launch resolves reserves the refusal for.
+ *
+ * A selection naming a section that is present but not a profile is `broken` too: the caller asked for
+ * that id and cannot have it, and reporting `selected` with an incomplete record would fail inside the
+ * session instead of at the reference.
+ */
+export type ProfileSelection =
+  | { kind: "selected"; id: string; profile: ModelProfileRecord }
+  | { kind: "none" }
+  | { kind: "broken"; id: string };
+
+export function selectedProfileOf(value: { [key: string]: unknown }): ProfileSelection {
+  const selected = value[SELECTION_KEY];
+  // A selection that is not a non-empty string names nothing. It is treated as no selection rather
+  // than as a broken one because the value is not an id at all: `docs/views/app-configuration.md`
+  // §Configuration file gives the grammar, and a caller told "broken" would look for a section that
+  // the field never named.
+  if (typeof selected !== "string" || selected.length === 0) return { kind: "none" };
+  const profile = profileOf(value, selected);
+  return profile === undefined ? { kind: "broken", id: selected } : { kind: "selected", id: selected, profile };
+}
+
+/**
+ * The profile id a document selects, or `undefined` when it selects none.
+ *
+ * Separate from `selectedProfileOf` because a caller that has to name a field back in a sentence wants
+ * the id without the record, and a caller resolving a launch wants both.
+ */
+export function selectedProfileIdOf(value: { [key: string]: unknown }): string | undefined {
+  const selection = selectedProfileOf(value);
+  return selection.kind === "none" ? undefined : selection.id;
+}
+
 /**
  * Why the default profile in a parsed configuration document cannot be launched.
  *
@@ -120,8 +183,15 @@ export async function profileRefusalOf(
   value: { [key: string]: unknown },
   environment: Record<string, string | undefined> = {},
 ): Promise<string | undefined> {
-  const profile = profileOf(value, DEFAULT_PROFILE_ID);
-  if (profile === undefined) return undefined;
+  const selection = selectedProfileOf(value);
+  // §Which profile a launch resolves: "A document that selects nothing is not a refusal… The refusal is
+  // reserved for a selection naming a section the document does not declare." The gate owns that one
+  // because it is two facts in one document disagreeing, which no later stage can repair.
+  if (selection.kind === "none") return undefined;
+  if (selection.kind === "broken") {
+    return `selected_profile names ${selection.id}, which the document does not declare`;
+  }
+  const profile = selection.profile;
   const resolution = providerRegistrationOf(profile.provider, environment);
   // Only a provider this host can register says anything about the catalog. A declaration that does not
   // read, and a provider this host was never told about, are both facts about the declaration rather

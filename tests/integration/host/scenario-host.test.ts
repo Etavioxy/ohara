@@ -80,10 +80,15 @@ describe("the scenario host's own endpoints", () => {
       expect(response.status).toBe(200);
       const view = await response.json() as { revision: string; text: string; parseErrors: unknown[] };
       expect(view.parseErrors).toEqual([]);
-      // The document the host writes on first run, so the profile New Run resolves is the
-      // product's default rather than one this check invented.
-      expect(view.text).toContain("[profiles.default]");
-      expect(view.text).toContain("credential_ref");
+      // The document the seeded data root carries: the defaults the panel opens on rather than one this
+      // check invented. A scenario host declares and selects a profile, because a scripted run needs one
+      // to launch and the compiled seed no longer supplies it — `docs/views/app-configuration.md`
+      // §Configuration file makes the provider a fact about the instance. The assertion is on the
+      // selection rather than on the section name, so a fixture cannot agree with a writer that named
+      // a section nothing resolves.
+      expect(view.text).toContain("[connection]");
+      expect(view.text).toContain("selected_profile");
+      expect(view.text).toContain("[profiles.");
       expect(view.revision).toMatch(/^sha256-[0-9a-f]{32}$/);
 
       const hello = await (await get("/api/host")).json() as { configurationRevision: string };

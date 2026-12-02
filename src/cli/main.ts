@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { providerRegistrationOf } from "../pi/provider-configuration.js";
 import { verificationTargetOf } from "../pi/provider-target.js";
-import { configuredProfile, DEFAULT_PROFILE_ID, DEFAULT_PROFILE_REF } from "./configured-profile.js";
+import { configuredProfile, selectedProfileRefOf } from "./configured-profile.js";
 import { startupConfigurationFailure } from "./configuration-gate.js";
 import { resolveWorkspaceAssets } from "./workspace-assets.js";
 import { prepareAgentPathEntry, interpreterScriptOf } from "./agent-path-entry.js";
@@ -57,14 +57,29 @@ function dataRoot(): string {
 }
 
 /**
- * The profile a launch resolves.
+ * The profile a launch resolves when it names none.
  *
- * `OHARA_MODEL_PROFILE` names one for a host whose document does not; otherwise it is the document's
- * own default. Five launch sites ask this, so the default is read here rather than spelled at each of
- * them — a literal per site is how one of them ends up naming a profile the others do not.
+ * `docs/pi-integration.md` §Which profile a launch resolves: "A launch that names none uses the document's
+ * `selected_profile`". `OHARA_MODEL_PROFILE` still names one for a host whose document does not, which is
+ * what a scenario needs before there is a document to read.
+ *
+ * A document that selects nothing is legal (§Configuration file), so the absence is reported as an
+ * unselected profile rather than as a reference that resolves to nothing: the second reads like a
+ * missing section at a launch that already named its own, and the first says which field to write.
+ * Throwing here rather than returning a placeholder is what keeps that sentence at the launch that
+ * needs a profile — five sites ask this, and each would otherwise have to invent the same refusal.
  */
 function modelProfileRef(): string {
-  return process.env["OHARA_MODEL_PROFILE"] ?? DEFAULT_PROFILE_REF;
+  const fromEnvironment = process.env["OHARA_MODEL_PROFILE"];
+  if (fromEnvironment !== undefined && fromEnvironment !== "") return fromEnvironment;
+  const selected = selectedProfileRefOf(dataRoot());
+  if (selected !== undefined) return selected;
+  throw Object.assign(
+    new Error(
+      "No profile is selected, so this launch has no model to resolve. Set `selected_profile` in the configuration, or run `ohara onboard`.",
+    ),
+    { code: "no_selection" },
+  );
 }
 
 /**
@@ -1251,8 +1266,11 @@ const dependencies: CliDependencies = {
     tools.register(
       rlmTool({
         runtime: rlm,
-        childProfileRef:
-          modelProfileRef(),
+        // Resolved when a child is launched, not when the host starts: §Configuration file makes a
+        // document that selects nothing legal, so the host starts, serves and edits — only the launch
+        // needs a model. Resolving here would make `ohara serve` fail on a fresh data root, which is
+        // the state the contract says it starts in.
+        childProfileRef: () => modelProfileRef(),
         // `docs/rlm-runtime.md` §Invocation Interface: "A `finish` that carries a
         // report, sources, a brief and tags also publishes a Probe Record ... the
         // host owns IDs, publication time, producer and effective policy." The
@@ -2635,7 +2653,8 @@ const dependencies: CliDependencies = {
     // run says so instead of blocking on a prompt nobody will see.
     if (!process.stdin.isTTY) {
       return {
-        profileId: DEFAULT_PROFILE_ID,
+        // No profile id: this run wrote nothing, so naming one would report a section it never made.
+        profileId: "",
         model: "",
         outcome: "failed",
         error: { code: "not_interactive", message: "No terminal is attached; use --non-interactive." },

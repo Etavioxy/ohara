@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -93,14 +93,37 @@ function session(
  * These drive a fake terminal rather than calling the service, because the subject is the session: what it
  * asks, in what order, and what it prints. What it writes is `onboarding.test.ts`'s subject.
  */
+/**
+ * A data root that already holds a working, selected profile.
+ *
+ * The seed declares none — `docs/views/app-configuration.md` §Configuration file makes the fresh root
+ * a document that selects nothing — so a case about the re-run question has to write the state it asks
+ * about. Every value is one the catalog serves, so the case exercises the question rather than the
+ * catalog.
+ */
+async function configured(dataRoot: string): Promise<void> {
+  seedConfiguration(dataRoot);
+  const path = join(dataRoot, "config.toml");
+  const text = await readFile(path, "utf8");
+  await writeFile(
+    path,
+    `${text.replace(
+      "[pi]",
+      'selected_profile = "default"\n\n[profiles.default]\nprovider = "anthropic"\nmodel = "claude-sonnet-4-5"\ncredential_ref = "ohara://credential/anthropic"\n\n[pi]',
+    )}`,
+    "utf8",
+  );
+}
+
 describe("the interactive session", () => {
   it("asks the provider as a list read from the catalog, with the position shown", async () => {
     const dataRoot = await root();
-    seedConfiguration(dataRoot);
+    await configured(dataRoot);
     const fake = terminal();
 
     const run = session(dataRoot, fake);
-    // The seed ships a profile, so the run asks about replacing it before it asks anything else.
+    // The document already selects a profile, so the run asks about replacing it before it asks
+    // anything else.
     await fake.until("Replace it? [y/N]");
     fake.send("y\r");
     await fake.until("Choose a provider:");
@@ -120,7 +143,7 @@ describe("the interactive session", () => {
 
   it("offers the sign-in first where the provider declares one", async () => {
     const dataRoot = await root();
-    seedConfiguration(dataRoot);
+    await configured(dataRoot);
     const fake = terminal();
 
     const run = session(dataRoot, fake);
@@ -146,7 +169,7 @@ describe("the interactive session", () => {
 
   it("does not ask a question with one declared answer", async () => {
     const dataRoot = await root();
-    seedConfiguration(dataRoot);
+    await configured(dataRoot);
     const fake = terminal();
 
     const run = session(dataRoot, fake);
@@ -171,7 +194,7 @@ describe("the interactive session", () => {
 
   it("refuses to replace a working configuration until told to", async () => {
     const dataRoot = await root();
-    seedConfiguration(dataRoot);
+    await configured(dataRoot);
     const fake = terminal();
 
     // §Failure and recovery: "Existing profile | Shows the current value and asks before replacing."
@@ -189,9 +212,39 @@ describe("the interactive session", () => {
     expect(fake.written()).toContain("ohara serve");
   });
 
+  it("does not call a configuration already configured when its model no longer resolves", async () => {
+    // `docs/onboarding.md` §Failure and recovery separates the two states: a profile that resolves is
+    // "kept", and a name no provider serves is repaired at the model step. A configuration whose model
+    // left the catalog is written but unlaunchable, so saying "Already configured" over it and then
+    // recommending `ohara serve` sends the user to a command that fails, with no indication that
+    // onboarding was where the wrong name stayed.
+    const dataRoot = await root();
+    await configured(dataRoot);
+    // The model a previous run wrote, retired upstream since: still in the file, no longer served.
+    const path = join(dataRoot, "config.toml");
+    await writeFile(path, (await readFile(path, "utf8")).replace("claude-sonnet-4-5", "claude-sonnet-4"), "utf8");
+    const fake = terminal();
+
+    const run = session(dataRoot, fake);
+    await fake.until("Resolve it?");
+
+    expect(fake.written()).toContain("anthropic / claude-sonnet-4");
+    // Named the repair rather than only the fault: the model step is where a name is chosen, and it is
+    // the step `--verify-only` cannot reach.
+    expect(fake.written()).toContain("no longer serves");
+    expect(fake.written()).toContain("claude-sonnet-4-5");
+
+    // Enter takes the repair, because keeping an unlaunchable profile is not the safe answer here: the
+    // default is only "no" where the configuration actually works.
+    fake.send("\r");
+    await fake.until("Choose a provider:");
+    fake.send("\u0003");
+    await run.catch(() => undefined);
+  });
+
   it("reports cancellation instead of claiming success", async () => {
     const dataRoot = await root();
-    seedConfiguration(dataRoot);
+    await configured(dataRoot);
     const fake = terminal();
 
     const run = session(dataRoot, fake);

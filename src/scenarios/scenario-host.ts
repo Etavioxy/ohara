@@ -8,6 +8,7 @@ import { connectionLimitsFrom } from "../host/connection-limits.js";
 import { InMemoryPairingTokens } from "../host/pairing.js";
 import { inputEditorFor, seedInputs } from "../host/inputs.js";
 import { seedConfiguration } from "../host/configuration-file.js";
+import { replaceProfileSection, replaceSelection } from "../cli/onboarding.js";
 import { ConfigurationFileService, configurationRevision } from "../host/configuration-service.js";
 import { AuditLog } from "../storage/audit-log.js";
 import { CursorCodec } from "../storage/cursor.js";
@@ -88,12 +89,17 @@ export class ScenarioHost {
       };
       // First run writes the two input placeholders and the configuration document, which is what
       // `docs/views/app-configuration.md` §Configuration file makes one act. Without it the host
-      // serves a data root the application can read but that holds nothing to read: the input
-      // editor would open on a missing file and the New Run dialog would report an unresolved
-      // profile for every scenario, which is a fact about this harness rather than about the
-      // scenario.
+      // serves a data root the application can read but that holds nothing to read: the input editor
+      // would open on a missing file and the New Run dialog would report an unresolved profile for
+      // every scenario, which is a fact about this harness rather than about the scenario.
+      //
+      // The scenario harness supplies the profile the seed no longer declares. A compiled seed cannot:
+      // which provider a data root uses is a fact about the instance, and §Configuration file says so.
+      // A scenario is the one host that can state it, because it is itself the instance — a scripted
+      // run needs a launchable profile for the reader to reach the behaviour under test.
       seedInputs(root);
       seedConfiguration(root);
+      seedScenarioProfile(root);
       const hostOptions: HostServerOptions = {
         port: options.port,
         pairing,
@@ -317,3 +323,34 @@ export class ScenarioHost {
     }
   }
 }
+
+/**
+ * Declares and selects the profile a scripted run launches with.
+ *
+ * A scenario is the one host that can state which provider a data root uses: the compiled seed cannot,
+ * because `docs/views/app-configuration.md` §Configuration file makes that a fact about the instance
+ * rather than a product decision. Here the instance is the scenario, and a reader opening it reaches
+ * the behaviour under test rather than a dialog reporting an unresolved profile.
+ *
+ * The values are ones the catalog serves, so the New Run dialog resolves rather than refusing: a
+ * scenario harness that named an unserved one would fail every lane with a fact about Pi's catalog.
+ * Written through the same two helpers onboarding uses, so the section, the selection and the launch's
+ * reference are produced by one writer rather than three literals that could drift apart.
+ */
+function seedScenarioProfile(dataRoot: string): void {
+  const service = new ConfigurationFileService(dataRoot);
+  const current = service.read();
+  if (current.unreadable !== undefined) return;
+  // An existing file is never overwritten: §Configuration file says a data root's own writing is not
+  // something the host may replace, and a scenario that did would discard the document under test.
+  if (current.text.includes("[profiles.")) return;
+  const withProfile = replaceProfileSection(
+    current.text,
+    { provider: "anthropic", model: "claude-sonnet-4-5", credentialRef: "ohara://credential/anthropic" },
+    SCENARIO_PROFILE_ID,
+  );
+  service.save(current.revision, replaceSelection(withProfile, SCENARIO_PROFILE_ID));
+}
+
+/** The section id a scenario declares. One name, so the writer and the launch's reference agree. */
+const SCENARIO_PROFILE_ID = "anthropic";

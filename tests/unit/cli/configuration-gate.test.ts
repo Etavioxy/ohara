@@ -55,6 +55,7 @@ describe("the startup configuration gate", () => {
     // two names appear in a Run's failure with nothing saying where they live.
     const dataRoot = await root();
     await document(dataRoot, [
+      'selected_profile = "default"',
       "[profiles.default]",
       'provider = "anthropic"',
       'model = "claude-sonnet-4"',
@@ -73,6 +74,7 @@ describe("the startup configuration gate", () => {
     // serve can still launch. Judging by the catalog alone would refuse a launch the host would accept.
     const dataRoot = await root();
     await document(dataRoot, [
+      'selected_profile = "default"',
       "[profiles.default]",
       'provider = "anthropic"',
       'model = "house-1"',
@@ -98,6 +100,7 @@ describe("the startup configuration gate", () => {
     // cleanly and resolves nothing, which is what makes the two answers differ.
     const dataRoot = await root();
     await document(dataRoot, [
+      'selected_profile = "default"',
       "[profiles.default]",
       'provider = "anthropic"',
       'model = "claude-sonnet-4-5"',
@@ -125,6 +128,7 @@ describe("the startup configuration gate", () => {
     // the catalog does not carry, which is what makes Pi compose the provider from the declaration alone.
     const dataRoot = await root();
     await document(dataRoot, [
+      'selected_profile = "default"',
       "[profiles.default]",
       'provider = "in-house"',
       'model = "house-1"',
@@ -165,6 +169,7 @@ describe("the startup configuration gate", () => {
     // document-level fault is reported.
     const dataRoot = await root();
     await document(dataRoot, [
+      'selected_profile = "default"',
       "[profiles.default]",
       'provider = "anthropic"',
       'model = "claude-sonnet-4-5"',
@@ -187,6 +192,7 @@ describe("the startup configuration gate", () => {
     // with the model name and send the reader to a line that is not the broken one.
     const dataRoot = await root();
     await document(dataRoot, [
+      'selected_profile = "default"',
       "[profiles.default]",
       'provider = "anthropic"',
       'model = "claude-nonesuch-9"',

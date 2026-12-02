@@ -24,7 +24,7 @@
  */
 
 import type { AuthEvent, AuthPrompt } from "@earendil-works/pi-ai";
-import { cataloguedModels, cataloguedProvider, cataloguedProviderEntries } from "../pi/model-catalog.js";
+import { cataloguedModels, cataloguedProvider, cataloguedProviderEntries, nearestCataloguedModel, servesModel } from "../pi/model-catalog.js";
 import type { OnboardingService, OnboardingStep, OnboardingVerification } from "./onboarding.js";
 import { readHiddenLine, HiddenInputCancelled } from "./hidden-input.js";
 import { ChoiceCancelled, readChoice, type ChoiceCandidate } from "./choice.js";
@@ -91,16 +91,42 @@ export async function runOnboardingSession(options: OnboardingSessionOptions): P
   if (existing !== undefined) {
     // §Failure and recovery: "Existing profile | Shows the current value and asks before replacing". A
     // second run over a working configuration is the case a person is most afraid of.
+    //
+    // A profile whose model the catalog no longer serves is written but unlaunchable, and the two states
+    // are not the same repair. Reported as "already configured" it would end the run with `ohara serve`,
+    // which then fails at startup — the launch failure §Ones the catalog does not serve exists to prevent,
+    // arriving through the step that was supposed to catch it.
+    const served = servesModel(existing.provider, existing.model);
     write("");
-    write(style.warn(`Already configured: ${existing.provider} / ${existing.model}`));
-    const keep = await askYesNo(options.terminal, "Replace it? [y/N] ");
-    if (!keep) {
-      write(style.ok("Kept the existing configuration."));
-      write("");
-      write(style.heading("Next"));
-      write(`  ${style.accent("ohara serve")}  ${style.muted("start the host")}`);
-      const kept = options.service.report();
-      return { ...kept, outcome: kept.outcome === "succeeded" ? "succeeded" : "failed" };
+    if (!served) {
+      const nearest = nearestCataloguedModel(existing.provider, existing.model);
+      write(style.fail(`Not launchable: ${existing.provider} / ${existing.model}`));
+      write(
+        `  ${style.muted(
+          nearest === undefined
+            ? `The catalog no longer serves this model.`
+            : `The catalog no longer serves this model; ${nearest} is the nearest one it does.`,
+        )}`,
+      );
+      // A bare Enter repairs it: the default answer is "no" only where the configuration actually works,
+      // and keeping a profile the host cannot launch is not the safe choice here.
+      const repair = await askYesNo(options.terminal, "Resolve it? [Y/n] ", true);
+      if (!repair) {
+        write(style.warn("Kept the configuration; the host will not start until the model is changed."));
+        const kept = options.service.report();
+        return { ...kept, outcome: kept.outcome === "succeeded" ? "succeeded" : "failed" };
+      }
+    } else {
+      write(style.warn(`Already configured: ${existing.provider} / ${existing.model}`));
+      const replace = await askYesNo(options.terminal, "Replace it? [y/N] ");
+      if (!replace) {
+        write(style.ok("Kept the existing configuration."));
+        write("");
+        write(style.heading("Next"));
+        write(`  ${style.accent("ohara serve")}  ${style.muted("start the host")}`);
+        const kept = options.service.report();
+        return { ...kept, outcome: kept.outcome === "succeeded" ? "succeeded" : "failed" };
+      }
     }
   }
 
@@ -493,13 +519,20 @@ async function askModel(
 /** The model the seed configuration names, so a first run that presses Enter gets what this repository tests. */
 const DEFAULT_MODEL = "claude-sonnet-4-5";
 
-/** A yes/no question with the default stated in the prompt. */
-async function askYesNo(terminal: SessionTerminal, prompt: string): Promise<boolean> {
+/**
+ * A yes/no question with the default stated in the prompt.
+ *
+ * `preferred` is what a bare Enter answers, and it is a parameter rather than always `false` because
+ * "no" is only the safe answer where saying no leaves something that works: keeping a working profile
+ * is safe, keeping one the host cannot launch is not.
+ */
+async function askYesNo(terminal: SessionTerminal, prompt: string, preferred = false): Promise<boolean> {
   terminal.output.write(`  ${prompt}`);
   try {
     const answer = (await readLine(terminal.input, terminal.output)).trim().toLowerCase();
+    if (answer.length === 0) return preferred;
     return answer === "y" || answer === "yes";
   } catch {
-    return false;
+    return preferred;
   }
 }
