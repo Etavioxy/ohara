@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { INPUT_REFS, newRunReadiness, promptOf, selectedProfileOf } from "../../../app/link/new-run.js";
+import { profileSectionLines, selectedProfileLines, selectionLine } from "../../support/configuration-documents.js";
 
 /**
  * What the New Run dialog would start.
@@ -7,12 +8,10 @@ import { INPUT_REFS, newRunReadiness, promptOf, selectedProfileOf } from "../../
  * `docs/app-experience.md` §New Run owns the readiness conditions and what each refusal must say; the
  * cases below name the condition each one exercises.
  */
-const configuration = `selected_profile = "default"
-
-[profiles.default]
-provider = "anthropic"
-model = "claude-sonnet-4"
-credential_ref = "ohara://credential/anthropic"
+// The dialog resolves a profile by the document alone — it never asks a provider whether a model is
+// served — so the name here is carried through rather than chosen: `claude-sonnet-4` is what the
+// expectations below quote.
+const configuration = `${selectedProfileLines({ model: "claude-sonnet-4" }).join("\n")}
 
 [connection]
 port = 4511
@@ -73,7 +72,8 @@ describe("what New Run would start", () => {
     const readiness = newRunReadiness({
       ...ready,
       configuration: {
-        text: 'selected_profile = "default"\n\n[profiles.default]\nprovider = "anthropic"\nmodel = "claude-sonnet-4"\n',
+        // The section is complete except for the reference, which this case is about.
+        text: selectedProfileLines({ model: "claude-sonnet-4", credentialRef: "" }).join("\n"),
         parseErrors: [],
       },
     });
@@ -116,7 +116,8 @@ describe("what New Run would start", () => {
 });
 
 describe("which profile the document selects", () => {
-  const selecting = (id: string, sections: string) => `selected_profile = "${id}"\n\n${sections}`;
+  /** A selection followed by the sections it names. `sections` is built, not quoted. */
+  const selecting = (id: string, sections: string[]) => `${selectionLine(id)}\n\n${sections.join("\n")}`;
 
   it("starts on the selected profile rather than the first one declared", () => {
     // `docs/pi-integration.md` §Which profile a launch resolves: "A launch that names none uses the
@@ -125,10 +126,12 @@ describe("which profile the document selects", () => {
     const readiness = newRunReadiness({
       ...ready,
       configuration: {
-        text: selecting(
-          "house",
-          '[profiles.default]\nprovider = "anthropic"\nmodel = "claude-sonnet-4"\ncredential_ref = "ohara://credential/anthropic"\n\n[profiles.house]\nprovider = "anthropic"\nmodel = "claude-sonnet-4-5"\ncredential_ref = "ohara://credential/anthropic"\n',
-        ),
+        // Two profiles, so the case can be one where position and selection disagree.
+        text: selecting("house", [
+          ...profileSectionLines({ profileId: "default", model: "claude-sonnet-4" }),
+          "",
+          ...profileSectionLines({ profileId: "house", model: "claude-sonnet-4-5" }),
+        ]),
         parseErrors: [],
       },
     });
@@ -155,7 +158,7 @@ describe("which profile the document selects", () => {
     const readiness = newRunReadiness({
       ...ready,
       configuration: {
-        text: selecting("house", '[profiles.default]\nprovider = "anthropic"\nmodel = "claude-sonnet-4-5"\ncredential_ref = "ohara://credential/anthropic"\n'),
+        text: selecting("house", profileSectionLines({ profileId: "default" })),
         parseErrors: [],
       },
     });

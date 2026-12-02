@@ -234,11 +234,12 @@ describe("PiSessionPort construction", () => {
     // whatever the writer did, which is the two-ids defect this pin exists to catch.
     const root = await temporaryRoot();
     seedConfiguration(root);
-    const section = replaceProfileSection(
-      new ConfigurationFileService(root).read().text,
-      { provider: "ohara-stub", model: "stub-model", credentialRef: "credential://stub" },
-      "stub",
-    );
+    const section = replaceProfileSection(new ConfigurationFileService(root).read().text, {
+      profileId: "stub",
+      provider: "ohara-stub",
+      model: "stub-model",
+      credentialRef: "credential://stub",
+    });
     // The selection is what a launch that names none resolves, so a document the writer produced has to
     // carry it: a section written and left unselected is one no launch reaches.
     await writeFile(join(root, CONFIGURATION_FILENAME), replaceSelection(section, "stub"), "utf8");

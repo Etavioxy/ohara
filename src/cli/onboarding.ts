@@ -200,7 +200,7 @@ export class OnboardingService {
    * provider, so a rule that looked under `default` would find nothing this run wrote and report every
    * completed onboarding as unconfigured.
    */
-  currentProfile(): { profileId: string; provider: string; model: string; credentialRef: string } | undefined {
+  currentProfile(): ProfileSection | undefined {
     const document = this.#configuration.read();
     if (document.unreadable !== undefined) return undefined;
     const selection = selectedProfileOf(document.value);
@@ -501,13 +501,9 @@ export class OnboardingService {
     return { ok: result.ok };
   }
 
-  #writeProfile(profile: {
-    profileId: string;
-    provider: string;
-    model: string;
-    credentialRef: string;
-    bind: "loopback" | "configurable";
-  }): { ok: boolean; unreadable?: string; profileId?: string } {
+  #writeProfile(
+    profile: ProfileSection & { bind: "loopback" | "configurable" },
+  ): { ok: boolean; unreadable?: string; profileId?: string } {
     const current = this.#configuration.read();
     // `docs/views/app-configuration.md` §Configuration file: "An existing file is never overwritten, and
     // a file that fails to parse is reported rather than replaced with defaults." A file that cannot be
@@ -518,7 +514,7 @@ export class OnboardingService {
     // The document is edited rather than regenerated, so a user's own keys, comments
     // and ordering survive an onboarding run. The contract is explicit that the panel
     // and onboarding edit the same document.
-    const text = replaceConnectionBind(replaceProfileSection(current.text, profile, profile.profileId), profile.bind);
+    const text = replaceConnectionBind(replaceProfileSection(current.text, profile), profile.bind);
     const result = this.#configuration.save(current.revision, text);
     return { ok: result.ok, profileId: profile.profileId };
   }
@@ -620,6 +616,21 @@ export function replaceConnectionBind(text: string, bind: "loopback" | "configur
 }
 
 /**
+ * One `[profiles.<id>]` section: the id it is filed under and the three values it holds.
+ *
+ * A type rather than four loose parameters because they are one thing wherever they travel: the writer
+ * composes them into a section, the reader returns them, and the verifier takes the two it can use. An
+ * id passed beside them in one place and bundled in another is how a writer and a reader end up
+ * addressing different sections.
+ */
+export interface ProfileSection {
+  profileId: string;
+  provider: string;
+  model: string;
+  credentialRef: string;
+}
+
+/**
  * Rewrites `[profiles.<id>]` in place, leaving everything else byte-for-byte.
  *
  * Written as a line edit rather than a re-serialisation because the same document
@@ -629,12 +640,8 @@ export function replaceConnectionBind(text: string, bind: "loopback" | "configur
  * The id is a parameter rather than a constant: §What it writes makes the section the provider's id,
  * or a name the user confirmed, so a fixed name here would write a section the reader does not select.
  */
-export function replaceProfileSection(
-  text: string,
-  profile: { provider: string; model: string; credentialRef: string },
-  profileId: string,
-): string {
-  const header = `[profiles.${profileId}]`;
+export function replaceProfileSection(text: string, profile: ProfileSection): string {
+  const header = `[profiles.${profile.profileId}]`;
   const replacement = [
     header,
     `provider = "${profile.provider}"`,

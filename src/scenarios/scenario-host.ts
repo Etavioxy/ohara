@@ -344,11 +344,12 @@ function seedScenarioProfile(dataRoot: string): void {
   // An existing file is never overwritten: §Configuration file says a data root's own writing is not
   // something the host may replace, and a scenario that did would discard the document under test.
   if (current.text.includes("[profiles.")) return;
-  const withProfile = replaceProfileSection(
-    current.text,
-    { provider: "anthropic", model: "claude-sonnet-4-5", credentialRef: "ohara://credential/anthropic" },
-    SCENARIO_PROFILE_ID,
-  );
+  const withProfile = replaceProfileSection(current.text, {
+    profileId: SCENARIO_PROFILE_ID,
+    provider: "anthropic",
+    model: "claude-sonnet-4-5",
+    credentialRef: "ohara://credential/anthropic",
+  });
   service.save(current.revision, replaceSelection(withProfile, SCENARIO_PROFILE_ID));
 }
 

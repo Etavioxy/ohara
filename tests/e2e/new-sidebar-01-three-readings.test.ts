@@ -30,6 +30,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { ScenarioHost } from "../../src/scenarios/scenario-host.js";
 import { ensureExecutionPolicy } from "../../src/host/execution-policy.js";
 import { artifactsRoot, builtAssets, openBrowserLane, type BrowserLane } from "./browser-lane.js";
+import { selectedProfileLines } from "../support/configuration-documents.js";
 
 const hosts: ScenarioHost[] = [];
 const lanes: BrowserLane[] = [];
@@ -549,15 +550,10 @@ async function rewriteConfiguration(
 /** Puts back a document that selects a profile the catalog serves. */
 async function restoreConfiguration(host: ScenarioHost, page: BrowserLane["page"]): Promise<void> {
   await rewriteConfiguration(host, page, [
-    'selected_profile = "default"',
+    ...selectedProfileLines(),
     "",
     "[connection]",
     "port = 4599",
-    "",
-    "[profiles.default]",
-    'provider = "anthropic"',
-    'model = "claude-sonnet-4-5"',
-    'credential_ref = "ohara://credential/anthropic"',
     "",
   ].join("\n"), "sidebar-01-restored");
 }

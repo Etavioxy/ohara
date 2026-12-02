@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startupConfigurationFailure } from "../../../src/cli/configuration-gate.js";
 import { modelResolutionOf, providerRegistrationOf } from "../../../src/pi/provider-configuration.js";
+import { selectedProfileLines } from "../../support/configuration-documents.js";
 
 /**
  * What the host refuses to start on.
@@ -54,13 +55,7 @@ describe("the startup configuration gate", () => {
     // The reader's next act is to open the file, so the message carries its path; without it the same
     // two names appear in a Run's failure with nothing saying where they live.
     const dataRoot = await root();
-    await document(dataRoot, [
-      'selected_profile = "default"',
-      "[profiles.default]",
-      'provider = "anthropic"',
-      'model = "claude-sonnet-4"',
-      'credential_ref = "ohara://credential/anthropic"',
-    ]);
+    await document(dataRoot, selectedProfileLines({ profileId: "default", model: "claude-sonnet-4" }));
 
     const failure = await gate(dataRoot);
 
@@ -73,13 +68,7 @@ describe("the startup configuration gate", () => {
     // A declared `models` list replaces the catalog's for that provider, so a name the catalog does not
     // serve can still launch. Judging by the catalog alone would refuse a launch the host would accept.
     const dataRoot = await root();
-    await document(dataRoot, [
-      'selected_profile = "default"',
-      "[profiles.default]",
-      'provider = "anthropic"',
-      'model = "house-1"',
-      'credential_ref = "ohara://credential/anthropic"',
-    ]);
+    await document(dataRoot, selectedProfileLines({ profileId: "default", model: "house-1" }));
     const declared = {
       api: "openai-completions",
       baseUrl: "http://127.0.0.1:1/v1",
@@ -99,13 +88,7 @@ describe("the startup configuration gate", () => {
     // makes before opening a session — returns nothing for it. Measured: this declaration registers
     // cleanly and resolves nothing, which is what makes the two answers differ.
     const dataRoot = await root();
-    await document(dataRoot, [
-      'selected_profile = "default"',
-      "[profiles.default]",
-      'provider = "anthropic"',
-      'model = "claude-sonnet-4-5"',
-      'credential_ref = "ohara://credential/anthropic"',
-    ]);
+    await document(dataRoot, selectedProfileLines({ profileId: "default", model: "claude-sonnet-4-5" }));
     const declared = {
       api: "openai-completions",
       baseUrl: "http://127.0.0.1:1/v1",
@@ -127,13 +110,7 @@ describe("the startup configuration gate", () => {
     // house-1" would assert something false and send the operator to the wrong line. The provider is one
     // the catalog does not carry, which is what makes Pi compose the provider from the declaration alone.
     const dataRoot = await root();
-    await document(dataRoot, [
-      'selected_profile = "default"',
-      "[profiles.default]",
-      'provider = "in-house"',
-      'model = "house-1"',
-      'credential_ref = "ohara://credential/in-house"',
-    ]);
+    await document(dataRoot, selectedProfileLines({ profileId: "default", provider: "in-house", model: "house-1", credentialRef: "ohara://credential/in-house" }));
     const declared = { models: [{ id: "house-1", name: "house-1" }] };
     // The premise is checked rather than assumed: the declaration has to be one the reader takes and the
     // runtime refuses, or the answer below says nothing about either. Measured — Pi refuses this one and
@@ -169,11 +146,7 @@ describe("the startup configuration gate", () => {
     // document-level fault is reported.
     const dataRoot = await root();
     await document(dataRoot, [
-      'selected_profile = "default"',
-      "[profiles.default]",
-      'provider = "anthropic"',
-      'model = "claude-sonnet-4-5"',
-      'credential_ref = "ohara://credential/anthropic"',
+      ...selectedProfileLines(),
       "",
       "[connection]",
       'trusted_client_origins = ["not-an-origin"]',
@@ -192,11 +165,7 @@ describe("the startup configuration gate", () => {
     // with the model name and send the reader to a line that is not the broken one.
     const dataRoot = await root();
     await document(dataRoot, [
-      'selected_profile = "default"',
-      "[profiles.default]",
-      'provider = "anthropic"',
-      'model = "claude-nonesuch-9"',
-      'credential_ref = "ohara://credential/anthropic"',
+      ...selectedProfileLines({ model: "claude-nonesuch-9" }),
       "port = ",
     ]);
 

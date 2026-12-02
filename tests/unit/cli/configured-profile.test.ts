@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { configuredProfile, profileRefusalOf, selectedProfileOf, selectedProfileRefOf } from "../../../src/cli/configured-profile.js";
 import { parseToml } from "../../../src/host/toml.js";
+import { selectedProfileLines, selectionLine } from "../../support/configuration-documents.js";
 
 const roots: string[] = [];
 
@@ -27,13 +28,8 @@ async function document(dataRoot: string, lines: readonly string[]): Promise<voi
  * selects nothing is the separate case `judges the selected profile rather than a reserved section
  * name` covers, where nothing is refused.
  */
-const profileDocument = (provider: string, model: string, credentialRef: string) => [
-  'selected_profile = "default"',
-  "[profiles.default]",
-  `provider = "${provider}"`,
-  `model = "${model}"`,
-  `credential_ref = "${credentialRef}"`,
-];
+const profileDocument = (provider: string, model: string, credentialRef: string) =>
+  selectedProfileLines({ profileId: "default", provider, model, credentialRef });
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));

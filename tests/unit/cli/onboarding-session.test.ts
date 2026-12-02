@@ -6,6 +6,7 @@ import { runOnboardingSession, type SessionTerminal } from "../../../src/cli/onb
 import { OnboardingService } from "../../../src/cli/onboarding.js";
 import { seedConfiguration } from "../../../src/host/configuration-file.js";
 import { createStyle } from "../../../src/cli/terminal-style.js";
+import { selectedProfileDocument } from "../../support/configuration-documents.js";
 
 const roots: string[] = [];
 
@@ -105,14 +106,8 @@ async function configured(dataRoot: string): Promise<void> {
   seedConfiguration(dataRoot);
   const path = join(dataRoot, "config.toml");
   const text = await readFile(path, "utf8");
-  await writeFile(
-    path,
-    `${text.replace(
-      "[pi]",
-      'selected_profile = "default"\n\n[profiles.default]\nprovider = "anthropic"\nmodel = "claude-sonnet-4-5"\ncredential_ref = "ohara://credential/anthropic"\n\n[pi]',
-    )}`,
-    "utf8",
-  );
+  // Inserted above the first table the seed writes, which is where the document's own keys belong.
+  await writeFile(path, text.replace("[pi]", `${selectedProfileDocument()}\n[pi]`), "utf8");
 }
 
 describe("the interactive session", () => {
