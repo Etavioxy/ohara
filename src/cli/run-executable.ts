@@ -488,7 +488,11 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         // §Output mode: "Which of the two each run prints is decided by where stdout goes, not by a flag."
         // The answer arrives from the caller that holds the stream. A flag here would be a third way to ask
         // the same question, and the one a script could set to make a person read JSON.
-        const interactiveOutput = !nonInteractive && !verifyOnly && dependencies.stdoutIsTerminal === true;
+        //
+        // `--verify-only` is not exempt: it prints the same report a full run does, and a person who ran
+        // only the check is a person. Excluding it here made the one subcommand a reader uses to ask
+        // "does this work" answer in the form reserved for a caller.
+        const interactiveOutput = !nonInteractive && dependencies.stdoutIsTerminal === true;
 
         const outcome = await dependencies.onboard({
           mode,

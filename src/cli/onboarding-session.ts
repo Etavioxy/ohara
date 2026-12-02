@@ -273,6 +273,28 @@ function printOutcome(
 }
 
 /**
+ * Prints the result of `ohara onboard --verify-only` for a reader at a terminal.
+ *
+ * `docs/run-lifecycle.md` §Output mode: "Which of the two each run prints is decided by where stdout
+ * goes, not by a flag, because the stream is where the reader is." A person who ran only the check is
+ * still a person, so the object is the answer for a caller and this is the answer for them.
+ *
+ * The provider is taken rather than read from the report: an outcome carries the model it asked about,
+ * and the message a person needs names both halves of what was verified.
+ */
+export function reportVerifyOnly(options: {
+  terminal: SessionTerminal;
+  style: TerminalStyle;
+  report: OnboardingVerification;
+  dataRoot: string;
+  provider: string;
+}): void {
+  const write = (text: string): void => { options.terminal.output.write(`${text}\n`); };
+  write("");
+  printOutcome(options.style, write, options.report, options.provider, options.report.model, options.dataRoot);
+}
+
+/**
  * Step 2: a filterable list of providers the catalog serves.
  *
  * The ordering is a claim about the common case, not a ranking: a provider that carries its own endpoint

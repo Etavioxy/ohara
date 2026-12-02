@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { providerRegistrationOf } from "../pi/provider-configuration.js";
 import { verificationTargetOf } from "../pi/provider-target.js";
-import { configuredProfile, selectedProfileRefOf } from "./configured-profile.js";
+import { configuredProfile, selectedProfileOf, selectedProfileRefOf } from "./configured-profile.js";
 import { startupConfigurationFailure } from "./configuration-gate.js";
 import { resolveWorkspaceAssets } from "./workspace-assets.js";
 import { prepareAgentPathEntry, interpreterScriptOf } from "./agent-path-entry.js";
@@ -2627,7 +2627,26 @@ const dependencies: CliDependencies = {
     });
 
     if (options.verifyOnly) {
-      return { ...await service.verifyOnly() };
+      const report = await service.verifyOnly();
+      // `docs/run-lifecycle.md` §Output mode: stdout decides, a flag does not. A person who ran only the
+      // check is still a person, so the text goes to the terminal and the object stays for a caller. The
+      // caller that holds the stream decides which: this only prints when it was told to.
+      if (options.interactiveOutput === true) {
+        const { reportVerifyOnly } = await import("./onboarding-session.js");
+        const { createStyle, colourWanted } = await import("./terminal-style.js");
+        // The provider comes from the document rather than from the report: an outcome carries the model
+        // it asked about, and the sentence a reader needs names both halves of what was verified.
+        const document = new ConfigurationFileService(dataRoot()).read();
+        const selection = document.unreadable === undefined ? selectedProfileOf(document.value) : undefined;
+        reportVerifyOnly({
+          terminal: { input: process.stdin, output: process.stdout },
+          style: createStyle({ colour: colourWanted(process.stdout, process.env) }),
+          report,
+          dataRoot: dataRoot(),
+          provider: selection?.kind === "selected" ? selection.profile.provider : (options.provider ?? ""),
+        });
+      }
+      return { ...report };
     }
     // §Resumability: "An interrupted run resumes at the first incomplete step." The
     // resuming happens inside `complete`, which reads the progress record and skips the
