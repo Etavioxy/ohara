@@ -30,30 +30,17 @@ import { modelResolutionOf, providerRegistrationOf } from "../pi/provider-config
 import {
   declaredProfileIdsOf,
   isProfileId,
-  profileIdFrom,
   removeProfileIn,
   renameProfileIn,
   replaceConnectionBind,
   replaceProfileSection,
   replaceSelection,
-  selectedProfileIdIn,
   type ProfileSection,
 } from "./configuration-text.js";
 // The document's own line edits live in one module and are re-exported here, because onboarding is the
-// surface that composes them into a flow and a caller that reaches for the writer should not have to know
-// which file it sits in. `configuration-text.ts` states why they are separate.
-export {
-  declaredProfileIdsOf,
-  isProfileId,
-  profileIdFrom,
-  removeProfileIn,
-  renameProfileIn,
-  replaceConnectionBind,
-  replaceProfileSection,
-  replaceSelection,
-  selectedProfileIdIn,
-  type ProfileSection,
-};
+// surface that composes them into a flow and the callers that already reach for the writer should not have
+// to learn which file it moved to. `configuration-text.ts` states why the two are separate.
+export * from "./configuration-text.js";
 
 /**
  * The steps in the order the documented flow asks them.
@@ -163,11 +150,17 @@ export interface OnboardingProgress {
 /**
  * The verification outcome, in the shape `docs/onboarding.md` §Verification declares
  * (`OnboardingVerification`) plus the retry command the failure section requires.
+ *
+ * `not_verified` is the third case, and it is not a synonym for success: a run that renamed, removed or
+ * finished wrote the document and sent no call. `docs/onboarding.md`: "Reporting success without a
+ * successful completion would mean the user discovers the problem on their first real run, with no
+ * indication that setup was the cause." A report that called itself `succeeded` after writing only a
+ * section name would say the document was proven to work when nothing was asked to run.
  */
 export interface OnboardingVerification {
   profileId: string;
   model: string;
-  outcome: "succeeded" | "failed";
+  outcome: "succeeded" | "failed" | "not_verified";
   error?: { code: string; message: string };
   latencyMs: number;
   /** The command that retries verification without re-entering the answers. */
@@ -547,10 +540,12 @@ export class OnboardingService {
       : await this.removeProfile(targetId);
     if (!edit.ok) return this.#failed("configuration_invalid", edit.error ?? "The edit was refused.");
     const current = this.currentProfile();
+    // `not_verified`: this run wrote a section's name or its absence and sent no call, so it may not report
+    // the success a completion defines.
     this.#lastReport = {
       profileId: targetId,
       model: current?.model ?? "",
-      outcome: "succeeded",
+      outcome: "not_verified",
       latencyMs: 0,
       nextCommand: "ohara serve",
     };

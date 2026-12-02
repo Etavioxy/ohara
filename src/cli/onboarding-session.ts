@@ -120,12 +120,6 @@ export async function runOnboardingSession(options: OnboardingSessionOptions): P
   }
 
   const intent = await askIntent(options, style, declared.length > 0);
-  if (intent === "cancel") {
-    // Cancelling leaves the document as it was, which is the whole reason this option exists beside
-    // "Finish here": a run that changed nothing should not report having done something.
-    write(`  ${style.muted("Nothing was changed.")}`);
-    return stopped(style, write, "Profiles", options.service);
-  }
   if (intent === "finish") return printed(style, write, options.service, dataRoot);
   if (intent === "rename" || intent === "remove") {
     return await editProfile(options, style, write, intent, dataRoot);
@@ -540,18 +534,20 @@ function readLine(input: SessionTerminal["input"], output: SessionTerminal["outp
 /**
  * Step 2's question: what this run does to the document.
  *
- * §The library names five answers. The three that edit an existing profile are offered only when one
- * exists, and `add` is what a bare Enter takes, because a run that started on a fresh data root is a run
- * that came here to write the first profile.
+ * `docs/onboarding.md` §The library names five answers. The three that edit an existing profile are offered
+ * only when one exists, and `add` is what a bare Enter takes, because a run that started on a fresh data
+ * root is a run that came here to write the first profile.
  *
- * `finish` and `cancel` are separate answers rather than one: finishing reports what is already written,
- * and cancelling leaves without claiming anything happened.
+ * `Cancel` is not among them: it belongs to the two subflows that ask a follow-up question — a rename whose
+ * id the reader is typing, and a removal whose confirmation is the last chance to stop — where the model
+ * offers it beside the write. At the library the way to change nothing is the end of the list, which is
+ * `finish`.
  */
 async function askIntent(
   options: OnboardingSessionOptions,
   style: TerminalStyle,
   hasProfiles: boolean,
-): Promise<"add" | "change" | "rename" | "remove" | "finish" | "cancel"> {
+): Promise<"add" | "change" | "rename" | "remove" | "finish"> {
   const candidates: ChoiceCandidate[] = [
     { id: "add", label: "Add a profile", detail: "write a new one, keep these" },
     ...(hasProfiles
@@ -562,11 +558,10 @@ async function askIntent(
         ]
       : []),
     { id: "finish", label: "Finish here", detail: "report what is already written" },
-    { id: "cancel", label: "Cancel", detail: "change nothing" },
   ];
   options.terminal.output.write("\n");
   const outcome = await readChoice(options.terminal, { prompt: "  What should this run do?", candidates });
-  return outcome.kind === "chosen" ? (outcome.candidate.id as "add" | "change" | "rename" | "remove" | "finish" | "cancel") : "add";
+  return outcome.kind === "chosen" ? (outcome.candidate.id as "add" | "change" | "rename" | "remove" | "finish") : "add";
 }
 
 /** The profile a `change`, `rename` or `remove` applies to. */
@@ -619,22 +614,7 @@ async function editProfile(
   }
 
   if (intent === "rename") {
-    write("");
-    const newId = await askText(options.terminal, `  New name [${target.profileId}]: `);
-    const to = newId.trim().length === 0 ? target.profileId : newId.trim();
-    if (to === target.profileId) {
-      // Keeping the id is not a rename, and writing one would rewrite the header with the value it
-      // already holds while reporting a change.
-      write(`  ${style.muted(`Kept the name ${target.profileId}; nothing was changed.`)}`);
-      return stopped(style, write, "Profiles", options.service);
-    }
-    const report = await options.service.renameProfile(target.profileId, to);
-    if (!report.ok) {
-      write(`  ${style.fail(report.error ?? "The rename was refused.")}`);
-      return stopped(style, write, "Profiles", options.service);
-    }
-    write(`  ${style.ok(`Renamed ${target.profileId} to ${to}.`)}`);
-    return printed(style, write, options.service, dataRoot);
+    return await renameChosenTarget(options, style, write, target, dataRoot);
   }
 
   const report = await options.service.removeProfile(target.profileId);
@@ -643,6 +623,38 @@ async function editProfile(
     return stopped(style, write, "Profiles", options.service);
   }
   write(`  ${style.ok(`Removed ${target.profileId}.`)}`);
+  return printed(style, write, options.service, dataRoot);
+}
+
+/**
+ * Asks a new name for a target already chosen, and writes it.
+ *
+ * Shared by `rename` and by a `change` whose field was the name, because both have the same target in hand
+ * and differ only in how they got here: the fold has one prompt, one grammar check and one refusal, rather
+ * than a copy of each per branch.
+ */
+async function renameChosenTarget(
+  options: OnboardingSessionOptions,
+  style: TerminalStyle,
+  write: (text: string) => void,
+  target: ProfileSection,
+  dataRoot: string,
+): Promise<OnboardingVerification> {
+  write("");
+  const newId = await askText(options.terminal, `  New name [${target.profileId}]: `);
+  const to = newId.trim().length === 0 ? target.profileId : newId.trim();
+  if (to === target.profileId) {
+    // Keeping the id is not a rename, and writing one would rewrite the header with the value it already
+    // holds while reporting a change.
+    write(`  ${style.muted(`Kept the name ${target.profileId}; nothing was changed.`)}`);
+    return stopped(style, write, "Profiles", options.service);
+  }
+  const report = await options.service.renameProfile(target.profileId, to);
+  if (!report.ok) {
+    write(`  ${style.fail(report.error ?? "The rename was refused.")}`);
+    return stopped(style, write, "Profiles", options.service);
+  }
+  write(`  ${style.ok(`Renamed ${target.profileId} to ${to}.`)}`);
   return printed(style, write, options.service, dataRoot);
 }
 
@@ -663,20 +675,23 @@ async function changeProfile(
   const target = await askTarget(options.service, options, "  Which profile to change?");
   if (target === undefined) return stopped(style, write, "Profiles", options.service);
 
+  // The order the product model's `change-fields` lists them, which is the order the flow asks the values
+  // when it writes a profile: provider, model, credential, then the name.
   const fields: ChoiceCandidate[] = [
-    { id: "model", label: "Model", detail: `now ${target.model}` },
     { id: "provider", label: "Provider", detail: `now ${target.provider}; also re-asks model and credential` },
+    { id: "model", label: "Model", detail: `now ${target.model}` },
     { id: "credential", label: "Credential", detail: `now ${target.credentialRef}` },
     { id: "name", label: "Name", detail: `now ${target.profileId}` },
   ];
   write("");
   const outcome = await readChoice(options.terminal, { prompt: `  What to change in ${target.profileId}?`, candidates: fields });
-  const field = outcome.kind === "chosen" ? outcome.candidate.id : "model";
+  const field = outcome.kind === "chosen" ? outcome.candidate.id : "provider";
 
   if (field === "name") {
-    // The name is `rename`'s own concern, so the two answers share one path rather than each holding a
-    // copy of the id grammar and the collision check.
-    return await editProfile(options, style, write, "rename", dataRoot);
+    // The target is already chosen, so the name is asked about this profile rather than asking again which
+    // one: the product model advances `id` straight to `rename-input`, and a second selection here would
+    // let a run rename a different profile than the one whose field the reader picked.
+    return await renameChosenTarget(options, style, write, target, dataRoot);
   }
 
   if (field === "credential") {
@@ -699,7 +714,10 @@ async function changeProfile(
       return stopped(style, write, "Credential", options.service);
     }
     write(`  ${style.ok(`Updated the credential reference for ${target.profileId}.`)}`);
-    return printed(style, write, options.service, dataRoot);
+    // A new credential is the one change whose whole point is whether it is accepted, so it goes on to the
+    // call: the product model routes a pasted credential onward to the model and then to verification, and
+    // a run that stored a key and never used it would report a working profile it never tested.
+    return await verifyWrittenChange(options, style, write, target.profileId, target.provider, target.model, dataRoot);
   }
 
   if (field === "model") {
@@ -710,15 +728,7 @@ async function changeProfile(
       write(`  ${style.fail(written.error ?? "The change was refused.")}`);
       return stopped(style, write, "Model", options.service);
     }
-    // A model change is verified, because the whole point of the step is that a written profile has not
-    // been tried: `docs/onboarding.md` — "between writing and a successful call the state reads written
-    // unverified and never ready".
-    write("");
-    write(style.step(STEP_TITLES.verify, positionOf("verify"), TOTAL_STEPS));
-    write(`  ${style.muted(`Sending one real call to ${target.provider} / ${model}.`)}`);
-    const report = await options.service.verifyNamed(target.profileId);
-    printChanged(style, write, report, target.provider, model, dataRoot, target.profileId);
-    return report;
+    return await verifyWrittenChange(options, style, write, target.profileId, target.provider, model, dataRoot);
   }
 
   // The provider field is the one that re-asks the other two, because a profile is the three values
@@ -735,17 +745,35 @@ async function changeProfile(
     model,
     credentialRef: `ohara://credential/${provider}`,
     ...(credential.kind === "signed-in" ? {} : { credential: credential.value }),
-    ...(credential.kind === "signed-in" ? { credentialAlreadyStored: true } : {}),
   });
   if (!written.ok) {
     write(`  ${style.fail(written.error ?? "The change was refused.")}`);
     return stopped(style, write, "Model", options.service);
   }
+  return await verifyWrittenChange(options, style, write, target.profileId, provider, model, dataRoot);
+}
+
+/**
+ * The step every `change` ends with: say what is being called, call it, and report.
+ *
+ * `docs/onboarding.md`: "between writing and a successful call the state reads written unverified and never
+ * ready". A change writes before it verifies, so each branch would otherwise repeat the same three lines and
+ * the same caption — and a branch that forgot one would report a profile nobody had called.
+ */
+async function verifyWrittenChange(
+  options: OnboardingSessionOptions,
+  style: TerminalStyle,
+  write: (text: string) => void,
+  profileId: string,
+  provider: string,
+  model: string,
+  dataRoot: string,
+): Promise<OnboardingVerification> {
   write("");
   write(style.step(STEP_TITLES.verify, positionOf("verify"), TOTAL_STEPS));
   write(`  ${style.muted(`Sending one real call to ${provider} / ${model}.`)}`);
-  const report = await options.service.verifyNamed(target.profileId);
-  printChanged(style, write, report, provider, model, dataRoot, target.profileId);
+  const report = await options.service.verifyNamed(profileId);
+  printChanged(style, write, report, provider, model, dataRoot, profileId);
   return report;
 }
 
@@ -773,12 +801,13 @@ function printed(
   write("");
   write(style.heading("Next"));
   write(`  ${style.accent("ohara serve")}  ${style.muted("start the host")}`);
-  // Not a verification: nothing was sent, so the report says so rather than borrowing the word a real
-  // check would use.
+  // `not_verified`, not `succeeded`: nothing was sent, and §Verification makes a successful completion the
+  // only thing a report may call a success. The printed record says what is written, which is the whole
+  // claim this run can make.
   return {
     profileId: current?.profileId ?? "",
     model: current?.model ?? "",
-    outcome: "succeeded",
+    outcome: "not_verified",
     latencyMs: 0,
     nextCommand: "ohara serve",
   };

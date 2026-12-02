@@ -199,6 +199,12 @@ describe("the interactive session", () => {
     await fake.until("What should this run do?");
 
     const drawn = fake.written();
+    // §Flow lists seven steps and puts the library second: "1. data-root ... 2. library ... 3. provider".
+    // The position is asserted here rather than against `ONBOARDING_STEPS`, because what the contract
+    // promises is the order the run presents, and a constant compared to a literal proves only that the
+    // literal was typed twice.
+    expect(drawn).toContain("Step 2 of 7");
+    expect(drawn).toContain("Profiles");
     // The row the reader decides from: the id, the pair it names, and that it is the one a launch would
     // use. A list that showed only the values would not say which profile the selection names.
     expect(drawn).toContain("default");
@@ -215,7 +221,9 @@ describe("the interactive session", () => {
     fake.send("\u001b[B");
     fake.send("\r");
     const report = await run as { outcome: string };
-    expect(report.outcome).toBe("succeeded");
+    // `not_verified`, because finishing here sent no call: §Verification reserves success for a
+    // completion that actually succeeded.
+    expect(report.outcome).toBe("not_verified");
     expect(fake.written()).toContain("ohara serve");
   });
 
@@ -364,7 +372,9 @@ describe("changing one field", () => {
     await fake.until("Which profile to change?");
     fake.send("\r");
     await fake.until("What to change in");
-    // The model is the first row, which is the field a stale profile most often needs.
+    // The product model's `change-fields` lists provider, model, credential, then the name, so the model is
+    // the second row and a run that means the model has to move to it.
+    fake.send("\u001b[B");
     fake.send("\r");
     await fake.until("Choose a model:");
     fake.send("\r");
