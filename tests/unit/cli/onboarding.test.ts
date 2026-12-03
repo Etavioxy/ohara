@@ -642,3 +642,37 @@ describe("verifying a named profile", () => {
     expect(report.error?.message).toContain("absent");
   });
 });
+
+/**
+ * `docs/onboarding.md` §What it writes: "Onboarding sets the document's `selected_profile` to the id it
+ * wrote". A run that wrote nothing did not choose a profile.
+ */
+describe("what a verification does to the selection", () => {
+  it("leaves the selection alone when it verified a profile it did not write", async () => {
+    // §Verification makes `--profile <id>` a check of the profile it names. The reader asked whether that
+    // profile works; making it the one a launch resolves would turn a check into a change of default.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    await service(dataRoot).complete({ provider: "deepseek", model: "deepseek-flash", credential: "k" });
+    const second = await service(dataRoot).complete({ provider: "deepseek", model: "deepseek-v4-pro", credential: "k" });
+    // The second add left `deepseek-v4-pro` selected; verifying the first must not move it back.
+    expect(second.profileId).toBe("deepseek-v4-pro");
+
+    await service(dataRoot).verifyOnly("deepseek-flash");
+
+    expect(await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8"))
+      .toContain('selected_profile = "deepseek-v4-pro"');
+  });
+
+  it("selects the profile it wrote once the completion succeeds", async () => {
+    // The other half: an `add` does write the profile it verifies, so its success is what makes that profile
+    // the one a launch that names none resolves.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    await service(dataRoot).complete({ provider: "deepseek", model: "deepseek-flash", credential: "k" });
+
+    expect(await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8"))
+      .toContain('selected_profile = "deepseek-flash"');
+  });
+});

@@ -572,12 +572,12 @@ export class OnboardingService {
     if (credential === undefined) {
       return this.#failed("credential_unavailable", "The credential for the configured profile is unavailable.");
     }
-    return this.#verifyAndReport({
-      profileId: profile.id,
-      provider: profile.profile.provider,
-      model: profile.profile.model,
-      credential,
-    });
+    return this.#verifyAndReport(
+      { profileId: profile.id, provider: profile.profile.provider, model: profile.profile.model, credential },
+      // `--verify-only` wrote nothing: it asked whether this profile works, not for it to become the one a
+      // launch that names none resolves.
+      { select: false },
+    );
   }
 
   /**
@@ -633,7 +633,11 @@ export class OnboardingService {
     if (credential === undefined) {
       return this.#failed("credential_unavailable", "The credential for the configured profile is unavailable.");
     }
-    return this.#verifyAndReport({ profileId, provider: profile.provider, model: profile.model, credential });
+    return this.#verifyAndReport(
+      { profileId, provider: profile.provider, model: profile.model, credential },
+      // A change rewrote a field of an existing profile; it did not choose which profile the host launches.
+      { select: false },
+    );
   }
 
   /**
@@ -660,7 +664,19 @@ export class OnboardingService {
     }));
   }
 
-  async #verifyAndReport(profile: { profileId: string; provider: string; model: string; credential: string }): Promise<OnboardingVerification> {
+  /**
+   * Sends the one completion and reports what it found.
+   *
+   * `select` is whether this run *wrote* the profile it is verifying. §What it writes: "Onboarding sets the
+   * document's `selected_profile` to the id it wrote, because the run it just verified is the one a launch
+   * that names no profile should use." A run that wrote nothing — `--verify-only`, `--profile <id>` — did not
+   * choose a profile, and moving the selection would make a check into a change of which profile the host
+   * launches: the reader asked whether B works, not for B to become the default.
+   */
+  async #verifyAndReport(
+    profile: { profileId: string; provider: string; model: string; credential: string },
+    options: { select: boolean } = { select: true },
+  ): Promise<OnboardingVerification> {
     const startedAt = Date.now();
     try {
       await this.#options.verify(profile);
@@ -689,7 +705,7 @@ export class OnboardingService {
     // §Observable checks: the selection is written once the verification succeeds, never before, so a
     // failed run leaves the profile written and unselected rather than handing the next launch a
     // configuration this run already knows does not work.
-    this.#selectProfile(profile.profileId);
+    if (options.select) this.#selectProfile(profile.profileId);
     const completed = this.progress().completedStepIds;
     this.#writeProgress({ completedStepIds: [...new Set([...completed, "verify"])], updatedAt: this.#now() });
     this.#lastReport = {
