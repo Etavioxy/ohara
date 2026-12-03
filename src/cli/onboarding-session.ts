@@ -696,23 +696,29 @@ async function renameChosenTarget(
   dataRoot: string,
 ): Promise<OnboardingVerification> {
   write("");
-  const answer = await askText(options.terminal, `  New name [${target.profileId}]: `);
-  if (answer === undefined) return stopped(style, write, "Profiles", options.service);
-  const newId = answer;
-  const to = newId.trim().length === 0 ? target.profileId : newId.trim();
-  if (to === target.profileId) {
-    // Keeping the id is not a rename, and writing one would rewrite the header with the value it already
-    // holds while reporting a change.
-    write(`  ${style.muted(`Kept the name ${target.profileId}; nothing was changed.`)}`);
-    return stopped(style, write, "Profiles", options.service);
+  // `docs/product-experience/cli/onboarding.md` `rename-input`: a malformed or duplicate id is answered
+  // where the value was typed — `(stay-at rename-input)` — rather than ending the run. The document's own
+  // refusal already names which rule the value broke, so the branch reads it and asks again.
+  for (;;) {
+    const answer = await askText(options.terminal, `  New name [${target.profileId}]: `);
+    if (answer === undefined) return stopped(style, write, "Profiles", options.service);
+    const to = answer.trim().length === 0 ? target.profileId : answer.trim();
+    if (to === target.profileId) {
+      // Keeping the id is not a rename, and writing one would rewrite the header with the value it already
+      // holds while reporting a change.
+      write(`  ${style.muted(`Kept the name ${target.profileId}; nothing was changed.`)}`);
+      return stopped(style, write, "Profiles", options.service);
+    }
+    const report = await options.service.renameProfile(target.profileId, to);
+    if (!report.ok) {
+      write(`  ${style.fail(report.error ?? "The rename was refused.")}`);
+      // The refusal is the question's own answer, so the question is asked again rather than the run
+      // ending and making the reader start over from the library.
+      continue;
+    }
+    write(`  ${style.ok(`Renamed ${target.profileId} to ${to}.`)}`);
+    return printed(style, write, options.service, dataRoot);
   }
-  const report = await options.service.renameProfile(target.profileId, to);
-  if (!report.ok) {
-    write(`  ${style.fail(report.error ?? "The rename was refused.")}`);
-    return stopped(style, write, "Profiles", options.service);
-  }
-  write(`  ${style.ok(`Renamed ${target.profileId} to ${to}.`)}`);
-  return printed(style, write, options.service, dataRoot);
 }
 
 /**

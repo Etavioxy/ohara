@@ -489,3 +489,47 @@ describe("naming the profile a run writes", () => {
     expect(await readFile(join(dataRoot, "config.toml"), "utf8")).toContain("[profiles.second]");
   });
 });
+
+/**
+ * `docs/product-experience/cli/onboarding.md` `rename-input`: a malformed or duplicate id is answered where
+ * the value was typed — `(stay-at rename-input)` — rather than ending the run.
+ */
+describe("a refused new name", () => {
+  it("asks again instead of ending the run", async () => {
+    const dataRoot = await root();
+    await configured(dataRoot);
+    // A second profile, so the rename has an id to collide with that is not the target's own: typing the
+    // target's id is the "keep it" answer, which is a different branch of the same prompt.
+    await writeFile(
+      join(dataRoot, "config.toml"),
+      (await readFile(join(dataRoot, "config.toml"), "utf8"))
+        .replace("[profiles.default]", '[profiles.default]\n')
+        .concat('\n[profiles.other]\nprovider = "anthropic"\nmodel = "claude-opus-4-5"\ncredential_ref = "ohara://credential/anthropic"\n'),
+      "utf8",
+    );
+    const fake = terminal();
+
+    const run = session(dataRoot, fake);
+    await fake.until("What should this run do?");
+    // "Rename a profile" is the third row when profiles exist.
+    fake.send("\u001b[B");
+    fake.send("\u001b[B");
+    fake.send("\r");
+    await fake.until("Which profile to rename?");
+    // The rows are in document order, so the first row is the seeded profile.
+    fake.send("\r");
+    await fake.until("New name");
+    // A name another section holds: the document refuses it, and the prompt has to survive the refusal.
+    for (const character of "other") fake.send(character);
+    fake.send("\r");
+    await fake.until("is already a profile id in this document.");
+    for (const character of "renamed") fake.send(character);
+    fake.send("\r");
+
+    await run;
+    // The run reached the write rather than stopping at Profiles, which is what makes the second answer
+    // count: a refusal that ended the run would have made the reader start over from the library.
+    expect(await readFile(join(dataRoot, "config.toml"), "utf8")).toContain("[profiles.renamed]");
+    expect(fake.written()).toContain("Renamed default to renamed.");
+  });
+});
