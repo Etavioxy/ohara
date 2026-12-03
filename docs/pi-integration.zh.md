@@ -76,17 +76,19 @@ interface ResolvedModelProfile {
 
 ### 启动解析哪份配置
 
-指名配置的启动使用它指名的那份。未指名的启动使用文档的 `selected_profile`，因为一个按名字或位置挑分节的启动，会把模型问题答成一个猜测。
+指名配置的启动使用它指名的那份。不存在文档级选定：文档声明配置，但不从其中挑一份，因为被文档偏好的那份配置就是换了个拼法的默认——删掉 `[profiles.default]` 的那条理由，同样删掉 `selected_profile`。
 
 ```typescript
 // src/cli/configured-profile.ts
 configuredProfile(dataRoot: string, profileId: string): ModelProfileRecord | undefined
-profileRefusalOf(value: Record<string, unknown>, environment?): Promise<string | undefined>
+profileRefusalOf(value: Record<string, unknown>, profileId: string, environment?): Promise<string | undefined>
 ```
 
-两者都读取已解析的文档，而不是它的第二份副本；`profileRefusalOf` 判定的是被选定的那份配置，因为未指名的启动要解析的正是它。什么都不选定不构成拒绝：宿主照常启动，未指名配置的启动报告没有选定并说明该写哪个字段。拒绝只留给指向文档未声明分节的选定，因为那是同一份文档里两件互相矛盾的事实。
+未指名配置的启动以列出可接受的 id 失败。替宿主挑出它本会选中的那份，是这条拒绝唯一不能做的事：一次猜测式的启动会用推断回答「我选的是哪个模型」，而那条推断就是默认，只是绕得更短。
 
-环境变量按 id 指名配置，而不是替换文档：`OHARA_MODEL_PROFILE` 持有完整引用 `ohara://configuration/<id>?revision=<n>`，`OHARA_PROFILE_<ID>` 持有该配置的 JSON 载荷，id 转大写并把所有不在 `[A-Z0-9]` 内的连续字符替换为 `_`——与 `OHARA_PROVIDER_<ID>` 同一派生方式。文档对它有声明的 id 优先，环境变量只在文档未声明该 id 时被读取，因此场景可以在文档存在之前提供一份配置，而不遮蔽用户写下的那份。[应用配置 §配置文件](views/app-configuration.zh.md#配置文件) 把配置 id 限制为小写字母、数字与 `-`，这正是使派生变量成为该 id 大写拼写的原因。两种形式都是自动化路径，不是第二套配置表面：面板不写它们，它们也不改变文档所说的内容。
+`profileRefusalOf` 判定被指名的那份配置，而不是被选定的某份，因此门禁拒绝一次启动时，会说明目录不提供哪个名字。文档没有声明的名字是另一种拒绝，因为那是启动在索取文件里没有的东西——与「目录不再提供某份配置」是两个不同的事实。
+
+环境变量按 id 指名配置，而不是替换文档：`OHARA_MODEL_PROFILE` 持有完整引用 `ohara://configuration/<id>?revision=<n>`，`OHARA_PROFILE_<ID>` 持有该配置的 JSON 载荷，id 转大写并把所有不在 `[A-Z0-9]` 内的连续字符替换为 `_`——与 `OHARA_PROVIDER_<ID>` 同一派生方式。文档对它有声明的 id 优先，环境变量只在文档未声明该 id 时被读取，因此场景可以在文档存在之前提供一份配置，而不遮蔽用户写下的那份。[应用配置 §配置文件](views/app-configuration.zh.md#配置文件) 把配置 id 限制为小写字母、数字与 `-`，这正是使派生变量成为该 id 大写拼写的原因。两种形式都是自动化路径，不是第二套配置表面：面板不写它们，它们也不改变文档所说的内容。宿主拿到一个值，服务的是一种脚本化用途：它跑的每一次启动都是同一个模型，逐命令再写一遍只是重复了这个名字。
 
 ## 会话调用
 

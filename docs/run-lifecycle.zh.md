@@ -30,7 +30,8 @@ Run Executable 与工作台向 Run Executable 的宿主模式提交同一控制�
 可执行文件名为 `ohara`。每个子命令在标准输出打印一个 JSON 对象，只有一处例外：面向人而不是面向调用方的运行改为打印文本。[输出模式](#输出模式) 说明何时是哪一种。
 
 ```text
-ohara onboard [--non-interactive --accept-risk] [--mode <mode>] [--verify-only [--profile <id>]]
+ohara onboard [--non-interactive --accept-risk] [--mode <mode>]
+ohara verify  [--profile <id>] [--all] [--live]
 ohara start   --about-me <ref> --whither <ref> [--prompt <text>] [--profile <id>]
 ohara wake    <executionId> --prompt <text> [--expected-revision <n>]
 ohara stop    <executionId> [--expected-revision <n>]
@@ -70,6 +71,10 @@ interface ServeReport {
 `tool` 解析分类路径并执行受管 CLI；解析与权限规则归 [tool-execution §调用入口](tool-execution.zh.md#调用入口)，`_` 是同一子命令去掉前缀的形式。
 
 `onboard` 不提交控制动作：它写入配置并验证它。其提问、模式、可续跑性与验证步骤归[引导安装](onboarding.zh.md)。
+
+`verify` 问的是文档已声明的一份配置能不能用。它不是控制动作，也不写任何执行：它读取文档、解析一份配置，并报告解析的结果。[引导安装 §验证](onboarding.zh.md#验证) 拥有一次配置验证检查什么、花什么；本节只拥有它为什么是自己的子命令，而不是 `onboard` 的一个参数。
+
+验证是一个有自己对象的动作，因此是一个子命令。作为 `onboard` 的一种模式，它做不到它被造出来要做的那件事：一次引导运行是在它写下的那一份配置上收敛的序列，而出问题的人问的是「我有几份配置，坏的是哪一份」。`verify` 对文档里任意一份回答这个问题，也对全部一起回答。它也让答案可以在不重新进入产生那份配置的流程的前提下被读到，而那正是静默失败把人留在了其中的状态。
 
 退出码：`0` 表示请求已接受或读取成功，`2` 表示参数格式错误，`3` 表示宿主不可用，`4` 表示修订冲突，`5` 表示动作被拒。被拒动作仍打印 JSON 体，调用方以退出码而非解析文字区分拒绝与传输失败。
 

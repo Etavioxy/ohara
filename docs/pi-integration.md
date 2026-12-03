@@ -76,17 +76,19 @@ A model name written into configuration must resolve to an entry in the catalog.
 
 ### Which profile a launch resolves
 
-A launch that names a profile uses that one. A launch that names none uses the document's `selected_profile`, because a launch that picked a section by its name or its position would answer the model question with a guess.
+A launch names the profile it runs. There is no document-level selection: a document declares profiles and chooses none of them, because a profile a document prefers is a default under another spelling, and the same reasoning that removed `[profiles.default]` removes `selected_profile` with it.
 
 ```typescript
 // src/cli/configured-profile.ts
 configuredProfile(dataRoot: string, profileId: string): ModelProfileRecord | undefined
-profileRefusalOf(value: Record<string, unknown>, environment?): Promise<string | undefined>
+profileRefusalOf(value: Record<string, unknown>, profileId: string, environment?): Promise<string | undefined>
 ```
 
-Both read the parsed document rather than a second copy of it, and `profileRefusalOf` judges the selected profile, since that is the one a launch that names none will resolve. A document that selects nothing is not a refusal: the host starts, and a launch that names no profile reports that nothing is selected and which field to write. The refusal is reserved for a selection naming a section the document does not declare, because that is two facts in one document that disagree.
+A launch that names no profile fails with the accepted ids listed, because the alternative is to pick one, and a pick is a default under a shorter route than the one this section removed.
 
-Env overrides name a profile rather than replace the document: `OHARA_MODEL_PROFILE` holds a whole reference, `ohara://configuration/<id>?revision=<n>`, and `OHARA_PROFILE_<ID>` holds that profile's payload as JSON, the id upper-cased with every run of characters outside `[A-Z0-9]` replaced by `_` — the same derivation `OHARA_PROVIDER_<ID>` uses. The document wins for an id it declares, and the environment is read for an id it does not, so a scenario can supply a profile before a document exists without shadowing one the user wrote. [app-configuration §Configuration file](views/app-configuration.md#configuration-file) restricts profile ids to lowercase letters, digits and `-`, which is what keeps the derived variable an upper-cased spelling of the id. Both forms are the automation path, not a second configuration surface: neither is written by the panel, and neither changes what the document says.
+`profileRefusalOf` judges the named profile rather than a selected one, so the gate refuses a launch whose profile the catalog does not serve and says which name it rejected. A name the document does not declare is its own refusal, because it is a launch asking for something the file does not hold — a different fact from a profile the catalog stopped serving.
+
+Env overrides name a profile rather than replace the document: `OHARA_MODEL_PROFILE` holds a whole reference, `ohara://configuration/<id>?revision=<n>`, and `OHARA_PROFILE_<ID>` holds that profile's payload as JSON, the id upper-cased with every run of characters outside `[A-Z0-9]` replaced by `_` — the same derivation `OHARA_PROVIDER_<ID>` uses. The document wins for an id it declares, and the environment is read for an id it does not, so a scenario can supply a profile before a document exists without shadowing one the user wrote. [app-configuration §Configuration file](views/app-configuration.md#configuration-file) restricts profile ids to lowercase letters, digits and `-`, which is what keeps the derived variable an upper-cased spelling of the id. Both forms are the automation path, not a second configuration surface: neither is written by the panel, and neither changes what the document says. A host given one value serves a scripted purpose, where every launch it runs is the same model and a per-command argument would state the same name again.
 
 ## Session calls
 

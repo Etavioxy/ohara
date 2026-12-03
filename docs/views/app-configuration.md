@@ -13,7 +13,7 @@ The panel is one view with several sections. A section is a region of the same d
 
 | Section | Covers |
 | --- | --- |
-| Profiles | Model profiles, the selected profile, providers, nonsecret settings |
+| Profiles | Model profiles, providers, nonsecret settings |
 | Pi | Pi settings and resource loading |
 | Limits | Recursion, goal rounds, execution ceilings |
 | Tools | Catalog, bindings, prompt templates, Web Search reference |
@@ -32,13 +32,13 @@ Configuration is one TOML document. The panel edits it; the host reads it. There
 
 The host writes it on first run, when the data root has no configuration file. The defaults are compiled into the host rather than read from a template shipped beside it: a default is a product decision, not a resource the user can replace. A compiled default holds only values that are the same for every data root — a port, a limit, an enrolment the shell needs — and never one that differs per instance, because writing such a value would make the product decide something only the person can know. An existing file is never overwritten, and a file that fails to parse is reported rather than replaced with defaults. A file the host cannot read at all is the same failure with one more cause: permission it does not have, or a path that is not a regular file. The host reports it and does not start on compiled defaults, and the panel reports it rather than presenting an editable blank document, because either would replace with defaults the file it could not read.
 
-The document also names which profile a launch uses when the launch names none. `selected_profile` holds that profile's id; the Profiles section writes it, and so does the onboarding command's library step, and a launch that names no profile of its own resolves it per [pi-integration §Model profile resolution](../pi-integration.md#model-profile-resolution). Two surfaces edit one document through the same revision-checked save, so a save either lands on the revision it read or is refused — which is why neither surface is the only way to reach a profile. What the command's step asks and writes is [onboarding §The library](../onboarding.md#the-library).
+The document declares profiles and chooses none of them. Which one a launch uses is [pi-integration §Which profile a launch resolves](../pi-integration.md#which-profile-a-launch-resolves)' answer, because that is a launch outcome rather than a document fact. The Profiles section writes sections, and the onboarding command's library step writes them too; two surfaces edit one document through the same revision-checked save, so a save either lands on the revision it read or is refused — which is why neither surface is the only way to reach a profile. What the command's step asks and writes is [onboarding §The library](../onboarding.md#the-library).
 
-A document that selects nothing is a legal configuration, and it is the state a fresh data root is in: the host starts, serves and edits, and the absence is not among the failures a document can be reported for. What a launch does with a document that selects nothing is [pi-integration §Which profile a launch resolves](../pi-integration.md#which-profile-a-launch-resolves)' answer, because that is a launch outcome rather than a configuration fault. The selection is stated rather than derived from the section order or a reserved name, because a launch that used a profile the user did not choose would answer "which model am I paying for" with a guess.
+A document with no profile is a legal configuration, and it is the state a fresh data root is in: the host starts, serves and edits, and the absence is not among the failures a document can be reported for.
 
 A profile id is one or more lowercase letters, digits or `-`, not beginning or ending with `-`. The restricted grammar keeps the environment variable derived from an id (per [pi-integration §Model profile resolution](../pi-integration.md#model-profile-resolution)) an upper-cased spelling of the id rather than a re-encoded one. Nothing about the name makes a profile special: `default` is an id like any other, and a document that uses it has named no fallback.
 
-Which provider and model a data root uses is therefore not among the compiled defaults: it is a fact about the instance, the provider the person holds an account with, and a value compiled into the host would make every fresh data root claim a credential nobody has. First-run establishes an editable file, not a working model, and [onboarding](onboarding.md) is what supplies one.
+Which provider and model a data root uses is therefore not among the compiled defaults: it is a fact about the instance, the provider the person holds an account with, and a value compiled into the host would make every fresh data root claim a credential nobody has. First-run establishes an editable file, not a working model, and [onboarding](../onboarding.md) is what supplies one.
 
 First-run does not write a profile, and it does write the two input placeholders and the desktop shell's fixed application origin, `app://ohara`, under `[connection] trusted_client_origins`. A fresh data root has no other moment to say it, and the shell cannot say it for itself; why the origin has to be enrolled is [desktop-app §Credentials on ordinary requests](../desktop-app.md#credentials-on-ordinary-requests)' fact. Only that origin is seeded — an enrolment is a claim made on the user's behalf, and any other entry is one they did not make.
 
@@ -119,7 +119,6 @@ A binding whose command is unknown is rejected. A binding whose chord cannot be 
 
 ```typescript
 interface ConfigurationPayload {
-  selectedProfile?: string;
   profiles: { id: string; provider: string; model: string;
     settings: Record<string, unknown>; credentialRef: string }[];
   piSettings: Record<string, unknown>;
@@ -144,7 +143,7 @@ interface ConfigurationEdit {
 }
 ```
 
-Model settings and `piSettings` are checked against installed Pi/provider-supported schemas, not accepted as arbitrary extension code. Profile IDs are unique. `selectedProfile` is either absent or the id of one declared profile; an id naming no declared profile and an absent selection are different states, and only the first is an error. Integer resource limits use safe positive integers; `cpuCount` may be a positive finite fraction. Prices are finite nonnegative amounts in a stated currency. Missing profile prices mean unknown cost, not free calls. Unknown keys, duplicate profile IDs, invalid references and unsupported model capabilities produce field-level errors. Port is an integer in the valid nonzero TCP range. Trusted origins/public origin follow the explicit deployment rules in the connection protocol, not an arbitrary URL execution facility.
+Model settings and `piSettings` are checked against installed Pi/provider-supported schemas, not accepted as arbitrary extension code. Profile IDs are unique. Integer resource limits use safe positive integers; `cpuCount` may be a positive finite fraction. Prices are finite nonnegative amounts in a stated currency. Missing profile prices mean unknown cost, not free calls. Unknown keys, duplicate profile IDs, invalid references and unsupported model capabilities produce field-level errors. Port is an integer in the valid nonzero TCP range. Trusted origins/public origin follow the explicit deployment rules in the connection protocol, not an arbitrary URL execution facility.
 
 The editor presents effective values and provenance, including environment-backed settings when present. Read-only sources are labeled and cannot appear successfully saved. Initial setup collects explicit resource ceilings; any suggested values are visible user choices, not silently invented runtime limits. Provider-specific Web Search configuration uses its upstream schema in a protected referenced resource, not the model-profile credential field.
 
@@ -152,7 +151,7 @@ The editor presents effective values and provenance, including environment-backe
 
 Read responses include an immutable configuration revision. Save submits the expected revision and request ID. Conflict 409 preserves the local draft and shows current/proposed differences; reload or reapply is explicit. Navigation away preserves a nonsecret draft or prompts for its disposition. A successful save shows the new revision and which settings apply immediately, at the next call/input boundary, at settled session reconstruction or after host restart.
 
-Running calls retain their resolved configuration revision. Profile deletion cannot invalidate active pinned revisions. Deleting the selected profile clears the selection in the same save rather than leaving a selection that names nothing, because the alternative is a configuration the panel itself made invalid. Recursive-limit changes follow [rlm-runtime](../rlm-runtime.md). Settings requiring a new session wait for settlement rather than silently restarting work. A port change affects host restart; the current published origin remains valid until then. An unacknowledged save remains pending and is reconciled by the request identity it was recorded under, not repeated with a new identity after reconnect; [app-workspace](../app-workspace.md) owns how a pending request is found again.
+Running calls retain their resolved configuration revision. Profile deletion cannot invalidate active pinned revisions. A launch names the profile it runs, so a deletion leaves no selection to keep in step: the launch that named the deleted id fails and says which name the document no longer declares. Recursive-limit changes follow [rlm-runtime](../rlm-runtime.md). Settings requiring a new session wait for settlement rather than silently restarting work. A port change affects host restart; the current published origin remains valid until then. An unacknowledged save remains pending and is reconciled by the request identity it was recorded under, not repeated with a new identity after reconnect; [app-workspace](../app-workspace.md) owns how a pending request is found again.
 
 ## Credentials and permissions
 
@@ -180,4 +179,4 @@ The panel separates clear navigation/history, discard local drafts and reset lay
 
 ## Failure and observable behavior
 
-Offline views remain readable as stale metadata with mutation disabled. Unsupported capabilities explain which host cannot edit the field. Authorization loss removes secret/protected context and keeps only a safe unsaved-change notice. Tests cover stale revision, host switching with a draft, missing provider schema, deleted pinned profile, a document with no selected profile, a selection naming no declared section, unknown price, restart-only port settings, request reconciliation, a TOML parse error with its position, a duplicate shortcut chord and an unknown shortcut command. No configuration test equates a green form with a committed host record.
+Offline views remain readable as stale metadata with mutation disabled. Unsupported capabilities explain which host cannot edit the field. Authorization loss removes secret/protected context and keeps only a safe unsaved-change notice. Tests cover stale revision, host switching with a draft, missing provider schema, deleted pinned profile, a document declaring no profile, a launch naming an id the document does not declare, unknown price, restart-only port settings, request reconciliation, a TOML parse error with its position, a duplicate shortcut chord and an unknown shortcut command. No configuration test equates a green form with a committed host record.

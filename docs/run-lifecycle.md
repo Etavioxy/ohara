@@ -30,7 +30,8 @@ Run Executable and the workspace submit the same control actions to the host mod
 The executable is `ohara`. Each subcommand prints one JSON object on stdout, with one exception: a run that is talking to a person rather than to a caller prints text instead. [Output mode](#output-mode) states which is which.
 
 ```text
-ohara onboard [--non-interactive --accept-risk] [--mode <mode>] [--verify-only [--profile <id>]]
+ohara onboard [--non-interactive --accept-risk] [--mode <mode>]
+ohara verify  [--profile <id>] [--all] [--live]
 ohara start   --about-me <ref> --whither <ref> [--prompt <text>] [--profile <id>]
 ohara wake    <executionId> --prompt <text> [--expected-revision <n>]
 ohara stop    <executionId> [--expected-revision <n>]
@@ -70,6 +71,10 @@ interface ServeReport {
 `tool` resolves a catalog path and executes the managed CLI; [tool-execution §Invocation entry](tool-execution.md#invocation-entry) owns its resolution and authority rules, and `_` is the same subcommand without the prefix.
 
 `onboard` does not submit a control action: it writes configuration and verifies it. Its prompts, modes, resumability and verification step belong to [onboarding](onboarding.md).
+
+`verify` asks whether a profile the document already holds will work. It is not a control action and writes no run: it reads the document, resolves one profile, and reports what resolving it found. [onboarding §Verification](onboarding.md#verification) owns what a profile verification checks and what its costs are; this section owns only why it is its own subcommand rather than a flag on `onboard`.
+
+A verification is an action with its own object, so it is a subcommand. As a mode of `onboard` it could not do the thing it is for: an onboarding run is a sequence that converges on one profile it wrote, while the question a person asks when something is wrong is which of their profiles is broken. `verify` answers that question for any profile in the document, and for all of them at once. It also lets the answer be read without re-entering the flow that produced the configuration, which is the state a silent failure leaves a person in.
 
 Exit codes are `0` for an accepted request or a successful read, `2` for malformed arguments, `3` for an unavailable host, `4` for a revision conflict and `5` for a rejected action. A rejected action still prints its JSON body, so a caller distinguishes rejection from transport failure by exit code rather than by parsing prose.
 

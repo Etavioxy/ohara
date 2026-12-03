@@ -1,6 +1,6 @@
 # Onboarding
 
-> - **Document scope** — Defines the interactive `ohara onboard` command: its prompts, its verification step, its non-interactive mode and its resumability; the guidance path it presents belongs to [user-guide](user-guide.md), and the configuration it writes belongs to [app-configuration](views/app-configuration.md).
+> - **Document scope** — Defines the interactive `ohara onboard` command: its prompts, its verification step, its non-interactive mode and its resumability; the guidance path it presents belongs to [user-guide](user-guide.md), the configuration it writes belongs to [app-configuration](views/app-configuration.md), and the `ohara verify` subcommand that checks a written profile belongs here too.
 > - **Guided configuration** — Configuration is elicited by the system, not supplied by the user. A user who has just installed O'Hara cannot write a correct profile, so the command asks for each value and proves the result.
 > - **Guided, then verified** — Onboarding is not finished when the prompts end; it is finished when a real completion succeeds.
 > - **Resumable** — An interrupted onboarding resumes at the first incomplete step rather than starting over.
@@ -64,13 +64,13 @@ The catalog does not say which providers work with a key alone and which need a 
 
 Step 3 refuses a provider id the catalog does not contain, and step 5 refuses a model name `modelResolutionOf` does not resolve. Both refusals happen at the step that asked, name the value that was rejected, and leave the step reachable.
 
-The model refusal is the one that matters. A written profile the host cannot resolve is an explicit launch failure, so accepting an unknown name would finish setup and then fail the first real run, where nothing points back to setup as the cause. The same reason makes `--verify-only` insufficient for this failure: retrying cannot fix a name no provider serves, so the failure offers the model step again.
+The model refusal is the one that matters. A written profile the host cannot resolve is an explicit launch failure, so accepting an unknown name would finish setup and then fail the first real run, where nothing points back to setup as the cause. The same reason makes a verification insufficient for this failure: retrying cannot fix a name no provider serves, so the failure offers the model step again.
 
 A provider name the catalog does not contain is refused at step 3, before any credential is read, so a mistyped provider never leaves a credential file behind. The two refusals are separate because they are separate facts: one is about who serves the model at all, the other about whether this provider serves it.
 
 ## The library
 
-Step 2 lists every profile the document declares, marks the one `selected_profile` names, and says of each whether it can launch. It then asks what this run does, because a document holding a profile is not a document asking to be overwritten: a person with three providers configured opens this command to add a fourth.
+Step 2 lists every profile the document declares and says of each whether it can launch. It then asks what this run does, because a document holding a profile is not a document asking to be overwritten: a person with three providers configured opens this command to add a fourth.
 
 | Intent | Asks | Writes |
 | --- | --- | --- |
@@ -81,7 +81,7 @@ Step 2 lists every profile the document declares, marks the one `selected_profil
 
 `add` is the intent a run starts with, so a fresh data root reaches the provider list without being asked a question about profiles it does not have. The option that finishes at the library exists because a person who opened the command while already configured may have work to do that is not this.
 
-A profile whose model the catalog no longer serves is marked not launchable rather than called a broken document. It is written, incomplete, and repairable by `change` to its model; a selection naming no declared section is the different state the startup gate refuses.
+A profile whose model the catalog no longer serves is marked not launchable rather than called a broken document. It is written, incomplete, and repairable by `change` to its model; a launch naming an id the document does not declare is the different state the startup gate refuses.
 
 Renaming and removing live here because this surface is the one that collects credentials: a person correcting a stale or duplicated profile is already in the flow that decides which profile a launch uses, and requiring them to correct it by hand would put the file's structure out of reach of the command that writes it. Which surface may edit a section is [app-configuration §Configuration file](views/app-configuration.md#configuration-file)' fact, and it holds here too.
 
@@ -155,7 +155,11 @@ Step 6 is the one that matters. Onboarding sends one real completion to the chos
 interface OnboardingVerification {
   profileId: string;
   model: string;
-  outcome: "succeeded" | "failed";
+  /**
+   * `not_verified` is a rename, a removal or a run that finished at the library: it wrote the document
+   * and sent no call, so it may not report the success a completion defines.
+   */
+  outcome: "succeeded" | "failed" | "not_verified";
   /** Present when the call failed; the provider's own error, not a paraphrase. */
   error?: { code: string; message: string };
   latencyMs: number;
@@ -166,17 +170,27 @@ A failed verification does not roll back the configuration. The profile stays wr
 
 | Cause | Next action |
 | --- | --- |
-| The model name is one no provider serves | The model step again; `--verify-only` cannot fix a name that does not resolve |
-| Anything else — a rejected credential, a rate limit, an outage | `ohara onboard --verify-only`, which reuses the selected profile |
-
-```console
-$ ohara onboard --verify-only
-$ ohara onboard --verify-only --profile anthropic   # when nothing is selected
-```
-
-`--verify-only` verifies the selected profile, and `--profile <id>` names one instead. The flag exists because a failed verification leaves the profile written and unselected: the run that repairs it must therefore be able to name what it is repairing, or the repair has nothing to verify. A `--verify-only` with no selection and no name fails with the selection named, rather than picking a profile to test.
+| The model name is one no provider serves | The model step again; a verification cannot fix a name that does not resolve |
+| Anything else — a rejected credential, a rate limit, an outage | `ohara verify --profile <id>`, which checks that profile again |
 
 Reporting success without a successful completion would mean the user discovers the problem on their first real run, with no indication that setup was the cause.
+
+### What a verification costs
+
+A verification reaches one failure before it spends anything and one after. Resolving the profile — registering its provider, finding the model in what that provider serves, and reading the credential — reaches the `verification_unavailable` and `provider_not_configured` refusals with no call made. Only a profile that resolves is sent a completion, and that call is billable.
+
+The two halves are one command because the answer a person wants ("will this work") is only true of the whole. They are separate flags because the halves differ in what they spend: a check that resolves every profile in a document is free, and sending a completion to all of them is not.
+
+| Invocation | Resolves | Sends |
+| --- | --- | --- |
+| `ohara verify` | every profile the document declares | nothing |
+| `ohara verify --all --live` | every profile | one completion each |
+| `ohara verify --profile <id>` | that profile alone | nothing |
+| `ohara verify --profile <id> --live` | that profile | one completion |
+
+`--live` is what spends, and it is the caller's word for it rather than a default. An `onboard` run that reaches its own verification step sends one completion because it was asked to establish a working install: a run that wrote a profile and reported only that the profile resolves would call the install finished on evidence it never gathered. That completion is part of finishing, not a separate check the command performs.
+
+A verification reports what it found and changes nothing else. It does not write the profile, does not store a credential, and does not record progress: an onboarding record says whether the setup finished, and a check run afterwards is an event in the life of that configuration rather than a fact about the install.
 
 ### What the run prints
 
@@ -186,7 +200,7 @@ That object is what a redirected run prints. [run-lifecycle §Output mode](run-l
 
 ## Non-interactive mode
 
-Automation needs the same steps without prompts. Every value the interactive flow asks for has a flag.
+Automation needs the same steps without prompts. Every value the interactive flow collects has a flag; the one question a flag cannot answer is the naming question, which a non-interactive run refuses rather than guesses (§What it writes).
 
 ```console
 $ ohara onboard --non-interactive \
@@ -229,6 +243,10 @@ interface OnboardingProgress {
 }
 ```
 
+A record is resumable while it holds no `verify` step. The verification is what finishes onboarding, so its presence is the difference between a run that stopped partway and one that completed: reading a completed record as a resume point would resume a run that has nothing left to do.
+
+`interruptedAt` is not that judgement: it names the step a run stopped after, which a run killed by a signal or stopped by a refusal never writes. A resumption condition only the modelled interruption could satisfy would not resume the interruptions that happen.
+
 Progress is device-local and separate from the configuration it writes. Deleting the progress does not delete a profile; it only makes the next run ask again.
 
 ## What it writes
@@ -245,13 +263,15 @@ Onboarding writes the same configuration the panel edits, through the same revis
 | `inputs` | Offers to open the editor; writes only if the user saves |
 | `verify` | Nothing; it records the outcome and reports it |
 
-A run whose intent is `rename` writes the section's header and the `selected_profile` value when it named the renamed id; one whose intent is `remove` deletes the section and clears the selection when it named the removed id. Neither writes a credential, and neither asks a provider question — the values they would collect are already in the document.
+A run whose intent is `rename` writes the section's header; one whose intent is `remove` deletes the section. Neither writes a credential, and neither asks a provider question — the values they would collect are already in the document.
 
 The profile id is the one the run composes from the provider and the model, and the user may replace it. A composed id that another profile already holds is not silently suffixed: the run asks for a name instead, because a suffix states a relationship between two profiles that nobody chose. The id is a name for *this model in this configuration*, which is why it comes from the pair rather than from the provider alone — `deepseek` serves `deepseek-flash` and `deepseek-v4-pro` alike.
 
-Onboarding sets the document's `selected_profile` to the id it wrote, because the run it just verified is the one a launch that names no profile should use. It does so once the verification succeeds: a profile that failed verification stays written and unselected, so a later launch does not inherit a configuration this run already knows does not work.
+A run that composes an id the document already holds is a run whose section would rewrite another profile's values. Interactive runs ask for a name instead. A non-interactive run asks for nothing, so it refuses: `profile_id_taken` names the id it composed, and nothing is written. The composed id is a function of the provider and the model, so the two runs that collide hold the same pair — a script that needs a second section under the same model is editing an existing profile, which is `change`, not a second `add` under a name the command would have had to invent.
 
-A rename and a removal move the selection in the same write. Renaming the selected profile writes the new id into `selected_profile`; removing it clears `selected_profile`, because a selection naming a section that no longer exists is the contradiction [app-configuration §Configuration file](views/app-configuration.md#configuration-file) reserves a startup failure for, and the panel's own rule for deletion is the same.
+Onboarding writes no document-level selection. A document declares profiles and chooses none of them ([app-configuration §Configuration file](views/app-configuration.md#configuration-file)), so the command that writes sections writes no choice between them: a launch names the profile it runs.
+
+A rename and a removal touch one section. Renaming rewrites a header and leaves every value and every other section where it was; removing deletes a section and nothing else, because a profile is a document section rather than a pointer into one.
 
 A change of one field rewrites that field and nothing else: the section keeps its id, its other values and its position in the file. A change to a field other than the credential collects none, because the reference the profile keeps already names the value it would have asked for.
 
@@ -267,20 +287,20 @@ The configuration file holds the credential reference, never the value. The valu
 | Provider declares no `oauth` | The credential step offers the paste choice alone, and says the provider takes a key |
 | Provider not in the catalog | The provider step refuses it and names the nearest catalogued id |
 | Model not served by the provider | The model step refuses it and returns to that step, because a retry cannot fix a name no provider serves |
-| Verification failed for any other reason | Configuration stays written and inactive; `--verify-only` retries |
+| Verification failed for any other reason | Configuration stays written and inactive; `ohara verify --live` retries the call |
 | Interrupted | Resumes at the first incomplete step |
 | Profile that cannot launch | The library marks it and offers `change`; it is a repairable state, not a refusal |
 | Rename to an id the document declares | The name step refuses it, naming the profile that holds the id |
-| Rename or removal that would leave the selection naming nothing | The selection moves in the same write |
+| A name outside §Configuration file's grammar | The naming step refuses it and states the grammar, because a name the parser cannot read back is never written |
 
 ## Observable checks
 
 Checks use a stub provider, so no check makes a billable call.
 
-A completed onboarding leaves one profile written and selected, and reports the verification outcome. A failed verification leaves that profile inactive and unselected, and does not report success. `--non-interactive` without `--accept-risk` fails with that flag named. An interrupted run resumes at the first incomplete step. A credential is never present in the written configuration file, in stdout, or in the progress record. A credential written by onboarding is read in preference to an environment variable of the same reference.
+A completed onboarding leaves one profile written, and reports the verification outcome. A failed verification leaves that profile inactive, and does not report success. `--non-interactive` without `--accept-risk` fails with that flag named. An interrupted run resumes at the first incomplete step. A credential is never present in the written configuration file, in stdout, or in the progress record. A credential written by onboarding is read in preference to an environment variable of the same reference.
 
 The refusals are checked at the step that asks. A provider id absent from `cataloguedProviders()` is refused before a credential is read, and a model name `modelResolutionOf` does not resolve is refused before the configuration is written, so neither leaves a profile the host would fail to launch.
 
-The library is checked for the interests the other intents could break: a run that adds a profile leaves the profiles already declared byte-for-byte, a rename rewrites one header and no value, and a removal of the selected profile clears `selected_profile` in the same write. A document with no profile reaches the provider step without a question about profiles, and a document with one is never read as a request to replace it.
+The library is checked for the interests the other intents could break: a run that adds a profile leaves the profiles already declared byte-for-byte, a rename rewrites one header and no value, and a removal deletes one section and no other. A document with no profile reaches the provider step without a question about profiles, and a document with one is never read as a request to replace it.
 
 The output contract is checked against the stream, not the flag. A run with stdout attached to a terminal prints no JSON object, and a run with stdout redirected prints nothing but one.

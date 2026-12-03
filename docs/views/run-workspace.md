@@ -113,10 +113,9 @@ interface MainDisplay {
   title?: string;
 }
 type NewRunReadiness =
-  | { kind: "ready"; host: string; profile: ResolvedProfile;
+  | { kind: "ready"; host: string; profiles: ResolvedProfile[];
       aboutMe: string; whither: string }
-  | { kind: "no_selection"; next: string }
-  | { kind: "broken_selection"; selectedId: string; next: string }
+  | { kind: "no_profile"; next: string }
   | { kind: "unavailable"; reason: string; next: string };
 interface ResolvedProfile { id: string; provider: string; model: string }
 interface WorkspaceViewModel {
