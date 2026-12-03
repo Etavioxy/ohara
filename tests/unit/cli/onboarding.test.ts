@@ -147,7 +147,8 @@ describe("onboarding", () => {
     // reason the text was kept rather than dropped.
     expect(report).toContain("401 unauthorized");
     expect(report).toContain("[redacted]");
-    expect(result.nextCommand).toContain("--verify-only");
+    // A failed completion is retried by the check rather than by re-entering the flow.
+    expect(result.nextCommand).toBe("ohara onboard");
   });
 
   it("reports the retry command when verification failed, without re-asking", async () => {
@@ -162,7 +163,8 @@ describe("onboarding", () => {
 
     // §Failure and recovery: "Verification failed | Configuration stays written and
     // inactive; `--verify-only` retries".
-    expect(result.nextCommand).toContain("--verify-only");
+    // A failed completion is retried by the check rather than by re-entering the flow.
+    expect(result.nextCommand).toBe("ohara onboard");
   });
 
   it("verifies an already-written profile without asking again", async () => {
@@ -175,24 +177,53 @@ describe("onboarding", () => {
       verify: async () => {
         callCount.push("verified");
       },
-    }).verifyOnly("anthropic-claude-sonnet-4-5");
+    }).verify({ profileId: "anthropic-claude-sonnet-4-5", live: true });
 
-    expect(result.outcome).toBe("succeeded");
+    // `--live`, so this is the completion: `docs/onboarding.md` §What a verification costs — "Only a
+    // profile that resolves is sent a completion, and that call is billable."
+    expect(result).toMatchObject({ outcome: "succeeded" });
     expect(callCount).toEqual(["verified"]);
   });
 
-  it("refuses a verify-only run that names no profile", async () => {
+  it("resolves without sending anything when --live is absent", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    await service(dataRoot).complete(answers);
+    const callCount: string[] = [];
+
+    const result = await service(dataRoot, {
+      verify: async () => {
+        callCount.push("verified");
+      },
+    }).verify({ profileId: "anthropic-claude-sonnet-4-5", live: false });
+
+    // §What a verification costs: resolving "reaches the `verification_unavailable` and
+    // `provider_not_configured` refusals with no call made". Nothing is spent, and nothing is claimed.
+    expect(result).toMatchObject({ outcome: "resolved" });
+    expect(callCount).toEqual([]);
+  });
+
+  it("checks every declared profile when no name is given", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    await service(dataRoot).complete(answers);
+
+    const reports = await service(dataRoot).verify({ live: false });
+
+    expect(Array.isArray(reports)).toBe(true);
+    expect((reports as { profileId: string }[]).map((report) => report.profileId))
+      .toEqual(["anthropic-claude-sonnet-4-5"]);
+  });
+
+  it("refuses a check on a document that declares no profile", async () => {
     const dataRoot = await root();
     seedConfiguration(dataRoot);
 
-    const result = await service(dataRoot).verifyOnly("");
+    const result = await service(dataRoot).verify({ live: false });
 
-    // §Verification: the flag is required, because a document declares profiles and chooses none. The
-    // refusal names the flag rather than picking a profile to test — `credential_unavailable` would send
-    // the user to install a secret for a profile nobody named.
-    expect(result.outcome).toBe("failed");
-    expect(result.error?.code).toBe("profile_missing");
-    expect(result.error?.message).toContain("--profile");
+    // `docs/views/app-configuration.md` §Configuration file makes a document with no profile legal, and
+    // the check says what is missing rather than calling the document broken.
+    expect(result).toMatchObject({ outcome: "failed", error: { code: "profile_missing" } });
   });
 
   it("prefers the credential it wrote over an environment variable of the same name", async () => {
@@ -599,9 +630,9 @@ describe("verifying a named profile", () => {
       verify: async (profile) => { seen.push(profile.model); },
     });
 
-    const report = await verifying.verifyOnly("deepseek-flash");
+    const report = await verifying.verify({ profileId: "deepseek-flash", live: true });
 
-    expect(report.outcome).toBe("succeeded");
+    expect(report).toMatchObject({ outcome: "succeeded" });
     expect(seen).toEqual(["deepseek-flash"]);
   });
 
@@ -610,11 +641,10 @@ describe("verifying a named profile", () => {
     seedConfiguration(dataRoot);
     await service(dataRoot).complete({ provider: "deepseek", model: "deepseek-flash", credential: "k" });
 
-    const report = await service(dataRoot).verifyOnly("absent");
+    const report = await service(dataRoot).verify({ profileId: "absent", live: false });
 
-    expect(report.outcome).toBe("failed");
-    expect(report.error?.code).toBe("profile_missing");
-    expect(report.error?.message).toContain("absent");
+    expect(report).toMatchObject({ outcome: "failed", error: { code: "profile_missing" } });
+    expect((report as { error: { message: string } }).error.message).toContain("absent");
   });
 });
 

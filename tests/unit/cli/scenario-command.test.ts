@@ -14,6 +14,7 @@ function dependencies(overrides: Partial<CliDependencies> = {}): CliDependencies
     tool: async () => ({ exitCode: 0, stdout: "{}" }),
     scenario: async () => ({}),
     onboard: async () => ({}),
+    verify: async () => ({}),
     extension: async () => ({}),
     ...overrides,
   };

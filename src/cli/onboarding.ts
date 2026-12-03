@@ -150,16 +150,18 @@ export interface OnboardingProgress {
  * The verification outcome, in the shape `docs/onboarding.md` §Verification declares
  * (`OnboardingVerification`) plus the retry command the failure section requires.
  *
- * `not_verified` is the third case, and it is not a synonym for success: a run that renamed, removed or
- * finished wrote the document and sent no call. `docs/onboarding.md`: "Reporting success without a
- * successful completion would mean the user discovers the problem on their first real run, with no
- * indication that setup was the cause." A report that called itself `succeeded` after writing only a
- * section name would say the document was proven to work when nothing was asked to run.
+ * Two of the four cases are about acts that sent no call, and neither is a synonym for success.
+ * `not_verified` is a run that renamed, removed or finished: it wrote the document. `resolved` is
+ * `ohara verify` without `--live`: the profile was registered, its model found and its credential read,
+ * and nothing was asked to run. `docs/onboarding.md`: "Reporting success without a successful completion
+ * would mean the user discovers the problem on their first real run, with no indication that setup was
+ * the cause." A report that called either one `succeeded` would say the configuration was proven to work
+ * on evidence nobody gathered.
  */
 export interface OnboardingVerification {
   profileId: string;
   model: string;
-  outcome: "succeeded" | "failed" | "not_verified";
+  outcome: "succeeded" | "failed" | "not_verified" | "resolved";
   error?: { code: string; message: string };
   latencyMs: number;
   /** The command that retries verification without re-entering the answers. */
@@ -505,41 +507,59 @@ export class OnboardingService {
     if (stored === undefined) {
       return this.#failed("credential_unavailable", "The credential for the configured profile is unavailable.");
     }
-    return this.#verifyAndReport({ profileId: profileId, provider: answers.provider, model: answers.model, credential: stored });
+    // This is the completion that finishes the install: `docs/onboarding.md` §Verification — "Onboarding
+    // is not finished when the prompts end; it is finished when a real completion succeeds."
+    return this.#verifyAndReport(
+      { profileId: profileId, provider: answers.provider, model: answers.model, credential: stored },
+      true,
+    );
   }
 
   /**
-   * Re-runs only the verification step.
+   * Checks whether a declared profile works, and reports what resolving it found.
    *
-   * §Failure and recovery: "`--verify-only` retries". The answers come from the
-   * configuration that is already written, so nothing is asked again.
+   * `docs/onboarding.md` §What a verification costs gives the two halves: resolving a profile reaches the
+   * registration and catalog refusals with no call made, and only a resolved profile is sent the billable
+   * completion that `live` asks for. §Verification adds that the check "does not write the profile, does
+   * not store a credential, and does not record progress" — the install finished or it did not, and who
+   * looked afterwards is not a fact about it.
    *
-   * `profileId` is the `--profile <id>` flag: §Verification — "`--verify-only` verifies the selected
-   * profile named by `--profile <id>`. The flag is required rather than a fallback, because there is no
-   * document-level selection to fall back on: a check that guessed would answer "what am I repairing" with
-   * an inference.
+   * `profileId` names one profile; its absence checks every profile the document declares.
    */
-  async verifyOnly(profileId: string): Promise<OnboardingVerification> {
+  async verify(
+    options: { profileId?: string; live: boolean },
+  ): Promise<OnboardingVerification | OnboardingVerification[]> {
     const document = this.#configuration.read();
-    // A document this host cannot read has no profile in it, and `profile_missing` would send the user
-    // to run an onboarding that writes over the file it could not read. The two failures are different
-    // facts and the message says which.
+    // A document this host cannot read has no profile in it, and `profile_missing` would send the user to
+    // an onboarding that writes over the file it could not read.
     if (document.unreadable !== undefined) {
       return this.#failed(
         "configuration_invalid",
         `The configuration document cannot be read: ${document.unreadable}`,
       );
     }
-    // No fallback to a profile of the document's choosing: §Which profile a launch resolves makes the name
-    // the caller's input, so a check that picked one would answer "what am I verifying" with the inference
-    // this contract removed.
-    if (profileId.length === 0) {
+
+    if (options.profileId !== undefined && options.profileId.length > 0) {
+      return options.live ? this.verifyNamed(options.profileId) : this.#resolveNamed(options.profileId);
+    }
+
+    const declared = this.declaredProfiles();
+    if (declared.length === 0) {
       return this.#failed(
         "profile_missing",
-        "No profile was named. Name one with `--profile <id>`, or run `ohara onboard` to write the first.",
+        "The document declares no profile. Run `ohara onboard` to write the first.",
       );
     }
-    return this.verifyNamed(profileId);
+    const reports: OnboardingVerification[] = [];
+    for (const profile of declared) {
+      const report = options.live
+        ? await this.verifyNamed(profile.profileId)
+        : this.#resolveNamed(profile.profileId);
+      // The array is one answer per profile, so a failure in one is a row rather than the end of the
+      // walk: §Failure and recovery separates "which profiles are broken" from "this run failed".
+      reports.push(await report);
+    }
+    return reports;
   }
 
   /**
@@ -577,13 +597,11 @@ export class OnboardingService {
   }
 
   /**
-   * Verifies one named profile, whether or not the document selects it.
+   * Resolves one named profile and sends it the completion.
    *
-   * `docs/onboarding.md` §Verification: "`--verify-only` verifies the selected profile, and `--profile <id>`
-   * names one instead. The flag exists because a failed verification leaves the profile written and
-   * unselected: the run that repairs it must therefore be able to name what it is repairing, or the repair
-   * has nothing to verify." A change makes the same need: it writes a field of a profile that is not
-   * necessarily the selected one, and the call that proves it has to reach that profile.
+   * `docs/onboarding.md` §What a verification costs: "Only a profile that resolves is sent a completion,
+   * and that call is billable." The name is the caller's input rather than a document preference, which is
+   * what lets a check reach a profile other than the one an install last wrote.
    */
   async verifyNamed(profileId: string): Promise<OnboardingVerification> {
     const document = this.#configuration.read();
@@ -598,9 +616,64 @@ export class OnboardingService {
     if (credential === undefined) {
       return this.#failed("credential_unavailable", "The credential for the configured profile is unavailable.");
     }
+    // A check, not a step: `ohara verify` reports whether this profile works and records nothing.
     return this.#verifyAndReport(
       { profileId, provider: profile.provider, model: profile.model, credential },
+      false,
     );
+  }
+
+  /**
+   * Resolves one named profile without sending anything.
+   *
+   * `docs/onboarding.md` §What a verification costs: resolving "reaches the `verification_unavailable` and
+   * `provider_not_configured` refusals with no call made", so this half is free and is what a bare
+   * `ohara verify` runs. A profile that resolves is reported as such rather than as a success: no model
+   * spoke, and §Verification reserves success for a completion that succeeded.
+   */
+  async #resolveNamed(profileId: string): Promise<OnboardingVerification> {
+    const document = this.#configuration.read();
+    if (document.unreadable !== undefined) {
+      return this.#failed("configuration_invalid", `The configuration document cannot be read: ${document.unreadable}`);
+    }
+    const profile = this.declaredProfiles().find((candidate) => candidate.profileId === profileId);
+    if (profile === undefined) {
+      return this.#failed("profile_missing", `The document declares no profile named ${profileId}.`);
+    }
+    const credential = this.#credentials.resolve(profile.credentialRef, this.#options.environment);
+    if (credential === undefined) {
+      return this.#failed(
+        "credential_unavailable",
+        `The credential ${profile.credentialRef} for ${profileId} is unavailable.`,
+        { profileId, model: profile.model },
+      );
+    }
+    // Resolution is the whole check: registering the provider, finding the model on what it serves, and
+    // reading the credential are the three facts that decide whether a completion could be sent at all.
+    // The model is asked of the same resolution a launch makes, so a name no provider serves is reported
+    // here rather than only when `--live` reaches the network.
+    const resolution = providerRegistrationOf(profile.provider, this.#options.environment);
+    if (!resolution.ok) {
+      return this.#failed(
+        "provider_not_configured",
+        `${profile.provider} is not configured on this host.`,
+        { profileId, model: profile.model },
+      );
+    }
+    if ((await modelResolutionOf(resolution, profile.model)) !== "resolved") {
+      return this.#failed(
+        "verification_unavailable",
+        `${profile.model} is not served by ${profile.provider}, so no completion could be sent.`,
+        { profileId, model: profile.model },
+      );
+    }
+    return {
+      profileId,
+      model: profile.model,
+      outcome: "resolved",
+      latencyMs: 0,
+      nextCommand: `ohara verify --profile ${profileId} --live`,
+    };
   }
 
   /**
@@ -638,6 +711,15 @@ export class OnboardingService {
    */
   async #verifyAndReport(
     profile: { profileId: string; provider: string; model: string; credential: string },
+    /**
+     * Whether this completion decides whether onboarding finished.
+     *
+     * `docs/onboarding.md` §What a verification costs: "It does not write the profile, does not store a
+     * credential, and does not record progress." A run of `ohara verify` asks whether a profile works; it
+     * is an event in the life of a configuration rather than a fact about the install, so it may not move
+     * the record `resumeStep` reads.
+     */
+    recordsProgress: boolean,
   ): Promise<OnboardingVerification> {
     const startedAt = Date.now();
     try {
@@ -659,13 +741,19 @@ export class OnboardingService {
         outcome: "failed",
         error: { code: (code ?? "verification_failed").trim(), message: (rest.join(":") || message).trim() },
         latencyMs: Date.now() - startedAt,
-        nextCommand: "ohara onboard --verify-only",
+        // A profile that did not resolve is not a repair this command knows: the model step is, and only
+        // an onboarding run reaches it.
+        nextCommand: "ohara onboard",
       };
-      this.#writeProgress({ completedStepIds: [...this.progress().completedStepIds.filter((id) => id !== "verify")], updatedAt: this.#now() });
+      if (recordsProgress) {
+        this.#writeProgress({ completedStepIds: [...this.progress().completedStepIds.filter((id) => id !== "verify")], updatedAt: this.#now() });
+      }
       return this.#lastReport;
     }
-    const completed = this.progress().completedStepIds;
-    this.#writeProgress({ completedStepIds: [...new Set([...completed, "verify"])], updatedAt: this.#now() });
+    if (recordsProgress) {
+      const completed = this.progress().completedStepIds;
+      this.#writeProgress({ completedStepIds: [...new Set([...completed, "verify"])], updatedAt: this.#now() });
+    }
     this.#lastReport = {
       profileId: profile.profileId,
       model: profile.model,
@@ -689,10 +777,18 @@ export class OnboardingService {
     return this.#lastReport;
   }
 
-  #failed(code: string, message: string): OnboardingVerification {
+  /**
+   * A refusal, with the profile it is about when there is one.
+   *
+   * An onboarding run that refuses a value has written nothing, so it has no profile to name. A check of a
+   * named profile does: "which one is broken" is the question `ohara verify` was added to answer, and a
+   * report that dropped the id would answer it with a message about a model the reader has to match back
+   * to a section by eye.
+   */
+  #failed(code: string, message: string, subject?: { profileId: string; model: string }): OnboardingVerification {
     this.#lastReport = {
-      profileId: "",
-      model: "",
+      profileId: subject?.profileId ?? "",
+      model: subject?.model ?? "",
       outcome: "failed",
       error: { code, message },
       latencyMs: 0,

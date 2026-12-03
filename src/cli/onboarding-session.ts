@@ -244,6 +244,19 @@ function printOutcome(
   if (report.outcome === "succeeded") {
     write(style.ok("Connected"));
     write(`  ${style.muted("The profile is written and a real call succeeded.")}`);
+  } else if (report.outcome === "resolved") {
+    // `docs/onboarding.md` §What a verification costs: resolving alone reaches the registration and catalog
+    // refusals with no call made, so it is a real answer to "could this be launched" that is not "it works".
+    // Reporting it as a failure would send a person to repair a credential no provider has refused.
+    write(style.ok("Resolvable"));
+    write(`  ${style.muted("The provider, the model and the credential all resolve; no call was sent.")}`);
+    if (report.nextCommand !== undefined) {
+      write("");
+      write(style.heading("Next"));
+      write(`  ${style.accent(report.nextCommand)}`);
+      write(`  ${style.muted("Sends the completion that proves it.")}`);
+    }
+    return;
   } else {
     write(style.fail("Not connected"));
     // §Verification: "A failed verification does not roll back the configuration. The profile stays written
@@ -329,16 +342,46 @@ function printChanged(
  * The provider is taken rather than read from the report: an outcome carries the model it asked about,
  * and the message a person needs names both halves of what was verified.
  */
-export function reportVerifyOnly(options: {
+/**
+ * Prints what a check found, for one profile or for every profile the document declares.
+ *
+ * A verification writes nothing, so it does not print what an onboarding run prints: no "Written" block and
+ * no secrets path, because `docs/onboarding.md` §What a verification costs has it "does not write the
+ * profile, does not store a credential". What it prints is the answer it set out to get — whether each named
+ * profile resolves, and, when `--live` sent one, whether the model answered.
+ */
+export function reportVerify(options: {
   terminal: SessionTerminal;
   style: TerminalStyle;
-  report: OnboardingVerification;
-  dataRoot: string;
-  provider: string;
+  reports: readonly OnboardingVerification[];
+  live: boolean;
 }): void {
   const write = (text: string): void => { options.terminal.output.write(`${text}\n`); };
   write("");
-  printOutcome(options.style, write, options.report, options.provider, options.report.model, options.dataRoot);
+  options.reports.forEach((report, index) => {
+    if (index > 0) write("");
+    const heading = options.reports.length > 1
+      ? `${report.profileId}  ${options.style.muted(report.model)}`
+      : `${report.profileId} / ${report.model}`;
+    write(options.style.heading(heading));
+    if (report.outcome === "succeeded") {
+      write(`  ${options.style.ok("Connected")}  ${options.style.muted(`a real call answered in ${report.latencyMs}ms`)}`);
+    } else if (report.outcome === "resolved") {
+      // §What a verification costs: resolving reaches the registration and catalog refusals "with no call
+      // made". Reporting it as a failure would send a person to repair a credential no provider refused.
+      write(`  ${options.style.ok("Resolvable")}  ${options.style.muted("the provider, the model and the credential all resolve")}`);
+    } else {
+      write(`  ${options.style.fail("Not connected")}`);
+      if (report.error !== undefined) write(`  ${options.style.fail(report.error.message)}`);
+      else if (report.error === undefined && report.outcome === "failed") {
+        write(`  ${options.style.muted("The profile could not be checked.")}`);
+      }
+    }
+  });
+  if (!options.live && options.reports.some((report) => report.outcome === "resolved")) {
+    write("");
+    write(options.style.muted("No call was sent. `--live` sends one completion per profile."));
+  }
 }
 
 /**

@@ -310,7 +310,8 @@ describe("the interactive session", () => {
     expect(drawn).toContain("the provider rejected the credential");
     expect(drawn).not.toContain("invalid_api_key");
     expect(drawn).toContain("Written");
-    expect(drawn).toContain("ohara onboard --verify-only");
+    // The retry is the check, which reports the same failure without re-entering the flow.
+    expect(drawn).toContain("ohara onboard");
     // The object is what a redirected run prints; a person reading the terminal gets the report.
     expect(drawn).not.toContain('"outcome"');
     expect(drawn).not.toContain('"profileId"');

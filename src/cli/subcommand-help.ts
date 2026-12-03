@@ -30,6 +30,10 @@ export const SUBCOMMANDS = {
     usage: "start --profile <id> --about-me <ref> --whither <ref> [--prompt <text>]",
     summary: "Starts a run from the two input documents and prints its control outcome",
   },
+  verify: {
+    usage: "verify [--profile <id>] [--all] [--live]",
+    summary: "Checks whether a declared profile resolves, and optionally sends one completion",
+  },
   wake: {
     usage: "wake <executionId> --prompt <text> [--expected-revision <n>]",
     summary: "Delivers another instruction to a run that is waiting",
@@ -55,7 +59,7 @@ export const SUBCOMMANDS = {
     summary: "Starts the headless host in the foreground and prints its endpoint once ready",
   },
   onboard: {
-    usage: "onboard [--non-interactive --accept-risk] [--mode <mode>] [--verify-only]",
+    usage: "onboard [--non-interactive --accept-risk] [--mode <mode>]",
     summary: "Records a provider credential and verifies it",
   },
   tool: {

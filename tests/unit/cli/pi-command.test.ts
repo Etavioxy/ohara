@@ -17,6 +17,7 @@ function dependencies(overrides: Partial<CliDependencies> = {}): CliDependencies
     tool: async () => ({ exitCode: 0, stdout: "{}" }),
     scenario: async () => ({}),
     onboard: async () => ({}),
+    verify: async () => ({ profileId: "default", model: "m", outcome: "resolved", latencyMs: 0 }),
     extension: async () => ({ state: "available" }),
     ...overrides,
   };

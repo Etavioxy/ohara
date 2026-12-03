@@ -13,6 +13,20 @@ import type { ExtensionOperation } from "../pi/extensions.js";
 import { helpRequestOf, subcommandHelp, subcommandHelpFor } from "./subcommand-help.js";
 import { profileRefFor } from "./configured-profile.js";
 
+/**
+ * Whether a verification report carries a failure.
+ *
+ * `docs/onboarding.md` §Verification: a failed profile is a rejected action, not an accepted one with a sad
+ * field inside. A check of every profile is one answer per profile, so any failed row fails the run.
+ */
+function reportsFailed(report: Record<string, unknown>): boolean {
+  const reports = Array.isArray(report["reports"]) ? report["reports"] : [report];
+  return reports.some((candidate) => {
+    const outcome = (candidate as { outcome?: unknown }).outcome;
+    return outcome === "failed";
+  });
+}
+
 export interface CliRequest {
   requestId: string;
   action: Record<string, unknown>;
@@ -20,7 +34,7 @@ export interface CliRequest {
 }
 
 /**
- * How much onboarding asks, and whether it only re-checks an existing profile.
+ * How much onboarding asks.
  *
  * `docs/onboarding.md` §Modes: "`manual` is an alias of `advanced`." The alias is
  * resolved to one value here rather than at each call site, because two names for
@@ -30,7 +44,6 @@ export type OnboardingMode = "quickstart" | "manual" | "local";
 
 export interface OnboardOptions {
   mode: OnboardingMode;
-  verifyOnly: boolean;
   nonInteractive: boolean;
   /**
    * Whether this run is talking to a person rather than to a caller.
@@ -66,6 +79,22 @@ export interface OnboardOptions {
   acceptRisk?: boolean;
 }
 
+/**
+ * What `ohara verify` asks for.
+ *
+ * `docs/onboarding.md` §What a verification costs gives the flags: naming no profile checks every profile
+ * the document declares, and `live` is what sends the billable completion rather than resolving alone.
+ */
+export interface VerifyOptions {
+  /** One profile to check; absent means every profile the document declares. */
+  profile?: string;
+  /** Whether to check every declared profile, which is the default when no name is given. */
+  all: boolean;
+  /** Whether to send the completion. Resolving alone spends nothing. */
+  live: boolean;
+  interactiveOutput?: boolean;
+}
+
 export interface CliDependencies {
   /**
    * Whether stdout is a terminal, as the caller that owns the stream sees it.
@@ -92,6 +121,13 @@ export interface CliDependencies {
    * action: it writes configuration and verifies it."
    */
   onboard(options: OnboardOptions): Promise<Record<string, unknown>>;
+  /**
+   * Checks whether a declared profile works.
+   *
+   * `docs/run-lifecycle.md` §Run Executable: "It is not a control action and writes no run: it reads the
+   * document, resolves one profile, and reports what resolving it found."
+   */
+  verify(options: VerifyOptions): Promise<Record<string, unknown>>;
   status(executionId: string): Promise<Record<string, unknown>>;
   serve(options: { port?: number }): Promise<Record<string, unknown>>;
   /** Exports a backup bundle to a local directory. */
@@ -455,6 +491,34 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
             return fail(EXIT_CODES.malformed, "malformed_arguments", `pi does not have the operation: ${operation ?? ""}`);
         }
       }
+      case "verify": {
+        // `docs/onboarding.md` §What a verification costs: naming no profile checks every profile the
+        // document declares, and `--live` is what spends — the caller's word for it rather than a default.
+        const profile = takeFlag(rest, "--profile");
+        const live = rest.includes("--live");
+        const all = rest.includes("--all");
+        if (all && profile !== undefined) {
+          return fail(
+            EXIT_CODES.malformed,
+            "malformed_arguments",
+            "--all checks every declared profile; --profile names one, so the two cannot be combined",
+          );
+        }
+        const interactiveOutput = dependencies.stdoutIsTerminal === true;
+        const report = await dependencies.verify({
+          ...(profile === undefined ? {} : { profile }),
+          all,
+          live,
+          ...(interactiveOutput ? { interactiveOutput: true } : {}),
+        });
+        // §Output mode: a person who asked "does this work" is a person, so the text goes to the terminal
+        // and the object stays for a caller. A resolved profile that was asked to go live and could not is
+        // a failure of the run, which is why the exit code follows the report rather than the command.
+        return {
+          exitCode: reportsFailed(report) ? EXIT_CODES.rejected : EXIT_CODES.accepted,
+          stdout: interactiveOutput ? "" : JSON.stringify(report),
+        };
+      }
       case "onboard": {
         const rawMode = takeFlag(rest, "--mode") ?? "local";
         // "`manual` is an alias of `advanced`" and `local` is the default; anything
@@ -470,8 +534,6 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         }
         const nonInteractive = rest.includes("--non-interactive");
         const acceptRisk = rest.includes("--accept-risk");
-        const verifyOnly = rest.includes("--verify-only");
-        const profile = takeFlag(rest, "--profile");
         const provider = takeFlag(rest, "--provider");
         const model = takeFlag(rest, "--model");
         const credentialEnv = takeFlag(rest, "--credential-env");
@@ -515,12 +577,10 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
 
         const outcome = await dependencies.onboard({
           mode,
-          verifyOnly,
           nonInteractive,
           ...(interactiveOutput ? { interactiveOutput: true } : {}),
           ...(provider === undefined ? {} : { provider }),
           ...(model === undefined ? {} : { model }),
-          ...(profile === undefined ? {} : { profile }),
           ...(credentialStdin ? { credentialStdin: true } : {}),
           ...(credentialEnv === undefined ? {} : { credentialEnv }),
           ...(acceptRisk ? { acceptRisk: true } : {}),

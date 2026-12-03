@@ -26,7 +26,7 @@ import { declaredProfileIdsOf } from "./configuration-text.js";
 import { startupConfigurationFailure } from "./configuration-gate.js";
 import { resolveWorkspaceAssets } from "./workspace-assets.js";
 import { prepareAgentPathEntry, interpreterScriptOf } from "./agent-path-entry.js";
-import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions } from "./run-executable.js";
+import { runExecutable, EXIT_CODES, type CliDependencies, type CliRequest, type OnboardOptions, type VerifyOptions } from "./run-executable.js";
 import type { ExtensionOperation } from "../pi/extensions.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
 import { AuditLog } from "../storage/audit-log.js";
@@ -2639,34 +2639,6 @@ const dependencies: CliDependencies = {
       },
     });
 
-    if (options.verifyOnly) {
-      // §Verification: `--profile <id>` names the profile to check. The flag is required because there is no
-      // document-level selection to fall back on, and the refusal names the flag rather than picking one.
-      const report = await service.verifyOnly(options.profile ?? "");
-      // `docs/run-lifecycle.md` §Output mode: stdout decides, a flag does not. A person who ran only the
-      // check is still a person, so the text goes to the terminal and the object stays for a caller. The
-      // caller that holds the stream decides which: this only prints when it was told to.
-      if (options.interactiveOutput === true) {
-        const { reportVerifyOnly } = await import("./onboarding-session.js");
-        const { createStyle, colourWanted } = await import("./terminal-style.js");
-        // The provider comes from the profile that was verified, not from the selection: `--profile` checks
-        // the profile it names, which is not necessarily the selected one, and printing the selected
-        // profile's provider beside another profile's model would name two halves of two different
-        // profiles. The report carries the id it verified, so that is what this looks up.
-        const verifiedId = report.profileId;
-        const providerOfVerified = verifiedId.length > 0
-          ? (configuredProfile(dataRoot(), verifiedId)?.provider ?? options.provider ?? "")
-          : options.provider ?? "";
-        reportVerifyOnly({
-          terminal: { input: process.stdin, output: process.stdout },
-          style: createStyle({ colour: colourWanted(process.stdout, process.env) }),
-          report,
-          dataRoot: dataRoot(),
-          provider: providerOfVerified,
-        });
-      }
-      return { ...report };
-    }
     // §Resumability: "An interrupted run resumes at the first incomplete step." The
     // resuming happens inside `complete`, which reads the progress record and skips the
     // steps already in it — the record outlives the process that wrote it, so a second
@@ -2682,10 +2654,6 @@ const dependencies: CliDependencies = {
           model: options.model ?? "",
           credential,
           mode: options.mode,
-          // §Non-interactive: "Every value the interactive flow asks for has a flag." The interactive flow
-          // asks for a profile name when the composed one is taken, so a script needs the flag that answers
-          // it — without this, a collision was a dead end no flag could escape.
-          ...(options.profile === undefined ? {} : { profileId: options.profile }),
         }),
       };
     }
@@ -2719,6 +2687,53 @@ const dependencies: CliDependencies = {
         style: createStyle({ colour: colourWanted(toTerminal, process.env) }),
       }),
     };
+  },
+
+  /**
+   * Checks whether a declared profile works, and reports what resolving it found.
+   *
+   * `docs/run-lifecycle.md` §Run Executable: "`verify` asks whether a profile the document already holds
+   * will work. It is not a control action and writes no run." `docs/onboarding.md` §What a verification
+   * costs owns the difference `--live` makes: resolving is free, and only a resolved profile is sent the
+   * billable completion.
+   */
+  async verify(options: VerifyOptions) {
+    const { OnboardingService } = await import("./onboarding.js");
+    const service = new OnboardingService({
+      dataRoot: dataRoot(),
+      environment: process.env,
+      // The same completion a launch makes, through the runtime `provider-target.ts` builds from the same
+      // registration. A verification that used a second construction would prove a different path works.
+      verify: async (profile) => {
+        const { runtime, model } = await verificationTargetOf(profile, process.env);
+        const message = await runtime.completeSimple(model, {
+          messages: [{ role: "user", content: "Reply with the single word: ready", timestamp: Date.now() }],
+        });
+        if (message.stopReason === "error") {
+          throw new Error(`verification_failed: ${message.errorMessage ?? "the provider reported an error"}`);
+        }
+      },
+    });
+
+    // `--all` and a bare run both check the document, and both answer with one row per profile. Only a
+    // named profile is a single answer, which is what `--profile` asked for.
+    const report = await service.verify({
+      ...(options.profile === undefined ? {} : { profileId: options.profile }),
+      live: options.live,
+    });
+    const reports = Array.isArray(report) ? report : [report];
+
+    if (options.interactiveOutput === true) {
+      const { reportVerify } = await import("./onboarding-session.js");
+      const { createStyle, colourWanted } = await import("./terminal-style.js");
+      reportVerify({
+        terminal: { input: process.stdin, output: process.stdout },
+        style: createStyle({ colour: colourWanted(process.stdout, process.env) }),
+        reports,
+        live: options.live,
+      });
+    }
+    return { reports };
   },
 
   async scenario(options: { packId: string; seed: string; port?: number }) {

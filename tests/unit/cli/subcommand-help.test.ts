@@ -59,6 +59,9 @@ function dependencies(): { port: CliDependencies; called: string[] } {
       async onboard() {
         return record("onboard", { profileId: "default", outcome: "succeeded" });
       },
+      async verify() {
+        return record("verify", { profileId: "default", outcome: "resolved" });
+      },
       async extension() {
         return record("extension", { state: "available" });
       },

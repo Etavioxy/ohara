@@ -33,6 +33,9 @@ function dependencies(overrides: Partial<CliDependencies> = {}): CliDependencies
     async scenario() {
       return { origin: "http://127.0.0.1:4100", workspaceUrl: "http://127.0.0.1:4100/#pair=x" };
     },
+    async verify() {
+      return {};
+    },
     async onboard() {
       return { profileId: "default", outcome: "succeeded" };
     },

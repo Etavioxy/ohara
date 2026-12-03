@@ -33,6 +33,9 @@ function dependencies(overrides: Partial<CliDependencies> = {}): CliDependencies
     async scenario() {
       return { origin: "http://127.0.0.1:4100", workspaceUrl: "http://127.0.0.1:4100/#pair=x" };
     },
+    async verify() {
+      return { profileId: "default", model: "m", outcome: "resolved", latencyMs: 0 };
+    },
     async onboard() {
       return { profileId: "default", outcome: "succeeded" };
     },
@@ -60,10 +63,10 @@ describe("ohara onboard", () => {
     expect(result.exitCode).toBe(EXIT_CODES.accepted);
   });
 
-  it("passes the mode and the verify-only step through", async () => {
+  it("passes the mode through and no longer carries a check", async () => {
     const seen: unknown[] = [];
     const result = await runExecutable(
-      ["onboard", "--mode", "manual", "--verify-only"],
+      ["onboard", "--mode", "manual"],
       dependencies({
         async onboard(options) {
           seen.push(options);
@@ -73,7 +76,8 @@ describe("ohara onboard", () => {
     );
 
     expect(result.exitCode).toBe(EXIT_CODES.accepted);
-    expect(seen).toEqual([{ mode: "manual", verifyOnly: true, nonInteractive: false }]);
+    // `docs/run-lifecycle.md` §Run Executable: a check is `ohara verify`, not a mode of this command.
+    expect(seen).toEqual([{ mode: "manual", nonInteractive: false }]);
   });
 
   it("refuses a mode the contract does not list, naming the ones it accepts", async () => {
@@ -102,7 +106,7 @@ describe("ohara onboard", () => {
 
     // "`manual` is an alias of `advanced`" — the two name one mode, so a caller using
     // either gets the same behaviour rather than a rejected value.
-    expect(seen).toEqual([{ mode: "manual", verifyOnly: false, nonInteractive: false }]);
+    expect(seen).toEqual([{ mode: "manual", nonInteractive: false }]);
   });
 
   it("requires --accept-risk in non-interactive mode and names the flag", async () => {
