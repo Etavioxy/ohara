@@ -431,6 +431,16 @@ export class OnboardingService {
       );
     }
     const profileId = naming.profileId;
+    // `docs/views/app-configuration.md` §Configuration file states the grammar every id obeys, and a name
+    // that broke it would be written as a header the parser cannot read back — reported as "the document
+    // could not be written", which sends the caller looking at the file rather than at the name it supplied.
+    // `renameProfile` already refuses on the same rule; this is the other door into the same document.
+    if (!isProfileId(profileId)) {
+      return this.#failed(
+        "profile_id_invalid",
+        `${profileId} is not a profile id: lowercase letters, digits and dashes, not beginning or ending with a dash.`,
+      );
+    }
 
     // The model is the other value that can be refused, and it is refused here for the same reason: a name
     // no provider serves is known before the credential is stored, so neither refusal leaves a secret behind.

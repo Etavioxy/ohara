@@ -241,7 +241,14 @@ export function profileIdFrom(provider: string, model: string): string {
   return normalized.length > 0 ? normalized : "profile";
 }
 
-/** Whether a name is one the document's grammar accepts, as §Configuration file states it. */
+/**
+ * Whether a name is one the document's grammar accepts, as §Configuration file states it.
+ *
+ * The rule is the document's and nothing more: "one or more lowercase letters, digits or `-`, not beginning
+ * or ending with `-`". A doubled dash is legal under that sentence, and refusing it here would reject an id
+ * the contract declares valid — the environment variable derived from an id is an upper-cased spelling of it
+ * either way, which is the only thing the restriction exists to protect.
+ */
 export function isProfileId(value: string): boolean {
-  return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(value) && !value.includes("--");
+  return /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(value);
 }

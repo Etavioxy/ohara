@@ -81,8 +81,14 @@ describe("whether a name is one the grammar accepts", () => {
     expect(isProfileId("-leading")).toBe(false);
     expect(isProfileId("trailing-")).toBe(false);
     expect(isProfileId("Upper")).toBe(false);
-    expect(isProfileId("with--gap")).toBe(false);
     expect(isProfileId("")).toBe(false);
+  });
+
+  it("accepts a doubled dash, which the stated grammar allows", () => {
+    // §Configuration file: "one or more lowercase letters, digits or `-`, not beginning or ending with `-`".
+    // A doubled dash satisfies that sentence, and the only thing the restriction exists to protect — the
+    // environment variable derived from the id being an upper-cased spelling of it — holds either way.
+    expect(isProfileId("with--gap")).toBe(true);
   });
 });
 

@@ -539,6 +539,23 @@ describe("the profile id a run composes", () => {
     expect(await service(dataRoot).declaredProfiles().map((profile) => profile.profileId)).toEqual(["work"]);
   });
 
+  it("refuses a name the document's grammar excludes, before writing it", async () => {
+    // `docs/views/app-configuration.md` §Configuration file gives every id one grammar. A name outside it is
+    // written as a header the parser cannot read back, so the run reported "the configuration document could
+    // not be written" — a message about the file, for a defect in the name the caller supplied.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    const report = await service(dataRoot).complete({
+      provider: "deepseek", model: "deepseek-flash", credential: "k", profileId: "Some Name",
+    });
+
+    expect(report.outcome).toBe("failed");
+    expect(report.error?.code).toBe("profile_id_invalid");
+    expect(report.error?.message).toContain("Some Name");
+    expect(await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8")).not.toContain("Some Name");
+  });
+
   it("refuses a second profile whose composed id is taken rather than numbering it", async () => {
     // A suffix states a relationship between two profiles that nobody chose. The service refuses so the
     // session can ask for a name; naming it `deepseek-flash-2` would answer a question the person was

@@ -222,6 +222,7 @@ const STEP_REFUSALS = new Set([
   "model_missing",
   "model_not_served",
   "profile_id_taken",
+  "profile_id_invalid",
   "configuration_invalid",
   // A `--verify-only` with nothing selected and no name: §Verification — "fails with the selection named,
   // rather than picking a profile to test." It wrote and verified nothing, so printing "Configuration is
