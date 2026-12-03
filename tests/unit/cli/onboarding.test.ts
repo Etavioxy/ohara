@@ -271,21 +271,22 @@ describe("resuming a real interrupted run", () => {
  * identically. The bind is the one value a mode decides, so it is what the check reads.
  */
 describe("the profile one run writes", () => {
-  it("names the section after the provider and selects it", async () => {
-    // `docs/onboarding.md` §What it writes: "The profile id is the one the step writes: the provider's
-    // id when the document has no other profile". And "Onboarding also sets the document's
-    // `selected_profile` to the id it wrote, because the run it just verified is the one a launch that
-    // names no profile should use." Read through the parser, so what is checked is the document the
-    // host sees rather than the text a writer happened to produce.
+  it("names the section after the provider and model, and selects it", async () => {
+    // `docs/onboarding.md` §What it writes: "The id is a name for *this model in this configuration*, which
+    // is why it comes from the pair rather than from the provider alone — `deepseek` serves `deepseek-flash`
+    // and `deepseek-v4-pro` alike." And "Onboarding also sets the document's `selected_profile` to the id it
+    // wrote, because the run it just verified is the one a launch that names no profile should use." Read
+    // through the parser, so what is checked is the document the host sees rather than the text a writer
+    // happened to produce.
     const dataRoot = await root();
     seedConfiguration(dataRoot);
 
     await service(dataRoot).complete(answers);
 
     const parsed = parseToml(await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8")).value;
-    expect(parsed["selected_profile"]).toBe("anthropic");
+    expect(parsed["selected_profile"]).toBe("anthropic-claude-sonnet-4-5");
     const profiles = parsed["profiles"] as Record<string, Record<string, unknown>> | undefined;
-    expect(profiles?.["anthropic"]).toMatchObject({
+    expect(profiles?.["anthropic-claude-sonnet-4-5"]).toMatchObject({
       provider: "anthropic",
       model: "claude-sonnet-4-5",
       credential_ref: "ohara://credential/anthropic",
@@ -334,7 +335,7 @@ describe("the mode decides what is asked", () => {
     const configuration = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
     expect(configuration).toContain('bind = "configurable"');
     // And the rest of the document survives: the mode changes one line, not the file.
-    expect(configuration).toContain("[profiles.anthropic]");
+    expect(configuration).toContain("[profiles.anthropic-claude-sonnet-4-5]");
     expect(configuration).toContain("[limits]");
   });
 });
@@ -417,5 +418,165 @@ describe("writing the connection bind", () => {
     expect(replaceConnectionBind(text, "loopback")).toBe(
       "[connection]\nport = 4511\nbind = \"loopback\"\n\n[appearance]\n",
     );
+  });
+});
+
+/**
+ * A second `add` on a data root that has already finished one.
+ *
+ * `docs/onboarding.md` §Resumability: "An interrupted run resumes at the first incomplete step." The
+ * record exists to resume an interruption, and a run that finished left none. Treating a completed record
+ * as a resume point made the second `add` skip its own credential step and verify with the first run's
+ * key, so the value the person pasted was collected, reported as stored, and thrown away.
+ */
+describe("a second add after a finished run", () => {
+  it("stores the credential the second run collected rather than the first run's", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    await service(dataRoot).complete({ ...answers, credential: "first-key" });
+
+    const report = await service(dataRoot).complete({
+      ...answers,
+      model: "claude-opus-4-5",
+      credential: "second-key",
+    });
+
+    expect(report.outcome).toBe("succeeded");
+    // The value this run was handed, not the one the first run left behind. Reading the store after the
+    // second run is the check: the earlier behaviour stored `first-key`, verified with it, and reported a
+    // profile whose credential nobody had entered.
+    expect(new CredentialStore(dataRoot).resolve("ohara://credential/anthropic", {})).toBe("second-key");
+  });
+
+  it("verifies with the credential that run collected", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    const seen: string[] = [];
+    // The verifier is where the difference shows even when the store is not read back: a run that skipped
+    // its credential step sends whatever the store already held.
+    const verifying = (): OnboardingService => new OnboardingService({
+      dataRoot,
+      environment: {},
+      verify: async (profile) => { seen.push(profile.credential); },
+    });
+
+    await verifying().complete({ ...answers, credential: "first-key" });
+    await verifying().complete({ ...answers, model: "claude-opus-4-5", credential: "second-key" });
+
+    expect(seen).toEqual(["first-key", "second-key"]);
+  });
+
+  it("does not append the step to a record the finished run already holds", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    const first = service(dataRoot);
+    await first.complete(answers);
+
+    // The finished run's record stays what it was: a second `add` writes its own profile and does not
+    // rewrite the record of the run before it.
+    expect(first.progress().completedStepIds).toEqual([
+      "data-root", "library", "provider", "credential", "model", "verify",
+    ]);
+  });
+});
+
+/**
+ * `docs/onboarding.md` §What it writes: "The profile id is the one the run composes from the provider and
+ * the model, and the user may replace it. A composed id that another profile already holds is not silently
+ * suffixed: the run asks for a name instead."
+ *
+ * The composed id names *this model in this configuration*, which is `deepseek-flash` rather than
+ * `deepseek`, because one provider serves several models and a provider-named section says only which
+ * account it uses.
+ */
+describe("the profile id a run composes", () => {
+  it("names the model, not the provider alone", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    await service(dataRoot).complete({ provider: "deepseek", model: "deepseek-flash", credential: "k" });
+
+    const report = await service(dataRoot).declaredProfiles().map((profile) => profile.profileId);
+    expect(report).toEqual(["deepseek-flash"]);
+  });
+
+  it("takes a name the caller confirmed over the composed one", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    await service(dataRoot).complete({
+      provider: "deepseek", model: "deepseek-flash", credential: "k", profileId: "work",
+    });
+
+    expect(await service(dataRoot).declaredProfiles().map((profile) => profile.profileId)).toEqual(["work"]);
+  });
+
+  it("refuses a second profile whose composed id is taken rather than numbering it", async () => {
+    // A suffix states a relationship between two profiles that nobody chose. The service refuses so the
+    // session can ask for a name; naming it `deepseek-flash-2` would answer a question the person was
+    // never asked, and the name would outlive the reason it was given.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    await service(dataRoot).complete({ provider: "deepseek", model: "deepseek-flash", credential: "k" });
+
+    const report = await service(dataRoot).complete({
+      provider: "deepseek", model: "deepseek-flash", credential: "k2",
+    });
+
+    expect(report.outcome).toBe("failed");
+    expect(report.error?.code).toBe("profile_id_taken");
+    // And it wrote nothing: a refusal at the naming step leaves the document as it found it.
+    expect(await service(dataRoot).declaredProfiles().map((profile) => profile.profileId)).toEqual(["deepseek-flash"]);
+  });
+
+  it("accepts two models of one provider under their own composed ids", async () => {
+    // The case the composition exists for: one account, two models, and the ids say which model each
+    // section is instead of which provider they share.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+
+    await service(dataRoot).complete({ provider: "deepseek", model: "deepseek-flash", credential: "k" });
+    const second = await service(dataRoot).complete({ provider: "deepseek", model: "deepseek-v4-pro", credential: "k" });
+
+    expect(second.outcome).toBe("succeeded");
+    expect(await service(dataRoot).declaredProfiles().map((profile) => profile.profileId))
+      .toEqual(["deepseek-flash", "deepseek-v4-pro"]);
+  });
+});
+
+/**
+ * `docs/onboarding.md` §Verification: "`--verify-only` verifies the selected profile, and `--profile <id>`
+ * names one instead. The flag exists because a failed verification leaves the profile written and
+ * unselected: the run that repairs it must therefore be able to name what it is repairing."
+ */
+describe("verifying a named profile", () => {
+  it("verifies the one the caller named rather than the selected one", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    await service(dataRoot).complete({ provider: "deepseek", model: "deepseek-flash", credential: "k" });
+
+    const seen: string[] = [];
+    const verifying = new OnboardingService({
+      dataRoot,
+      environment: {},
+      verify: async (profile) => { seen.push(profile.model); },
+    });
+
+    const report = await verifying.verifyOnly("deepseek-flash");
+
+    expect(report.outcome).toBe("succeeded");
+    expect(seen).toEqual(["deepseek-flash"]);
+  });
+
+  it("fails with the id named when the document declares no such profile", async () => {
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    await service(dataRoot).complete({ provider: "deepseek", model: "deepseek-flash", credential: "k" });
+
+    const report = await service(dataRoot).verifyOnly("absent");
+
+    expect(report.outcome).toBe("failed");
+    expect(report.error?.code).toBe("profile_missing");
+    expect(report.error?.message).toContain("absent");
   });
 });

@@ -30,6 +30,7 @@ import { modelResolutionOf, providerRegistrationOf } from "../pi/provider-config
 import {
   declaredProfileIdsOf,
   isProfileId,
+  profileIdFrom,
   removeProfileIn,
   renameProfileIn,
   replaceConnectionBind,
@@ -202,6 +203,10 @@ export class OnboardingService {
       return {
         completedStepIds: parsed.completedStepIds ?? [],
         ...(parsed.skippedStepIds === undefined ? {} : { skippedStepIds: parsed.skippedStepIds }),
+        // Carried, not dropped: whether a run was interrupted is the difference between a record that
+        // resumes and one that only reports. A reader that lost the field made every finished run look
+        // resumable, which is how a second `add` came to skip its own credential step.
+        ...(parsed.interruptedAt === undefined ? {} : { interruptedAt: parsed.interruptedAt }),
         updatedAt: parsed.updatedAt ?? this.#now(),
       };
     } catch {
@@ -327,11 +332,16 @@ export class OnboardingService {
 
   async complete(answers: OnboardingAnswers): Promise<OnboardingVerification> {
     // §Resumability: "An interrupted run resumes at the first incomplete step and shows
-    // what is already configured." So the run starts from what is already recorded: a
-    // fresh list here would make every resume restart and the progress record a lie
-    // about work that was already done.
-    const stepIds = [...this.progress().completedStepIds];
-    const skippedIds = [...(this.progress().skippedStepIds ?? [])];
+    // what is already configured." The record exists to resume an *interruption*: a run that finished
+    // left none, so its record is not a resume point for the next run.
+    //
+    // Reading the record unconditionally made the second `add` on a finished data root skip its own
+    // credential step — the id was already in the list — so the key the person pasted was collected,
+    // reported as stored, and discarded, and the verification that followed used the first run's key.
+    // The person was told their credential was written while the file still held someone else's.
+    const resuming = this.progress().interruptedAt !== undefined;
+    const stepIds = resuming ? [...this.progress().completedStepIds] : [];
+    const skippedIds = resuming ? [...(this.progress().skippedStepIds ?? [])] : [];
     // `docs/onboarding.md:162`: "a step that was skipped is recorded as skipped rather
     // than as completed". The two lists stay apart because they are different facts — a
     // resume finishes at the first step that is neither, and a panel that showed them as
@@ -440,7 +450,14 @@ export class OnboardingService {
           : `${answers.provider} does not serve ${answers.model}; did you mean ${nearest}?`,
       );
     }
-    const profileId = this.#profileIdFor(answers);
+    const naming = this.#profileIdFor(answers);
+    if (!naming.ok) {
+      return this.#failed(
+        "profile_id_taken",
+        `${naming.taken} is already a profile id in this document. Run again and name this profile something else.`,
+      );
+    }
+    const profileId = naming.profileId;
     const saved = this.#writeProfile({
       profileId,
       provider: answers.provider,
@@ -485,8 +502,14 @@ export class OnboardingService {
    *
    * §Failure and recovery: "`--verify-only` retries". The answers come from the
    * configuration that is already written, so nothing is asked again.
+   *
+   * `profileId` is the `--profile <id>` flag: §Verification — "`--verify-only` verifies the selected
+   * profile, and `--profile <id>` names one instead. The flag exists because a failed verification leaves
+   * the profile written and unselected: the run that repairs it must therefore be able to name what it is
+   * repairing, or the repair has nothing to verify." A failed run leaves nothing selected, so a repair
+   * that could only read the selection could not repair the run that failed.
    */
-  async verifyOnly(): Promise<OnboardingVerification> {
+  async verifyOnly(profileId?: string): Promise<OnboardingVerification> {
     const document = this.#configuration.read();
     // A document this host cannot read has no profile in it, and `profile_missing` would send the user
     // to run an onboarding that writes over the file it could not read. The two failures are different
@@ -497,6 +520,9 @@ export class OnboardingService {
         `The configuration document cannot be read: ${document.unreadable}`,
       );
     }
+    // A named profile is verified whether or not the document selects it, which is the whole reason the
+    // flag exists. The selection is consulted only for a run that names none.
+    if (profileId !== undefined && profileId.length > 0) return this.verifyNamed(profileId);
     const profile = selectedProfileOf(document.value);
     if (profile.kind !== "selected") {
       // §Configuration file: selecting nothing is legal, so the honest sentence names what is missing
@@ -669,24 +695,27 @@ export class OnboardingService {
   }
 
   /**
-   * The section id this run writes.
+   * The section id this run writes, or a refusal when the composed one is taken.
    *
-   * §What it writes: "the provider's id when the document has no other profile, and a name the user
-   * confirms otherwise, because two providers configured side by side cannot both be `anthropic`". The
-   * answer wins over the derivation because it is the one the user confirmed; a run that supplies none
-   * gets the provider's id, which is right whenever no other profile holds it.
+   * §What it writes: "The profile id is the one the run composes from the provider and the model, and the
+   * user may replace it. A composed id that another profile already holds is not silently suffixed: the run
+   * asks for a name instead, because a suffix states a relationship between two profiles that nobody
+   * chose."
+   *
+   * The answer wins over the derivation because it is the one the user confirmed. A run that supplies none
+   * gets the composed id — `deepseek-flash`, not `deepseek`, because one provider serves several models and
+   * a provider-named section says only which account it uses.
    */
-  #profileIdFor(answers: OnboardingAnswers): string {
-    if (answers.profileId !== undefined && answers.profileId.length > 0) return answers.profileId;
+  #profileIdFor(answers: OnboardingAnswers): { ok: true; profileId: string } | { ok: false; taken: string } {
     const document = this.#configuration.read();
     const declared = document.unreadable === undefined ? declaredProfileIdsOf(document.value) : [];
-    // Every other profile is one the document already holds, so a provider id already in that list would
-    // collide with it. Suffixing rather than failing keeps a second run on the same provider advancing:
-    // the user reconfigures that provider, and the contradictory id was never theirs.
-    if (!declared.includes(answers.provider)) return answers.provider;
-    let counter = 2;
-    while (declared.includes(`${answers.provider}-${counter}`)) counter += 1;
-    return `${answers.provider}-${counter}`;
+    const profileId = answers.profileId !== undefined && answers.profileId.length > 0
+      ? answers.profileId
+      : profileIdFrom(answers.provider, answers.model);
+    // Numbering one instead would write a name the person was never asked about, and the number would
+    // outlive the reason it was given — a `-2` left behind says two things are alike when only their
+    // provider is.
+    return declared.includes(profileId) ? { ok: false, taken: profileId } : { ok: true, profileId };
   }
 
   /**

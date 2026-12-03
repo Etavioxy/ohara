@@ -26,6 +26,7 @@
 import type { AuthEvent, AuthPrompt } from "@earendil-works/pi-ai";
 import { cataloguedModels, cataloguedProvider, cataloguedProviderEntries, nearestCataloguedModel, servesModel } from "../pi/model-catalog.js";
 import { ONBOARDING_STEPS, type OnboardingService, type OnboardingStep, type OnboardingVerification, type ProfileSection } from "./onboarding.js";
+import { isProfileId, profileIdFrom } from "./configuration-text.js";
 import { readHiddenLine, HiddenInputCancelled } from "./hidden-input.js";
 import { ChoiceCancelled, readChoice, type ChoiceCandidate } from "./choice.js";
 import { createStyle, type TerminalStyle } from "./terminal-style.js";
@@ -137,6 +138,14 @@ export async function runOnboardingSession(options: OnboardingSessionOptions): P
   const model = await askModel(options, style, provider);
   if (model === undefined) return stopped(style, write, "Model", options.service);
 
+  // §What it writes: "The profile id is the one the run composes from the provider and the model, and the
+  // user may replace it. A composed id that another profile already holds is not silently suffixed: the run
+  // asks for a name instead, because a suffix states a relationship between two profiles that nobody chose."
+  // The question is asked here rather than inside the service because the answer is the person's: a service
+  // that could only refuse would leave the run with nothing to do about it.
+  const profileId = await askProfileId(options, style, provider, model);
+  if (profileId === undefined) return stopped(style, write, "Model", options.service);
+
   // §Flow step 5 offers the two files and records the step as passed rather than done: "Opening is not
   // writing, so this step records skipped". The files are seeded by the host's first run, so what is
   // offered here is their location, not a prompt for content.
@@ -152,6 +161,7 @@ export async function runOnboardingSession(options: OnboardingSessionOptions): P
   const report = await options.service.complete({
     provider,
     model,
+    profileId,
     // A sign-in wrote its own credential through the provider's flow, and the service is told that rather
     // than handed the access token back: re-writing the token would drop the refresh token beside it.
     ...(credential.kind === "signed-in"
@@ -529,6 +539,41 @@ function readLine(input: SessionTerminal["input"], output: SessionTerminal["outp
     input.on("data", onData);
     input.resume?.();
   });
+}
+
+/**
+ * The name this run writes, asked only when the composed one is already taken.
+ *
+ * §What it writes: "The profile id is the one the run composes from the provider and the model, and the user
+ * may replace it. A composed id that another profile already holds is not silently suffixed: the run asks
+ * for a name instead."
+ *
+ * A document without a collision is not asked anything: the composed id is the answer, and a question whose
+ * default is right for everyone who has not been here before is a question that costs a keystroke to say
+ * "yes" to. A collision is the one case where the composed name cannot be the answer.
+ */
+async function askProfileId(
+  options: OnboardingSessionOptions,
+  style: TerminalStyle,
+  provider: string,
+  model: string,
+): Promise<string | undefined> {
+  const write = (text: string): void => { options.terminal.output.write(`${text}\n`); };
+  const composed = profileIdFrom(provider, model);
+  const declared = options.service.declaredProfiles().map((profile) => profile.profileId);
+  if (!declared.includes(composed)) return composed;
+
+  write("");
+  write(`  ${style.muted(`${composed} is already a profile id in this document. This one needs its own name.`)}`);
+  // The refusal repeats until the answer is one the document can hold, rather than falling back to a
+  // number: the run asked precisely because a name nobody chose would be wrong.
+  for (;;) {
+    const typed = (await askText(options.terminal, "  Name this profile: ")).trim();
+    if (isProfileId(typed) && !declared.includes(typed)) return typed;
+    write(`  ${style.fail(isProfileId(typed)
+      ? `${typed} is already a profile id in this document.`
+      : "A profile name is lowercase letters, digits and dashes, and may not begin or end with a dash.")}`);
+  }
 }
 
 /**

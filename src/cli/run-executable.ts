@@ -46,6 +46,14 @@ export interface OnboardOptions {
   /** Present for a non-interactive run, which cannot prompt for them. */
   provider?: string;
   model?: string;
+  /**
+   * Names the profile `--verify-only` checks, instead of the selected one.
+   *
+   * `docs/onboarding.md` §Verification: "`--verify-only` verifies the selected profile, and `--profile <id>`
+   * names one instead. The flag exists because a failed verification leaves the profile written and
+   * unselected: the run that repairs it must therefore be able to name what it is repairing."
+   */
+  profile?: string;
   /** Reads the credential from standard input, so it never appears in the process table. */
   credentialStdin?: boolean;
   /** Names an existing environment variable holding the credential. */
@@ -453,6 +461,7 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         const nonInteractive = rest.includes("--non-interactive");
         const acceptRisk = rest.includes("--accept-risk");
         const verifyOnly = rest.includes("--verify-only");
+        const profile = takeFlag(rest, "--profile");
         const provider = takeFlag(rest, "--provider");
         const model = takeFlag(rest, "--model");
         const credentialEnv = takeFlag(rest, "--credential-env");
@@ -501,6 +510,7 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
           ...(interactiveOutput ? { interactiveOutput: true } : {}),
           ...(provider === undefined ? {} : { provider }),
           ...(model === undefined ? {} : { model }),
+          ...(profile === undefined ? {} : { profile }),
           ...(credentialStdin ? { credentialStdin: true } : {}),
           ...(credentialEnv === undefined ? {} : { credentialEnv }),
           ...(acceptRisk ? { acceptRisk: true } : {}),

@@ -390,3 +390,102 @@ describe("changing one field", () => {
     expect(text).toContain('model = "claude-sonnet-4-5"');
   });
 });
+
+/**
+ * `docs/onboarding.md` §What it writes: "The profile id is the one the run composes from the provider and the
+ * model, and the user may replace it. A composed id that another profile already holds is not silently
+ * suffixed: the run asks for a name instead, because a suffix states a relationship between two profiles
+ * that nobody chose."
+ */
+describe("naming the profile a run writes", () => {
+  /** Types the provider, key and model an add run asks for, stopping where the name is decided. */
+  async function answerAddUntilVerification(
+    fake: ReturnType<typeof terminal>,
+    dataRoot: string,
+  ): Promise<void> {
+    await fake.until("What should this run do?");
+    fake.send("\r");
+    await fake.until("Choose a provider:");
+    for (const character of "anthropic") fake.send(character);
+    fake.send("\r");
+    await fake.until("How do you want to authenticate?");
+    for (const character of "paste") fake.send(character);
+    fake.send("\r");
+    await fake.until("Paste the key:");
+    fake.send("sk-value\r");
+    await fake.until("Choose a model:");
+    for (const character of "claude-sonnet-4-5") fake.send(character);
+    fake.send("\r");
+    void dataRoot;
+  }
+
+  it("does not ask for a name the document does not already hold", async () => {
+    // A first profile has no collision, and the composed id is the answer. A question whose default is
+    // right for everyone who has not been here before is a keystroke spent saying "yes" to it.
+    const dataRoot = await root();
+    const fake = terminal();
+    const run = session(dataRoot, fake);
+    await answerAddUntilVerification(fake, dataRoot);
+
+    await run;
+    expect(fake.written()).not.toContain("Name this profile:");
+    expect(await readFile(join(dataRoot, "config.toml"), "utf8"))
+      .toContain("[profiles.anthropic-claude-sonnet-4-5]");
+  });
+
+  /** Rewrites the seeded section to the id an `anthropic/claude-sonnet-4-5` run would compose. */
+  async function seedTakenId(dataRoot: string): Promise<void> {
+    const path = join(dataRoot, "config.toml");
+    const seeded = await readFile(path, "utf8");
+    const taken = seeded
+      .replace("[profiles.default]", "[profiles.anthropic-claude-sonnet-4-5]")
+      .replace('selected_profile = "default"', 'selected_profile = "anthropic-claude-sonnet-4-5"');
+    // Asserted rather than assumed: a case whose fixture silently failed to create the collision would
+    // ask no question, wait forever, and fail for a reason that has nothing to do with the rule it checks.
+    expect(taken).toContain("[profiles.anthropic-claude-sonnet-4-5]");
+    await writeFile(path, taken, "utf8");
+  }
+
+  it("asks for one when the composed id is taken, and writes the answer", async () => {
+    const dataRoot = await root();
+    // The document already holds the id this run would compose: `SERVED_PROFILE` is the pair the run picks.
+    await configured(dataRoot);
+    await seedTakenId(dataRoot);
+    const fake = terminal();
+    const run = session(dataRoot, fake);
+    await answerAddUntilVerification(fake, dataRoot);
+
+    await fake.until("Name this profile:");
+    for (const character of "work") fake.send(character);
+    fake.send("\r");
+
+    await run;
+    const text = await readFile(join(dataRoot, "config.toml"), "utf8");
+    expect(text).toContain("[profiles.work]");
+    // And no numbered copy: the suffix was never written, which is the whole point of asking.
+    expect(text).not.toContain("anthropic-claude-sonnet-4-5-2");
+  });
+
+  it("repeats the question rather than accepting a taken or malformed name", async () => {
+    const dataRoot = await root();
+    await configured(dataRoot);
+    await seedTakenId(dataRoot);
+    const fake = terminal();
+    const run = session(dataRoot, fake);
+    await answerAddUntilVerification(fake, dataRoot);
+
+    await fake.until("Name this profile:");
+    // A name the document's grammar refuses, then one another section already holds, then a usable one.
+    for (const character of "Not Valid") fake.send(character);
+    fake.send("\r");
+    await fake.until("lowercase letters");
+    for (const character of "anthropic-claude-sonnet-4-5") fake.send(character);
+    fake.send("\r");
+    await fake.until("is already a profile id in this document.");
+    for (const character of "second") fake.send(character);
+    fake.send("\r");
+
+    await run;
+    expect(await readFile(join(dataRoot, "config.toml"), "utf8")).toContain("[profiles.second]");
+  });
+});

@@ -2627,23 +2627,29 @@ const dependencies: CliDependencies = {
     });
 
     if (options.verifyOnly) {
-      const report = await service.verifyOnly();
+      // §Verification: `--profile <id>` names the profile to check instead of the selected one, because a
+      // failed verification leaves the profile written and unselected and the repair has to reach it.
+      const report = await service.verifyOnly(options.profile);
       // `docs/run-lifecycle.md` §Output mode: stdout decides, a flag does not. A person who ran only the
       // check is still a person, so the text goes to the terminal and the object stays for a caller. The
       // caller that holds the stream decides which: this only prints when it was told to.
       if (options.interactiveOutput === true) {
         const { reportVerifyOnly } = await import("./onboarding-session.js");
         const { createStyle, colourWanted } = await import("./terminal-style.js");
-        // The provider comes from the document rather than from the report: an outcome carries the model
-        // it asked about, and the sentence a reader needs names both halves of what was verified.
-        const document = new ConfigurationFileService(dataRoot()).read();
-        const selection = document.unreadable === undefined ? selectedProfileOf(document.value) : undefined;
+        // The provider comes from the profile that was verified, not from the selection: `--profile` checks
+        // the profile it names, which is not necessarily the selected one, and printing the selected
+        // profile's provider beside another profile's model would name two halves of two different
+        // profiles. The report carries the id it verified, so that is what this looks up.
+        const verifiedId = report.profileId;
+        const providerOfVerified = verifiedId.length > 0
+          ? (configuredProfile(dataRoot(), verifiedId)?.provider ?? options.provider ?? "")
+          : options.provider ?? "";
         reportVerifyOnly({
           terminal: { input: process.stdin, output: process.stdout },
           style: createStyle({ colour: colourWanted(process.stdout, process.env) }),
           report,
           dataRoot: dataRoot(),
-          provider: selection?.kind === "selected" ? selection.profile.provider : (options.provider ?? ""),
+          provider: providerOfVerified,
         });
       }
       return { ...report };
