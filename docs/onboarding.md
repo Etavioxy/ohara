@@ -127,13 +127,38 @@ An `auth_url` event carries the address to open; a `device_code` event carries a
 
 **Pasting a key** reads without echo. An empty value fails the step; a value is never echoed back, not even truncated.
 
-Either way the credential is written to the host's private credential store and the step reports only that it was stored:
+The store is `<data root>/secrets/`, one file per credential reference, mode `0600`. The configuration file holds the reference, never the value.
+
+### One credential per provider, one reference per profile
+
+A credential belongs to a provider; a reference belongs to a profile. The step writes the second kind of value and leaves the store to [app-configuration §Credentials and permissions](views/app-configuration.md#credentials-and-permissions), which also states why a provider holds several API keys but only one OAuth credential. That asymmetry is what decides which actions the step can offer.
+
+A profile that names no reference of its own takes the provider's: `ohara://credential/<provider>`, which is what a first run writes. A second profile under the same provider may point at the same reference, in which case both use one credential and editing it changes both — which is the point of a reference rather than a copy.
+
+The credential step therefore asks which credential to use, and the answers it can offer differ by kind:
 
 ```text
-✓ Credential stored
+Step 4 of 7  Credential
+deepseek already has a credential, written 3 days ago.
+  ❯ Use it
+    Use a different key
 ```
 
-The store is `<data root>/secrets/`, one file per credential reference, mode `0600`. The configuration file holds the reference, never the value.
+| Choice | Offered when | Effect |
+| --- | --- | --- |
+| Use it | the provider has a credential | the section points at the existing reference |
+| Use a different key | the provider takes an API key | names and pastes a key into a new reference |
+| Sign in again | the provider has an OAuth flow | replaces that provider's single OAuth credential |
+
+`Sign in again` replaces rather than adds, because a provider holds one OAuth credential. The list shows the actions that exist rather than describing a rule the person cannot see.
+
+A new reference is named by the person, not numbered. The reason is the one §The library gives for profile ids: a suffix states a relationship between two credentials that nobody chose — that they are two accounts for one purpose — when what the second key often is is a different account entirely. The reference is a name for the credential in this configuration, and a name the command invented would outlive the reason it was invented for.
+
+### A key is checked before it replaces a working one
+
+A key that turns out to be wrong must not consume the credential it was meant to replace. The step therefore stores a pasted key only after a completion with it succeeds, and a failure leaves the store exactly as it was: nothing is written, no partial file is left, and the previous credential still authenticates.
+
+This is the one check the step can make. Whether a string is a valid key at a provider is a fact only that provider holds; a local check can reject an empty value and nothing more. Verification is what turns that fact into an answer, and until it answers, the candidate key is not the stored one.
 
 ### A provider with no page to open
 
@@ -258,7 +283,7 @@ Onboarding writes the same configuration the panel edits, through the same revis
 | `data-root` | Nothing; it reports the resolved path |
 | `library` | Nothing; it lists the declared profiles and records which intent the run carries |
 | `provider` | Nothing yet; the value is written with the profile at the model step |
-| `credential` | One file under `<data root>/secrets/`, mode `0600` |
+| `credential` | One file under `<data root>/secrets/`, mode `0600`, once a completion with it succeeds |
 | `model` | One `[profiles.<id>]` section: provider, model and the credential reference |
 | `inputs` | Offers to open the editor; writes only if the user saves |
 | `verify` | Nothing; it records the outcome and reports it |

@@ -16,6 +16,8 @@
   (provider-query "")
   (credential nil)
   (credential-source nil)
+  (credential-choice nil)
+  (new-reference-id "")
   (model nil)
   (model-query "")
   (verification not-started)
@@ -43,11 +45,12 @@
             (text profile.id)
             (text profile.provider)
             (text profile.model)
-            (if (= profile.id (selected-profile-id)) (badge "selected"))
             (if (not (launchable profile)) (badge "not launchable")))
           ; "Not launchable" is a state of its own: the profile is written, and the model name is one
-          ; the catalog no longer serves. It is not the same as a broken selection, which is two facts
-          ; in one document disagreeing.
+          ; the catalog no longer serves. It is not the same as a broken document, which is a file the
+          ; host could not read.
+          ; No row carries a "selected" badge: a launch names the profile it runs, so a preference
+          ; between them is not a thing this document holds.
         )
         (if (no-declared-profile)
           (text "No profile yet. This run writes the first one.")))
@@ -119,8 +122,6 @@
       (choose
         (option remove "Remove it" (advance commit-remove))
         (option cancel "Cancel" (advance library)))
-      (if (= target.id (selected-profile-id))
-        (explain "This is the selected profile, so the selection is cleared in the same write."))
       (explain "Removing a profile deletes no run, no record and no probe. It deletes no credential file either."))
       ; What is *not* deleted is stated because a person about to delete a profile needs to know the
       ; blast radius, and a sentence that named only what goes would leave the rest to be guessed.
@@ -133,7 +134,6 @@
     (commit-remove
       (write (remove-profile target.id))
       (text "Removed" target.id)
-      (move-selection-if-it-named target.id)
       (advance report))
 
     (provider
@@ -163,17 +163,52 @@
       (explain "The credential is entered here, not written into the configuration document, and not passed through the application window.")
       ; A change that keeps the credential skips this step: the value it would collect is the one
       ; already stored under the reference the profile keeps.
-      (choose
-        (option paste-an-api-key "Paste an API key" (set credential-source paste))
-        (if (provider-has-authorization-page)
-          (option sign-in-with-browser "Sign in with browser" (set credential-source browser))))
-      ; Only a provider with an authorization page offers the second choice. Offering it to the rest
+      ; A provider that already holds a credential is asked which one to use before how to supply it,
+      ; because "keep the working one" is the answer most runs want and re-entering a key is the
+      ; expensive answer. The list shows the actions that exist rather than a rule about scopes.
+      (if (provider-has-credential)
+        (list
+          (for existing (credentials-of-provider)
+            (item
+              (text existing.reference)
+              (text "written" (relative-age existing.written-at))
+              (on :select (set credential-choice existing) (set credential-source keep) (advance model))))
+          (if (provider-takes-api-key)
+            (option use-a-different-key "Use a different key" (set credential-source paste) (advance new-reference)))
+          (if (provider-has-authorization-page)
+            (option sign-in-again "Sign in again" (set credential-source browser) (advance model))))
+        ; "Sign in again" replaces that provider's single OAuth credential instead of adding one:
+        ; the runtime keys its store by provider and refreshes only what that key holds.
+        (choose
+          (option paste-an-api-key "Paste an API key" (set credential-source paste))
+          (if (provider-has-authorization-page)
+            (option sign-in-with-browser "Sign in with browser" (set credential-source browser)))
+        )
+      ))
+      ; Only a provider with an authorization page offers the sign-in choice. Offering it to the rest
       ; sends the person to a page that does not exist.
+
+    (new-reference
+      (text "Name this credential")
+      (explain "The reference is this configuration's name for it, and two profiles pointing at one reference share it.")
+      (input (bind new-reference-id) (placeholder (provider-id)))
+      (if (not (valid-reference-id new-reference-id))
+        (show-id-refusal "A reference is lowercase letters, digits and dashes, and may not begin or end with a dash"
+          (stay-at new-reference))
+        (if (credential-reference-declared new-reference-id)
+          (show-id-refusal "The document already references that name" (stay-at new-reference))))
+      ; Named rather than numbered: a suffix would state a relationship between two credentials that
+      ; nobody chose.
+      (choose
+        (option continue "Continue" (advance credential-input))
+        (option back "Back" (advance credential))))
+
+    (credential-input
       (case credential-source
         (paste
           (input (bind credential) (without-echo))
           (if (empty credential)
-            (show-credential-refusal "An empty value is not an answer" (stay-at credential))
+            (show-credential-refusal "An empty value is not an answer" (stay-at credential-input))
             (advance model)))
         (browser
           (text "Waiting" (elapsed-wait))
@@ -267,6 +302,9 @@
 (invariant (colour-carries-no-information-alone))
 (invariant (a-profile-not-named-by-the-run-is-never-rewritten))
 (invariant (the-library-lists-every-declared-profile))
+(invariant (a-key-replaces-a-working-credential-only-after-a-call-with-it-succeeds))
+; A pasted key is checked by the one authority that holds the answer, and until that call succeeds
+; the stored credential is the one that was already working.
 ```
 
 ## Non-interactive
