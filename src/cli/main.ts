@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { providerRegistrationOf } from "../pi/provider-configuration.js";
 import { verificationTargetOf } from "../pi/provider-target.js";
-import { configuredProfile, selectedProfileOf, selectedProfileRefOf } from "./configured-profile.js";
+import { configuredProfile, selectedProfileRefOf } from "./configured-profile.js";
 import { startupConfigurationFailure } from "./configuration-gate.js";
 import { resolveWorkspaceAssets } from "./workspace-assets.js";
 import { prepareAgentPathEntry, interpreterScriptOf } from "./agent-path-entry.js";
@@ -2669,6 +2669,10 @@ const dependencies: CliDependencies = {
           model: options.model ?? "",
           credential,
           mode: options.mode,
+          // §Non-interactive: "Every value the interactive flow asks for has a flag." The interactive flow
+          // asks for a profile name when the composed one is taken, so a script needs the flag that answers
+          // it — without this, a collision was a dead end no flag could escape.
+          ...(options.profile === undefined ? {} : { profileId: options.profile }),
         }),
       };
     }

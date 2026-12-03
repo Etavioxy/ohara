@@ -221,7 +221,12 @@ const STEP_REFUSALS = new Set([
   "credential_unavailable",
   "model_missing",
   "model_not_served",
+  "profile_id_taken",
   "configuration_invalid",
+  // A `--verify-only` with nothing selected and no name: §Verification — "fails with the selection named,
+  // rather than picking a profile to test." It wrote and verified nothing, so printing "Configuration is
+  // written but no call has succeeded" would describe a profile this run never looked at.
+  "profile_missing",
 ]);
 
 function printOutcome(
@@ -568,7 +573,11 @@ async function askProfileId(
   // The refusal repeats until the answer is one the document can hold, rather than falling back to a
   // number: the run asked precisely because a name nobody chose would be wrong.
   for (;;) {
-    const typed = (await askText(options.terminal, "  Name this profile: ")).trim();
+    const answer = await askText(options.terminal, "  Name this profile: ");
+    // Ctrl+C at the question stops the run, as it does at every other prompt here. A loop that could only
+    // exit on a valid name would hold the reader at a question they have changed their mind about.
+    if (answer === undefined) return undefined;
+    const typed = answer.trim();
     if (isProfileId(typed) && !declared.includes(typed)) return typed;
     write(`  ${style.fail(isProfileId(typed)
       ? `${typed} is already a profile id in this document.`
@@ -686,7 +695,9 @@ async function renameChosenTarget(
   dataRoot: string,
 ): Promise<OnboardingVerification> {
   write("");
-  const newId = await askText(options.terminal, `  New name [${target.profileId}]: `);
+  const answer = await askText(options.terminal, `  New name [${target.profileId}]: `);
+  if (answer === undefined) return stopped(style, write, "Profiles", options.service);
+  const newId = answer;
   const to = newId.trim().length === 0 ? target.profileId : newId.trim();
   if (to === target.profileId) {
     // Keeping the id is not a rename, and writing one would rewrite the header with the value it already
@@ -934,11 +945,23 @@ async function askYesNo(terminal: SessionTerminal, prompt: string, preferred = f
  * the file. The prompt carries the current value in brackets so a bare Enter keeps it, which is the same
  * safe answer `askYesNo` defaults to.
  */
-async function askText(terminal: SessionTerminal, prompt: string): Promise<string> {
+/**
+ * One line of typed text, or `undefined` when the reader pressed Ctrl+C.
+ *
+ * Echoed, unlike a credential: a name is the reader's own word and they are about to see it written into
+ * the file. The prompt carries the current value in brackets so a bare Enter keeps it, which is the same
+ * safe answer `askYesNo` defaults to.
+ *
+ * A cancellation is not an empty line. Returning `""` for both made a prompt that re-asks until it has a
+ * valid answer loop forever on Ctrl+C — the escape the rest of this session already offers (`askProvider`
+ * returns `undefined` on `ChoiceCancelled`) was the one thing the name prompts could not do.
+ */
+async function askText(terminal: SessionTerminal, prompt: string): Promise<string | undefined> {
   terminal.output.write(`  ${prompt}`);
   try {
     return await readLine(terminal.input, terminal.output);
-  } catch {
-    return "";
+  } catch (error) {
+    if (error instanceof ChoiceCancelled) return undefined;
+    throw error;
   }
 }

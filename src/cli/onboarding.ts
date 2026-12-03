@@ -215,14 +215,21 @@ export class OnboardingService {
   }
 
   /**
-   * The first step that has not completed.
+   * The first step that has not completed, for a record that describes an unfinished run.
    *
-   * `undefined` when every step is done, which is not the same as "all six ran": a
-   * run that completed through verification is finished, and asking it to resume
-   * would re-send the completion.
+   * `undefined` when every step is done, which is not the same as "all six ran": a run that completed
+   * through verification is finished, and asking it to resume would re-send the completion.
+   *
+   * `undefined` also for a record whose `verify` step is recorded: §Resumability makes the record resumable
+   * because a run stopped partway, and a finished run left nothing to resume. Asking this question and
+   * `complete`'s decision to resume are the same decision, so both read it the same way — a `resumeStep`
+   * that still reported "resume at model" for a record `complete` ignores would name a question the run
+   * does not ask.
    */
   resumeStep(): OnboardingStep | undefined {
-    const done = new Set([...this.progress().completedStepIds, ...(this.progress().skippedStepIds ?? [])]);
+    const progress = this.progress();
+    if (progress.completedStepIds.includes("verify")) return undefined;
+    const done = new Set([...progress.completedStepIds, ...(progress.skippedStepIds ?? [])]);
     return ONBOARDING_STEPS.find((step) => !done.has(step));
   }
 
@@ -332,14 +339,19 @@ export class OnboardingService {
 
   async complete(answers: OnboardingAnswers): Promise<OnboardingVerification> {
     // §Resumability: "An interrupted run resumes at the first incomplete step and shows
-    // what is already configured." The record exists to resume an *interruption*: a run that finished
-    // left none, so its record is not a resume point for the next run.
+    // what is already configured." A run that finished left no incomplete step, so its record is not a
+    // resume point for the next run.
     //
     // Reading the record unconditionally made the second `add` on a finished data root skip its own
     // credential step — the id was already in the list — so the key the person pasted was collected,
     // reported as stored, and discarded, and the verification that followed used the first run's key.
     // The person was told their credential was written while the file still held someone else's.
-    const resuming = this.progress().interruptedAt !== undefined;
+    //
+    // "Finished" is read from the record rather than from a new flag: `#verifyAndReport` records `verify`
+    // when a completion succeeds and removes it when one fails, so its presence is exactly the difference
+    // between a run that finished and one that stopped. A condition only the tests could satisfy would
+    // have disabled resumption in production, where no caller sets `stopAfter`.
+    const resuming = !this.progress().completedStepIds.includes("verify");
     const stepIds = resuming ? [...this.progress().completedStepIds] : [];
     const skippedIds = resuming ? [...(this.progress().skippedStepIds ?? [])] : [];
     // `docs/onboarding.md:162`: "a step that was skipped is recorded as skipped rather
@@ -404,7 +416,44 @@ export class OnboardingService {
     record("provider");
     if (answers.stopAfter === "provider") return this.#interrupted("provider");
 
-    // 3. The credential. Written to the store, referenced from the configuration.
+    // 3. The name this run writes, decided before anything is written.
+    //
+    // §Failure and recovery separates a step's refusal from a failed verification by what it may claim:
+    // a refusal "left the configuration as it found it". A collision found after the credential was stored
+    // would break that claim twice over — the run reports that nothing was written while the store holds a
+    // key it replaced, and the profile that still references `ohara://credential/<provider>` now resolves to
+    // a value the person entered for a profile that was never created.
+    const naming = this.#profileIdFor(answers);
+    if (!naming.ok) {
+      return this.#failed(
+        "profile_id_taken",
+        `${naming.taken} is already a profile id in this document; this run needs a name of its own.`,
+      );
+    }
+    const profileId = naming.profileId;
+
+    // The model is the other value that can be refused, and it is refused here for the same reason: a name
+    // no provider serves is known before the credential is stored, so neither refusal leaves a secret behind.
+    if (answers.model.trim().length === 0) {
+      return this.#failed("model_missing", "A model is required.");
+    }
+    // §Ones the catalog does not serve: a name the runtime does not resolve "never advances:
+    // written into configuration it fails at host startup, where nobody is watching for it."
+    //
+    // Asked the way a launch asks — the runtime registers the provider and resolves the name — rather
+    // than by comparing against a list, because a declared model entry can pass an id comparison and
+    // still fail the lookup the session makes.
+    if ((await modelResolutionOf(registration, answers.model)) !== "resolved") {
+      const nearest = nearestCataloguedModel(answers.provider, answers.model);
+      return this.#failed(
+        "model_not_served",
+        nearest === undefined
+          ? `${answers.provider} does not serve ${answers.model}.`
+          : `${answers.provider} does not serve ${answers.model}; did you mean ${nearest}?`,
+      );
+    }
+
+    // 4. The credential. Written to the store, referenced from the configuration.
     //
     // A step that is already recorded is not asked again, which is what makes a resume
     // a resume: the later run may have no credential to offer, and refusing it for that
@@ -431,33 +480,7 @@ export class OnboardingService {
       if (answers.stopAfter === "credential") return this.#interrupted("credential");
     }
 
-    // 4. The model, written into the one configuration document.
-    if (answers.model.trim().length === 0) {
-      return this.#failed("model_missing", "A model is required.");
-    }
-    // §Ones the catalog does not serve: a name the runtime does not resolve "never advances:
-    // written into configuration it fails at host startup, where nobody is watching for it."
-    //
-    // Asked the way a launch asks — the runtime registers the provider and resolves the name — rather
-    // than by comparing against a list, because a declared model entry can pass an id comparison and
-    // still fail the lookup the session makes.
-    if ((await modelResolutionOf(registration, answers.model)) !== "resolved") {
-      const nearest = nearestCataloguedModel(answers.provider, answers.model);
-      return this.#failed(
-        "model_not_served",
-        nearest === undefined
-          ? `${answers.provider} does not serve ${answers.model}.`
-          : `${answers.provider} does not serve ${answers.model}; did you mean ${nearest}?`,
-      );
-    }
-    const naming = this.#profileIdFor(answers);
-    if (!naming.ok) {
-      return this.#failed(
-        "profile_id_taken",
-        `${naming.taken} is already a profile id in this document. Run again and name this profile something else.`,
-      );
-    }
-    const profileId = naming.profileId;
+    // 5. The profile, written into the one configuration document.
     const saved = this.#writeProfile({
       profileId,
       provider: answers.provider,

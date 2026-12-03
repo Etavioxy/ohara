@@ -47,11 +47,15 @@ export interface OnboardOptions {
   provider?: string;
   model?: string;
   /**
-   * Names the profile `--verify-only` checks, instead of the selected one.
+   * The profile this run names, which two branches read.
    *
-   * `docs/onboarding.md` §Verification: "`--verify-only` verifies the selected profile, and `--profile <id>`
-   * names one instead. The flag exists because a failed verification leaves the profile written and
-   * unselected: the run that repairs it must therefore be able to name what it is repairing."
+   * `--verify-only` checks this profile instead of the selected one: see `docs/onboarding.md` §Verification
+   * — "The flag exists because a failed verification leaves the profile written and unselected: the run
+   * that repairs it must therefore be able to name what it is repairing."
+   *
+   * A non-interactive `add` writes it as the new section's id, which is the flag that answers the name the
+   * interactive flow asks for when the composed one is already declared — §Non-interactive: "Every value
+   * the interactive flow asks for has a flag."
    */
   profile?: string;
   /** Reads the credential from standard input, so it never appears in the process table. */

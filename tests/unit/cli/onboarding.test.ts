@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -478,6 +478,34 @@ describe("a second add after a finished run", () => {
       "data-root", "library", "provider", "credential", "model", "verify",
     ]);
   });
+
+  it("is not a resume point, because a finished run was not interrupted", async () => {
+    // §Resumability: "An interrupted run resumes at the first incomplete step." A run that finished has
+    // no incomplete step to resume, so `resumeStep` answers `undefined` rather than naming a question the
+    // next `add` is not going to ask — the two decisions are one, and a reader that took them separately
+    // would report "resumes at inputs" beside a run that starts by asking for a provider.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    await service(dataRoot).complete(answers);
+
+    expect(service(dataRoot).resumeStep()).toBeUndefined();
+  });
+
+  it("resumes a record from an earlier build, which recorded no verify step", async () => {
+    // The record is read for the fact that decides resumption — whether `verify` is in it — rather than for
+    // a field a later build introduced. A record written before this rule holds the steps it finished and
+    // no `verify`, so the later run continues at the model step instead of re-asking what is already stored.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    await mkdir(join(dataRoot, "runtime"), { recursive: true });
+    await writeFile(
+      join(dataRoot, "runtime", "onboarding-progress.json"),
+      JSON.stringify({ completedStepIds: ["data-root", "library", "provider", "credential"], updatedAt: "2026-01-01T00:00:00.000Z" }),
+      "utf8",
+    );
+
+    expect(service(dataRoot).resumeStep()).toBe("model");
+  });
 });
 
 /**
@@ -527,6 +555,23 @@ describe("the profile id a run composes", () => {
     expect(report.error?.code).toBe("profile_id_taken");
     // And it wrote nothing: a refusal at the naming step leaves the document as it found it.
     expect(await service(dataRoot).declaredProfiles().map((profile) => profile.profileId)).toEqual(["deepseek-flash"]);
+  });
+
+  it("leaves the stored credential alone when the name is refused", async () => {
+    // §Failure and recovery reserves the word "nothing was written" for a step that refused its own value,
+    // and the person's existing profile still references `ohara://credential/<provider>`. Storing the key
+    // before deciding the name would replace the credential of a profile that keeps existing, while the run
+    // reported that it had changed nothing.
+    const dataRoot = await root();
+    seedConfiguration(dataRoot);
+    await service(dataRoot).complete({ provider: "deepseek", model: "deepseek-flash", credential: "the-first-key" });
+
+    const report = await service(dataRoot).complete({
+      provider: "deepseek", model: "deepseek-flash", credential: "a-key-for-a-profile-that-was-never-created",
+    });
+
+    expect(report.error?.code).toBe("profile_id_taken");
+    expect(new CredentialStore(dataRoot).resolve("ohara://credential/deepseek", {})).toBe("the-first-key");
   });
 
   it("accepts two models of one provider under their own composed ids", async () => {
