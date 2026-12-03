@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { OnboardingService, replaceConnectionBind, replaceSelection, type OnboardingAnswers } from "../../../src/cli/onboarding.js";
+import { OnboardingService, replaceConnectionBind, type OnboardingAnswers } from "../../../src/cli/onboarding.js";
 import { CredentialStore } from "../../../src/storage/credentials.js";
 import { CONFIGURATION_FILENAME, seedConfiguration } from "../../../src/host/configuration-file.js";
 import { parseToml } from "../../../src/host/toml.js";
@@ -175,23 +175,24 @@ describe("onboarding", () => {
       verify: async () => {
         callCount.push("verified");
       },
-    }).verifyOnly();
+    }).verifyOnly("anthropic-claude-sonnet-4-5");
 
     expect(result.outcome).toBe("succeeded");
     expect(callCount).toEqual(["verified"]);
   });
 
-  it("reports a verify-only run on a document that selects no profile", async () => {
+  it("refuses a verify-only run that names no profile", async () => {
     const dataRoot = await root();
     seedConfiguration(dataRoot);
 
-    const result = await service(dataRoot).verifyOnly();
+    const result = await service(dataRoot).verifyOnly("");
 
-    // A fresh data root declares no profile and selects none, which `docs/views/app-configuration.md`
-    // §Configuration file makes legal: what is missing is the profile, not the credential. Reporting
-    // `credential_unavailable` would send the user to install a secret for a profile nobody wrote.
+    // §Verification: the flag is required, because a document declares profiles and chooses none. The
+    // refusal names the flag rather than picking a profile to test — `credential_unavailable` would send
+    // the user to install a secret for a profile nobody named.
     expect(result.outcome).toBe("failed");
     expect(result.error?.code).toBe("profile_missing");
+    expect(result.error?.message).toContain("--profile");
   });
 
   it("prefers the credential it wrote over an environment variable of the same name", async () => {
@@ -271,7 +272,7 @@ describe("resuming a real interrupted run", () => {
  * identically. The bind is the one value a mode decides, so it is what the check reads.
  */
 describe("the profile one run writes", () => {
-  it("names the section after the provider and model, and selects it", async () => {
+  it("names the section after the provider and model, and selects nothing", async () => {
     // `docs/onboarding.md` §What it writes: "The id is a name for *this model in this configuration*, which
     // is why it comes from the pair rather than from the provider alone — `deepseek` serves `deepseek-flash`
     // and `deepseek-v4-pro` alike." And "Onboarding also sets the document's `selected_profile` to the id it
@@ -284,7 +285,9 @@ describe("the profile one run writes", () => {
     await service(dataRoot).complete(answers);
 
     const parsed = parseToml(await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8")).value;
-    expect(parsed["selected_profile"]).toBe("anthropic-claude-sonnet-4-5");
+    // §Which profile a launch resolves: a document declares profiles and chooses none of them, so the run
+    // writes the section and no preference between sections.
+    expect(parsed["selected_profile"]).toBeUndefined();
     const profiles = parsed["profiles"] as Record<string, Record<string, unknown>> | undefined;
     expect(profiles?.["anthropic-claude-sonnet-4-5"]).toMatchObject({
       provider: "anthropic",
@@ -368,34 +371,6 @@ describe("what one onboarding run records as done", () => {
       "data-root", "library", "provider", "credential", "model", "inputs",
     ]);
     expect(run.progress().skippedStepIds).toBeUndefined();
-  });
-});
-
-describe("writing the selection", () => {
-  it("replaces the existing document-level key rather than appending a second one", () => {
-    // A document-level key belongs before the first table: TOML reads a bare key after a `[section]`
-    // header as that section's, so appending one would be a value nothing reads.
-    expect(replaceSelection('selected_profile = "old"\n\n[pi]\nsettings = { }\n', "new")).toBe(
-      'selected_profile = "new"\n\n[pi]\nsettings = { }\n',
-    );
-  });
-
-  it("inserts the key above the first table, not inside it", () => {
-    // The blank line between the leading comment and the header belongs to the document's own spacing,
-    // so the key goes on the line immediately before the header rather than consuming that blank.
-    expect(replaceSelection("# notes\n\n[pi]\nsettings = { }\n", "anthropic")).toBe(
-      '# notes\n\nselected_profile = "anthropic"\n[pi]\nsettings = { }\n',
-    );
-  });
-
-  it("leaves a key that merely begins with the same characters alone", () => {
-    // `docs/views/app-configuration.md` §Configuration file: the editor "does not reformat the file on
-    // save", so a user's own key survives a run that wrote a selection. Matching on a prefix would
-    // overwrite `selected_profile_note` — a key this command never wrote — and the reader's note would
-    // be gone with no message saying so.
-    expect(replaceSelection('selected_profile_note = "kept"\n\n[pi]\nsettings = { }\n', "anthropic")).toBe(
-      'selected_profile_note = "kept"\n\nselected_profile = "anthropic"\n[pi]\nsettings = { }\n',
-    );
   });
 });
 
@@ -647,32 +622,37 @@ describe("verifying a named profile", () => {
  * `docs/onboarding.md` §What it writes: "Onboarding sets the document's `selected_profile` to the id it
  * wrote". A run that wrote nothing did not choose a profile.
  */
-describe("what a verification does to the selection", () => {
-  it("leaves the selection alone when it verified a profile it did not write", async () => {
-    // §Verification makes `--profile <id>` a check of the profile it names. The reader asked whether that
-    // profile works; making it the one a launch resolves would turn a check into a change of default.
+describe("what a verification writes to the document", () => {
+  it("writes no document-level selection when it verifies a profile", async () => {
+    // `docs/pi-integration.md` §Which profile a launch resolves: "A document declares profiles and chooses
+    // none of them." A run that verified one therefore leaves sections and no preference between them, and
+    // the launch that follows names the profile it runs.
     const dataRoot = await root();
     seedConfiguration(dataRoot);
+
     await service(dataRoot).complete({ provider: "deepseek", model: "deepseek-flash", credential: "k" });
-    const second = await service(dataRoot).complete({ provider: "deepseek", model: "deepseek-v4-pro", credential: "k" });
-    // The second add left `deepseek-v4-pro` selected; verifying the first must not move it back.
-    expect(second.profileId).toBe("deepseek-v4-pro");
 
-    await service(dataRoot).verifyOnly("deepseek-flash");
-
-    expect(await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8"))
-      .toContain('selected_profile = "deepseek-v4-pro"');
+    const text = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
+    expect(text).toContain("[profiles.deepseek-flash]");
+    expect(text).not.toContain("selected_profile");
   });
 
-  it("selects the profile it wrote once the completion succeeds", async () => {
-    // The other half: an `add` does write the profile it verifies, so its success is what makes that profile
-    // the one a launch that names none resolves.
+  it("leaves a document that already named a profile untouched apart from the new section", async () => {
+    // A document written before this contract may still carry the key. The run adds a section and does not
+    // touch the key it no longer writes: `docs/views/app-configuration.md` §Raw file editing — the editor
+    // "does not reformat the file on save", and a value this command stopped writing is the user's.
     const dataRoot = await root();
     seedConfiguration(dataRoot);
+    await writeFile(
+      join(dataRoot, CONFIGURATION_FILENAME),
+      `selected_profile = "deepseek"\n${await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8")}`,
+      "utf8",
+    );
 
     await service(dataRoot).complete({ provider: "deepseek", model: "deepseek-flash", credential: "k" });
 
-    expect(await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8"))
-      .toContain('selected_profile = "deepseek-flash"');
+    const text = await readFile(join(dataRoot, CONFIGURATION_FILENAME), "utf8");
+    expect(text).toContain('selected_profile = "deepseek"');
+    expect(text).toContain("[profiles.deepseek-flash]");
   });
 });

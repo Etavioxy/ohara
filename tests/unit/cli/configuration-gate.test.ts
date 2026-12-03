@@ -2,9 +2,10 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startupConfigurationFailure } from "../../../src/cli/configuration-gate.js";
+import { profileLaunchFailure, startupConfigurationFailure } from "../../../src/cli/configuration-gate.js";
+import { ConfigurationFileService } from "../../../src/host/configuration-service.js";
 import { modelResolutionOf, providerRegistrationOf } from "../../../src/pi/provider-configuration.js";
-import { selectedProfileLines } from "../../support/configuration-documents.js";
+import { profileSectionLines } from "../../support/configuration-documents.js";
 
 /**
  * What the host refuses to start on.
@@ -55,9 +56,9 @@ describe("the startup configuration gate", () => {
     // The reader's next act is to open the file, so the message carries its path; without it the same
     // two names appear in a Run's failure with nothing saying where they live.
     const dataRoot = await root();
-    await document(dataRoot, selectedProfileLines({ profileId: "default", model: "claude-sonnet-4" }));
+    await document(dataRoot, profileSectionLines({ profileId: "default", model: "claude-sonnet-4" }));
 
-    const failure = await gate(dataRoot);
+    const failure = await launchGate(dataRoot, "default");
 
     expect(failure?.code).toBe("configuration_invalid");
     expect(failure?.message).toContain("config.toml");
@@ -68,7 +69,7 @@ describe("the startup configuration gate", () => {
     // A declared `models` list replaces the catalog's for that provider, so a name the catalog does not
     // serve can still launch. Judging by the catalog alone would refuse a launch the host would accept.
     const dataRoot = await root();
-    await document(dataRoot, selectedProfileLines({ profileId: "default", model: "house-1" }));
+    await document(dataRoot, profileSectionLines({ profileId: "default", model: "house-1" }));
     const declared = {
       api: "openai-completions",
       baseUrl: "http://127.0.0.1:1/v1",
@@ -76,9 +77,9 @@ describe("the startup configuration gate", () => {
     };
 
     // Without the declaration the catalog decides, and it does not serve that name.
-    expect((await gate(dataRoot))?.message).toContain("does not serve house-1");
+    expect((await launchGate(dataRoot, "default"))?.message).toContain("does not serve house-1");
     // With it, the launch would have worked, so startup lets it through.
-    expect(await gate(dataRoot, { OHARA_PROVIDER_ANTHROPIC: JSON.stringify(declared) })).toBeUndefined();
+    expect(await launchGate(dataRoot, "default", { OHARA_PROVIDER_ANTHROPIC: JSON.stringify(declared) })).toBeUndefined();
   });
 
   it("asks the runtime, so a declared model it will not serve is still refused", async () => {
@@ -88,7 +89,7 @@ describe("the startup configuration gate", () => {
     // makes before opening a session — returns nothing for it. Measured: this declaration registers
     // cleanly and resolves nothing, which is what makes the two answers differ.
     const dataRoot = await root();
-    await document(dataRoot, selectedProfileLines({ profileId: "default", model: "claude-sonnet-4-5" }));
+    await document(dataRoot, profileSectionLines({ profileId: "default", model: "claude-sonnet-4-5" }));
     const declared = {
       api: "openai-completions",
       baseUrl: "http://127.0.0.1:1/v1",
@@ -100,7 +101,7 @@ describe("the startup configuration gate", () => {
       "claude-sonnet-4-5",
     )).resolves.toBe("unserved");
 
-    expect((await gate(dataRoot, { OHARA_PROVIDER_ANTHROPIC: JSON.stringify(declared) }))?.message)
+    expect((await launchGate(dataRoot, "default", { OHARA_PROVIDER_ANTHROPIC: JSON.stringify(declared) }))?.message)
       .toContain("does not serve claude-sonnet-4-5");
   });
 
@@ -110,7 +111,7 @@ describe("the startup configuration gate", () => {
     // house-1" would assert something false and send the operator to the wrong line. The provider is one
     // the catalog does not carry, which is what makes Pi compose the provider from the declaration alone.
     const dataRoot = await root();
-    await document(dataRoot, selectedProfileLines({ profileId: "default", provider: "in-house", model: "house-1", credentialRef: "ohara://credential/in-house" }));
+    await document(dataRoot, profileSectionLines({ profileId: "default", provider: "in-house", model: "house-1", credentialRef: "ohara://credential/in-house" }));
     const declared = { models: [{ id: "house-1", name: "house-1" }] };
     // The premise is checked rather than assumed: the declaration has to be one the reader takes and the
     // runtime refuses, or the answer below says nothing about either. Measured — Pi refuses this one and
@@ -146,7 +147,7 @@ describe("the startup configuration gate", () => {
     // document-level fault is reported.
     const dataRoot = await root();
     await document(dataRoot, [
-      ...selectedProfileLines(),
+      ...profileSectionLines(),
       "",
       "[connection]",
       'trusted_client_origins = ["not-an-origin"]',
@@ -165,7 +166,7 @@ describe("the startup configuration gate", () => {
     // with the model name and send the reader to a line that is not the broken one.
     const dataRoot = await root();
     await document(dataRoot, [
-      ...selectedProfileLines({ model: "claude-nonesuch-9" }),
+      ...profileSectionLines({ model: "claude-nonesuch-9" }),
       "port = ",
     ]);
 
@@ -179,4 +180,15 @@ describe("the startup configuration gate", () => {
 /** The gate as the host calls it, with no declarations in the environment. */
 function gate(dataRoot: string, environment: Record<string, string | undefined> = {}) {
   return startupConfigurationFailure(dataRoot, environment);
+}
+
+/**
+ * The profile gate as a launch asks it.
+ *
+ * `docs/pi-integration.md` §Which profile a launch resolves makes the name the launch's own input, so a
+ * launch is what judges that profile's model. The host's own start judges the document.
+ */
+function launchGate(dataRoot: string, profileId: string, environment: Record<string, string | undefined> = {}) {
+  const document = new ConfigurationFileService(dataRoot).read();
+  return profileLaunchFailure({ value: document.value, path: document.path }, profileId, environment);
 }

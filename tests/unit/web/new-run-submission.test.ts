@@ -10,7 +10,9 @@ import { canSubmit, isUnsettled, submitNewRun, type NewRunJournal, type NewRunSu
 const readiness = {
   kind: "ready" as const,
   host: "http://127.0.0.1:4511",
-  profile: { id: "default", provider: "anthropic", model: "claude-sonnet-4" },
+  // `docs/pi-integration.md` §Which profile a launch resolves: a launch names the profile it runs, so a
+  // ready start carries the declared profiles and the reader's choice travels with the request.
+  profiles: [{ id: "default", provider: "anthropic", model: "claude-sonnet-4", credentialRef: "ohara://credential/anthropic" }],
   aboutMe: "ohara://input/about-me",
   whither: "ohara://input/whither",
 };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { INPUT_REFS, newRunReadiness, promptOf, selectedProfileOf } from "../../../app/link/new-run.js";
-import { profileSectionLines, selectedProfileLines, selectionLine } from "../../support/configuration-documents.js";
+import { INPUT_REFS, declaredProfiles, newRunReadiness, promptOf } from "../../../app/link/new-run.js";
+import { profileSectionLines } from "../../support/configuration-documents.js";
 
 /**
  * What the New Run dialog would start.
@@ -11,7 +11,7 @@ import { profileSectionLines, selectedProfileLines, selectionLine } from "../../
 // The dialog resolves a profile by the document alone — it never asks a provider whether a model is
 // served — so the name here is carried through rather than chosen: `claude-sonnet-4` is what the
 // expectations below quote.
-const configuration = `${selectedProfileLines({ model: "claude-sonnet-4" }).join("\n")}
+const configuration = `${profileSectionLines({ model: "claude-sonnet-4" }).join("\n")}
 
 [connection]
 port = 4511
@@ -31,7 +31,14 @@ describe("what New Run would start", () => {
     expect(readiness).toEqual({
       kind: "ready",
       host: "http://127.0.0.1:4511",
-      profile: { id: "default", provider: "anthropic", model: "claude-sonnet-4" },
+      // `docs/pi-integration.md` §Which profile a launch resolves: the dialog carries every declared
+      // profile and the reader picks one, because the document states no preference.
+      profiles: [{
+        id: "default",
+        provider: "anthropic",
+        model: "claude-sonnet-4",
+        credentialRef: "ohara://credential/anthropic",
+      }],
       aboutMe: INPUT_REFS.aboutMe,
       whither: INPUT_REFS.whither,
     });
@@ -56,24 +63,13 @@ describe("what New Run would start", () => {
     expect(readiness.kind === "unavailable" && readiness.reason).toContain("line 3, column 12");
   });
 
-  it("refuses an unresolved profile rather than picking one", () => {
-    const readiness = newRunReadiness({
-      ...ready,
-      configuration: { text: "[connection]\nport = 4511\n", parseErrors: [] },
-    });
-
-    // A document that selects nothing is legal, so this is `no_selection` rather than a broken
-    // document; the case `reports a document that selects nothing` below pins what it says.
-    expect(readiness.kind).toBe("no_selection");
-  });
-
   it("reports a profile with no credential reference without asking for the secret", () => {
     // "never switch hosts automatically or request provider secrets."
     const readiness = newRunReadiness({
       ...ready,
       configuration: {
         // The section is complete except for the reference, which this case is about.
-        text: selectedProfileLines({ model: "claude-sonnet-4", credentialRef: "" }).join("\n"),
+        text: profileSectionLines({ model: "claude-sonnet-4", credentialRef: "" }).join("\n"),
         parseErrors: [],
       },
     });
@@ -92,20 +88,18 @@ describe("what New Run would start", () => {
     expect(newRunReadiness({ ...ready, aboutMe: "", whither: "" }).kind).toBe("ready");
   });
 
-  it("reads the selected profile out of the document", () => {
-    expect(selectedProfileOf(configuration)).toEqual({
-      kind: "selected",
-      profile: {
-        id: "default",
-        provider: "anthropic",
-        model: "claude-sonnet-4",
-        credentialRef: "ohara://credential/anthropic",
-      },
-    });
+  it("reads every declared profile out of the document", () => {
+    expect(declaredProfiles(configuration)).toEqual([{
+      id: "default",
+      provider: "anthropic",
+      model: "claude-sonnet-4",
+      credentialRef: "ohara://credential/anthropic",
+    }]);
   });
 
-  it("finds no selection in a document that states none", () => {
-    expect(selectedProfileOf("[profiles.default]\nprovider = \"anthropic\"\n")).toEqual({ kind: "none" });
+  it("leaves out a section that is missing one of the three values", () => {
+    // The host refuses such a section at the reference, so listing it would present a row a start cannot use.
+    expect(declaredProfiles('[profiles.default]\nprovider = "anthropic"\n')).toEqual([]);
   });
 
   it("sends no prompt for a blank one", () => {
@@ -115,54 +109,41 @@ describe("what New Run would start", () => {
   });
 });
 
-describe("which profile the document selects", () => {
-  /** A selection followed by the sections it names. `sections` is built, not quoted. */
-  const selecting = (id: string, sections: string[]) => `${selectionLine(id)}\n\n${sections.join("\n")}`;
-
-  it("starts on the selected profile rather than the first one declared", () => {
-    // `docs/pi-integration.md` §Which profile a launch resolves: "A launch that names none uses the
-    // document's `selected_profile`, because a launch that picked a section by its name or its position
-    // would answer the model question with a guess." Here the first section is not the selected one.
+describe("which profiles the dialog offers", () => {
+  it("offers every declared profile, in document order", () => {
+    // `docs/pi-integration.md` §Which profile a launch resolves: "A launch names the profile it runs."
+    // A dialog that showed one row could not let the reader name another, so the order the document holds
+    // is the order the dialog offers: nothing about a name or a position makes one of them preferred.
     const readiness = newRunReadiness({
       ...ready,
       configuration: {
-        // Two profiles, so the case can be one where position and selection disagree.
-        text: selecting("house", [
+        text: [
           ...profileSectionLines({ profileId: "default", model: "claude-sonnet-4" }),
           "",
           ...profileSectionLines({ profileId: "house", model: "claude-sonnet-4-5" }),
-        ]),
+        ].join("\n"),
         parseErrors: [],
       },
     });
 
-    expect(readiness).toMatchObject({ kind: "ready", profile: { id: "house", model: "claude-sonnet-4-5" } });
+    expect(readiness).toMatchObject({
+      kind: "ready",
+      profiles: [
+        { id: "default", model: "claude-sonnet-4" },
+        { id: "house", model: "claude-sonnet-4-5" },
+      ],
+    });
   });
 
-  it("reports a document that selects nothing as no selection, not as an unresolved profile", () => {
-    // §Configuration file makes selecting nothing legal, so the dialog names the missing choice and the
-    // field that states it. `unavailable` would call the document broken, which it is not.
+  it("reports a document that declares no profile as having none, not as an unresolved one", () => {
+    // §Configuration file makes a document with no profile legal, so the dialog names what is missing rather
+    // than calling the document broken.
     const readiness = newRunReadiness({
       ...ready,
-      configuration: {
-        text: '[profiles.default]\nprovider = "anthropic"\nmodel = "claude-sonnet-4-5"\ncredential_ref = "ohara://credential/anthropic"\n',
-        parseErrors: [],
-      },
+      configuration: { text: "[connection]\nport = 4511\n", parseErrors: [] },
     });
 
-    expect(readiness).toMatchObject({ kind: "no_selection" });
-    expect(readiness.kind === "no_selection" && readiness.next).toContain("selected_profile");
-  });
-
-  it("reports a selection naming a section the document does not declare", () => {
-    const readiness = newRunReadiness({
-      ...ready,
-      configuration: {
-        text: selecting("house", profileSectionLines({ profileId: "default" })),
-        parseErrors: [],
-      },
-    });
-
-    expect(readiness).toMatchObject({ kind: "broken_selection", selectedId: "house" });
+    expect(readiness).toMatchObject({ kind: "no_profile" });
+    expect(readiness.kind === "no_profile" && readiness.next).toContain("[profiles.<id>]");
   });
 });

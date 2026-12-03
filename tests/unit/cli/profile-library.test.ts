@@ -5,7 +5,6 @@ import {
   profileIdFrom,
   removeProfileIn,
   renameProfileIn,
-  selectedProfileIdIn,
 } from "../../../src/cli/configuration-text.js";
 
 const document = [
@@ -38,15 +37,6 @@ describe("the ids a document declares", () => {
     expect(ids).toEqual(["flash", "opus"]);
   });
 
-  it("reads the selection from above the first table", () => {
-    expect(selectedProfileIdIn(document)).toBe("flash");
-  });
-
-  it("finds no selection when the key sits inside a section", () => {
-    // A bare key after a header belongs to that section, so a value written there names nothing the
-    // document selects — the same rule `replaceSelection` inserts by.
-    expect(selectedProfileIdIn('[profiles.flash]\nselected_profile = "flash"\n')).toBeUndefined();
-  });
 });
 
 describe("the id a run composes", () => {
@@ -97,14 +87,10 @@ describe("renaming a profile", () => {
     expect(renameProfileIn(document, "opus", "work")).toContain('[profiles.work]\nprovider = "anthropic"');
   });
 
-  it("moves the selection when it named the old id", () => {
-    // `docs/onboarding.md` §What it writes: "Renaming the selected profile writes the new id into
-    // `selected_profile`". A selection naming a section that no longer exists is the state the gate refuses.
-    expect(renameProfileIn(document, "flash", "quick")).toContain('selected_profile = "quick"');
-  });
-
-  it("leaves the selection alone when it named another profile", () => {
-    expect(renameProfileIn(document, "opus", "work")).toContain('selected_profile = "flash"');
+  it("leaves a document-level key another version wrote untouched", () => {
+    // §What it writes: renaming "rewrites one header and no value". A `selected_profile` written before this
+    // contract is the user's text, and a rename is not the edit that removes it.
+    expect(renameProfileIn(document, "flash", "quick")).toContain('selected_profile = "flash"');
   });
 
   it("leaves the rest of the file byte-for-byte", () => {
@@ -128,17 +114,12 @@ describe("removing a profile", () => {
     expect(after).toContain("[profiles.flash]");
   });
 
-  it("clears the selection in the same write when it named the removed id", () => {
-    // §What it writes: "removing it clears `selected_profile`, because a selection naming a section that
-    // no longer exists is the contradiction app-configuration §Configuration file reserves a startup
-    // failure for."
-    const after = removeProfileIn(document, "flash");
-    expect(after).not.toContain("selected_profile");
-    expect(after).toContain("[profiles.opus]");
-  });
-
-  it("leaves the selection alone when it named another profile", () => {
-    expect(removeProfileIn(document, "opus")).toContain('selected_profile = "flash"');
+  it("removes the section and nothing else", () => {
+    // §What it writes: "removing it deletes a section and nothing else, because a profile is a document
+    // section rather than a pointer into one."
+    const after = removeProfileIn(document, "opus");
+    expect(after).not.toContain("[profiles.opus]");
+    expect(after).toContain("[profiles.flash]");
   });
 
   it("writes nothing when the section does not exist", () => {

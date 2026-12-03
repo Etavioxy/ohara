@@ -13,7 +13,7 @@ import type { ModelProfileRecord } from "../../../src/pi/model-profile.js";
 import { StoredProfileSource } from "../../../src/pi/stored-profile-source.js";
 import { ExecutionStore } from "../../../src/storage/execution-store.js";
 import { configuredProfile } from "../../../src/cli/configured-profile.js";
-import { replaceProfileSection, replaceSelection } from "../../../src/cli/onboarding.js";
+import { replaceProfileSection } from "../../../src/cli/onboarding.js";
 
 /**
  * The reference these cases launch with.
@@ -240,9 +240,9 @@ describe("PiSessionPort construction", () => {
       model: "stub-model",
       credentialRef: "credential://stub",
     });
-    // The selection is what a launch that names none resolves, so a document the writer produced has to
-    // carry it: a section written and left unselected is one no launch reaches.
-    await writeFile(join(root, CONFIGURATION_FILENAME), replaceSelection(section, "stub"), "utf8");
+    // A document declares profiles and chooses none of them: the launch names the profile it runs, so the
+    // section is the whole document fact and the reference is the launch's own input.
+    await writeFile(join(root, CONFIGURATION_FILENAME), section, "utf8");
     const source = new StoredProfileSource({
       store: await ExecutionStore.open(root),
       readPayload: () => undefined,

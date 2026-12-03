@@ -6,7 +6,7 @@ import { runOnboardingSession, type SessionTerminal } from "../../../src/cli/onb
 import { OnboardingService } from "../../../src/cli/onboarding.js";
 import { seedConfiguration } from "../../../src/host/configuration-file.js";
 import { createStyle } from "../../../src/cli/terminal-style.js";
-import { selectedProfileDocument } from "../../support/configuration-documents.js";
+import { profileSectionLines } from "../../support/configuration-documents.js";
 
 const roots: string[] = [];
 
@@ -107,7 +107,7 @@ async function configured(dataRoot: string): Promise<void> {
   const path = join(dataRoot, "config.toml");
   const text = await readFile(path, "utf8");
   // Inserted above the first table the seed writes, which is where the document's own keys belong.
-  await writeFile(path, text.replace("[pi]", `${selectedProfileDocument()}\n[pi]`), "utf8");
+  await writeFile(path, text.replace("[pi]", `${profileSectionLines().join("\n")}\n[pi]`), "utf8");
 }
 
 describe("the interactive session", () => {
@@ -205,11 +205,12 @@ describe("the interactive session", () => {
     // literal was typed twice.
     expect(drawn).toContain("Step 2 of 7");
     expect(drawn).toContain("Profiles");
-    // The row the reader decides from: the id, the pair it names, and that it is the one a launch would
-    // use. A list that showed only the values would not say which profile the selection names.
+    // The row the reader decides from: the id and the pair it names. §Which profile a launch resolves makes
+    // the name the launch's own input, so the list marks no row as preferred — a `selected` badge would be
+    // the document-level selection this contract removed.
     expect(drawn).toContain("default");
     expect(drawn).toContain("anthropic / claude-sonnet-4-5");
-    expect(drawn).toContain("selected");
+    expect(drawn).not.toContain("selected");
     // The question that replaces "Replace it? [y/N]": this run says what it does to the list.
     expect(drawn).toContain("Add a profile");
     expect(drawn).not.toContain("Replace it?");

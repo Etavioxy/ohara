@@ -456,7 +456,7 @@ describe("sidebar 01: one list, three readings, and the places it leads", () => 
     await expect.poll(async () => dialog.evaluate((node) => (node as HTMLDialogElement).open), { timeout: 10_000 }).toBe(true);
     // The dialog opens on the readiness the page last resolved and re-reads it, so the state to
     // wait on is the text — the same fact the contract names, not the dialog having opened.
-    await expect.poll(async () => (await dialog.innerText()).includes("No profile is selected"),
+    await expect.poll(async () => (await dialog.innerText()).includes("No profile is declared"),
       { timeout: 10_000 }).toBe(true);
     const unresolved = await dialog.innerText();
     lane.record("new run, unresolved", { text: unresolved });

@@ -81,14 +81,13 @@ describe("the scenario host's own endpoints", () => {
       const view = await response.json() as { revision: string; text: string; parseErrors: unknown[] };
       expect(view.parseErrors).toEqual([]);
       // The document the seeded data root carries: the defaults the panel opens on rather than one this
-      // check invented. A scenario host declares and selects a profile, because a scripted run needs one
-      // to launch and the compiled seed no longer supplies it — `docs/views/app-configuration.md`
-      // §Configuration file makes the provider a fact about the instance. The assertion is on the
-      // selection rather than on the section name, so a fixture cannot agree with a writer that named
-      // a section nothing resolves.
+      // check invented. A scenario host declares the profile its launches run, because a scripted run needs
+      // one and the compiled seed no longer supplies it — `docs/views/app-configuration.md` §Configuration
+      // file makes the provider a fact about the instance. The section is the whole document fact: the
+      // launch names it through `OHARA_MODEL_PROFILE`, which is not written to the file.
       expect(view.text).toContain("[connection]");
-      expect(view.text).toContain("selected_profile");
       expect(view.text).toContain("[profiles.");
+      expect(view.text).not.toContain("selected_profile");
       expect(view.revision).toMatch(/^sha256-[0-9a-f]{32}$/);
 
       const hello = await (await get("/api/host")).json() as { configurationRevision: string };
