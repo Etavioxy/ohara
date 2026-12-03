@@ -33,27 +33,27 @@ export interface ResolvedProfile {
  */
 export type NewRunReadiness =
   | {
+      /**
+       * A start is possible, and it names the profile it runs.
+       *
+       * `docs/pi-integration.md` §Which profile a launch resolves: "A launch names the profile it runs.
+       * There is no document-level selection." So the dialog carries every declared profile and the
+       * reader's choice travels with the start, rather than the document stating a preference.
+       */
       kind: "ready";
       host: string;
-      profile: ResolvedProfile;
+      profiles: readonly (ResolvedProfile & { credentialRef: string })[];
       aboutMe: string;
       whither: string;
     }
   | {
       /**
-       * The document selects no profile.
+       * The document declares no profile.
        *
-       * `docs/views/app-configuration.md` §Configuration file makes that a legal configuration, so this
-       * is its own answer: the dialog names the choice that is missing and the field that states it,
-       * rather than calling the document broken.
+       * `docs/views/app-configuration.md` §Configuration file makes that a legal configuration, so this is
+       * its own answer: the dialog names what is missing rather than calling the document broken.
        */
-      kind: "no_selection";
-      next: string;
-    }
-  | {
-      /** The selection names a section the document does not declare — two facts that disagree. */
-      kind: "broken_selection";
-      selectedId: string;
+      kind: "no_profile";
       next: string;
     }
   | {
@@ -106,21 +106,16 @@ export function newRunReadiness(input: NewRunInput): NewRunReadiness {
       next: "Fix the document in Configuration; a start uses the profile it declares.",
     };
   }
-  const selection = selectedProfileOf(configuration.text);
-  if (selection.kind === "none") {
+  const declared = declaredProfiles(configuration.text);
+  if (declared.length === 0) {
     return {
-      kind: "no_selection",
-      next: 'Add a profile section under [profiles.<id>] in Configuration and set selected_profile to its id.',
+      kind: "no_profile",
+      next: "Add a profile section under [profiles.<id>] in Configuration; a start names the profile it runs.",
     };
   }
-  if (selection.kind === "broken") {
-    return {
-      kind: "broken_selection",
-      selectedId: selection.id,
-      next: `Declare [profiles.${selection.id}] in Configuration, or point selected_profile at a section the document declares.`,
-    };
-  }
-  const profile = selection.profile;
+  // The dialog's first row is the reader's default in the sense that a form starts on its first field; it
+  // is not a document-level preference, and a reader may pick any of them.
+  const profile = declared[0]!;
   if (profile.credentialRef.length === 0) {
     // The dialog reports the absent reference and does not ask for the secret: "never switch hosts
     // automatically or request provider secrets."
@@ -140,35 +135,27 @@ export function newRunReadiness(input: NewRunInput): NewRunReadiness {
   return {
     kind: "ready",
     host: input.host,
-    profile: { id: profile.id, provider: profile.provider, model: profile.model },
+    profiles: declared,
     aboutMe: INPUT_REFS.aboutMe,
     whither: INPUT_REFS.whither,
   };
 }
 
 /**
- * Which profile the document selects.
+ * The profiles the document declares, in document order.
  *
- * A narrow reader rather than a TOML parser: the dialog shows a provider, a model and whether a
- * credential is referenced, and those are three string values in one section. The host owns the
- * document's grammar — it parses it, reports positions and refuses an invalid file — so a second full
- * parser here would be a second answer to a question the host already answers.
+ * A narrow reader rather than a TOML parser: the dialog shows each profile's provider, model and whether a
+ * credential is referenced, and those are three string values in one section. The host owns the document's
+ * grammar — it parses it, reports positions and refuses an invalid file — so a second full parser here
+ * would be a second answer to a question the host already answers.
  *
- * Three answers rather than one absence, because `docs/pi-integration.md` §Which profile a launch
- * resolves separates them and the dialog says something different for each: a document that selects
- * nothing is legal, a selection naming no declared section disagrees with itself, and only the third
- * case is a profile a start can use.
+ * A section missing `provider`, `model` or `credential_ref` is left out: the host refuses it at the
+ * reference, and listing it would present a row a start cannot use.
  */
-export type ProfileSelection =
-  | { kind: "selected"; profile: ResolvedProfile & { credentialRef: string } }
-  | { kind: "none" }
-  | { kind: "broken"; id: string };
-
-export function selectedProfileOf(text: string): ProfileSelection {
+export function declaredProfiles(text: string): (ResolvedProfile & { credentialRef: string })[] {
   const lines = text.split(/\r?\n/);
   let section: string | undefined;
   const sections = new Map<string, Record<string, string>>();
-  let selection: string | undefined;
   const fields: Record<string, string> = {};
 
   const flush = (): void => {
@@ -186,30 +173,28 @@ export function selectedProfileOf(text: string): ProfileSelection {
     }
     const assignment = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(trimmed);
     if (assignment === null) continue;
-    const key = assignment[1]!;
-    if (section === undefined) {
-      // A bare key before the first header is a document-level value. `selected_profile` is one of
-      // those: written under a section it would be that section's key, which nothing reads.
-      if (key === SELECTION_KEY) selection = unquote(assignment[2]!);
-      continue;
-    }
-    fields[key] = unquote(assignment[2]!);
+    // A bare key before the first header is a document-level value, not a profile field.
+    if (section === undefined) continue;
+    fields[assignment[1]!] = unquote(assignment[2]!);
   }
   flush();
 
-  if (selection === undefined || selection.length === 0) return { kind: "none" };
-  const declared = sections.get(`profiles.${selection}`);
-  if (declared === undefined) return { kind: "broken", id: selection };
-  const provider = declared["provider"];
-  const model = declared["model"];
-  // A section without a provider and a model is not a profile the dialog can show; the host refuses it
-  // at the reference, and calling it selected here would present an empty row as a launch.
-  if (provider === undefined || model === undefined) return { kind: "broken", id: selection };
-  return { kind: "selected", profile: { id: selection, provider, model, credentialRef: declared["credential_ref"] ?? "" } };
+  const declared: (ResolvedProfile & { credentialRef: string })[] = [];
+  for (const [name, values] of sections) {
+    if (!name.startsWith("profiles.")) continue;
+    const id = name.slice("profiles.".length);
+    const provider = values["provider"];
+    const model = values["model"];
+    const credentialRef = values["credential_ref"];
+    // `credential_ref` is required to *be there* — a section without it is not a profile the host
+    // resolves — but an empty value is the separate "no credential installed" state that
+    // `docs/app-experience.md` §New Run gives its own reason. Dropping it here would report that state as
+    // "no profile", which is a different repair.
+    if (id.length === 0 || provider === undefined || model === undefined || credentialRef === undefined) continue;
+    declared.push({ id, provider, model, credentialRef });
+  }
+  return declared;
 }
-
-/** The document-level key that names the profile a launch resolves. */
-const SELECTION_KEY = "selected_profile";
 
 /** A TOML string value without its quotes; anything else is returned as written. */
 function unquote(value: string): string {

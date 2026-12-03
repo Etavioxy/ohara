@@ -24,7 +24,6 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { CredentialStore } from "../storage/credentials.js";
 import { ConfigurationFileService } from "../host/configuration-service.js";
-import { selectedProfileOf } from "./configured-profile.js";
 import { nearestCataloguedModel, nearestCataloguedProvider } from "../pi/model-catalog.js";
 import { modelResolutionOf, providerRegistrationOf } from "../pi/provider-configuration.js";
 import {
@@ -35,7 +34,6 @@ import {
   renameProfileIn,
   replaceConnectionBind,
   replaceProfileSection,
-  replaceSelection,
   type ProfileSection,
 } from "./configuration-text.js";
 // The document's own line edits live in one module and are re-exported here, because onboarding is the
@@ -245,31 +243,11 @@ export class OnboardingService {
   }
 
   /**
-   * The profile the document selects, or `undefined` when it selects none.
-   *
-   * A re-running user needs the current value shown before being asked to replace it, and this asks the
-   * document rather than reading the file a second way: two readers would eventually disagree about which
-   * fields make a profile, and the disagreement would land on that question.
-   *
-   * The selected profile rather than a reserved section: §The library names the section after the pair, so
-   * a rule that looked under `default` would find nothing this run wrote and report every completed
-   * onboarding as unconfigured.
-   */
-  currentProfile(): ProfileSection | undefined {
-    const document = this.#configuration.read();
-    if (document.unreadable !== undefined) return undefined;
-    const selection = selectedProfileOf(document.value);
-    return selection.kind === "selected"
-      ? { profileId: selection.id, provider: selection.profile.provider, model: selection.profile.model, credentialRef: selection.profile.credentialRef }
-      : undefined;
-  }
-
-  /**
    * Every profile the document declares, in document order.
    *
-   * §The library: "Step 2 lists every profile the document declares, marks the one `selected_profile`
-   * names, and says of each whether it can launch." The marker is derived here rather than passed in, so
-   * the list and the launch's own resolution read one document.
+   * §The library: "Step 2 lists every profile the document declares and says of each whether it can
+   * launch." Derived from the document the host would read, so the list and a launch's own resolution
+   * read one file.
    */
   declaredProfiles(): ProfileSection[] {
     const document = this.#configuration.read();
@@ -537,12 +515,11 @@ export class OnboardingService {
    * configuration that is already written, so nothing is asked again.
    *
    * `profileId` is the `--profile <id>` flag: §Verification — "`--verify-only` verifies the selected
-   * profile, and `--profile <id>` names one instead. The flag exists because a failed verification leaves
-   * the profile written and unselected: the run that repairs it must therefore be able to name what it is
-   * repairing, or the repair has nothing to verify." A failed run leaves nothing selected, so a repair
-   * that could only read the selection could not repair the run that failed.
+   * profile named by `--profile <id>`. The flag is required rather than a fallback, because there is no
+   * document-level selection to fall back on: a check that guessed would answer "what am I repairing" with
+   * an inference.
    */
-  async verifyOnly(profileId?: string): Promise<OnboardingVerification> {
+  async verifyOnly(profileId: string): Promise<OnboardingVerification> {
     const document = this.#configuration.read();
     // A document this host cannot read has no profile in it, and `profile_missing` would send the user
     // to run an onboarding that writes over the file it could not read. The two failures are different
@@ -553,31 +530,16 @@ export class OnboardingService {
         `The configuration document cannot be read: ${document.unreadable}`,
       );
     }
-    // A named profile is verified whether or not the document selects it, which is the whole reason the
-    // flag exists. The selection is consulted only for a run that names none.
-    if (profileId !== undefined && profileId.length > 0) return this.verifyNamed(profileId);
-    const profile = selectedProfileOf(document.value);
-    if (profile.kind !== "selected") {
-      // §Configuration file: selecting nothing is legal, so the honest sentence names what is missing
-      // rather than calling the document broken. A broken selection is the gate's failure and never
-      // reaches here, but saying "nothing is selected" for it too would hide the id that disagrees.
+    // No fallback to a profile of the document's choosing: §Which profile a launch resolves makes the name
+    // the caller's input, so a check that picked one would answer "what am I verifying" with the inference
+    // this contract removed.
+    if (profileId.length === 0) {
       return this.#failed(
         "profile_missing",
-        profile.kind === "broken"
-          ? `selected_profile names ${profile.id}, which the document does not declare.`
-          : "No profile is selected; run onboarding first.",
+        "No profile was named. Name one with `--profile <id>`, or run `ohara onboard` to write the first.",
       );
     }
-    const credential = this.#credentials.resolve(profile.profile.credentialRef, this.#options.environment);
-    if (credential === undefined) {
-      return this.#failed("credential_unavailable", "The credential for the configured profile is unavailable.");
-    }
-    return this.#verifyAndReport(
-      { profileId: profile.id, provider: profile.profile.provider, model: profile.profile.model, credential },
-      // `--verify-only` wrote nothing: it asked whether this profile works, not for it to become the one a
-      // launch that names none resolves.
-      { select: false },
-    );
+    return this.verifyNamed(profileId);
   }
 
   /**
@@ -598,12 +560,15 @@ export class OnboardingService {
       ? await this.renameProfile(targetId, answers.newProfileId ?? "")
       : await this.removeProfile(targetId);
     if (!edit.ok) return this.#failed("configuration_invalid", edit.error ?? "The edit was refused.");
-    const current = this.currentProfile();
+    // The id the run left in the document: the new one for a rename, and none for a removal.
+    const written = intent === "rename"
+      ? this.declaredProfiles().find((profile) => profile.profileId === (answers.newProfileId ?? ""))
+      : undefined;
     // `not_verified`: this run wrote a section's name or its absence and sent no call, so it may not report
     // the success a completion defines.
     this.#lastReport = {
-      profileId: targetId,
-      model: current?.model ?? "",
+      profileId: written?.profileId ?? (intent === "rename" ? targetId : ""),
+      model: written?.model ?? "",
       outcome: "not_verified",
       latencyMs: 0,
       nextCommand: "ohara serve",
@@ -635,8 +600,6 @@ export class OnboardingService {
     }
     return this.#verifyAndReport(
       { profileId, provider: profile.provider, model: profile.model, credential },
-      // A change rewrote a field of an existing profile; it did not choose which profile the host launches.
-      { select: false },
     );
   }
 
@@ -675,7 +638,6 @@ export class OnboardingService {
    */
   async #verifyAndReport(
     profile: { profileId: string; provider: string; model: string; credential: string },
-    options: { select: boolean } = { select: true },
   ): Promise<OnboardingVerification> {
     const startedAt = Date.now();
     try {
@@ -702,10 +664,6 @@ export class OnboardingService {
       this.#writeProgress({ completedStepIds: [...this.progress().completedStepIds.filter((id) => id !== "verify")], updatedAt: this.#now() });
       return this.#lastReport;
     }
-    // §Observable checks: the selection is written once the verification succeeds, never before, so a
-    // failed run leaves the profile written and unselected rather than handing the next launch a
-    // configuration this run already knows does not work.
-    if (options.select) this.#selectProfile(profile.profileId);
     const completed = this.progress().completedStepIds;
     this.#writeProgress({ completedStepIds: [...new Set([...completed, "verify"])], updatedAt: this.#now() });
     this.#lastReport = {
@@ -765,21 +723,6 @@ export class OnboardingService {
     // outlive the reason it was given — a `-2` left behind says two things are alike when only their
     // provider is.
     return declared.includes(profileId) ? { ok: false, taken: profileId } : { ok: true, profileId };
-  }
-
-  /**
-   * Records the id this run wrote as the document's selection.
-   *
-   * §Observable checks: "Onboarding also sets the document's `selected_profile` to the id it wrote,
-   * because the run it just verified is the one a launch that names no profile should use. It does so
-   * once the verification succeeds: a profile that failed verification stays written and unselected, so
-   * a later launch does not inherit a configuration this run already knows does not work."
-   */
-  #selectProfile(profileId: string): { ok: boolean; unreadable?: string } {
-    const current = this.#configuration.read();
-    if (current.unreadable !== undefined) return { ok: false, unreadable: current.unreadable };
-    const result = this.#configuration.save(current.revision, replaceSelection(current.text, profileId));
-    return { ok: result.ok };
   }
 
   #writeProfile(

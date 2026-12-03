@@ -21,7 +21,8 @@ import { join } from "node:path";
 import { discoverHost, HostUnavailableError } from "./discovery.js";
 import { providerRegistrationOf } from "../pi/provider-configuration.js";
 import { verificationTargetOf } from "../pi/provider-target.js";
-import { configuredProfile, selectedProfileRefOf } from "./configured-profile.js";
+import { configuredProfile } from "./configured-profile.js";
+import { declaredProfileIdsOf } from "./configuration-text.js";
 import { startupConfigurationFailure } from "./configuration-gate.js";
 import { resolveWorkspaceAssets } from "./workspace-assets.js";
 import { prepareAgentPathEntry, interpreterScriptOf } from "./agent-path-entry.js";
@@ -57,29 +58,41 @@ function dataRoot(): string {
 }
 
 /**
- * The profile a launch resolves when it names none.
+ * The profile a launch runs, from the name it was given.
  *
- * `docs/pi-integration.md` §Which profile a launch resolves: "A launch that names none uses the document's
- * `selected_profile`". `OHARA_MODEL_PROFILE` still names one for a host whose document does not, which is
- * what a scenario needs before there is a document to read.
+ * `docs/pi-integration.md` §Which profile a launch resolves: "A launch names the profile it runs. There is
+ * no document-level selection: a document declares profiles and chooses none of them." The name reaches
+ * this process as `--profile` on the command, which `run-executable.ts` puts in the environment entry this
+ * reads — one name for the process rather than a parameter threaded through five call sites that all
+ * resolve the same launch.
  *
- * A document that selects nothing is legal (§Configuration file), so the absence is reported as an
- * unselected profile rather than as a reference that resolves to nothing: the second reads like a
- * missing section at a launch that already named its own, and the first says which field to write.
- * Throwing here rather than returning a placeholder is what keeps that sentence at the launch that
- * needs a profile — five sites ask this, and each would otherwise have to invent the same refusal.
+ * `OHARA_MODEL_PROFILE` is the other way to name one, and it exists for a host with a single purpose: one
+ * value stated once for every launch, rather than a flag repeated on each command. It is not a
+ * document-level selection by another route — neither it nor the flag is written to the document.
+ *
+ * Throwing here rather than picking a profile is the point: a launch that inferred one would answer
+ * "which model did I choose" with a guess, and the guess is the default this contract removed. The refusal
+ * lists the declared ids, because the caller's next act is to name one of them.
  */
 function modelProfileRef(): string {
   const fromEnvironment = process.env["OHARA_MODEL_PROFILE"];
   if (fromEnvironment !== undefined && fromEnvironment !== "") return fromEnvironment;
-  const selected = selectedProfileRefOf(dataRoot());
-  if (selected !== undefined) return selected;
   throw Object.assign(
     new Error(
-      "No profile is selected, so this launch has no model to resolve. Set `selected_profile` in the configuration, or run `ohara onboard`.",
+      `No profile was named, so this launch has no model to resolve. Name one with \`--profile <id>\`${
+        declaredProfileIds(dataRoot()).length === 0
+          ? "; the document declares none, so run `ohara onboard` first."
+          : `. The document declares: ${declaredProfileIds(dataRoot()).join(", ")}.`
+      }`,
     ),
-    { code: "no_selection" },
+    { code: "no_profile_named" },
   );
+}
+
+/** The ids the configuration document declares, for the refusal that has to list them. */
+function declaredProfileIds(root: string): string[] {
+  const document = new ConfigurationFileService(root).read();
+  return document.unreadable === undefined ? declaredProfileIdsOf(document.value) : [];
 }
 
 /**
@@ -2627,9 +2640,9 @@ const dependencies: CliDependencies = {
     });
 
     if (options.verifyOnly) {
-      // §Verification: `--profile <id>` names the profile to check instead of the selected one, because a
-      // failed verification leaves the profile written and unselected and the repair has to reach it.
-      const report = await service.verifyOnly(options.profile);
+      // §Verification: `--profile <id>` names the profile to check. The flag is required because there is no
+      // document-level selection to fall back on, and the refusal names the flag rather than picking one.
+      const report = await service.verifyOnly(options.profile ?? "");
       // `docs/run-lifecycle.md` §Output mode: stdout decides, a flag does not. A person who ran only the
       // check is still a person, so the text goes to the terminal and the object stays for a caller. The
       // caller that holds the stream decides which: this only prints when it was told to.

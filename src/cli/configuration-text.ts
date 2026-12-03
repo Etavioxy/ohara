@@ -27,50 +27,6 @@ export function declaredProfileIdsOf(value: Record<string, unknown>): string[] {
 }
 
 /**
- * Rewrites `selected_profile` in the document, or inserts it when the document names none.
- *
- * A document-level key, so it belongs before the first table: TOML reads a bare key after a `[section]`
- * header as that section's, and `selected_profile` written there would be a value nothing reads. The
- * field goes immediately above the first header, which is where it stays readable as a statement about
- * the whole document rather than one section of it.
- */
-export function replaceSelection(text: string, profileId: string): string {
-  const line = `selected_profile = "${profileId}"`;
-  const lines = text.split("\n");
-  // The whole key, not its beginning: a prefix match rewrites `selected_profile_note` and any other
-  // key sharing the first characters, and this command would destroy a value it never wrote.
-  const key = /^(?:selected_profile)$/;
-  const existing = lines.findIndex((candidate) => {
-    const assignment = /^([A-Za-z0-9_.-]+)\s*=/.exec(candidate.trim());
-    return assignment !== null && key.test(assignment[1]!);
-  });
-  if (existing !== -1) {
-    return [...lines.slice(0, existing), line, ...lines.slice(existing + 1)].join("\n");
-  }
-  const firstHeader = lines.findIndex((candidate) => /^\s*\[/.test(candidate));
-  if (firstHeader === -1) return `${text.replace(/\n*$/, "\n")}${line}\n`;
-  return [...lines.slice(0, firstHeader), line, ...lines.slice(firstHeader)].join("\n");
-}
-
-/**
- * Drops `selected_profile` from the document.
- *
- * The other half of `replaceSelection`, and it exists for the same reason the selection does: a
- * selection naming a section that no longer exists is the state §Configuration file reserves a startup
- * failure for, so a write that deletes the selected profile has to clear the selection in the same act
- * rather than leaving the document to be reported later.
- */
-export function withoutSelection(text: string): string {
-  const lines = text.split("\n");
-  const selected = lines.findIndex((candidate) => {
-    const assignment = /^([A-Za-z0-9_.-]+)\s*=/.exec(candidate.trim());
-    return assignment !== null && assignment[1] === "selected_profile";
-  });
-  if (selected === -1) return text;
-  return [...lines.slice(0, selected), ...lines.slice(selected + 1)].join("\n");
-}
-
-/**
  * The span a `[profiles.<id>]` section occupies: its header line and the lines under it, up to the next
  * header but excluding the blank line that separates tables.
  *
@@ -132,10 +88,9 @@ export function replaceProfileSection(text: string, profile: ProfileSection): st
 /**
  * Renames a profile's section, leaving its values untouched.
  *
- * `docs/onboarding.md` §What it writes: "Renaming the selected profile writes the new id into
- * `selected_profile`". The two writes are one act here rather than the caller's sequence, because a
- * caller that did them separately could stop between them and leave the document naming a section it no
- * longer holds.
+ * One act, because a caller that edited the header and then the values separately could stop between them
+ * and leave a section half-renamed. Nothing else in the document refers to the old id: a document declares
+ * profiles and chooses none of them, so there is no selection to keep in step.
  *
  * Returns the text unchanged when the source section does not exist: a rename of a profile the library
  * did not list is not a rename, and writing one anyway would create a section nobody asked for.
@@ -148,20 +103,14 @@ export function renameProfileIn(text: string, from: string, to: string): string 
     `[profiles.${to}]`,
     ...lines.slice(span.start + 1, span.end),
   ];
-  const replaced = [...lines.slice(0, span.start), ...renamed, ...lines.slice(span.end)].join("\n");
-  // The selection follows the id it named. A first attempt that records what the name was, rather than
-  // asking the caller, keeps `renameProfileIn` a pure text edit: the caller decides whether the old id
-  // was selected by reading the same document it is editing.
-  const previous = selectedProfileIdIn(text);
-  return previous === from ? replaceSelection(replaced, to) : replaced;
+  return [...lines.slice(0, span.start), ...renamed, ...lines.slice(span.end)].join("\n");
 }
 
 /**
- * Removes a profile's section, and the selection with it when it named that id.
+ * Removes a profile's section and nothing else.
  *
- * §What it writes: "removing it clears `selected_profile`, because a selection naming a section that no
- * longer exists is the contradiction app-configuration §Configuration file reserves a startup failure
- * for, and the panel's own rule for deletion is the same."
+ * `docs/onboarding.md` §What it writes: "removing it deletes a section and nothing else, because a profile
+ * is a document section rather than a pointer into one."
  *
  * A removal deletes no run, no record, no probe and no credential file: those are separate stores, and
  * §The library says so in the sentence a person about to delete a profile needs.
@@ -170,22 +119,9 @@ export function removeProfileIn(text: string, profileId: string): string {
   const lines = text.split("\n");
   const span = profileSectionSpan(lines, profileId);
   if (span === undefined) return text;
-  const removed = [...lines.slice(0, span.start), ...lines.slice(span.end)].join("\n");
-  return selectedProfileIdIn(text) === profileId ? withoutSelection(removed) : removed;
-}
-
-/** The id `selected_profile` names, or `undefined` when the document names none. */
-export function selectedProfileIdIn(text: string): string | undefined {
-  for (const line of text.split("\n")) {
-    // A bare key after a section header belongs to that section, so the document-level value is only the
-    // one above the first table. Stopping there is the same rule `replaceSelection` writes by.
-    if (/^\s*\[/.test(line)) return undefined;
-    const assignment = /^([A-Za-z0-9_.-]+)\s*=\s*(.+)$/.exec(line.trim());
-    if (assignment === null || assignment[1] !== "selected_profile") continue;
-    const quote = /^"([^"]+)"$/.exec(assignment[2]!.trim());
-    return quote === null ? undefined : quote[1];
-  }
-  return undefined;
+  // The section and nothing else. A profile is a document section rather than a pointer into one, so a
+  // removal has no other value to keep in step.
+  return [...lines.slice(0, span.start), ...lines.slice(span.end)].join("\n");
 }
 
 /**

@@ -63,11 +63,23 @@ export async function startupConfigurationFailure(
   if (enrolment !== undefined) {
     return { code: "configuration_invalid", message: `${document.path}: ${enrolment}` };
   }
-  // The second startup failure, and only that one. Every other profile fault belongs to the launch
-  // lane, where the contract puts it and where the sentence can name what actually failed: a section
-  // that is not a profile, and a provider declaration that does not read, are both that kind.
-  const refusal = await profileRefusalOf(document.value, environment);
+}
+
+/**
+ * Why a named profile in this document cannot be launched, or `undefined` when it can.
+ *
+ * Separate from `startupConfigurationFailure` because the two questions are asked at different times: the
+ * host starts before any launch has named a profile, and `docs/pi-integration.md` §Which profile a launch
+ * resolves makes the name the launch's own input. A gate that judged a profile would have to pick one,
+ * which is the document-level selection this contract removed.
+ */
+export async function profileLaunchFailure(
+  documents: { value: { [key: string]: unknown }; path: string },
+  profileId: string,
+  environment: Record<string, string | undefined>,
+): Promise<ConfigurationFailure | undefined> {
+  const refusal = await profileRefusalOf(documents.value, profileId, environment);
   return refusal === undefined
     ? undefined
-    : { code: "configuration_invalid", message: `${document.path}: ${refusal}` };
+    : { code: "configuration_invalid", message: `${documents.path}: ${refusal}` };
 }

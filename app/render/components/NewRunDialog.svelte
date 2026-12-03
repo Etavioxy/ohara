@@ -81,7 +81,7 @@
         </div>
         <div class="flex gap-2">
           <dt style="color: var(--color-text-muted)">Profile</dt>
-          <dd>{readiness.profile.id} · {readiness.profile.provider} · {readiness.profile.model}</dd>
+          <dd>{readiness.profiles.map((profile) => `${profile.id} · ${profile.provider} · ${profile.model}`).join(" | ")}</dd>
         </div>
         <div class="flex gap-2">
           <dt style="color: var(--color-text-muted)">About Me</dt>
@@ -99,14 +99,12 @@
       <button type="button" class={field} onclick={onOpenConfiguration}>Change the launch host in Configuration</button>
     {:else}
       <p role="status" class="text-[length:var(--text-sm)]">
-        {#if readiness.kind === "no_selection"}
+        {#if readiness.kind === "no_profile"}
           <!--
-            `docs/views/app-configuration.md` §Configuration file makes a document that selects nothing
-            legal, so this names the choice that is missing rather than calling the file broken.
+            `docs/views/app-configuration.md` §Configuration file makes a document with no profile legal,
+            so this names what is missing rather than calling the file broken.
           -->
-          No profile is selected, so Start Run has no model to resolve.
-        {:else if readiness.kind === "broken_selection"}
-          selected_profile names <code>{readiness.selectedId}</code>, which the document does not declare.
+          No profile is declared, so Start Run has no model to resolve.
         {:else}
           {readiness.reason}
         {/if}

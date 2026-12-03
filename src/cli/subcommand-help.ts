@@ -27,7 +27,7 @@ export interface SubcommandUsage {
  */
 export const SUBCOMMANDS = {
   start: {
-    usage: "start --about-me <ref> --whither <ref> [--prompt <text>]",
+    usage: "start --profile <id> --about-me <ref> --whither <ref> [--prompt <text>]",
     summary: "Starts a run from the two input documents and prints its control outcome",
   },
   wake: {

@@ -8,7 +8,8 @@ import { connectionLimitsFrom } from "../host/connection-limits.js";
 import { InMemoryPairingTokens } from "../host/pairing.js";
 import { inputEditorFor, seedInputs } from "../host/inputs.js";
 import { seedConfiguration } from "../host/configuration-file.js";
-import { replaceProfileSection, replaceSelection } from "../cli/onboarding.js";
+import { replaceProfileSection } from "../cli/onboarding.js";
+import { profileRefFor } from "../cli/configured-profile.js";
 import { ConfigurationFileService, configurationRevision } from "../host/configuration-service.js";
 import { AuditLog } from "../storage/audit-log.js";
 import { CursorCodec } from "../storage/cursor.js";
@@ -325,7 +326,7 @@ export class ScenarioHost {
 }
 
 /**
- * Declares and selects the profile a scripted run launches with.
+ * Declares the profile a scripted run launches with, and names it for the host.
  *
  * A scenario is the one host that can state which provider a data root uses: the compiled seed cannot,
  * because `docs/views/app-configuration.md` §Configuration file makes that a fact about the instance
@@ -334,8 +335,11 @@ export class ScenarioHost {
  *
  * The values are ones the catalog serves, so the New Run dialog resolves rather than refusing: a
  * scenario harness that named an unserved one would fail every lane with a fact about Pi's catalog.
- * Written through the same two helpers onboarding uses, so the section, the selection and the launch's
- * reference are produced by one writer rather than three literals that could drift apart.
+ * Written through the same helper onboarding uses, so the section and the launch's reference are
+ * produced by one writer rather than two literals that could drift apart.
+ *
+ * The name reaches the launch through `OHARA_MODEL_PROFILE`, which is how a scripted host states one
+ * profile for every launch it runs: a launch names the profile it runs, and this host has one name.
  */
 function seedScenarioProfile(dataRoot: string): void {
   const service = new ConfigurationFileService(dataRoot);
@@ -350,7 +354,8 @@ function seedScenarioProfile(dataRoot: string): void {
     model: "claude-sonnet-4-5",
     credentialRef: "ohara://credential/anthropic",
   });
-  service.save(current.revision, replaceSelection(withProfile, SCENARIO_PROFILE_ID));
+  service.save(current.revision, withProfile);
+  process.env["OHARA_MODEL_PROFILE"] = profileRefFor(SCENARIO_PROFILE_ID);
 }
 
 /** The section id a scenario declares. One name, so the writer and the launch's reference agree. */

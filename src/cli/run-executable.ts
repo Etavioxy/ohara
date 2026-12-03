@@ -11,6 +11,7 @@
 
 import type { ExtensionOperation } from "../pi/extensions.js";
 import { helpRequestOf, subcommandHelp, subcommandHelpFor } from "./subcommand-help.js";
+import { profileRefFor } from "./configured-profile.js";
 
 export interface CliRequest {
   requestId: string;
@@ -218,6 +219,11 @@ export async function runExecutable(argv: readonly string[], dependencies: CliDe
         if (aboutMeRef === undefined || whitherRef === undefined) {
           return fail(EXIT_CODES.malformed, "malformed_arguments", "start needs --about-me and --whither");
         }
+        // `docs/pi-integration.md` §Which profile a launch resolves: a launch names the profile it runs, and
+        // there is no document-level selection to fall back on. The name reaches the host through the
+        // variable the contract already gives it, so one mechanism serves the flag and a scripted host.
+        const named = takeFlag(rest, "--profile");
+        if (named !== undefined) process.env["OHARA_MODEL_PROFILE"] = profileRefFor(named);
         const prompt = takeFlag(rest, "--prompt");
         return await submitAndReport(dependencies, {
           requestId: requestIdOf(rest),

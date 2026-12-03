@@ -103,7 +103,6 @@ export async function runOnboardingSession(options: OnboardingSessionOptions): P
   write("");
   write(style.step(STEP_TITLES.library, positionOf("library"), TOTAL_STEPS));
   const declared = options.service.declaredProfiles();
-  const selectedId = options.service.currentProfile()?.profileId;
   write("  Profiles in this document");
   if (declared.length === 0) {
     write(`  ${style.muted("No profile yet. This run writes the first one.")}`);
@@ -112,7 +111,6 @@ export async function runOnboardingSession(options: OnboardingSessionOptions): P
     // comparing the list against their own file should be able to do it row by row.
     for (const profile of declared) {
       const marks = [
-        profile.profileId === selectedId ? "selected" : undefined,
         (await options.service.launchable(profile)) ? undefined : "not launchable",
       ].filter((mark): mark is string => mark !== undefined);
       const detail = `${profile.provider} / ${profile.model}${marks.length === 0 ? "" : `  (${marks.join(", ")})`}`;
@@ -199,14 +197,6 @@ function stopped(
     nextCommand: "ohara onboard",
   };
 }
-
-function existingProfileOf(service: OnboardingService): { provider: string; model: string } | undefined {
-  // The service decides whether a profile exists, so this asks it rather than reading the file a second way:
-  // two readers of the same document would eventually disagree about which fields make a profile.
-  const profile = service.currentProfile();
-  return profile === undefined ? undefined : { provider: profile.provider, model: profile.model };
-}
-
 /**
  * The refusal codes a step reports before anything of its own is written.
  *
@@ -622,11 +612,10 @@ async function askIntent(
 /** The profile a `change`, `rename` or `remove` applies to. */
 async function askTarget(service: OnboardingService, options: OnboardingSessionOptions, prompt: string): Promise<ProfileSection | undefined> {
   const declared = service.declaredProfiles();
-  const selectedId = service.currentProfile()?.profileId;
   const candidates: ChoiceCandidate[] = declared.map((profile) => ({
     id: profile.profileId,
     label: profile.profileId,
-    detail: `${profile.provider} / ${profile.model}${profile.profileId === selectedId ? "  (selected)" : ""}`,
+    detail: `${profile.provider} / ${profile.model}`,
   }));
   const outcome = await readChoice(options.terminal, { prompt, candidates });
   if (outcome.kind !== "chosen") return undefined;
@@ -657,9 +646,6 @@ async function editProfile(
   if (intent === "remove") {
     write("");
     write(`  Removing ${target.profileId}  ${style.muted(`${target.provider} / ${target.model}`)}`);
-    if (target.profileId === options.service.currentProfile()?.profileId) {
-      write(`  ${style.muted("This is the selected profile, so the selection is cleared in the same write.")}`);
-    }
     write(`  ${style.muted("It deletes no run, no record, no probe and no credential file.")}`);
     const confirmed = await askYesNo(options.terminal, "Remove it? [y/N] ");
     if (!confirmed) {
@@ -852,14 +838,12 @@ function printed(
   service: OnboardingService,
   dataRoot: string,
 ): OnboardingVerification {
-  const current = service.currentProfile();
+  const declared = service.declaredProfiles();
   write("");
   write(style.heading("Written"));
   write(`  ${style.muted(`${dataRoot}/config.toml`)}`);
-  if (current === undefined) {
-    write(`  ${style.muted("No profile is selected, so a launch that names none has nothing to resolve.")}`);
-  } else {
-    write(`  ${current.provider} / ${current.model}  ${style.muted(`selected as ${current.profileId}`)}`);
+  for (const profile of declared) {
+    write(`  ${profile.profileId}  ${style.muted(`${profile.provider} / ${profile.model}`)}`);
   }
   write("");
   write(style.heading("Next"));
@@ -868,8 +852,10 @@ function printed(
   // only thing a report may call a success. The printed record says what is written, which is the whole
   // claim this run can make.
   return {
-    profileId: current?.profileId ?? "",
-    model: current?.model ?? "",
+    // A document declares profiles and chooses none of them, so a run that wrote or removed one has no
+    // single profile to name in the report. The ids are what the reader just watched change.
+    profileId: "",
+    model: "",
     outcome: "not_verified",
     latencyMs: 0,
     nextCommand: "ohara serve",
